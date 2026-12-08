@@ -18,7 +18,7 @@ Die Bilder erzeugt der Bau auf GitHub bei jedem Stand neu aus der laufenden Anwe
 | **Risiko-Ampel** | Aus Auswirkung, Unterbrechung und Rollback berechnet: Niedrig, Mittel oder Hoch. |
 | **Vollständigkeits-Check** | Heat-Ticket, Testnachweis, verantwortliche Person und Rollback. Fehlt etwas, ist die Freigabe gesperrt. |
 | **Vier-Augen-Freigabe** | Wer an einem Release mitgeschrieben hat, kann es nicht freigeben, auch nicht als Administrator. |
-| **Versiegeltes Archiv** | Die Freigabe friert die Fassung ein und versiegelt sie mit SHA-256, verkettet mit der vorherigen. «Prüfen» rechnet nach. |
+| **Versiegeltes Archiv** | Die Freigabe friert die Fassung ein und versiegelt sie mit SHA-256, verkettet mit der vorherigen. «Prüfen» rechnet nach. Download als PDF/A (PDFsharp, Schrift DejaVu Sans eingebettet) oder HTML. |
 | **Release-Diff** | Was sich gegenüber der letzten Freigabe oder dem letzten Release des Kunden geändert hat. |
 | **Zielgruppen** | IT-Fassung, Fachfassung für die Bank und Management-Kurzfassung aus demselben Board, druckbar als PDF. |
 | **Import-Vorschau** | Word (.docx), Excel (.xlsx) und CSV werden auf dem Server ausgelesen. Jeder erkannte Eintrag erhält eine Ampel für die Sicherheit der Erkennung. |
@@ -47,14 +47,12 @@ Die Bilder erzeugt der Bau auf GitHub bei jedem Stand neu aus der laufenden Anwe
 
 ## Noch nicht enthalten
 
-- PDF/A-Archiv: Die versiegelte Fassung liegt als JSON in der Datenbank und lässt sich als HTML
-  herunterladen und drucken. Für echtes PDF/A braucht es eine Bibliothek; der Entscheid steht aus.
-- PDF-Import (ebenfalls eine Bibliothek) und der Abgleich mit Heat selbst (die Einstellungen sind da).
+- PDF-Import und der Abgleich mit Heat selbst (die Einstellungen sind da).
 - Zweiter Faktor für eigene Benutzer.
 
 ## Installieren
 
-Die Installer liegen auf GitHub unter Actions im letzten Lauf «Build Installer» als Artefakte.
+Die Installer liegen auf GitHub unter Actions im letzten Lauf «Build Installer» auf `main` als Artefakte (das macOS-Paket wird nur dort und bei Versionen gebaut, nicht bei Pull Requests).
 
 **Windows:** MSI ausführen (Administratorrechte nötig). Das Setup bringt alles mit: .NET-Laufzeit,
 Webserver und Datenbank. IIS, SQL Server oder eine eigene .NET-Installation braucht es nicht. Im Setup
@@ -188,7 +186,9 @@ nicht im Programmordner. Gelöscht werden sie nur von Hand, auf dem Mac mit `uni
   - `Api/`: Schnittstellen nach Bereich. `wwwroot/`: Oberfläche (eine Seite, ohne eingebetteten Code).
 - `tests/ReleaseMaster.Tests`: automatische Tests für Schnittstelle, Rechte, Audit-Trail, Siegel und Import.
 - `installer/Package.wxs`: Windows-MSI (WiX 5). `installer/macos`: macOS-Paket (launchd).
-- `.github/workflows/build.yml`: testet, baut beide Installer, signiert (falls eingerichtet), installiert
+- `tools/pdfa-beispiel.sh`: legt eine freigegebene Fassung an und lädt sie als PDF/A; der Bau prüft sie
+  mit veraPDF.
+- `.github/workflows/build.yml`: testet, prüft das PDF/A mit veraPDF, baut beide Installer, signiert (falls eingerichtet), installiert
   testweise, prüft den Dienst und aktualisiert die Bilder.
 - `docs/superpowers/`: Spezifikation und Umsetzungsplan.
 

@@ -17,7 +17,7 @@ public static class AdminApi
         ("Auth:Mode", AuthModes.Local), ("Auth:AdminGroup", ""), ("Auth:Oidc:Authority", ""), ("Auth:Oidc:ClientId", ""),
         ("Heat:Url", ""), ("Heat:Account", ""), ("Heat:IntervalMinutes", "15"),
         ("Import:Sure", "90"), ("Import:Check", "60"),
-        ("Archive:Years", "10"), ("Archive:Format", "JSON und HTML, PDF/A folgt"),
+        ("Archive:Years", "10"), ("Archive:Format", "PDF/A mit eingebetteter Schrift, zusätzlich JSON und HTML"),
     ];
 
     public const int ImportMaxBytes = 20 * 1024 * 1024;

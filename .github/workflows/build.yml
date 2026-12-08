@@ -3,6 +3,7 @@ name: Build Installer
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -22,6 +23,36 @@ jobs:
       - name: Tests
         run: dotnet test tests/ReleaseMaster.Tests -c Release
 
+
+  pdfa:
+    # Prüft das PDF/A aus dem Archiv mit veraPDF. PDFsharp nennt seine PDF/A-Unterstützung selbst eine Vorschau.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Anwendung starten und Beispiel-PDF erzeugen
+        run: |
+          export DataDir="$RUNNER_TEMP/data"
+          nohup dotnet run --project src/ReleaseMaster -c Release > app.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:5080/api/health && break; sleep 2; done
+          tools/pdfa-beispiel.sh "$PWD/beispiel.pdf"
+
+      - name: Mit veraPDF prüfen
+        run: |
+          docker run --rm -v "$PWD:/data" verapdf/cli:v1.30.4 --format text /data/beispiel.pdf | tee verapdf.txt
+          grep -q '^PASS' verapdf.txt || { docker run --rm -v "$PWD:/data" verapdf/cli:v1.30.4 --format text --verbose /data/beispiel.pdf | head -80; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pdfa-beispiel
+          path: |
+            beispiel.pdf
+            verapdf.txt
   windows:
     runs-on: windows-latest
     env:
@@ -194,6 +225,8 @@ jobs:
           path: out/*.msi
 
   macos:
+    # Mac-Minuten zählen bei privaten Repositorys zehnfach: nur auf main, bei Versionen (Tag v…) und von Hand.
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     strategy:
       matrix:
@@ -292,7 +325,7 @@ jobs:
 
   screenshots:
     # Hält die Bilder im README aktuell: startet die Anwendung und fotografiert sie.
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     # Nur auf die Tests warten, nicht auf die Installer-Bauten (macOS ist davon unabhängig).
     needs: [test]
     runs-on: ubuntu-latest
