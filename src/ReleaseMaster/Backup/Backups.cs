@@ -1,0 +1,237 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using ReleaseMaster.Setup;
+
+namespace ReleaseMaster.Backup;
+
+/// <summary>Was eine geprüfte Sicherung enthält. <c>DbPath</c> ist die geprüfte, bei Bedarf angepasste Kopie.</summary>
+public sealed record BackupPreview(DateTime CreatedUtc, string Machine, string AppVersion, int Releases, int Users, int AuditEntries,
+    string DbPath, string SettingsJson);
+
+/// <summary>
+/// Sichern, prüfen und wiederherstellen. Eine Sicherung enthält einen Schnappschuss der Datenbank und aus config.json
+/// die Anmeldung (Auth) und Allgemeines (General). Netzwerk, Zertifikat und Schlüssel gehören zum Server und bleiben dort.
+/// </summary>
+public static class Backups
+{
+    public const int Format = 1;
+    public const string SafetyPrefix = "Vor-Wiederherstellung_";
+    private const string DbEntry = "releasemaster.db", ManifestEntry = "manifest.json", SettingsEntry = "settings.json";
+    private static readonly string[] CarriedSections = ["Auth", "General"];
+
+    public static string WorkDir(string dataDir) => Path.Combine(dataDir, "restore-tmp");
+    public static string SafetyDir(string dataDir) => Path.Combine(dataDir, "backups");
+    public static string AppVersion => typeof(Db).Assembly.GetName().Version?.ToString() ?? "";
+
+    public static void Create(Db db, string dataDir, Stream output, string? password)
+    {
+        var tmp = Path.Combine(dataDir, "backup-tmp-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var dbFile = Path.Combine(tmp, DbEntry);
+            db.SnapshotTo(dbFile);
+            var (releases, users, audit) = Counts(dbFile);
+            var manifest = new JsonObject
+            {
+                ["format"] = Format,
+                ["createdUtc"] = DateTime.UtcNow.ToString("o"),
+                ["machine"] = Environment.MachineName,
+                ["appVersion"] = AppVersion,
+                ["schemaVersion"] = Db.SchemaVersion,
+                ["releases"] = releases,
+                ["users"] = users,
+                ["auditEntries"] = audit,
+                ["dbSha256"] = Sha256(dbFile),
+            };
+            var zipFile = Path.Combine(tmp, "content.zip");
+            using (var zip = ZipFile.Open(zipFile, ZipArchiveMode.Create))
+            {
+                zip.CreateEntryFromFile(dbFile, DbEntry, CompressionLevel.Optimal);
+                WriteEntry(zip, ManifestEntry, manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                WriteEntry(zip, SettingsEntry, CarriedSettings(dataDir).ToJsonString());
+            }
+            using var content = File.OpenRead(zipFile);
+            BackupFile.Write(content, output, password);
+        }
+        finally { TryDelete(tmp); }
+    }
+
+    /// <summary>Entschlüsselt, entpackt und prüft eine Sicherung in <paramref name="workDir"/>. Der laufende Stand bleibt unberührt.</summary>
+    public static BackupPreview Check(Stream input, string? password, string workDir)
+    {
+        Directory.CreateDirectory(workDir);
+        CleanOld(workDir);
+        var id = Guid.NewGuid().ToString("N");
+        var zipFile = Path.Combine(workDir, id + ".zip");
+        var dbFile = Path.Combine(workDir, id + ".db");
+        try
+        {
+            using (var z = File.Create(zipFile)) BackupFile.Read(input, z, password);
+            JsonNode manifest;
+            string settings;
+            using (var zip = ZipFile.OpenRead(zipFile))
+            {
+                manifest = JsonNode.Parse(ReadEntry(zip, ManifestEntry)) ?? throw Invalid();
+                if ((int?)manifest["format"] is not { } format) throw Invalid();
+                if (format > Format) throw new BackupException("Diese Sicherung stammt aus einer neueren Version von Release Master. Bitte zuerst aktualisieren.");
+                settings = zip.GetEntry(SettingsEntry) is null ? "{}" : ReadEntry(zip, SettingsEntry);
+                (zip.GetEntry(DbEntry) ?? throw Invalid()).ExtractToFile(dbFile);
+            }
+            if (!string.Equals(Sha256(dbFile), (string?)manifest["dbSha256"], StringComparison.OrdinalIgnoreCase))
+                throw new BackupException("Die Datenbank in der Sicherung wurde verändert oder ist beschädigt.");
+
+            var (version, integrity) = Inspect(dbFile);
+            if (integrity != "ok") throw new BackupException("Die Datenbank in der Sicherung ist beschädigt.");
+            if (version > Db.SchemaVersion)
+                throw new BackupException("Diese Sicherung stammt aus einer neueren Version von Release Master. Bitte zuerst aktualisieren.");
+            var copy = new Db(dbFile, pooling: false);
+            copy.Init();
+            var chain = copy.VerifyAudit();
+            if (!chain.Ok)
+                throw new BackupException($"Der Audit-Trail in der Sicherung ist nicht lückenlos (Eintrag {chain.BrokenAt}). Die Sicherung wird nicht verwendet.");
+            var (releases, users, audit) = Counts(dbFile);
+            var created = DateTime.TryParse((string?)manifest["createdUtc"], null, System.Globalization.DateTimeStyles.RoundtripKind, out var c) ? c : DateTime.MinValue;
+            return new BackupPreview(created, (string?)manifest["machine"] ?? "", (string?)manifest["appVersion"] ?? "", releases, users, audit, dbFile, settings);
+        }
+        catch (Exception e) when (e is not BackupException)
+        {
+            TryDelete(dbFile);
+            throw e is InvalidDataException or JsonException or SqliteException or KeyNotFoundException or IOException
+                ? Invalid() : e;
+        }
+        catch
+        {
+            TryDelete(dbFile);
+            throw;
+        }
+        finally { TryDelete(zipFile); }
+    }
+
+    /// <summary>
+    /// Ersetzt den Stand durch die geprüfte Sicherung. Vorher wird der jetzige Stand in <see cref="SafetyDir"/> gesichert.
+    /// Gibt den Pfad dieser Sicherheitskopie zurück.
+    /// </summary>
+    public static string Restore(Db db, string dataDir, BackupPreview p, string user)
+    {
+        if (!File.Exists(p.DbPath)) throw new BackupException("Die geprüfte Sicherung ist abgelaufen. Bitte die Datei nochmals prüfen.");
+        var dir = SafetyDir(dataDir);
+        Directory.CreateDirectory(dir);
+        var safety = Path.Combine(dir, $"{SafetyPrefix}{DateTime.Now:yyyy-MM-dd_HHmmss}.rmbackup");
+        using (var f = File.Create(safety)) Create(db, dataDir, f, null);
+        Prune(dir, SafetyPrefix, 5);
+
+        db.ReplaceFrom(p.DbPath);
+        ApplySettings(dataDir, p.SettingsJson);
+        db.Write(tx =>
+        {
+            tx.Audit(user, "Sicherung wiederhergestellt",
+                $"Stand vom {p.CreatedUtc:yyyy-MM-dd HH:mm} UTC, Server {p.Machine}, Version {p.AppVersion}. Vorheriger Stand: {Path.GetFileName(safety)}");
+            return 0;
+        });
+        TryDelete(p.DbPath);
+        return safety;
+    }
+
+    /// <summary>Behält in <paramref name="folder"/> die <paramref name="keep"/> neuesten Dateien mit dem Präfix; andere Dateien bleiben.</summary>
+    public static void Prune(string folder, string prefix, int keep)
+    {
+        var mine = Directory.GetFiles(folder, prefix + "*.rmbackup").OrderByDescending(Path.GetFileName, StringComparer.Ordinal).Skip(keep);
+        foreach (var f in mine) File.Delete(f);
+    }
+
+    private static JsonObject CarriedSettings(string dataDir)
+    {
+        var result = new JsonObject();
+        var path = AppConfig.PathIn(dataDir);
+        if (!File.Exists(path)) return result;
+        if (JsonNode.Parse(File.ReadAllText(path), documentOptions: AppConfig.ReadOptions) is not JsonObject root) return result;
+        foreach (var name in CarriedSections)
+            if (root[name] is JsonObject section) result[name] = section.DeepClone();
+        return result;
+    }
+
+    private static void ApplySettings(string dataDir, string json)
+    {
+        if (JsonNode.Parse(json) is not JsonObject carried || carried.Count == 0) return;
+        var path = AppConfig.PathIn(dataDir);
+        var root = File.Exists(path) && JsonNode.Parse(File.ReadAllText(path), documentOptions: AppConfig.ReadOptions) is JsonObject o ? o : new JsonObject();
+        foreach (var name in CarriedSections)
+            if (carried[name] is JsonObject section) root[name] = section.DeepClone();
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    private static (int Releases, int Users, int Audit) Counts(string dbFile)
+    {
+        using var c = OpenPlain(dbFile);
+        int Count(string table)
+        {
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = $"SELECT COUNT(*) FROM {table}";
+            return Convert.ToInt32(cmd.ExecuteScalar());
+        }
+        return (Count("releases"), Count("users"), Count("audit"));
+    }
+
+    private static (long Version, string Integrity) Inspect(string dbFile)
+    {
+        using var c = OpenPlain(dbFile);
+        using var v = c.CreateCommand();
+        v.CommandText = "PRAGMA user_version";
+        var version = (long)v.ExecuteScalar()!;
+        using var i = c.CreateCommand();
+        i.CommandText = "PRAGMA integrity_check";
+        return (version, i.ExecuteScalar() as string ?? "");
+    }
+
+    private static SqliteConnection OpenPlain(string file)
+    {
+        var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Pooling = false }.ToString());
+        c.Open();
+        return c;
+    }
+
+    private static string Sha256(string file)
+    {
+        using var f = File.OpenRead(file);
+        return Convert.ToHexString(SHA256.HashData(f));
+    }
+
+    private static void WriteEntry(ZipArchive zip, string name, string text)
+    {
+        using var w = new StreamWriter(zip.CreateEntry(name).Open());
+        w.Write(text);
+    }
+
+    private static string ReadEntry(ZipArchive zip, string name)
+    {
+        var entry = zip.GetEntry(name) ?? throw Invalid();
+        if (entry.Length > 1024 * 1024) throw Invalid();
+        using var r = new StreamReader(entry.Open());
+        return r.ReadToEnd();
+    }
+
+    private static BackupException Invalid() => new("Die Sicherungsdatei ist unvollständig oder beschädigt.");
+
+    /// <summary>Reste abgebrochener Prüfungen, älter als ein Tag.</summary>
+    private static void CleanOld(string workDir)
+    {
+        foreach (var f in Directory.GetFiles(workDir))
+            if (File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddDays(-1)) TryDelete(f);
+    }
+
+    internal static void TryDelete(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, true);
+            else if (File.Exists(path)) File.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}
