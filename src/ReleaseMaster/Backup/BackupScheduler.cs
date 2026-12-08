@@ -37,6 +37,8 @@ public sealed record BackupRun(DateTime Ts, string File, long Size, bool Ok, str
 public sealed class BackupScheduler(Db db, IDataProtectionProvider dp, IConfiguration cfg, ILogger<BackupScheduler> log) : BackgroundService
 {
     public const string Prefix = "ReleaseMaster_";
+    /// <summary>Mit dem Servernamen, damit zwei Server im selben Ordner sich nicht überschreiben oder wegräumen.</summary>
+    public static string MachinePrefix => Prefix + Environment.MachineName + "_";
     private const string LastOkKey = "backup_last_ok", LastAttemptKey = "backup_last_attempt";
 
     public static bool Due(BackupSettings s, DateTime now, DateTime? lastOk, DateTime? lastAttempt) =>
@@ -48,7 +50,7 @@ public sealed class BackupScheduler(Db db, IDataProtectionProvider dp, IConfigur
     /// <summary>Schreibt eine Sicherung, prüft sie, räumt alte Stände auf und protokolliert das Ergebnis.</summary>
     public static BackupRun RunNow(Db db, string dataDir, BackupSettings s, DateTime now, string user = "System")
     {
-        var file = Path.Combine(s.Folder, $"{Prefix}{now:yyyy-MM-dd_HHmm}.rmbackup");
+        var file = Path.Combine(s.Folder, $"{MachinePrefix}{now:yyyy-MM-dd_HHmm}.rmbackup");
         var tmp = file + ".tmp";
         BackupRun run;
         try
@@ -61,9 +63,12 @@ public sealed class BackupScheduler(Db db, IDataProtectionProvider dp, IConfigur
                 var p = Backups.Check(f, s.Encrypt ? s.Password : null, Backups.WorkDir(dataDir));
                 Backups.TryDelete(p.DbPath);
             }
-            File.Move(tmp, file, overwrite: true);
-            Backups.Prune(s.Folder, Prefix, Math.Clamp(s.Keep, 1, 365));
-            run = new BackupRun(now, file, new FileInfo(file).Length, true, s.Encrypt ? "Erfolgreich, geprüft, verschlüsselt" : "Erfolgreich, geprüft, unverschlüsselt");
+            if (File.Exists(file)) file = Path.Combine(s.Folder, $"{MachinePrefix}{now:yyyy-MM-dd_HHmmss}.rmbackup");
+            File.Move(tmp, file, overwrite: false);
+            var message = s.Encrypt ? "Erfolgreich, geprüft, verschlüsselt" : "Erfolgreich, geprüft, unverschlüsselt";
+            try { Backups.Prune(s.Folder, MachinePrefix, Math.Clamp(s.Keep, 1, 365)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { message += $". Alte Stände konnten nicht gelöscht werden: {e.Message}"; }
+            run = new BackupRun(now, file, new FileInfo(file).Length, true, message);
         }
         catch (Exception e) when (e is BackupException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -103,6 +108,7 @@ public sealed class BackupScheduler(Db db, IDataProtectionProvider dp, IConfigur
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         var dataDir = cfg["DataDir"] ?? DataDir.Default;
+        Backups.Sweep(dataDir);
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
         do
         {

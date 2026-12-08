@@ -65,7 +65,7 @@ Block:            Länge(int32 LE) | Chiffretext | Tag(16)
     Klartext innerhalb der Datei; deshalb empfiehlt die Oberfläche das Passwort, besonders bei OIDC.
 - Passwort: mindestens 12 Zeichen, wenn gesetzt. Ohne Passwort: Warnhinweis in Oberfläche und Audit-Eintrag
   «unverschlüsselt».
-- Dateiname: `ReleaseMaster_yyyy-MM-dd_HHmm.rmbackup` (lokale Zeit des Servers).
+- Dateiname: `ReleaseMaster_<Servername>_yyyy-MM-dd_HHmm.rmbackup` (lokale Zeit des Servers). Der Servername verhindert, dass zwei Server im selben Ordner sich gegenseitig überschreiben oder wegräumen.
 
 ## Prüfung einer Datei (vor jeder Wiederherstellung und nach jeder automatischen Sicherung)
 
@@ -74,13 +74,14 @@ Block:            Länge(int32 LE) | Chiffretext | Tag(16)
 3. `PRAGMA integrity_check` = ok.
 4. `user_version` > aktuelle Schemaversion → ablehnen: «Sicherung aus neuerer Version, zuerst Release Master
    aktualisieren». Kleiner → Migration (`Db.Init`) an der Kopie.
-5. Audit-Kette der Kopie prüfen (`VerifyAudit`). Gebrochene Kette → nicht wiederherstellen, mit Angabe des Eintrags.
+5. Audit-Kette und Kette der versiegelten Fassungen der Kopie prüfen. Gebrochene Kette → nicht wiederherstellen, mit Angabe des Eintrags.
+5a. Aufbau prüfen: Tabellen, Indizes und Trigger müssen genau denen entsprechen, die diese Version selbst anlegt (Trigger wörtlich). Zusätzliche oder fehlende Objekte → ablehnen. Entpacken höchstens 8 GB, `trusted_schema = OFF`.
 6. Vorschau-Werte aus der Kopie.
 
 ## Wiederherstellen
 
-Zweistufig über ein Token: `POST /api/backup/restore/check` lädt hoch, prüft, legt die geprüfte Kopie ab und gibt
-Vorschau + Token (gültig 15 Minuten, einmal verwendbar). `POST /api/backup/restore` mit Token und
+Zweistufig über ein Token: `POST /api/backup/restore/check` (Passwort im Kopf `X-Backup-Password`, nie in der Adresse) lädt hoch, prüft, legt die geprüfte Kopie ab und gibt
+Vorschau + Token (gültig 15 Minuten, einmal verwendbar; nur eine geprüfte Kopie zur Zeit, die vorherige wird verworfen). Entschlüsselte Kopien werden bei Ablauf, Fehler und Start des Dienstes entfernt. `POST /api/backup/restore` mit Token und
 `confirm = "WIEDERHERSTELLEN"`:
 
 1. Sicherheitskopie des aktuellen Stands nach `Datenverzeichnis/backups/Vor-Wiederherstellung_….rmbackup`
@@ -111,7 +112,7 @@ wiederhergestellt werden, unter denselben Bedingungen wie `/api/setup` (vom Serv
 - Hintergrunddienst prüft jede Minute; läuft einmal pro Tag nach der Uhrzeit (letzter Erfolg in `meta`).
 - Ablauf: Datei als `.tmp` schreiben, prüfen (Schritte 1–3 oben), umbenennen, dann Stände über der Anzahl löschen –
   nur Dateien nach dem Muster `ReleaseMaster_*.rmbackup` in diesem Ordner.
-- Jeder Lauf: Eintrag in Tabelle `backup_runs` (Zeit, Datei, Grösse, ok, Meldung); die letzten 30 werden angezeigt.
+- Jeder Lauf: Eintrag in Tabelle `backup_runs` (Zeit, Datei, Grösse, ok, Meldung); die letzten 100 bleiben, 30 werden angezeigt.
   Fehler zusätzlich ins Log (Windows-Ereignisprotokoll über den Dienst-Logger) und als Hinweis für Administratoren.
 - «Ordner prüfen»: schreibt und löscht eine Testdatei, meldet Fehler im Klartext. «Jetzt sichern»: sofortiger Lauf.
 
@@ -132,15 +133,15 @@ Datenbank erzeugt wird und damit immer enthalten ist. Passwortfeld mit Schalter 
 | PUT | `/api/backup/settings` | speichern; Passwort nur wenn mitgegeben |
 | POST | `/api/backup/test-folder` | Ordner prüfen |
 | POST | `/api/backup/run` | jetzt sichern |
-| POST | `/api/backup/restore/check?password=` (Body = Datei) | prüfen, Vorschau + Token; auch Ersteinrichtung |
+| POST | `/api/backup/restore/check` (Body = Datei, Kopf `X-Backup-Password`, bei Ersteinrichtung `X-Setup-Code`) | prüfen, Vorschau + Token; auch Ersteinrichtung |
 | POST | `/api/backup/restore` | `{token, confirm}`; auch Ersteinrichtung |
 
 Upload-Grenze für Wiederherstellung: 2 GB, gestreamt in eine temporäre Datei.
 
 ## Schema
 
-Schemaversion 3: Tabelle `backup_runs(id, ts, file, size, ok, message)`. (Falls ein paralleler PR ebenfalls auf 3
-geht, wird beim Zusammenführen hochgezählt.)
+Tabelle `backup_runs(id, ts, file, size, ok, message)`, angelegt mit `CREATE TABLE IF NOT EXISTS` unabhängig von der
+Schemaversion (abgestimmt mit dem Design-Thread, der die Version 3 belegt).
 
 ## Den Builder überlassen
 

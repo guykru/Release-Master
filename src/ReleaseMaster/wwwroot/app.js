@@ -532,7 +532,7 @@ async function backupSection() {
   const show = (t) => {
     backupTab = t;
     bar.replaceChildren(...tabs.map(n => h('button', { type: 'button', role: 'tab', class: n === t ? 'on' : '', 'aria-selected': n === t ? 'true' : 'false', text: n, onclick: () => show(n) })));
-    body.replaceChildren(t === 'Jetzt sichern' ? backupNow() : t === 'Automatisch' ? backupAuto(s) : t === 'Wiederherstellen' ? restoreCard(null, () => { toast('Wiederhergestellt.'); settingsPage(); }) : backupMove());
+    body.replaceChildren(t === 'Jetzt sichern' ? backupNow() : t === 'Automatisch' ? backupAuto(s) : t === 'Wiederherstellen' ? restoreCard(null, () => { me = null; route(); }) : backupMove());
   };
   show(tabs.includes(backupTab) ? backupTab : tabs[0]);
   return h('div', { class: 'stack' },

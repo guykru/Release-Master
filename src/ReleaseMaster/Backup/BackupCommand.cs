@@ -28,7 +28,9 @@ public static class BackupCommand
             {
                 if (password is null && !options.Contains("--no-password"))
                     throw new BackupException($"Bitte ein Passwort angeben (--password-file oder {PasswordVariable}) oder ausdrücklich --no-password.");
-                using (var f = File.Create(file)) Backups.Create(db, dataDir, f, password);
+                var tmp = file + ".tmp";
+                try { using (var f = File.Create(tmp)) Backups.Create(db, dataDir, f, password); File.Move(tmp, file, overwrite: true); }
+                catch { Backups.TryDelete(tmp); throw; }
                 db.Write(tx => { tx.Audit(Environment.UserName, "Sicherung erstellt", $"{file} über die Kommandozeile, {(password is null ? "unverschlüsselt" : "verschlüsselt")}"); return 0; });
                 output.WriteLine($"Sicherung geschrieben: {file}");
                 return 0;
@@ -41,7 +43,7 @@ public static class BackupCommand
                 if (password is null && BackupFile.IsEncrypted(f))
                 {
                     output.Write("Passwort der Sicherung: ");
-                    password = input.ReadLine();
+                    password = ReadSecret(input, output);
                 }
                 p = Backups.Check(f, password, Backups.WorkDir(dataDir));
             }
@@ -67,6 +69,22 @@ public static class BackupCommand
             output.WriteLine("Fehler: " + e.Message);
             return 1;
         }
+    }
+
+    /// <summary>Am Bildschirm ohne Anzeige der Zeichen, sonst (umgeleitete Eingabe, Tests) zeilenweise.</summary>
+    private static string? ReadSecret(TextReader input, TextWriter output)
+    {
+        if (input != Console.In || Console.IsInputRedirected) return input.ReadLine();
+        var sb = new System.Text.StringBuilder();
+        while (true)
+        {
+            var k = Console.ReadKey(intercept: true);
+            if (k.Key == ConsoleKey.Enter) break;
+            if (k.Key == ConsoleKey.Backspace) { if (sb.Length > 0) sb.Length--; }
+            else sb.Append(k.KeyChar);
+        }
+        output.WriteLine();
+        return sb.ToString();
     }
 
     private static string? Password(string[] options)

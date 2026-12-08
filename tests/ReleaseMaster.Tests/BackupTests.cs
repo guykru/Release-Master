@@ -131,6 +131,39 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
+    public void Fremder_Trigger_in_der_Sicherung_wird_abgelehnt()
+    {
+        _a.AddRelease("R1");
+        _a.Sql("CREATE TRIGGER boese AFTER INSERT ON audit BEGIN UPDATE users SET roles='Administrator'; END");
+        var e = Assert.Throws<BackupException>(() => CheckFile(MakeBackup(_a), _b));
+        Assert.Contains("Aufbau", e.Message);
+    }
+
+    [Fact]
+    public void Fehlende_Sperre_in_der_Sicherung_wird_abgelehnt()
+    {
+        _a.Sql("DROP TRIGGER seals_no_delete");
+        Assert.Throws<BackupException>(() => CheckFile(MakeBackup(_a), _b));
+    }
+
+    [Fact]
+    public void Gebrochene_Siegelkette_wird_abgelehnt()
+    {
+        _a.AddRelease("R1");
+        _a.Sql("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES(1,'v1.0','t','x','{}','FALSCH','')");
+        var e = Assert.Throws<BackupException>(() => CheckFile(MakeBackup(_a), _b));
+        Assert.Contains("versiegelten Fassungen", e.Message);
+    }
+
+    [Fact]
+    public void Gepruefte_Kopie_wird_bei_Fehler_entfernt()
+    {
+        _a.Sql("CREATE TABLE extra(x)");
+        Assert.Throws<BackupException>(() => CheckFile(MakeBackup(_a), _b));
+        Assert.Empty(Directory.GetFiles(Backups.WorkDir(_b.Dir)));
+    }
+
+    [Fact]
     public void Falsches_Passwort_laesst_Stand_unveraendert()
     {
         _a.AddRelease("A");
@@ -216,7 +249,7 @@ public sealed class BackupSchedulerTests : IDisposable
         _d.AddRelease("R1");
         var run = BackupScheduler.RunNow(_d.Db, _d.Dir, S(), new DateTime(2026, 12, 8, 2, 0, 0));
         Assert.True(run.Ok, run.Message);
-        Assert.Equal(Path.Combine(_folder, "ReleaseMaster_2026-12-08_0200.rmbackup"), run.File);
+        Assert.Equal(Path.Combine(_folder, $"ReleaseMaster_{Environment.MachineName}_2026-12-08_0200.rmbackup"), run.File);
         Assert.True(File.Exists(run.File));
         Assert.Empty(Directory.GetFiles(_folder, "*.tmp"));
         using (var f = File.OpenRead(run.File)) Assert.True(BackupFile.IsEncrypted(f));
@@ -248,12 +281,14 @@ public sealed class BackupSchedulerTests : IDisposable
     [Fact]
     public void Aufraeumen_behaelt_die_neuesten_und_fremde_Dateien()
     {
-        for (var i = 1; i <= 5; i++) File.WriteAllText(Path.Combine(_folder, $"ReleaseMaster_2026-12-0{i}_0200.rmbackup"), "x");
+        for (var i = 1; i <= 5; i++) File.WriteAllText(Path.Combine(_folder, $"ReleaseMaster_SRV1_2026-12-0{i}_0200.rmbackup"), "x");
+        File.WriteAllText(Path.Combine(_folder, "ReleaseMaster_SRV2_2026-12-01_0200.rmbackup"), "x");
         File.WriteAllText(Path.Combine(_folder, "fremd.txt"), "x");
         File.WriteAllText(Path.Combine(_folder, "Anderes.rmbackup"), "x");
-        Backups.Prune(_folder, BackupScheduler.Prefix, 2);
+        Backups.Prune(_folder, "ReleaseMaster_SRV1_", 2);
         var left = Directory.GetFiles(_folder).Select(f => Path.GetFileName(f)!).OrderBy(x => x, StringComparer.Ordinal).ToArray();
-        Assert.Equal(["Anderes.rmbackup", "ReleaseMaster_2026-12-04_0200.rmbackup", "ReleaseMaster_2026-12-05_0200.rmbackup", "fremd.txt"], left);
+        Assert.Equal(["Anderes.rmbackup", "ReleaseMaster_SRV1_2026-12-04_0200.rmbackup", "ReleaseMaster_SRV1_2026-12-05_0200.rmbackup",
+            "ReleaseMaster_SRV2_2026-12-01_0200.rmbackup", "fremd.txt"], left);
     }
 }
 

@@ -35,10 +35,11 @@ public static class BackupApi
             if (pw is not null && pw.Length < BackupFile.MinPasswordLength)
                 return Http.Fail(400, $"Das Passwort braucht mindestens {BackupFile.MinPasswordLength} Zeichen.");
             var tmp = Path.Combine(dataDir, "download-" + Guid.NewGuid().ToString("N") + ".rmbackup");
-            using (var f = File.Create(tmp)) Backups.Create(db, dataDir, f, pw);
+            try { using var f = File.Create(tmp); Backups.Create(db, dataDir, f, pw); }
+            catch { Backups.TryDelete(tmp); throw; }
             db.Write(tx => { tx.Audit(u.Login(), "Sicherung heruntergeladen", pw is null ? "unverschlüsselt" : "verschlüsselt"); return 0; });
             var stream = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Delete, 81920, FileOptions.DeleteOnClose);
-            return Results.File(stream, "application/octet-stream", $"{BackupScheduler.Prefix}{DateTime.Now:yyyy-MM-dd_HHmm}.rmbackup");
+            return Results.File(stream, "application/octet-stream", $"{BackupScheduler.MachinePrefix}{DateTime.Now:yyyy-MM-dd_HHmm}.rmbackup");
         }).RequireAuthorization(Roles.Admin);
 
         app.MapGet("/api/backup/settings", (Db db, IDataProtectionProvider dp) =>
@@ -98,8 +99,11 @@ public static class BackupApi
         }).RequireAuthorization(Roles.Admin);
 
         app.MapPost("/api/backup/test-folder", (FolderIn input) =>
-            BackupScheduler.TestFolder(input.Folder ?? "") is { } error ? Http.Fail(400, error) : Results.Ok())
-            .RequireAuthorization(Roles.Admin);
+        {
+            var folder = input.Folder?.Trim() ?? "";
+            if (folder.Length > 0 && !Path.IsPathFullyQualified(folder)) return Http.Fail(400, "Bitte einen vollständigen Pfad angeben, z. B. D:\\Sicherung oder \\\\server\\freigabe.");
+            return BackupScheduler.TestFolder(folder) is { } error ? Http.Fail(400, error) : Results.Ok();
+        }).RequireAuthorization(Roles.Admin);
 
         app.MapPost("/api/backup/run", (ClaimsPrincipal u, Db db, IDataProtectionProvider dp) =>
         {
@@ -116,6 +120,8 @@ public static class BackupApi
             if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f) f.MaxRequestBodySize = MaxUpload;
             var work = Backups.WorkDir(dataDir);
             Directory.CreateDirectory(work);
+            // Nur eine geprüfte Sicherung zur Zeit: jede enthält eine entschlüsselte Kopie der Daten.
+            DropPending();
             var upload = Path.Combine(work, Guid.NewGuid().ToString("N") + ".upload");
             try
             {
@@ -129,7 +135,6 @@ public static class BackupApi
                 BackupPreview p;
                 await using (var file = File.OpenRead(upload))
                     p = Backups.Check(file, pw.Length > 0 ? pw : null, work);
-                foreach (var (k, v) in Pending) if (v.Until < DateTime.UtcNow && Pending.TryRemove(k, out _)) Backups.TryDelete(v.Preview.DbPath);
                 var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
                 Pending[token] = (p, DateTime.UtcNow.AddMinutes(15));
                 var current = db.Query("SELECT COUNT(*) FROM releases", r => r.GetInt32(0)).Single();
@@ -147,8 +152,8 @@ public static class BackupApi
         {
             if (Denied(ctx, db, state, dataDir) is { } denied) return denied;
             if (input.Confirm != ConfirmWord) return Http.Fail(400, $"Zur Bestätigung bitte {ConfirmWord} eintippen.");
-            if (input.Token is null || !Pending.TryRemove(input.Token, out var pending) || pending.Until < DateTime.UtcNow)
-                return Http.Fail(409, "Die geprüfte Sicherung ist abgelaufen. Bitte die Datei nochmals prüfen.");
+            if (input.Token is null || !Pending.TryRemove(input.Token, out var pending)) return Expired();
+            if (pending.Until < DateTime.UtcNow) { Backups.TryDelete(pending.Preview.DbPath); return Expired(); }
             var user = ctx.User.Login() is { Length: > 0 } login ? login : "Ersteinrichtung";
             try
             {
@@ -158,7 +163,16 @@ public static class BackupApi
                 return Results.Ok(new { safety = Path.GetFileName(safety), restartNeeded = !newMode.Equals(state.Mode, StringComparison.OrdinalIgnoreCase) });
             }
             catch (BackupException e) { return Http.Fail(400, e.Message); }
+            finally { Backups.TryDelete(pending.Preview.DbPath); }
         }).AllowAnonymous();
+    }
+
+    private static IResult Expired() => Http.Fail(409, "Die geprüfte Sicherung ist abgelaufen. Bitte die Datei nochmals prüfen.");
+
+    private static void DropPending()
+    {
+        foreach (var key in Pending.Keys)
+            if (Pending.TryRemove(key, out var old)) Backups.TryDelete(old.Preview.DbPath);
     }
 
     /// <summary>
@@ -173,7 +187,9 @@ public static class BackupApi
         var remote = ctx.Connection.RemoteIpAddress;
         if (remote is not null && IPAddress.IsLoopback(remote)) return null;
         var code = ctx.Request.Headers[SetupCodeHeader].ToString().Trim().ToUpperInvariant();
-        return code.Length > 0 && code == AuthSetup.EnsureSetupCode(dataDir) ? null
+        var expected = AuthSetup.EnsureSetupCode(dataDir);
+        return code.Length > 0 && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+            System.Text.Encoding.UTF8.GetBytes(code), System.Text.Encoding.UTF8.GetBytes(expected)) ? null
             : Http.Fail(403, "Der Code für die Ersteinrichtung stimmt nicht. Er steht in der Datei ersteinrichtung.txt im Datenverzeichnis.");
     }
 

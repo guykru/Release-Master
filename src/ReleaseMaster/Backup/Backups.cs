@@ -79,7 +79,7 @@ public static class Backups
                 if ((int?)manifest["format"] is not { } format) throw Invalid();
                 if (format > Format) throw new BackupException("Diese Sicherung stammt aus einer neueren Version von Release Master. Bitte zuerst aktualisieren.");
                 settings = zip.GetEntry(SettingsEntry) is null ? "{}" : ReadEntry(zip, SettingsEntry);
-                (zip.GetEntry(DbEntry) ?? throw Invalid()).ExtractToFile(dbFile);
+                ExtractLimited(zip.GetEntry(DbEntry) ?? throw Invalid(), dbFile);
             }
             if (!string.Equals(Sha256(dbFile), (string?)manifest["dbSha256"], StringComparison.OrdinalIgnoreCase))
                 throw new BackupException("Die Datenbank in der Sicherung wurde verändert oder ist beschädigt.");
@@ -93,6 +93,8 @@ public static class Backups
             var chain = copy.VerifyAudit();
             if (!chain.Ok)
                 throw new BackupException($"Der Audit-Trail in der Sicherung ist nicht lückenlos (Eintrag {chain.BrokenAt}). Die Sicherung wird nicht verwendet.");
+            VerifySchema(dbFile, workDir);
+            VerifySeals(dbFile);
             var (releases, users, audit) = Counts(dbFile);
             var created = DateTime.TryParse((string?)manifest["createdUtc"], null, System.Globalization.DateTimeStyles.RoundtripKind, out var c) ? c : DateTime.MinValue;
             return new BackupPreview(created, (string?)manifest["machine"] ?? "", (string?)manifest["appVersion"] ?? "", releases, users, audit, dbFile, settings);
@@ -166,6 +168,75 @@ public static class Backups
         File.Move(tmp, path, overwrite: true);
     }
 
+    /// <summary>Grösste Datenbank, die aus einer Sicherung entpackt wird (Schutz gegen präparierte ZIP-Dateien).</summary>
+    public const long MaxDbBytes = 8L * 1024 * 1024 * 1024;
+
+    private static void ExtractLimited(ZipArchiveEntry entry, string target)
+    {
+        using var from = entry.Open();
+        using var to = File.Create(target);
+        var buffer = new byte[81920];
+        long total = 0;
+        int n;
+        while ((n = from.Read(buffer)) > 0)
+        {
+            total += n;
+            if (total > MaxDbBytes) throw new BackupException("Die Datenbank in der Sicherung ist grösser als 8 GB und wird nicht entpackt.");
+            to.Write(buffer, 0, n);
+        }
+    }
+
+    /// <summary>
+    /// Die Kopie muss genau den Aufbau haben, den diese Version selbst anlegt: dieselben Tabellen, Indizes und
+    /// Trigger, die Sperren gegen Ändern und Löschen von Audit und Siegeln eingeschlossen, und nichts zusätzlich.
+    /// Sonst könnte eine präparierte Sicherung z. B. einen Trigger einschleusen, der Rechte vergibt.
+    /// </summary>
+    private static void VerifySchema(string dbFile, string workDir)
+    {
+        var reference = Path.Combine(workDir, Guid.NewGuid().ToString("N") + ".schema.db");
+        try
+        {
+            new Db(reference, pooling: false).Init();
+            var expected = Schema(reference);
+            var actual = Schema(dbFile);
+            if (!expected.SetEquals(actual))
+                throw new BackupException("Der Aufbau der Datenbank in der Sicherung weicht ab (zusätzliche oder fehlende Tabellen oder Trigger). Die Sicherung wird nicht verwendet.");
+        }
+        finally { TryDelete(reference); }
+    }
+
+    private static HashSet<string> Schema(string dbFile)
+    {
+        using var c = OpenPlain(dbFile);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT type, name, tbl_name, sql FROM sqlite_master";
+        using var r = cmd.ExecuteReader();
+        var set = new HashSet<string>();
+        while (r.Read())
+        {
+            var type = r.GetString(0);
+            // Bei Tabellen genügt der Name (ältere Stände wurden per ALTER TABLE ergänzt), Trigger und Sichten müssen wörtlich stimmen.
+            var sql = type is "trigger" or "view" && !r.IsDBNull(3) ? r.GetString(3) : "";
+            set.Add($"{type}|{r.GetString(1)}|{r.GetString(2)}|{sql}");
+        }
+        return set;
+    }
+
+    private static void VerifySeals(string dbFile)
+    {
+        using var c = OpenPlain(dbFile);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT id, content, hash, prev_hash FROM seals ORDER BY id";
+        using var r = cmd.ExecuteReader();
+        var prev = "";
+        while (r.Read())
+        {
+            if (r.GetString(3) != prev || Domain.Seal.Hash(prev, r.GetString(1)) != r.GetString(2))
+                throw new BackupException($"Die Kette der versiegelten Fassungen in der Sicherung ist nicht lückenlos (Fassung {r.GetInt64(0)}). Die Sicherung wird nicht verwendet.");
+            prev = r.GetString(2);
+        }
+    }
+
     private static (int Releases, int Users, int Audit) Counts(string dbFile)
     {
         using var c = OpenPlain(dbFile);
@@ -193,6 +264,10 @@ public static class Backups
     {
         var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Pooling = false }.ToString());
         c.Open();
+        // Die Datei kommt von aussen: Funktionen in ihrem Aufbau nicht vertrauen.
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "PRAGMA trusted_schema = OFF";
+        cmd.ExecuteNonQuery();
         return c;
     }
 
@@ -217,6 +292,15 @@ public static class Backups
     }
 
     private static BackupException Invalid() => new("Die Sicherungsdatei ist unvollständig oder beschädigt.");
+
+    /// <summary>Beim Start: Reste abgebrochener Sicherungen, Downloads und Prüfungen entfernen (können Klartext enthalten).</summary>
+    public static void Sweep(string dataDir)
+    {
+        if (!Directory.Exists(dataDir)) return;
+        TryDelete(WorkDir(dataDir));
+        foreach (var d in Directory.GetDirectories(dataDir, "backup-tmp-*")) TryDelete(d);
+        foreach (var f in Directory.GetFiles(dataDir, "download-*.rmbackup")) TryDelete(f);
+    }
 
     /// <summary>Reste abgebrochener Prüfungen, älter als ein Tag.</summary>
     private static void CleanOld(string workDir)

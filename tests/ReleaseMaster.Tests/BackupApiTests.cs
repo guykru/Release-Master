@@ -117,6 +117,7 @@ public sealed class BackupApiTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/backup/settings", new { folder = "relativ\\pfad" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/backup/settings", new { enabled = true, folder = _app.DataDir, encrypt = true })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/backup/settings", new { password = "kurz" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/backup/test-folder", new { folder = "relativ" })).StatusCode);
     }
 
     [Fact]
