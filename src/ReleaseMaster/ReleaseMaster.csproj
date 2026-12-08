@@ -11,4 +11,8 @@
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.1" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Die Oberfläche liegt neben dem Programm (ContentRootPath), also auch bei "dotnet run" und in den Tests. -->
+    <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

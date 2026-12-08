@@ -30,17 +30,28 @@ installieren, dann http://localhost:5080 öffnen. Daten liegen in
 Solange keine Zertifikate hinterlegt sind, sind die Installer unsigniert und beide Systeme warnen beim
 Öffnen. Was zu hinterlegen ist, steht in [docs/SIGNIERUNG.md](docs/SIGNIERUNG.md).
 
+## Betrieb
+
+- Der Dienst nimmt nur Anfragen an `localhost`, `127.0.0.1` und `[::1]` an. Für den Serverbetrieb müssen
+  `Urls` und `AllowedHosts` (Namen mit `;` getrennt) gesetzt werden, zum Beispiel als Umgebungsvariablen
+  des Dienstes. Solange es keine Anmeldung gibt, ist davon abzuraten.
+- Das Datenverzeichnis ist nur für den Dienst und Administratoren zugänglich.
+- Der Audit-Trail lässt sich nur ergänzen. `GET /api/audit/verify` rechnet die Kette nach und meldet den
+  ersten Eintrag, der nicht mehr stimmt. Abgeschnittene letzte Einträge erkennt die Prüfung nicht.
+
 ## Aufbau
 
 - `src/ReleaseMaster`: Dienst (.NET 8, ASP.NET Core, SQLite) und Oberfläche (`wwwroot`).
+- `tests/ReleaseMaster.Tests`: automatische Tests für Schnittstelle, Audit-Trail und Datenbank.
 - `installer/Package.wxs`: Windows-MSI (WiX 5), installiert und startet den Dienst.
 - `installer/macos`: macOS-Paket mit Hintergrunddienst (launchd).
-- `.github/workflows/build.yml`: baut beide Installer, signiert (falls eingerichtet), installiert testweise,
-  prüft den Dienst und aktualisiert die Bilder oben.
+- `.github/workflows/build.yml`: testet, baut beide Installer, signiert (falls eingerichtet), installiert
+  testweise, prüft den Dienst und aktualisiert die Bilder oben.
 - `tools/screenshots.js`: erzeugt die Bilder.
 
-## Lokal starten
+## Lokal starten und testen
 
 ```
 dotnet run --project src/ReleaseMaster
+dotnet test tests/ReleaseMaster.Tests
 ```

@@ -7,7 +7,10 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path)
 {
-    private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path }.ToString();
+    private const int SchemaVersion = 1;
+    private const string LegacyAuditKey = "audit_legacy_max_id";
+
+    private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true }.ToString();
     private readonly object _lock = new();
 
     private SqliteConnection Open()
@@ -17,9 +20,13 @@ public sealed class Db(string path)
         return c;
     }
 
-    public void Init()
+    /// <summary>Legt das Schema an oder hebt eine ältere Datenbank auf den aktuellen Stand.</summary>
+    public void Init() => Write(tx =>
     {
-        Exec("""
+        var version = (long)tx.Scalar("PRAGMA user_version")!;
+        if (version >= SchemaVersion) return 0;
+
+        tx.Exec("""
             CREATE TABLE IF NOT EXISTS releases(
               id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, customer TEXT NOT NULL,
               version TEXT NOT NULL, status TEXT NOT NULL, planned TEXT NOT NULL);
@@ -30,37 +37,25 @@ public sealed class Db(string path)
             CREATE TABLE IF NOT EXISTS audit(
               id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, user TEXT NOT NULL,
               action TEXT NOT NULL, detail TEXT NOT NULL, hash TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS entries_release ON entries(release_id);
+            -- Der Audit-Trail wird nur ergänzt. Wer die Datei direkt bearbeitet, kann diese Sperren entfernen;
+            -- das zeigt dann die Prüfung der Kette (VerifyAudit).
+            CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
+              BEGIN SELECT RAISE(ABORT, 'Audit-Einträge sind unveränderlich'); END;
+            CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit
+              BEGIN SELECT RAISE(ABORT, 'Audit-Einträge sind unveränderlich'); END;
             """);
-    }
+        // Einträge aus der Zeit vor Schema 1 tragen noch den Prüfwert im alten Format.
+        tx.Exec($"INSERT OR IGNORE INTO meta(key, value) SELECT '{LegacyAuditKey}', COALESCE(MAX(id), 0) FROM audit");
+        tx.Exec($"PRAGMA user_version = {SchemaVersion}");
+        return 0;
+    });
 
     private static void Bind(SqliteCommand cmd, object[] args)
     {
         for (var i = 0; i < args.Length; i++)
             cmd.Parameters.AddWithValue("$" + (char)('a' + i), args[i]);
-    }
-
-    public int Exec(string sql, params object[] args)
-    {
-        lock (_lock)
-        {
-            using var c = Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = sql;
-            Bind(cmd, args);
-            return cmd.ExecuteNonQuery();
-        }
-    }
-
-    public long Insert(string sql, params object[] args)
-    {
-        lock (_lock)
-        {
-            using var c = Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = sql + "; SELECT last_insert_rowid();";
-            Bind(cmd, args);
-            return (long)cmd.ExecuteScalar()!;
-        }
     }
 
     public List<T> Query<T>(string sql, Func<SqliteDataReader, T> map, params object[] args)
@@ -78,25 +73,110 @@ public sealed class Db(string path)
         }
     }
 
-    /// <summary>Hängt einen Audit-Eintrag an. Jeder Eintrag enthält den Hash des vorherigen.</summary>
-    public void Audit(string user, string action, string detail)
+    /// <summary>
+    /// Führt Änderungen als eine Einheit aus. Die fachliche Änderung und ihr Audit-Eintrag gehören in
+    /// denselben Aufruf, damit nie das eine ohne das andere gespeichert wird.
+    /// </summary>
+    public T Write<T>(Func<Tx, T> work)
     {
         lock (_lock)
         {
             using var c = Open();
-            using var tx = c.BeginTransaction();
-            using var last = c.CreateCommand();
-            last.Transaction = tx;
-            last.CommandText = "SELECT hash FROM audit ORDER BY id DESC LIMIT 1";
-            var prev = last.ExecuteScalar() as string ?? "";
+            using var t = c.BeginTransaction();
+            var result = work(new Tx(c, t));
+            t.Commit();
+            return result;
+        }
+    }
+
+    /// <summary>Prüfwert eines Audit-Eintrags. Jedes Feld geht mit seiner Länge ein, damit Feldgrenzen eindeutig sind.</summary>
+    public static string AuditHash(string prev, string ts, string user, string action, string detail)
+    {
+        var sb = new StringBuilder();
+        foreach (var f in (string[])[prev, ts, user, action, detail])
+            sb.Append(Encoding.UTF8.GetByteCount(f)).Append(':').Append(f);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+    }
+
+    private static string LegacyAuditHash(string prev, string ts, string user, string action, string detail) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{prev}|{ts}|{user}|{action}|{detail}")));
+
+    /// <summary>
+    /// Rechnet die ganze Kette nach. Erkennt geänderte und aus der Mitte entfernte Einträge. Nicht erkennbar
+    /// ist, wenn jemand die letzten Einträge abschneidet oder die ganze Kette neu berechnet; dagegen hilft nur
+    /// ein Nachweis ausserhalb dieser Datenbank.
+    /// </summary>
+    public AuditCheck VerifyAudit()
+    {
+        lock (_lock)
+        {
+            using var c = Open();
+            using var meta = c.CreateCommand();
+            meta.CommandText = $"SELECT value FROM meta WHERE key='{LegacyAuditKey}'";
+            var legacyMax = long.Parse(meta.ExecuteScalar() as string ?? "0");
+
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT id, ts, user, action, detail, hash FROM audit ORDER BY id";
+            using var r = cmd.ExecuteReader();
+            var prev = "";
+            var count = 0;
+            while (r.Read())
+            {
+                var id = r.GetInt64(0);
+                var hash = r.GetString(5);
+                var expected = id <= legacyMax
+                    ? LegacyAuditHash(prev, r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4))
+                    : AuditHash(prev, r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4));
+                if (hash != expected) return new AuditCheck(false, count, id);
+                prev = hash;
+                count++;
+            }
+            return new AuditCheck(true, count, null);
+        }
+    }
+
+    /// <summary>Eine laufende Änderung. Wird nur von <see cref="Write{T}"/> erzeugt.</summary>
+    public sealed class Tx
+    {
+        private readonly SqliteConnection _c;
+        private readonly SqliteTransaction _t;
+
+        internal Tx(SqliteConnection c, SqliteTransaction t) => (_c, _t) = (c, t);
+
+        private SqliteCommand Command(string sql, object[] args)
+        {
+            var cmd = _c.CreateCommand();
+            cmd.Transaction = _t;
+            cmd.CommandText = sql;
+            Bind(cmd, args);
+            return cmd;
+        }
+
+        public int Exec(string sql, params object[] args)
+        {
+            using var cmd = Command(sql, args);
+            return cmd.ExecuteNonQuery();
+        }
+
+        public object? Scalar(string sql, params object[] args)
+        {
+            using var cmd = Command(sql, args);
+            return cmd.ExecuteScalar();
+        }
+
+        public long Insert(string sql, params object[] args) =>
+            (long)Scalar(sql + "; SELECT last_insert_rowid();", args)!;
+
+        /// <summary>Hängt einen Audit-Eintrag an. Jeder Eintrag enthält den Prüfwert des vorherigen.</summary>
+        public void Audit(string user, string action, string detail)
+        {
+            var prev = Scalar("SELECT hash FROM audit ORDER BY id DESC LIMIT 1") as string ?? "";
             var ts = DateTime.UtcNow.ToString("o");
-            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{prev}|{ts}|{user}|{action}|{detail}")));
-            using var ins = c.CreateCommand();
-            ins.Transaction = tx;
-            ins.CommandText = "INSERT INTO audit(ts, user, action, detail, hash) VALUES($a,$b,$c,$d,$e)";
-            Bind(ins, [ts, user, action, detail, hash]);
-            ins.ExecuteNonQuery();
-            tx.Commit();
+            Exec("INSERT INTO audit(ts, user, action, detail, hash) VALUES($a,$b,$c,$d,$e)",
+                ts, user, action, detail, AuditHash(prev, ts, user, action, detail));
         }
     }
 }
+
+/// <summary>Ergebnis der Kettenprüfung. <c>BrokenAt</c> ist der erste Eintrag, dessen Prüfwert nicht stimmt.</summary>
+public record AuditCheck(bool Ok, int Count, long? BrokenAt);

@@ -10,6 +10,18 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Tests
+        run: dotnet test tests/ReleaseMaster.Tests -c Release
+
   windows:
     runs-on: windows-latest
     env:
@@ -70,11 +82,19 @@ jobs:
           $msi = (Get-ChildItem out\*.msi).FullName
           $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 60; exit 1 }
-          Start-Sleep -Seconds 5
-          $r = Invoke-RestMethod http://127.0.0.1:5080/api/health
-          if ($r.status -ne 'ok') { exit 1 }
+          # Warten, bis der Dienst antwortet, statt eine feste Zeit zu schlafen.
+          $r = $null
+          foreach ($i in 1..30) {
+            try { $r = Invoke-RestMethod http://127.0.0.1:5080/api/health; break } catch { Start-Sleep -Seconds 2 }
+          }
+          if ($null -eq $r -or $r.status -ne 'ok') { Get-EventLog -LogName Application -Source ReleaseMaster* -Newest 20 -ErrorAction SilentlyContinue | Format-List; exit 1 }
           Invoke-RestMethod http://127.0.0.1:5080/api/releases -Method Post -ContentType 'application/json' -Body '{"name":"Test"}' | Out-Null
           if ((Invoke-RestMethod http://127.0.0.1:5080/api/audit).Count -lt 1) { exit 1 }
+          if (-not (Invoke-RestMethod http://127.0.0.1:5080/api/audit/verify).ok) { exit 1 }
+          if ((Invoke-WebRequest http://127.0.0.1:5080/ -UseBasicParsing).StatusCode -ne 200) { exit 1 }
+          # Das Datenverzeichnis darf für gewöhnliche Benutzer nicht lesbar sein.
+          $acl = (Get-Acl "$env:ProgramData\ReleaseMaster").Access | ForEach-Object { $_.IdentityReference.Value }
+          if ($acl -match 'Users|Benutzer|Everyone|Jeder') { $acl; exit 1 }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -154,7 +174,7 @@ jobs:
   screenshots:
     # Hält die Bilder im README aktuell: startet die Anwendung und fotografiert sie.
     if: github.event_name == 'push'
-    needs: [windows, macos]
+    needs: [test, windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
