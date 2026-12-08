@@ -174,7 +174,8 @@ jobs:
   screenshots:
     # Hält die Bilder im README aktuell: startet die Anwendung und fotografiert sie.
     if: github.event_name == 'push'
-    needs: [test, windows, macos]
+    # Nur auf die Tests warten, nicht auf die Installer-Bauten (macOS ist davon unabhängig).
+    needs: [test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
