@@ -175,14 +175,14 @@ public sealed class MigrationTests
             // Stand von Schema 2 herstellen: alles von Schema 3 entfernen.
             tx.Exec("""
                 ALTER TABLE entries DROP COLUMN text_mgmt; ALTER TABLE releases DROP COLUMN nogo_reason; ALTER TABLE releases DROP COLUMN archived_at;
-                DROP TABLE freeze_windows; DROP TABLE calendar_events; DROP TABLE recipients; DROP TABLE auditor_links; DROP TABLE entry_history;
+                DROP TABLE freeze_windows; DROP TABLE calendar_events; DROP TABLE recipients; DROP TABLE auditor_links; DROP TABLE entry_history; DROP TABLE release_apps; DROP TABLE applications; DROP TABLE import_templates;
                 PRAGMA user_version = 2;
                 """);
             return 0;
         });
         db.Init();
         Assert.Equal("Bleibt", db.Query("SELECT title FROM entries", r => r.GetString(0)).Single());
-        Assert.Equal(3L, db.Query("PRAGMA user_version", r => r.GetInt64(0)).Single());
+        Assert.Equal((long)Db.SchemaVersion, db.Query("PRAGMA user_version", r => r.GetInt64(0)).Single());
         Assert.Equal("", db.Query("SELECT text_mgmt FROM entries", r => r.GetString(0)).Single());
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         File.Delete(path);
