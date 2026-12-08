@@ -225,6 +225,11 @@ public sealed class FeatureTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.True(v.GetProperty("ok").GetBoolean());
         var html = await freigeber.GetStringAsync($"/api/archive/{sid}/html");
         Assert.Contains("Vollständig", html);
+        var pdf = await freigeber.GetAsync($"/api/archive/{sid}/pdf");
+        Assert.Equal("application/pdf", pdf.Content.Headers.ContentType?.MediaType);
+        var bytes = await pdf.Content.ReadAsByteArrayAsync();
+        Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(bytes, 0, 5));
+        Assert.Contains("pdfaid:part", Encoding.Latin1.GetString(bytes)); // PDF/A-Kennung in den Metadaten
 
         // Danach: Änderung öffnet das Release wieder, Diff zeigt sie gegenüber der versiegelten Fassung.
         entry = await autor.GetFromJsonAsync<JsonElement>($"/api/entries/{eid}");

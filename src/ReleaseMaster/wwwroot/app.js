@@ -202,7 +202,10 @@ function loginPage() {
       field('Benutzername', login), field('Name', display), field('Passwort (mindestens 12 Zeichen)', pw),
       field('Code für die Einrichtung (nur von einem anderen Rechner aus nötig)', code),
       h('p', { class: 'muted', text: 'Der Code steht in der Datei ersteinrichtung.txt im Datenverzeichnis des Dienstes.' }),
-      err, h('button', { class: 'btn p', text: 'Einrichten und anmelden' })));
+      err, h('button', { class: 'btn p', text: 'Einrichten und anmelden' }),
+      h('p', { class: 'muted' }, 'Umzug von einem anderen Server? ', h('a', { href: '#', onclick: ev => { ev.preventDefault(); setPage(h('div', { class: 'stack login wide' },
+        h('h1', { text: 'Aus Sicherung übernehmen' }), h('p', { class: 'sub', text: 'Übernimmt alle Daten, Benutzer und Einstellungen aus einer Sicherung. Danach melden Sie sich mit einem Konto aus der Sicherung an.' }),
+        restoreCard(code.value, () => { me = null; authStatus = null; location.hash = '#/'; route(); }))); } }, 'Aus Sicherung übernehmen'))));
   }
   if (authStatus.mode === 'Oidc') return setPage(h('div', { class: 'card stack login' }, h('h1', { text: 'Anmelden' }),
     h('a', { class: 'btn p', href: '/api/auth/oidc', text: 'Mit Firmenkonto anmelden' })));
@@ -480,7 +483,7 @@ async function cockpitPage(rid) {
   setPage(
     head('Release-Cockpit · ' + (r.customer || 'Ohne Kunde') + ' · ' + r.version, r.name, 'Eine Frage zählt: Dürfen wir live gehen? Die Gates unten beantworten sie.',
       link('#/board/' + rid, 'Board'), link('#/verteilen/' + rid, 'Verteilen', r.status === 'Freigegeben')),
-    h('ol', { class: 'stepper', 'aria-label': 'Ablauf des Release' }, ...c.stages.map((s, i) => h('li', { class: i < stageIdx ? 'done' : i === stageIdx ? 'now' : '', 'aria-current': i === stageIdx ? 'step' : null },
+    h('ol', { class: 'phases', 'aria-label': 'Ablauf des Release' }, ...c.stages.map((s, i) => h('li', { class: i < stageIdx ? 'done' : i === stageIdx ? 'now' : '', 'aria-current': i === stageIdx ? 'step' : null },
       h('span', { class: 'n', text: String(i + 1).padStart(2, '0') }), s))),
     c.nogo ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'No-Go: ' }), c.nogo) : null,
     r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
@@ -888,12 +891,12 @@ async function archivePage() {
       h('td', null, dt(s.ts), h('div', { class: 'muted', text: s.approvedBy })), h('td', { class: 'mono', text: s.hash.slice(0, 8) + ' … ' + s.hash.slice(-8), title: s.hash }), st,
       h('td', null, h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s', text: 'Prüfen', onclick: async () => { const v = await api('/api/archive/' + s.id + '/verify');
         st.replaceChildren(pill(v.ok ? 'Unverändert, geprüft' : 'Verändert!', v.ok ? 'ok' : 'bad')); } }),
-        h('a', { href: '/api/archive/' + s.id + '/html', text: 'Herunterladen' }))));
+        h('a', { href: '/api/archive/' + s.id + '/pdf', text: 'PDF/A' }), h('a', { href: '/api/archive/' + s.id + '/html', text: 'HTML' }))));
   }));
   setPage(head('', 'Archiv', 'Freigegebene Fassungen sind eingefroren und mit einem SHA-256-Prüfwert versiegelt. Jede Fassung enthält den Prüfwert der vorherigen.'),
     h('div', { class: 'card stack' }, list.length ? h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Release', 'Fassung', 'Freigegeben', 'Prüfwert (SHA-256)', 'Prüfung', ''].map(t => h('th', { text: t })))), body))
       : h('p', { class: 'muted', text: 'Noch keine freigegebene Fassung.' }),
-      h('p', { class: 'muted', text: '«Prüfen» rechnet den Prüfwert neu und vergleicht ihn mit dem gespeicherten Wert und der Kette. Download als HTML zum Drucken; PDF/A folgt.' })));
+      h('p', { class: 'muted', text: '«Prüfen» rechnet den Prüfwert neu und vergleicht ihn mit dem gespeicherten Wert und der Kette. Download als PDF/A zum Ablegen oder als HTML.' })));
 }
 
 // ---------- Audit-Trail ----------
@@ -907,8 +910,168 @@ async function auditPage() {
       h('tbody', null, ...rows.map(a => h('tr', null, h('td', { text: dt(a.ts) }), h('td', { text: a.user }), h('td', { text: a.action }), h('td', { text: a.detail }), h('td', { class: 'mono', text: a.hash.slice(0, 12) + '…' })))))));
 }
 
+// ---------- Sicherung ----------
+const fmtSize = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? Math.round(n / 1e6) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' kB';
+let backupTab = 'Jetzt sichern';
+
+// Passwortfelder mit Schalter «Mit Passwort verschlüsseln». Ohne Passwort ein deutlicher Hinweis.
+function passwordChoice(on, hasStored) {
+  const enc = h('input', { type: 'checkbox', checked: on });
+  const pw1 = h('input', { type: 'password', autocomplete: 'new-password', minlength: '12', placeholder: hasStored ? 'gespeichert, nur zum Ändern ausfüllen' : '' });
+  const pw2 = h('input', { type: 'password', autocomplete: 'new-password', minlength: '12' });
+  const fields = h('div', { class: 'grid2' }, field('Passwort für die Sicherung (mindestens 12 Zeichen)', pw1), field('Passwort wiederholen', pw2));
+  const warn = note('Ohne Passwort kann jede Person, die eine Kopie der Datei erhält, alle Daten lesen, auch Benutzer und Audit-Trail.', 'warn');
+  const box = h('div', { class: 'stack' });
+  const draw = () => box.replaceChildren(enc.checked ? fields : warn);
+  enc.addEventListener('change', draw); draw();
+  return {
+    node: h('div', { class: 'stack' }, h('label', { class: 'checkline' }, enc, 'Mit Passwort verschlüsseln (AES-256)'), box),
+    get encrypt() { return enc.checked; },
+    password() {
+      if (!enc.checked) return '';
+      if (pw1.value !== pw2.value) throw new Error('Die beiden Passwörter sind nicht gleich.');
+      if (pw1.value && pw1.value.length < 12) throw new Error('Das Passwort braucht mindestens 12 Zeichen.');
+      return pw1.value;
+    },
+  };
+}
+
+async function backupSection() {
+  const s = await api('/api/backup/settings');
+  const tabs = ['Jetzt sichern', 'Automatisch', 'Wiederherstellen', 'Umzug'];
+  const body = h('div', { class: 'stack' });
+  const bar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Sicherung' });
+  const show = (t) => {
+    backupTab = t;
+    bar.replaceChildren(...tabs.map(n => h('button', { type: 'button', role: 'tab', class: n === t ? 'on' : '', 'aria-selected': n === t ? 'true' : 'false', text: n, onclick: () => show(n) })));
+    body.replaceChildren(t === 'Jetzt sichern' ? backupNow() : t === 'Automatisch' ? backupAuto(s) : t === 'Wiederherstellen' ? restoreCard(null, () => { me = null; route(); }) : backupMove());
+  };
+  show(tabs.includes(backupTab) ? backupTab : tabs[0]);
+  return h('div', { class: 'stack' },
+    h('div', { class: 'msg ok' }, h('strong', { text: 'Ihre Daten bleiben erhalten. ' }),
+      'Die Datenbank liegt ausserhalb des Programmordners in ' + s.dataDir + '. Update, Reparatur, Deinstallation und Neuinstallation lassen sie unangetastet.'),
+    bar, body);
+}
+
+function backupNow() {
+  const pw = passwordChoice(true, false);
+  const done = h('div');
+  return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
+    try {
+      const password = pw.password();
+      if (pw.encrypt && !password) throw new Error('Bitte ein Passwort eingeben oder die Verschlüsselung ausschalten.');
+      const r = await fetch('/api/backup/download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: password || null }) });
+      if (!r.ok) throw new ApiError(r.status, await r.json().catch(() => 'Fehler ' + r.status));
+      const name = (r.headers.get('Content-Disposition') || '').match(/filename="?([^";]+)/)?.[1] || 'ReleaseMaster.rmbackup';
+      const blob = await r.blob();
+      const a = h('a', { href: URL.createObjectURL(blob), download: name });
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      done.replaceChildren(note('✓ ' + name + ' (' + fmtSize(blob.size) + ') heruntergeladen.', 'ok'));
+    } catch (e) { fail(e); } } },
+    h('h2', { text: 'Sicherung jetzt herunterladen' }),
+    h('p', { class: 'muted', text: 'Eine Datei .rmbackup mit allen Releases, Einträgen, Kommentaren, versiegelten Fassungen, Benutzern, Rollen, Einstellungen und dem Audit-Trail. Netzwerk- und Zertifikatseinstellungen bleiben auf dem Server.' }),
+    pw.node, h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Sicherung erstellen und herunterladen' })), done,
+    h('p', { class: 'muted', text: 'Bewahren Sie das Passwort getrennt von der Datei auf, z. B. im Passwort-Tresor. Ohne Passwort lässt sich eine verschlüsselte Sicherung nicht öffnen, auch nicht vom Hersteller.' }));
+}
+
+function backupAuto(s) {
+  const enabled = h('input', { type: 'checkbox', checked: s.enabled });
+  const folder = h('input', { value: s.folder, placeholder: 'z. B. D:\\Sicherung oder \\\\fileserver\\Sicherung\\ReleaseMaster' });
+  const time = h('input', { type: 'time', value: s.time });
+  const keep = h('input', { type: 'number', min: '1', max: '365', value: String(s.keep) });
+  const pw = passwordChoice(s.encrypt, s.hasPassword);
+  const runs = s.runs.length ? h('div', { class: 'scroll' }, h('table', null,
+    h('thead', null, h('tr', null, ...['Zeitpunkt', 'Datei', 'Grösse', 'Status'].map(t => h('th', { text: t })))),
+    h('tbody', null, ...s.runs.map(r => h('tr', null, h('td', { text: dt(r.ts) }), h('td', { class: 'mono', text: r.ok ? r.file : '–' }),
+      h('td', { text: r.ok ? fmtSize(r.size) : '–' }), h('td', null, pill(r.ok ? r.message : 'Fehler: ' + r.message, r.ok ? 'ok' : 'bad'))))))) : h('p', { class: 'muted', text: 'Noch keine Sicherung gelaufen.' });
+  const save = async () => {
+    const password = pw.password();
+    await api('/api/backup/settings', 'PUT', { enabled: enabled.checked, folder: folder.value, time: time.value, keep: Number(keep.value), encrypt: pw.encrypt, password: password || null });
+  };
+  return h('div', { class: 'stack' },
+    h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault(); try { await save(); toast('Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } },
+      h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Automatische Sicherung' }), h('label', { class: 'checkline' }, enabled, 'Eingeschaltet')),
+      s.passwordUnreadable ? note('Das gespeicherte Passwort lässt sich auf diesem Server nicht lesen (z. B. nach einem Umzug). Bitte neu eingeben.', 'bad') : null,
+      h('div', { class: 'grid2' }, field('Zielordner (lokal oder Netzwerkfreigabe)', folder), field('Uhrzeit, täglich', time), field('Anzahl Stände behalten', keep)),
+      pw.node,
+      h('p', { class: 'muted', text: 'Der Dienst schreibt mit seinem eigenen Konto (' + s.account + ') in den Ordner. Bei einer Netzwerkfreigabe braucht dieses Konto dort Schreibrechte, beim lokalen Systemkonto ist das das Computerkonto (DOMÄNE\\SERVERNAME$). Ältere Stände über der Anzahl werden gelöscht, andere Dateien im Ordner nicht.' }),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'btn', text: 'Ordner prüfen', onclick: async () => { try { await api('/api/backup/test-folder', 'POST', { folder: folder.value }); toast('Der Dienst kann in den Ordner schreiben.'); } catch (e) { fail(e); } } }),
+        h('button', { type: 'button', class: 'btn', text: 'Speichern und jetzt sichern', onclick: async (ev) => { ev.target.disabled = true; try { await save(); const r = await api('/api/backup/run', 'POST'); toast('Gesichert: ' + r.file); settingsPage(); } catch (e) { fail(e); ev.target.disabled = false; } } }),
+        h('button', { class: 'btn p', text: 'Speichern' }))),
+    h('div', { class: 'card stack' }, h('h2', { text: 'Letzte Sicherungen' }), runs,
+      s.safety.length ? h('p', { class: 'muted', text: 'Sicherheitskopien vor Wiederherstellungen im Datenverzeichnis (Ordner backups): ' + s.safety.join(', ') }) : null));
+}
+
+// Wiederherstellen in drei Schritten. setupCode nur bei der Ersteinrichtung von einem anderen Rechner aus.
+function restoreCard(setupCode, onDone) {
+  const card = h('div', { class: 'card stack' });
+  const steps = ['1 Datei wählen', '2 Vorschau', '3 Bestätigen'];
+  const head2 = (n) => [h('h2', { text: 'Wiederherstellen' }), h('ol', { class: 'stepper' }, ...steps.map((t, i) => h('li', { class: i + 1 === n ? 'on' : i + 1 < n ? 'done' : '', text: t })))];
+  const headers = (pw) => { const x = { 'Content-Type': 'application/octet-stream' }; if (pw) x['X-Backup-Password'] = pw; if (setupCode) x['X-Setup-Code'] = setupCode; return x; };
+  let preview = null;
+  const step1 = () => {
+    const file = h('input', { type: 'file', accept: '.rmbackup', required: true });
+    const pw = h('input', { type: 'password', autocomplete: 'off' });
+    const err = h('div');
+    card.replaceChildren(...head2(1), h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
+      const btn = ev.submitter; btn.disabled = true; btn.textContent = 'Wird geprüft …';
+      try {
+        const r = await fetch('/api/backup/restore/check', { method: 'POST', headers: headers(pw.value), body: file.files[0] });
+        const data = await r.json().catch(() => 'Fehler ' + r.status);
+        if (!r.ok) throw new ApiError(r.status, typeof data === 'string' ? data : 'Fehler ' + r.status);
+        preview = data; step2();
+      } catch (e) { err.replaceChildren(note(e.message, 'bad')); btn.disabled = false; btn.textContent = 'Datei prüfen'; } } },
+      field('Sicherungsdatei (.rmbackup)', file), field('Passwort der Sicherung (leer lassen, wenn ohne Passwort gesichert)', pw), err,
+      h('div', null, h('button', { class: 'btn p', text: 'Datei prüfen' }))));
+  };
+  const step2 = () => {
+    const facts = [['Erstellt', dt(preview.createdUtc)], ['Von Server', preview.machine], ['App-Version', preview.appVersion + ' (jetzt ' + preview.currentVersion + ')'],
+      ['Releases', String(preview.releases)], ['Benutzer', String(preview.users)], ['Audit-Trail', '✓ lückenlos geprüft (' + preview.auditEntries + ' Einträge)']];
+    card.replaceChildren(...head2(2), h('div', { class: 'tiles facts' }, ...facts.map(([k, v]) => h('div', { class: 'fact' }, h('div', { class: 'muted', text: k }), h('strong', { text: v })))),
+      note('Der jetzige Stand (' + preview.currentReleases + ' Releases) wird vollständig ersetzt. Vorher wird er automatisch als Sicherheitskopie im Datenverzeichnis gesichert.', 'warn'),
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Andere Datei', onclick: step1 }), h('button', { type: 'button', class: 'btn p', text: 'Weiter', onclick: step3 })));
+  };
+  const step3 = () => {
+    const word = h('input', { autocomplete: 'off', placeholder: 'WIEDERHERSTELLEN' });
+    const go = h('button', { class: 'btn danger', text: 'Jetzt wiederherstellen', disabled: true });
+    word.addEventListener('input', () => { go.disabled = word.value.trim() !== 'WIEDERHERSTELLEN'; });
+    const err = h('div');
+    card.replaceChildren(...head2(3), h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); go.disabled = true;
+      try {
+        const x = { 'Content-Type': 'application/json' }; if (setupCode) x['X-Setup-Code'] = setupCode;
+        const r = await fetch('/api/backup/restore', { method: 'POST', headers: x, body: JSON.stringify({ token: preview.token, confirm: word.value.trim() }) });
+        const data = await r.json().catch(() => null);
+        if (!r.ok) throw new ApiError(r.status, typeof data === 'string' ? data : 'Fehler ' + r.status);
+        card.replaceChildren(h('h2', { text: 'Wiederhergestellt' }),
+          note('Der Stand vom ' + dt(preview.createdUtc) + ' ist aktiv. Sicherheitskopie des vorherigen Stands: ' + data.safety + '. Eintrag im Audit-Trail erstellt.'
+            + (data.restartNeeded ? ' Die Anmeldeart hat sich geändert: Bitte den Dienst neu starten.' : ''), data.restartNeeded ? 'warn' : 'ok'),
+          h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Fertig', onclick: onDone })));
+      } catch (e) { err.replaceChildren(note(e.message, 'bad')); go.disabled = false; } } },
+      field('Zur Bestätigung WIEDERHERSTELLEN eintippen', word), err,
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Zurück', onclick: step2 }), go)));
+    word.focus();
+  };
+  step1();
+  return card;
+}
+
+function backupMove() {
+  return h('div', { class: 'card stack' }, h('h2', { text: 'Auf einen neuen Server umziehen' }),
+    h('ol', { class: 'steps' },
+      ...[['Auf dem alten Server unter «Jetzt sichern» eine Sicherung mit Passwort herunterladen.'],
+        ['Auf dem neuen Server Release Master installieren, gleiche oder neuere Version.'],
+        ['Im Browser auf der Seite der Ersteinrichtung «Aus Sicherung übernehmen» wählen, oder auf der Kommandozeile als Administrator:', h('code', { class: 'cmd', text: 'ReleaseMaster.exe restore D:\\Umzug\\ReleaseMaster.rmbackup' })],
+        ['Prüfen, dann den alten Server deinstallieren.']].map((x, i) => h('li', null, h('span', { class: 'num', text: String(i + 1) }), h('div', { class: 'stack' }, ...x)))),
+    h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'Was' }), h('th', { text: 'Kommt mit?' }))),
+      h('tbody', null, ...[['Releases, Einträge, Kommentare, versiegelte Fassungen, Audit-Trail', 'Ja', 'ok'], ['Benutzer, Rollen, Einstellungen, Anmeldeart', 'Ja', 'ok'],
+        ['HTTPS-Zertifikat, Servername, Port', 'Nein, gehören zum neuen Server', 'warn'], ['Angemeldete Sitzungen', 'Nein, alle melden sich neu an', 'warn'],
+        ['Passwort der automatischen Sicherung', 'Nein, auf dem neuen Server neu eingeben', 'warn']].map(([a, b, c]) => h('tr', null, h('td', { text: a }), h('td', null, pill(b, c))))))),
+    h('p', { class: 'muted', text: 'Eine Sicherung aus einer älteren Version wird beim Wiederherstellen angepasst. Eine Sicherung aus einer neueren Version wird abgelehnt: zuerst Release Master aktualisieren.' }));
+}
+
 // ---------- Einstellungen ----------
-const SECTIONS = ['Allgemein', 'Benutzer und Rollen', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv'];
+const SECTIONS = ['Allgemein', 'Benutzer und Rollen', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung'];
 const SECTION_KEYS = {
   'Allgemein': [['General:Company', 'Firmenname'], ['General:Language', 'Sprache'], ['General:TimeZone', 'Zeitzone'], ['General:BaseUrl', 'Adresse des Tools für Links in E-Mails']],
   'E-Mail': [['Mail:Host', 'SMTP-Server'], ['Mail:Port', 'Port'], ['Mail:Ssl', 'Verschlüsselt (ja/nein)'], ['Mail:From', 'Absender'], ['Mail:PickupDirectory', 'Oder: Ablageordner statt SMTP']],
@@ -931,7 +1094,7 @@ async function settingsPage() {
   const show = async (s) => {
     settingsSection = s;
     side.replaceChildren(...SECTIONS.map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
-    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Zertifikate' ? certSection() : keySection(s))); }
+    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : keySection(s))); }
     catch (e) { fail(e); }
   };
   setPage(head('', 'Einstellungen', 'Alles, was ein Administrator einrichtet, an einem Ort. Jede Änderung steht im Audit-Trail.'), h('div', { class: 'settings' }, side, content));

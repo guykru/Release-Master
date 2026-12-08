@@ -1,0 +1,25 @@
+#!/bin/sh
+# Entfernt Release Master vom Mac. Mit --purge werden auch alle Daten gelöscht (Releases, Audit-Trail, Konfiguration).
+# Aufruf: sudo /usr/local/lib/releasemaster/uninstall.sh [--purge]
+set -u
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Bitte mit sudo ausführen." >&2
+  exit 1
+fi
+
+launchctl bootout system/ch.releasemaster.service 2>/dev/null || true
+rm -f /Library/LaunchDaemons/ch.releasemaster.service.plist
+rm -rf "/Applications/Release Master.app" "/Applications/Release Master deinstallieren.app"
+rm -f /Library/Logs/ReleaseMaster.log
+pkgutil --forget ch.releasemaster.app >/dev/null 2>&1 || true
+
+if [ "${1:-}" = "--purge" ]; then
+  rm -rf "/Library/Application Support/ReleaseMaster"
+  echo "Release Master und alle Daten wurden entfernt."
+else
+  echo "Release Master wurde entfernt. Die Daten liegen weiterhin in /Library/Application Support/ReleaseMaster."
+fi
+
+# Zuletzt das Programmverzeichnis, in dem dieses Skript selbst liegt.
+rm -rf /usr/local/lib/releasemaster
+exit 0

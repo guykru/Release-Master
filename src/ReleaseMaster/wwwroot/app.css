@@ -85,6 +85,18 @@ details{border-top:1px solid var(--soft);padding:10px 0}summary{cursor:pointer;f
 .sr{position:absolute;left:-9999px}
 .checks label{display:flex;gap:8px;align-items:center;font-size:14px;min-height:36px}
 .checks input{width:18px;height:18px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--line)}
+.tabs button{min-height:44px;padding:0 16px;border:0;border-bottom:3px solid transparent;background:transparent;font-weight:600;font-size:14px;color:var(--muted);cursor:pointer}
+.tabs button.on{border-bottom-color:var(--blue);color:#1E3A8A}
+.stepper{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.stepper li{padding:6px 14px;border-radius:999px;font-size:13px;font-weight:600;background:var(--soft);color:var(--muted)}
+.stepper li.on{background:var(--blue);color:#fff}.stepper li.done{background:#D9F2E1;color:#14532D}
+.fact{border:1px solid var(--line);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.checkline{display:flex;gap:10px;align-items:center;font-weight:600;font-size:14px;min-height:44px}.checkline input{width:20px;height:20px}
+.btn.danger{background:#C8321E;color:#fff;border-color:#C8321E}
+.cmd{display:inline-block;background:var(--navy);color:#E6ECF5;padding:8px 12px;border-radius:6px;font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.login.wide{max-width:760px}
+input[type=time],input[type=number],input[type=file]{min-height:44px;padding:8px 12px;border:1px solid #B8C1CE;border-radius:8px;background:#fff;width:100%}
 @media(max-width:900px){.two,.settings,.preview{grid-template-columns:1fr}.timeline li{grid-template-columns:80px 24px minmax(0,1fr)}}
 @media print{.sidenav,.noprint,#palette{display:none}.shell{display:block}body{background:#fff}.card{border:0}}
 
@@ -116,11 +128,11 @@ kbd{font:600 11px ui-monospace,Consolas,monospace;border:1px solid currentColor;
 :focus-visible{outline:3px solid #93B4FF;outline-offset:2px}
 
 /* ---------- Cockpit ---------- */
-.stepper{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px}
-.stepper li{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:13px;font-weight:600;color:var(--muted)}
-.stepper .n{font:700 12px ui-monospace,Consolas,monospace;color:#8792A2}
-.stepper li.done{color:var(--ink)}.stepper li.done .n{color:var(--blue)}
-.stepper li.now{background:var(--navy);border-color:var(--navy);color:#fff}.stepper li.now .n{color:#93B4FF}
+.phases{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px}
+.phases li{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:13px;font-weight:600;color:var(--muted)}
+.phases .n{font:700 12px ui-monospace,Consolas,monospace;color:#8792A2}
+.phases li.done{color:var(--ink)}.phases li.done .n{color:var(--blue)}
+.phases li.now{background:var(--navy);border-color:var(--navy);color:#fff}.phases li.now .n{color:#93B4FF}
 .cockpit{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2.2fr);gap:20px;align-items:start}
 .cockpit.three{grid-template-columns:repeat(3,minmax(0,1fr))}
 .center{align-items:center;text-align:center}
@@ -150,9 +162,6 @@ kbd{font:600 11px ui-monospace,Consolas,monospace;border:1px solid currentColor;
 .boardwrap{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}
 .boardwrap.withpanel{grid-template-columns:minmax(0,1fr) minmax(320px,420px)}
 .panel{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:14px;box-shadow:0 8px 24px rgba(15,27,45,.08)}
-.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line)}
-.tab{min-height:40px;padding:0 12px;border:0;border-bottom:2px solid transparent;background:none;font-weight:600;font-size:13px;color:var(--muted);cursor:pointer}
-.tab.on{color:var(--ink);border-bottom-color:var(--blue)}
 .facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;margin:0;font-size:14px}
 .facts dt{color:var(--muted);font-size:13px}.facts dd{margin:0}
 .suggest{background:#F0F5FF;border:1px dashed #93B4FF;border-radius:10px;padding:12px}
