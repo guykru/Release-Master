@@ -71,6 +71,7 @@ AuthApi.Map(app, dataDir);
 ReleaseApi.Map(app);
 EntryApi.Map(app);
 CockpitApi.Map(app);
+CalendarApi.Map(app);
 AdminApi.Map(app, dataDir);
 
 app.MapGet("/api/audit", (Db d) => d.Query(

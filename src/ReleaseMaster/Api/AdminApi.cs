@@ -18,7 +18,13 @@ public static class AdminApi
         ("Heat:Url", ""), ("Heat:Account", ""), ("Heat:IntervalMinutes", "15"),
         ("Import:Sure", "90"), ("Import:Check", "60"),
         ("Archive:Years", "10"), ("Archive:Format", "JSON und HTML, PDF/A folgt"),
+        ("Calendar:MaintenanceDays", "Sa"),
     ];
+
+    /// <summary>Aktueller Wert einer Einstellung: zuerst Datenbank, dann Konfiguration, dann Vorgabe.</summary>
+    public static string Setting(Db db, IConfiguration cfg, string key) =>
+        db.Query("SELECT value FROM settings WHERE key=$a", r => r.GetString(0), key).FirstOrDefault()
+        ?? cfg[key] ?? Settings.FirstOrDefault(s => s.Key == key).Default ?? "";
 
     public const int ImportMaxBytes = 20 * 1024 * 1024;
 
