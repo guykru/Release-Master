@@ -111,7 +111,7 @@ public sealed class Db(string path)
               id INTEGER PRIMARY KEY AUTOINCREMENT, release_id INTEGER NOT NULL REFERENCES releases(id),
               name TEXT NOT NULL, email TEXT NOT NULL, audience TEXT NOT NULL, token_hash TEXT NOT NULL DEFAULT '',
               sent_at TEXT NOT NULL DEFAULT '', opened_at TEXT NOT NULL DEFAULT '', ack_at TEXT NOT NULL DEFAULT '',
-              question TEXT NOT NULL DEFAULT '', question_at TEXT NOT NULL DEFAULT '');
+              question TEXT NOT NULL DEFAULT '', question_at TEXT NOT NULL DEFAULT '', seal_id INTEGER NOT NULL DEFAULT 0);
             CREATE INDEX recipients_release ON recipients(release_id);
             CREATE INDEX recipients_token ON recipients(token_hash);
             CREATE TABLE auditor_links(

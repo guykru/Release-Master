@@ -547,6 +547,7 @@ async function calendarPage(year, month) {
     if (!date.value || !relSel.value) { checks.replaceChildren(h('p', { class: 'muted', text: 'Release und Datum wählen.' })); return; }
     const list = await api('/api/releases/' + relSel.value + '/conflicts?date=' + date.value);
     checks.replaceChildren(...list.map(x => h('div', { class: 'row chk ' + (x.ok ? 'ok' : 'open') }, h('span', { class: 'gi' }, x.ok ? OK_ICON() : OPEN_ICON()), h('span', { text: x.text }))),
+      (rels.find(x => String(x.id) === relSel.value) || {}).status === 'Freigegeben' ? note('Dieses Release hat schon ein Go. Ein neues Datum öffnet es wieder; danach braucht es ein neues Go und eine neue Verteilung.', 'warn') : null,
       can('Autor') ? h('div', null, h('button', { type: 'button', class: 'btn p s', text: 'Einführung auf ' + dateCh(date.value) + ' setzen', onclick: async () => {
         try { await api('/api/releases/' + relSel.value + '/planned', 'PUT', { planned: date.value }); toast('Einführung verschoben.'); calendarPage(+date.value.slice(0, 4), +date.value.slice(5, 7)); } catch (e) { fail(e); } } })) : null);
   };

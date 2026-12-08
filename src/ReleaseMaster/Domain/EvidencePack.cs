@@ -11,7 +11,13 @@ namespace ReleaseMaster.Domain;
 /// <summary>Nachweis-Paket für die Revision: versiegelter Stand, Fassungen je Zielgruppe, Audit-Trail, Freigaben, Kenntnisnahmen, Prüfsummen.</summary>
 public static class EvidencePack
 {
-    private static string Csv(IEnumerable<string[]> rows) => string.Join("\r\n", rows.Select(r => string.Join(";", r.Select(Field)))) + "\r\n";
+    private static string Csv(IEnumerable<string[]> rows, bool defuse = true) =>
+        string.Join("\r\n", rows.Select(r => string.Join(";", r.Select(v => Field(defuse ? Defuse(v) : v))))) + "\r\n";
+
+    private static string CsvRaw(IEnumerable<string[]> rows) => Csv(rows, defuse: false);
+
+    /// <summary>Werte, die Excel als Formel lesen würde (= + - @ Tab CR), bekommen ein Hochkomma vorne.</summary>
+    private static string Defuse(string v) => v.Length > 0 && "=+-@\t\r".Contains(v[0]) ? "'" + v : v;
 
     private static string Field(string v) => v.IndexOfAny([';', '"', '\n', '\r']) >= 0 ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
 
@@ -48,7 +54,7 @@ public static class EvidencePack
             ("release-notes-it.html", Encoding.UTF8.GetBytes(Html(s, "it", seal.Hash))),
             ("release-notes-fach.html", Encoding.UTF8.GetBytes(Html(s, "fach", seal.Hash))),
             ("release-notes-management.html", Encoding.UTF8.GetBytes(Html(s, "mgmt", seal.Hash))),
-            ("audit-trail.csv", Encoding.UTF8.GetBytes(Csv(new[] { new[] { "id", "zeit", "benutzer", "ereignis", "detail", "pruefwert" } }.Concat(
+            ("audit-trail.csv", Encoding.UTF8.GetBytes(CsvRaw(new[] { new[] { "id", "zeit", "benutzer", "ereignis", "detail", "pruefwert" } }.Concat(
                 db.Query("SELECT id, ts, user, action, detail, hash FROM audit ORDER BY id",
                     r => new[] { r.GetInt64(0).ToString(CultureInfo.InvariantCulture), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5) }))))),
             ("freigaben.csv", Encoding.UTF8.GetBytes(Csv(new[] { new[] { "fassung", "version", "zeit", "freigegeben_von", "pruefwert", "vorheriger_pruefwert" } }.Concat(
@@ -66,6 +72,8 @@ public static class EvidencePack
                 "- release-notes-*.html: Fassungen für IT-Betrieb, Fachbereich und Management.\r\n" +
                 "- audit-trail.csv: ganzer Audit-Trail. Jeder Prüfwert ist SHA-256 über Länge:Wert von vorherigem Prüfwert, Zeit, Benutzer, Ereignis und Detail.\r\n" +
                 "- freigaben.csv: versiegelte Fassungen. Prüfwert = SHA-256(vorheriger Prüfwert + Zeilenumbruch + Inhalt von release.json).\r\n" +
+                "  Die Werte stehen unverändert darin, damit die Kette nachrechenbar bleibt. In Excel nur als Text importieren.\r\n" +
+                "- Übrige CSV-Dateien: Werte, die mit = + - @ beginnen, tragen ein Hochkomma vorne (Schutz vor Formeln in Excel).\r\n" +
                 "- kenntnisnahmen.csv: Empfänger und ihre Bestätigungen.\r\n- verlauf.csv: jede Änderung an Einträgen dieses Release.\r\n\r\n" +
                 "Prüfen: sha256sum -c SHA256SUMS.txt (Linux, macOS) oder Get-FileHash in PowerShell.\r\n")),
         };

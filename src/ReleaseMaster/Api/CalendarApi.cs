@@ -119,6 +119,8 @@ public static class CalendarApi
                 if (old == planned) return Results.Ok();
                 tx.Exec("UPDATE releases SET planned=$a WHERE id=$b", planned, id);
                 tx.Audit(u.Login(), "Einführung verschoben", $"Release #{id}: {(old.Length > 0 ? old : "offen")} → {(planned.Length > 0 ? planned : "offen")}");
+                // Das Datum gehört zur versiegelten Fassung und zum Gate «Freeze»: nach dem Go braucht ein neues Datum ein neues Go.
+                EntryApi.Reopen(tx, id, u.Login());
                 return Results.Ok();
             });
         }).RequireAuthorization(Roles.Author);

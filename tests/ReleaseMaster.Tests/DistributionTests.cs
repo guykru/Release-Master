@@ -30,6 +30,36 @@ public sealed class DistributionTests(AppFactory app) : IClassFixture<AppFactory
     }
 
     [Fact]
+    public async Task Neue_Fassung_wird_neu_verteilt_und_alte_Bestaetigung_zaehlt_nicht()
+    {
+        var (rid, links) = await Sent("Neue Fassung");
+        (await Public(app, TokenFrom(links["IT Person"])).PostAsync("/api/public/recipient/ack", null)).EnsureSuccessStatusCode();
+        var admin = app.Admin();
+        (await admin.PutAsJsonAsync($"/api/releases/{rid}/planned", new { planned = "2026-12-17" })).EnsureSuccessStatusCode();
+        var c = await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/cockpit");
+        Assert.Equal(0, c.GetProperty("acked").GetInt32());
+        (await app.As("freigeber", "Prüfer", "Freigeber").PostAsync($"/api/releases/{rid}/approve", null)).EnsureSuccessStatusCode();
+        var again = await (await admin.PostAsync($"/api/releases/{rid}/send", null)).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(3, again.GetProperty("sent").GetInt32());
+        var it = await Public(app, TokenFrom(again.GetProperty("links").EnumerateArray().First(l => l.GetProperty("name").GetString() == "IT Person").GetProperty("url").GetString()!))
+            .GetFromJsonAsync<JsonElement>("/api/public/recipient");
+        Assert.Equal("", it.GetProperty("ackAt").GetString());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Public(app, TokenFrom(links["IT Person"])).GetAsync("/api/public/recipient")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Csv_im_Nachweis_entschaerft_Formeln()
+    {
+        var (rid, links) = await Sent("Formel");
+        (await Public(app, TokenFrom(links["Fach Person"])).PostAsJsonAsync("/api/public/recipient/question", new { text = "=HYPERLINK(\"http://x\")" })).EnsureSuccessStatusCode();
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(await app.Admin().GetByteArrayAsync($"/api/releases/{rid}/evidence")));
+        var csv = new StreamReader(zip.GetEntry("kenntnisnahmen.csv")!.Open()).ReadToEnd();
+        Assert.Contains("'=HYPERLINK", csv);
+        Assert.DoesNotContain(";=HYPERLINK", csv);
+        Assert.DoesNotContain(";\"=HYPERLINK", csv);
+    }
+
+    [Fact]
     public void Token_wird_nur_als_Hash_gespeichert()
     {
         var (token, hash) = Tokens.New();
@@ -158,5 +188,30 @@ public sealed class PreviewTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.Equal(HttpStatusCode.BadRequest, (await app.Admin().GetAsync($"/api/releases/{rid}/preview?audience=x")).StatusCode);
         var none = await Flow.Release(app.Admin(), "Ohne Vorschau");
         Assert.Equal(HttpStatusCode.NotFound, (await app.Admin().GetAsync($"/api/releases/{none}/preview?audience=it")).StatusCode);
+    }
+}
+
+public sealed class MailFailureTests(AppFactory app) : IClassFixture<AppFactory>
+{
+    private async Task<long> WithRecipients(string name)
+    {
+        var (rid, _) = await Flow.SealedRelease(app, name);
+        foreach (var n in new[] { "Eins", "Zwei" })
+            await Flow.Id(await app.Admin().PostAsJsonAsync($"/api/releases/{rid}/recipients", new { name = n, email = n + "@bank.example", audience = "it" }));
+        return rid;
+    }
+
+    [Fact]
+    public async Task Mailfehler_laesst_Empfaenger_unverteilt_und_meldet_502()
+    {
+        var rid = await WithRecipients("Mailfehler");
+        (await app.Admin().PutAsJsonAsync("/api/settings", new Dictionary<string, string> { ["Mail:From"] = "rm@firma.example", ["Mail:PickupDirectory"] = "/gibt/es/nicht/rm" })).EnsureSuccessStatusCode();
+        var r = await app.Admin().PostAsync($"/api/releases/{rid}/send", null);
+        Assert.Equal(HttpStatusCode.BadGateway, r.StatusCode);
+        Assert.Equal(2, app.ScalarLong($"SELECT COUNT(*) FROM recipients WHERE release_id={rid} AND sent_at=''"));
+
+        (await app.Admin().PutAsJsonAsync("/api/settings", new Dictionary<string, string> { ["Mail:From"] = "kein absender", ["Mail:PickupDirectory"] = Path.GetTempPath() })).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.BadGateway, (await app.Admin().PostAsync($"/api/releases/{rid}/send", null)).StatusCode);
+        Assert.Equal(2, app.ScalarLong($"SELECT COUNT(*) FROM recipients WHERE release_id={rid} AND sent_at=''"));
     }
 }

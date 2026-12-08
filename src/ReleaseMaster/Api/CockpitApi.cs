@@ -48,8 +48,10 @@ public static class CockpitApi
             var entries = ReleaseApi.Entries(db, id);
             var gates = GatesFor(db, r, entries);
             var (nogo, archived) = db.Query("SELECT nogo_reason, archived_at FROM releases WHERE id=$a", x => (x.GetString(0), x.GetString(1)), id).Single();
-            var (sent, acked) = db.Query("SELECT COUNT(*) FILTER (WHERE sent_at<>''), COUNT(*) FILTER (WHERE ack_at<>'') FROM recipients WHERE release_id=$a",
-                x => (x.GetInt32(0), x.GetInt32(1)), id).Single();
+            // Nur Verteilungen der aktuell gültigen Fassung zählen; nach dem Wiederöffnen gilt keine.
+            var (sent, acked) = r.Status != Statuses.Approved ? (0, 0) : db.Query(
+                "SELECT COUNT(*) FILTER (WHERE sent_at<>''), COUNT(*) FILTER (WHERE ack_at<>'') FROM recipients WHERE release_id=$a AND seal_id=$b",
+                x => (x.GetInt32(0), x.GetInt32(1)), id, DistributionApi.CurrentSeal(db, id)).Single();
             var stage = Lifecycle.Stage(entries.Count,
                 entries.All(e => e.Status != Statuses.Draft), entries.All(e => e.Status == Statuses.Approved),
                 r.Status == Statuses.Approved, sent, acked, archived.Length > 0);

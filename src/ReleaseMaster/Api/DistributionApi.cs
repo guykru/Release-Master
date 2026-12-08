@@ -54,32 +54,63 @@ public static class DistributionApi
         return new View(new { name = s.Name, customer = s.Customer, version = s.Version, planned = s.Planned, ts = s.Ts, approvedBy = s.ApprovedBy }, items);
     }
 
-    private static List<object> Issue(Db db, IConfiguration cfg, HttpContext ctx, Mailer mailer, long releaseId, string user, IEnumerable<Rcpt> who, string action, ref int mailed)
+    /// <summary>Id der jüngsten versiegelten Fassung, 0 ohne Siegel.</summary>
+    public static long CurrentSeal(Db db, long releaseId) =>
+        db.Query("SELECT COALESCE(MAX(id), 0) FROM seals WHERE release_id=$a", x => x.GetInt64(0), releaseId).Single();
+
+    /// <summary>Versand bricht ab; die bis dahin verschickten Mails sind festgehalten, der Rest bleibt offen.</summary>
+    private sealed class MailFailed(int done, int total, string message) : Exception(message)
+    {
+        public int Done { get; } = done;
+        public int Total { get; } = total;
+    }
+
+    private static List<object> Issue(Db db, IConfiguration cfg, HttpContext ctx, Mailer mailer, long releaseId, string user, IReadOnlyList<Rcpt> who, string action, ref int mailed)
     {
         var links = new List<object>();
         var baseUrl = BaseUrl(db, cfg, ctx);
         var r = ReleaseApi.Get(db, releaseId)!;
+        var seal = CurrentSeal(db, releaseId);
+        var useMail = mailer.Configured;
         foreach (var p in who)
         {
             var (token, hash) = Tokens.New();
             var url = $"{baseUrl}/empfang.html#{token}";
+            // Erst senden, dann festhalten: scheitert die Mail, bleibt der Empfänger offen und der alte Link gültig.
+            if (useMail)
+            {
+                try
+                {
+                    mailer.Send(p.Email, $"Release-Info: {r.Name}",
+                        $"Guten Tag {p.Name}\n\nDas Release «{r.Name}» ist freigegeben. Unter diesem persönlichen Link sehen Sie, was sich für Sie ändert, " +
+                        $"und können die Kenntnisnahme bestätigen:\n\n{url}\n\nBitte leiten Sie diesen Link nicht weiter.\n");
+                }
+                catch (Exception e) when (e is SmtpException or FormatException or InvalidOperationException or IOException)
+                {
+                    throw new MailFailed(mailed, who.Count, e.Message);
+                }
+            }
             db.Write(tx =>
             {
-                tx.Exec("UPDATE recipients SET token_hash=$a, sent_at=$b WHERE id=$c", hash, DateTime.UtcNow.ToString("o"), p.Id);
-                tx.Audit(user, action, $"Release #{releaseId}, Empfänger #{p.Id} {p.Email} ({Audiences[p.Audience]})");
+                // Neue Fassung: frühere Öffnung, Bestätigung und Frage gelten nicht mehr (sie bleiben im Audit-Trail).
+                tx.Exec("""
+                    UPDATE recipients SET token_hash=$a, sent_at=$b,
+                      opened_at=CASE WHEN seal_id=$c THEN opened_at ELSE '' END, ack_at=CASE WHEN seal_id=$c THEN ack_at ELSE '' END,
+                      question=CASE WHEN seal_id=$c THEN question ELSE '' END, question_at=CASE WHEN seal_id=$c THEN question_at ELSE '' END,
+                      seal_id=$c
+                    WHERE id=$d
+                    """, hash, DateTime.UtcNow.ToString("o"), seal, p.Id);
+                tx.Audit(user, action, $"Release #{releaseId}, Empfänger #{p.Id} {p.Email} ({Audiences[p.Audience]}), Fassung #{seal}");
                 return 0;
             });
-            if (mailer.Configured)
-            {
-                mailer.Send(p.Email, $"Release-Info: {r.Name}",
-                    $"Guten Tag {p.Name}\n\nDas Release «{r.Name}» ist freigegeben. Unter diesem persönlichen Link sehen Sie, was sich für Sie ändert, " +
-                    $"und können die Kenntnisnahme bestätigen:\n\n{url}\n\nBitte leiten Sie diesen Link nicht weiter.\n");
-                mailed++;
-            }
+            if (useMail) mailed++;
             else links.Add(new { name = p.Name, email = p.Email, url });
         }
         return links;
     }
+
+    private static IResult MailError(MailFailed e) => Http.Fail(502,
+        $"Der Versand ist abgebrochen: {e.Message} {e.Done} von {e.Total} Mails sind verschickt. Die übrigen Empfänger bleiben offen; prüfen Sie die Einstellungen unter E-Mail und verteilen Sie erneut.");
 
     public static void Map(WebApplication app)
     {
@@ -125,27 +156,30 @@ public static class DistributionApi
             var r = ReleaseApi.Get(db, id);
             if (r is null) return Results.NotFound();
             if (r.Status != Statuses.Approved) return Http.Fail(409, "Verteilen geht erst nach dem Go, wenn die Fassung versiegelt ist.");
-            var open = db.Query($"SELECT {Cols} FROM recipients WHERE release_id=$a AND sent_at=''", Read, id);
+            // Offen ist, wer noch nichts oder nur eine frühere Fassung erhalten hat.
+            var open = db.Query($"SELECT {Cols} FROM recipients WHERE release_id=$a AND (sent_at='' OR seal_id<>$b)", Read, id, CurrentSeal(db, id));
             var mailed = 0;
             try
             {
                 var links = Issue(db, cfg, ctx, mailer, id, u.Login(), open, "Verteilt", ref mailed);
                 return Results.Ok(new { sent = open.Count, mailed, links });
             }
-            catch (SmtpException e) { return Http.Fail(502, "Der Mailserver hat nicht geantwortet: " + e.Message); }
+            catch (MailFailed e) { return MailError(e); }
         }).RequireAuthorization(Roles.Author);
 
         app.MapPost("/api/releases/{id:long}/remind", (long id, ClaimsPrincipal u, Db db, IConfiguration cfg, HttpContext ctx, Mailer mailer) =>
         {
-            if (ReleaseApi.Get(db, id) is null) return Results.NotFound();
-            var open = db.Query($"SELECT {Cols} FROM recipients WHERE release_id=$a AND sent_at<>'' AND ack_at=''", Read, id);
+            var r = ReleaseApi.Get(db, id);
+            if (r is null) return Results.NotFound();
+            if (r.Status != Statuses.Approved) return Http.Fail(409, "Erinnern geht nur bei einer gültigen, versiegelten Fassung.");
+            var open = db.Query($"SELECT {Cols} FROM recipients WHERE release_id=$a AND sent_at<>'' AND ack_at='' AND seal_id=$b", Read, id, CurrentSeal(db, id));
             var mailed = 0;
             try
             {
                 var links = Issue(db, cfg, ctx, mailer, id, u.Login(), open, "Erinnert", ref mailed);
                 return Results.Ok(new { sent = open.Count, mailed, links });
             }
-            catch (SmtpException e) { return Http.Fail(502, "Der Mailserver hat nicht geantwortet: " + e.Message); }
+            catch (MailFailed e) { return MailError(e); }
         }).RequireAuthorization(Roles.Author);
 
         // Öffentliche Seite für Empfänger: nur mit gültigem persönlichem Link.

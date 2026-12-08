@@ -47,6 +47,16 @@ public sealed class ConflictTests
 public sealed class CalendarTests(AppFactory app) : IClassFixture<AppFactory>
 {
     [Fact]
+    public async Task Verschieben_nach_Go_oeffnet_Release_wieder()
+    {
+        var (rid, _) = await Flow.SealedRelease(app, "Verschieben nach Go");
+        (await app.Admin().PutAsJsonAsync($"/api/releases/{rid}/planned", new { planned = "2026-12-22" })).EnsureSuccessStatusCode();
+        var r = await app.Admin().GetFromJsonAsync<JsonElement>($"/api/releases/{rid}");
+        Assert.Equal("Entwurf", r.GetProperty("release").GetProperty("status").GetString());
+        Assert.Equal(1, app.ScalarLong($"SELECT COUNT(*) FROM audit WHERE action='Release wieder geöffnet' AND detail LIKE 'Release #{rid},%'"));
+    }
+
+    [Fact]
     public async Task Freeze_anlegen_nur_Admin()
     {
         var autor = app.As("kal-autor", "Autor");

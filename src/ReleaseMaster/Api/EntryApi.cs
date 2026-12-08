@@ -38,7 +38,7 @@ public static class EntryApi
         tx.Exec("INSERT OR IGNORE INTO authors(release_id, entry_id, user) VALUES($a,$b,$c)", releaseId, entryId, user);
 
     /// <summary>Nach einer Änderung an einem freigegebenen Release braucht es eine neue Freigabe.</summary>
-    private static void Reopen(Db.Tx tx, long releaseId, string user)
+    internal static void Reopen(Db.Tx tx, long releaseId, string user)
     {
         if (tx.Exec("UPDATE releases SET status=$a WHERE id=$b AND status=$c", Statuses.Draft, releaseId, Statuses.Approved) > 0)
             tx.Audit(user, "Release wieder geöffnet", $"Release #{releaseId}, die Änderung braucht eine neue Freigabe");
