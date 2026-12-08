@@ -235,3 +235,6 @@ tr.retired td{color:var(--muted)}
 .valrow{display:grid;grid-template-columns:minmax(70px,auto) 16px minmax(0,1fr) 32px;gap:8px;align-items:center}
 .crit{white-space:nowrap}
 .withpanel .opt{display:none}
+/* Kacheln mit Kennzahlen (Sicherung, Updates); .facts allein ist die Definitionsliste. */
+.tiles.facts{grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;font-size:inherit}
+.fact .pill{align-self:flex-start}
