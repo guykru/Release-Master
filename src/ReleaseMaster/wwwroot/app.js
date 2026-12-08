@@ -82,7 +82,7 @@ function toast(msg, kind) {
 let me = null, authStatus = null, cleanup = [];
 const main = () => document.getElementById('main');
 
-function setPage(...nodes) { main().replaceChildren(...nodes.flat().filter(n => n !== null && n !== undefined && n !== false)); window.scrollTo(0, 0); }
+function setPage(...nodes) { main().replaceChildren(...[areaTabs()].concat(nodes.flat()).filter(n => n !== null && n !== undefined && n !== false)); window.scrollTo(0, 0); }
 
 // Icons als Pfade (24er-Raster), gezeichnet mit svg().
 const ICONS = {
@@ -105,35 +105,68 @@ function brand() {
   return h('div', { class: 'brand' }, h('img', { src: 'logo-negativ.svg', alt: '', width: 30, height: 30 }), 'Release Master');
 }
 
+// Bereiche der Seitenleiste. Jeder Bereich hat Tabs (Unterseiten) und weitere Seiten, die ihn hervorheben.
+// Die Schlüssel sind die «active»-Werte aus routes. Eine Seite verschieben (z. B. die Zeitleiste) = ihre Zeile verschieben.
+const AREAS = [
+  { key: 'releases', label: 'Releases', icon: 'list', href: () => '#/', tabs: [], also: ['#/'] },
+  { key: 'release', label: 'Release', icon: 'cockpit', href: () => currentRelease ? '#/release/' + currentRelease : '#/', release: true, tabs: [
+    ['cockpit', 'Cockpit', () => '#/release/' + currentRelease],
+    ['board', 'Board', () => '#/board/' + currentRelease],
+    ['verteilen', 'Verteilen', () => '#/verteilen/' + currentRelease, canWork],
+    ['pruefer', 'Prüfer-Modus', () => '#/pruefer/' + currentRelease]] },
+  { key: 'kalender', label: 'Kalender', icon: 'calendar', href: () => '#/kalender', tabs: [
+    ['kalender', 'Kalender', () => '#/kalender'],
+    ['#/zeitleiste', 'Zeitleiste', () => '#/zeitleiste']] },
+  { key: 'bibliothek', label: 'Bibliothek', icon: 'apps', href: () => '#/applikationen', also: ['#/import'], tabs: [
+    ['applikationen', 'Applikationen', () => '#/applikationen'],
+    ['listen', 'Listen', () => '#/listen'],
+    ['#/archiv', 'Archiv', () => '#/archiv']],
+    action: () => can('Autor') ? link('#/import', 'Importieren') : null },
+  { key: 'audit', label: 'Audit-Trail', icon: 'audit', href: () => '#/audit', tabs: [], also: ['#/audit'], show: canAudit },
+  { key: 'einstellungen', label: 'Einstellungen', icon: 'gear', href: () => '#/einstellungen', tabs: [], also: ['#/einstellungen'], show: () => can('Administrator') },
+];
+const areaOf = (active) => AREAS.find(a => a.tabs.some(t => t[0] === active) || (a.also || []).includes(active)) || null;
+let navActive = null;
+
+/** Tab-Leiste über dem Inhalt: die Unterseiten des aktuellen Bereichs. Bei nur einer erlaubten Unterseite keine Leiste. */
+function areaTabs() {
+  const a = areaOf(navActive);
+  if (!a || (a.release && !currentRelease)) return null;
+  const tabs = a.tabs.filter(t => !t[3] || t[3]());
+  const action = a.action ? a.action() : null;
+  if (tabs.length < 2 && !action) return null;
+  return h('div', { class: 'areatabs noprint' },
+    h('nav', { class: 'tabs', 'aria-label': a.label }, ...tabs.map(([k, t, href]) => h('a', { class: 'tab' + (k === navActive ? ' on' : ''), href: href(), 'aria-current': k === navActive ? 'page' : null, text: t }))),
+    h('span', { class: 'grow' }),
+    a.release ? h('a', { class: 'btn s', href: '#/', text: 'Release wechseln' }) : null, action);
+}
+
 function renderTop(active) {
+  navActive = active || null;
   const top = document.getElementById('top');
   if (!me) { top.replaceChildren(h('div', { class: 'brand' }, logoImg(), h('span', { text: 'Release Master' }))); return; }
-  const rid = currentRelease;
-  const item = (href, text, icon, key) => h('a', { class: 'nv' + (active === key ? ' on' : ''), href, 'aria-current': active === key ? 'page' : null }, svg(ICONS[icon]), h('span', { text }));
-  const relItem = (path, text, icon, key) => rid ? item('#/' + path + '/' + rid, text, icon, key)
-    : h('span', { class: 'nv off', title: 'Zuerst ein Release wählen' }, svg(ICONS[icon]), h('span', { text }));
+  const cur = areaOf(active);
   const r = currentReleaseInfo;
+  const item = (a) => {
+    const on = cur === a;
+    const sub = a.release ? (r ? r.name : 'Noch keins gewählt') : null;
+    return h('a', { class: 'nv' + (on ? ' on' : '') + (sub ? ' two' : ''), href: a.href(), 'aria-current': on ? 'page' : null },
+      svg(a.icon === 'gear' ? ICON_GEAR : ICONS[a.icon]),
+      sub ? h('span', { class: 'nvt' }, h('span', { text: a.label }), h('span', { class: 'k', text: sub })) : h('span', { text: a.label }));
+  };
+  const logout = async () => { await api('/api/auth/logout', 'POST'); me = null; location.hash = '#/'; route(); };
   top.replaceChildren(
     h('a', { class: 'brand', href: '#/' }, logoImg(), h('span', { text: 'Release Master' })),
-    r ? h('a', { class: 'relcard', href: '#/release/' + r.id }, h('span', { class: 'k', text: r.customer || 'Ohne Kunde' }), h('strong', { text: r.name }),
-      h('span', { class: 'k', text: r.planned ? 'Einführung ' + dateCh(r.planned) : 'Einführung offen' }))
-      : h('a', { class: 'relcard', href: '#/' }, h('span', { class: 'k', text: 'Kein Release gewählt' }), h('strong', { text: 'Release wählen' })),
     h('button', { type: 'button', class: 'searchbtn', onclick: openPalette }, svg(ICONS.search), h('span', { text: 'Suchen' }), h('kbd', { text: 'Strg K' })),
-    h('nav', { class: 'nvgroup', 'aria-label': 'Release' },
-      relItem('release', 'Cockpit', 'cockpit', 'cockpit'), relItem('board', 'Board', 'board', 'board'),
-      item('#/kalender', 'Kalender', 'calendar', 'kalender'), canWork() ? relItem('verteilen', 'Verteilen', 'send', 'verteilen') : null, relItem('pruefer', 'Prüfer-Modus', 'shield', 'pruefer')),
-    h('div', { class: 'nvsep' }),
-    h('nav', { class: 'nvgroup', 'aria-label': 'Allgemein' },
-      item('#/', 'Alle Releases', 'list', '#/'), item('#/applikationen', 'Applikationen', 'apps', 'applikationen'), item('#/listen', 'Listen', 'table', 'listen'), item('#/zeitleiste', 'Zeitleiste', 'time', '#/zeitleiste'), item('#/import', 'Import', 'upload', '#/import'),
-      item('#/archiv', 'Archiv', 'archive', '#/archiv'), canAudit() ? item('#/audit', 'Audit-Trail', 'audit', '#/audit') : null),
+    h('nav', { class: 'nvgroup', 'aria-label': 'Bereiche' }, ...AREAS.filter(a => !a.show || a.show()).map(item)),
     h('div', { class: 'grow' }),
-    h('div', { class: 'nvgroup' },
-      h('a', { class: 'nv' + (active === '#/hilfe' ? ' on' : ''), href: '#/hilfe' }, svg(ICON_INFO), h('span', { text: 'Anleitung' })),
-      can('Administrator') ? h('a', { class: 'nv' + (active === '#/einstellungen' ? ' on' : ''), href: '#/einstellungen' }, svg(ICON_GEAR), h('span', { text: 'Einstellungen' })) : null),
-    h('div', { class: 'who' }, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(me.display) }),
-      h('div', null, h('strong', { text: me.display }), h('div', { class: 'k', text: me.roles.join(', ') || 'keine Rolle' }),
-        h('div', { class: 'row tight' }, me.canChangePassword ? h('a', { href: '#/konto', text: 'Konto' }) : null,
-          h('button', { class: 'linkbtn', type: 'button', text: 'Abmelden', onclick: async () => { await api('/api/auth/logout', 'POST'); me = null; location.hash = '#/'; route(); } })))));
+    h('details', { class: 'who' },
+      h('summary', null, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(me.display) }),
+        h('span', { class: 'nvt' }, h('strong', { text: me.display }), h('span', { class: 'k', text: me.roles.join(', ') || 'keine Rolle' }))),
+      h('div', { class: 'whomenu' },
+        h('a', { class: 'nv' + (active === '#/hilfe' ? ' on' : ''), href: '#/hilfe', 'aria-current': active === '#/hilfe' ? 'page' : null }, svg(ICON_INFO), h('span', { text: 'Anleitung' })),
+        me.canChangePassword ? h('a', { class: 'nv', href: '#/konto' }, h('span', { text: 'Konto' })) : null,
+        h('button', { type: 'button', class: 'nv', text: 'Abmelden', onclick: logout }))));
 }
 const logoImg = () => { const i = h('img', { src: 'logo-negativ.svg', alt: '', width: '34', height: '34' }); i.addEventListener('error', () => i.remove()); return i; };
 
@@ -316,7 +349,7 @@ async function board(rid, openId) {
       onclick: () => { boardOnlyChanged = !boardOnlyChanged; board(rid, openId); } }));
   const open = entries.find(e => e.id === openId);
   setPage(head(r.customer + ' · ' + r.version + ' · ' + r.status, r.name, 'Karte anklicken öffnet die Details rechts. Ampel, Vollständigkeit und Kommentare stehen auf jeder Karte.',
-      link('#/release/' + rid, 'Cockpit'), link('#/diff/' + rid, 'Änderungen'), can('Autor') ? h('button', { type: 'button', class: 'btn p', text: 'Eintrag hinzufügen', onclick: add }) : null),
+      link('#/diff/' + rid, 'Änderungen'), can('Autor') ? h('button', { type: 'button', class: 'btn p', text: 'Eintrag hinzufügen', onclick: add }) : null),
     h('div', { class: 'card row' }, h('span', { class: 'kicker', text: 'Release-Risiko' }), riskPill(data.risk),
       h('span', { text: high + ' Einträge mit hohem Risiko, ' + entries.length + ' insgesamt' }), h('span', { class: 'grow' }),
       h('span', { text: complete + ' von ' + entries.length + ' Einträgen vollständig' })),
@@ -390,6 +423,7 @@ function entryPanel(e, rid) {
 async function entryPage(eid) {
   let e = await api('/api/entries/' + eid);
   const rel = (await api('/api/releases/' + e.releaseId)).release;
+  if (rel.id !== currentRelease) { setCurrentRelease(rel); renderTop('board'); }
   const editable = can('Autor');
   let lockMsg = h('div');
   if (editable) {
@@ -515,7 +549,7 @@ async function cockpitPage(rid) {
   const maxRisk = (x) => ({ Hoch: 'w4', Mittel: 'w2', Niedrig: 'w1' })[x] || 'w0';
   setPage(
     head('Release-Cockpit · ' + (r.customer || 'Ohne Kunde') + ' · ' + r.version, r.name, 'Eine Frage zählt: Dürfen wir live gehen? Die Gates unten beantworten sie.',
-      link('#/board/' + rid, 'Board'), canWork() ? link('#/verteilen/' + rid, 'Verteilen', r.status === 'Freigegeben') : null),
+      canWork() && r.status === 'Freigegeben' ? link('#/verteilen/' + rid, 'Jetzt verteilen', true) : null),
     h('ol', { class: 'phases', 'aria-label': 'Ablauf des Release' }, ...c.stages.map((s, i) => h('li', { class: i < stageIdx ? 'done' : i === stageIdx ? 'now' : '', 'aria-current': i === stageIdx ? 'step' : null },
       h('span', { class: 'n', text: String(i + 1).padStart(2, '0') }), s))),
     c.nogo ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'No-Go: ' }), c.nogo) : null,
@@ -558,7 +592,7 @@ async function cockpitPage(rid) {
           : h('p', { class: 'muted', text: 'Noch keine betroffenen Systeme erfasst.' }),
         h('p', { class: 'muted', text: 'Quelle: Feld «Betroffene Systeme» und Risiko-Ampel der Einträge.' })),
       h('section', { class: 'card stack' }, h('h2', { text: 'Gerade aktiv' }), h('div', { id: 'pres', class: 'muted' }),
-        h('div', { class: 'stack' }, link('#/kalender', 'Kalender und Freeze-Fenster'), link('#/pruefer/' + rid, 'Prüfer-Modus und Nachweis-Paket')))),
+        h('div', { class: 'stack' }, link('#/kalender', 'Kalender und Freeze-Fenster')))),
     releaseAppsCard(rid));
   pollPresence('Cockpit ' + r.name, document.getElementById('pres'));
 }
@@ -1786,8 +1820,8 @@ async function usersSection() {
 
 // ---------- Anleitung ----------
 function helpPage() {
-  const steps = [['Release anlegen', 'In «Alle Releases» ein Release für einen Kunden erfassen. Es startet als Entwurf und wird zum aktuellen Release in der Seitenleiste.'],
-    ['Einträge sammeln', 'Einträge auf dem Board von Hand erfassen oder unter «Import» bestehende Word-, Excel- und CSV-Dateien einspielen. Die Import-Vorschau zeigt mit einer Ampel, wie sicher jeder Eintrag erkannt wurde.'],
+  const steps = [['Release anlegen', 'Unter «Releases» ein Release für einen Kunden erfassen. Es startet als Entwurf und wird zum aktuellen Release in der Seitenleiste.'],
+    ['Einträge sammeln', 'Einträge auf dem Board von Hand erfassen oder unter «Bibliothek» mit «Importieren» bestehende Word-, Excel- und CSV-Dateien einspielen. Die Import-Vorschau zeigt mit einer Ampel, wie sicher jeder Eintrag erkannt wurde.'],
     ['Auf dem Board bearbeiten', 'Ein Klick auf eine Karte öffnet rechts das Detail-Panel mit den Texten für IT, Fachbereich und Management, dem Überblick und den Kommentaren. Mit @Benutzername holen Sie Kolleginnen und Kollegen dazu. Ist ein Assistent eingerichtet, schlägt er die Texte für Fachbereich und Management vor.'],
     ['Einführung planen', 'Im Kalender sehen Sie Freeze-Fenster, Wartungstage und andere Releases. Wählen Sie ein Datum, prüft das Tool Konflikte, bevor Sie das Release verschieben.'],
     ['Gates erfüllen', 'Das Cockpit zeigt, was vor dem Go erfüllt sein muss: vollständige Einträge, getesteter Rollback bei hohem Risiko, geprüfte Einträge, kein Freeze am Einführungstag und Texte für alle Zielgruppen. «Was jetzt zu tun ist» nennt, wer was erledigen muss.'],
@@ -1795,7 +1829,7 @@ function helpPage() {
     ['Verteilen und Kenntnisnahme', 'Unter «Verteilen» erfassen Sie Empfänger je Zielgruppe. Jede Person erhält einen eigenen Link, liest ihre Fassung ohne Anmeldung, bestätigt «gelesen und verstanden» oder stellt eine Frage. Das Cockpit zählt die Bestätigungen.'],
     ['Nachweisen', 'Im Prüfer-Modus prüfen Sie Siegel und Audit-Kette, laden das Nachweis-Paket als ZIP und sehen mit der Zeitreise jeden früheren Stand. Externe Prüfer erhalten einen befristeten Lese-Link.']];
   const faq = [['Warum ist «Go erteilen» gesperrt?', 'Neben dem Knopf steht der Grund: offene Gates, fehlende Rolle Freigeber oder Sie haben selbst an diesem Release geschrieben.'],
-    ['Wie übernehme ich unsere Applikationsliste?', 'Unter «Applikationen» auf «Aus Excel oder Word importieren» klicken. Sie wählen das Tabellenblatt oder die Tabelle im Word-Dokument, ordnen die Spalten zu und sehen vor dem Speichern, was neu ist und was sich ändert. Name und Kunde erkennen eine Applikation wieder, ein zweiter Import aktualisiert also statt doppelt anzulegen. Im Cockpit verknüpfen Sie ein Release mit den betroffenen Applikationen.'],
+    ['Wie übernehme ich unsere Applikationsliste?', 'Unter «Bibliothek», Tab «Applikationen», auf «Aus Excel oder Word importieren» klicken. Sie wählen das Tabellenblatt oder die Tabelle im Word-Dokument, ordnen die Spalten zu und sehen vor dem Speichern, was neu ist und was sich ändert. Name und Kunde erkennen eine Applikation wieder, ein zweiter Import aktualisiert also statt doppelt anzulegen. Im Cockpit verknüpfen Sie ein Release mit den betroffenen Applikationen.'],
     ['Kann ich eine ganze Datei mit allen Blättern übernehmen?', 'Ja. Beim Import wählen Sie je Blatt oder Word-Tabelle das Ziel: Applikationsliste, eigene Liste (z. B. Server, alle Spalten), Formular (Tabellen mit nur einer Zeile, etwa Unterzeichnungen) oder überspringen. Alles wird in einem Schritt gespeichert und steht danach unter «Listen».'],
     ['Wie entferne ich eine geladene Datei wieder?', 'Im ersten Schritt neben dem Dateinamen auf «Datei entfernen» klicken, in den weiteren Schritten auf «Abbrechen und Datei entfernen». Gespeichert wird erst mit «Alles speichern».'],
     ['Wie finde ich schnell etwas?', 'Strg K (auf dem Mac Cmd K) öffnet die Suche. Sie findet Releases, Einträge des aktuellen Release und alle Seiten. Pfeiltasten und Enter genügen.'],
@@ -1804,7 +1838,7 @@ function helpPage() {
     ['Kann ich eine freigegebene Fassung korrigieren?', 'Die versiegelte Fassung bleibt unverändert im Archiv. Eine Korrektur öffnet das Release wieder und braucht ein neues Go. «Änderungen seit Freigabe» zeigt den Unterschied.'],
     ['Was geht per E-Mail hinaus?', 'Nur der persönliche Link für die Empfänger, wenn ein SMTP-Server eingerichtet ist. Ohne Mailserver zeigt das Tool die Links zum Kopieren.'],
     ['Verlassen Daten unser Netz?', 'Nein. Die App läuft auf Ihrem Server mit eigener Datenbank. Import und Assistent arbeiten nur mit Servern in Ihrem Netz.'],
-    ['Wo stelle ich Anmeldung, E-Mail oder den Assistenten ein?', 'Unter «Einstellungen» unten in der Seitenleiste. Sie sind nur für Administratoren sichtbar.']];
+    ['Wo stelle ich Anmeldung, E-Mail oder den Assistenten ein?', 'Unter «Einstellungen» in der Seitenleiste. Sie sind nur für Administratoren sichtbar. Anleitung, Konto und Abmelden finden Sie im Menü unter Ihrem Namen.']];
   setPage(head('', 'So funktioniert Release Master', 'Vom ersten Eintrag bis zum Nachweis für die Revision in acht Schritten.'),
     h('div', { class: 'two' },
       h('ol', { class: 'steps' }, ...steps.map(([t, d], i) => h('li', { class: 'card' }, h('span', { class: 'num', 'aria-hidden': 'true', text: i + 1 }), h('div', null, h('h2', { text: t }), h('p', { text: d }))))),
