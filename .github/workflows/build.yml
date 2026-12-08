@@ -3,6 +3,7 @@ name: Build Installer
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -195,6 +196,8 @@ jobs:
           path: out/*.msi
 
   macos:
+    # Mac-Minuten zählen bei privaten Repositorys zehnfach: nur auf main, bei Versionen (Tag v…) und von Hand.
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     strategy:
       matrix:
@@ -293,7 +296,7 @@ jobs:
 
   screenshots:
     # Hält die Bilder im README aktuell: startet die Anwendung und fotografiert sie.
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     # Nur auf die Tests warten, nicht auf die Installer-Bauten (macOS ist davon unabhängig).
     needs: [test]
     runs-on: ubuntu-latest
