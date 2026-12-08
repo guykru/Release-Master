@@ -63,15 +63,19 @@ public static class Gates
 /// <summary>Wo ein Release im Ablauf steht. Wird aus den Daten abgeleitet, nicht gespeichert.</summary>
 public static class Lifecycle
 {
-    public static readonly string[] Stages = ["Sammeln", "Prüfen", "Go/No-Go", "Verteilen", "Kenntnisnahme", "Archiviert"];
+    public static readonly string[] Stages = ["Sammeln", "Prüfen", "Go/No-Go", "Go-Live", "Nachbetrachtung", "Archiviert"];
 
-    /// <param name="sent">Anzahl Empfänger, an die verteilt wurde.</param>
-    public static string Stage(int entries, bool allInReview, bool allApproved, bool sealedCurrent, int sent, int acked, bool archived)
+    /// <param name="liveDone">Der Einführungstag ist vorbei: jetzt zählt die Nachbetrachtung.</param>
+    public static string Stage(int entries, bool allInReview, bool allApproved, bool sealedCurrent, bool liveDone, bool archived)
     {
         if (archived) return "Archiviert";
-        if (sealedCurrent) return sent > 0 ? "Kenntnisnahme" : "Verteilen";
+        if (sealedCurrent) return liveDone ? "Nachbetrachtung" : "Go-Live";
         if (entries > 0 && allApproved) return "Go/No-Go";
         if (entries > 0 && allInReview) return "Prüfen";
         return "Sammeln";
     }
+
+    /// <summary>Der Einführungstag liegt vor heute.</summary>
+    public static bool LiveDone(string planned, DateOnly today) =>
+        DateOnly.TryParseExact(planned, "yyyy-MM-dd", out var d) && d < today;
 }

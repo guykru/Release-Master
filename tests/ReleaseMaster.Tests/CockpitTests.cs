@@ -74,20 +74,20 @@ public sealed class GateTests
     }
 
     [Theory]
-    [InlineData(0, false, false, 0, 0, "Sammeln")]
-    [InlineData(2, true, false, 0, 0, "Prüfen")]
-    [InlineData(2, true, true, 0, 0, "Verteilen")]
-    [InlineData(2, true, true, 3, 1, "Kenntnisnahme")]
-    [InlineData(2, true, true, 3, 3, "Archiviert")]
-    public void Lebenszyklus(int entries, bool allInReview, bool sealedCurrent, int recipients, int acked, string expected)
+    [InlineData(0, false, false, false, "Sammeln")]
+    [InlineData(2, true, false, false, "Prüfen")]
+    [InlineData(2, true, true, false, "Go-Live")]
+    [InlineData(2, true, true, true, "Nachbetrachtung")]
+    [InlineData(2, true, true, true, "Archiviert")]
+    public void Lebenszyklus(int entries, bool allInReview, bool sealedCurrent, bool liveDone, string expected)
     {
         var archived = expected == "Archiviert";
-        Assert.Equal(expected, Lifecycle.Stage(entries, allInReview, false, sealedCurrent, recipients, acked, archived));
+        Assert.Equal(expected, Lifecycle.Stage(entries, allInReview, false, sealedCurrent, liveDone, archived));
     }
 
     [Fact]
     public void Lebenszyklus_Go_No_Go_wenn_alles_freigegeben() =>
-        Assert.Equal("Go/No-Go", Lifecycle.Stage(2, true, true, false, 0, 0, false));
+        Assert.Equal("Go/No-Go", Lifecycle.Stage(2, true, true, false, false, false));
 }
 
 public sealed class CockpitTests(AppFactory app) : IClassFixture<AppFactory>
@@ -132,7 +132,7 @@ public sealed class CockpitTests(AppFactory app) : IClassFixture<AppFactory>
         var r = await approver.PostAsync($"/api/releases/{rid}/approve", null);
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         var c = await approver.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/cockpit");
-        Assert.Equal("Verteilen", c.GetProperty("stage").GetString());
+        Assert.Equal("Go-Live", c.GetProperty("stage").GetString());
     }
 
     [Fact]
@@ -177,6 +177,7 @@ public sealed class MigrationTests
                 ALTER TABLE entries DROP COLUMN text_mgmt; ALTER TABLE releases DROP COLUMN nogo_reason; ALTER TABLE releases DROP COLUMN archived_at;
                 DROP TABLE freeze_windows; DROP TABLE calendar_events; DROP TABLE recipients; DROP TABLE auditor_links; DROP TABLE entry_history; DROP TABLE release_apps; DROP TABLE applications; DROP TABLE import_templates; DROP TABLE list_rows; DROP TABLE lists;
                 ALTER TABLE users DROP COLUMN session_stamp; ALTER TABLE users DROP COLUMN pending_change; ALTER TABLE users DROP COLUMN pending_change_by; ALTER TABLE users DROP COLUMN pending_hash;
+                DROP TABLE announcements; ALTER TABLE releases DROP COLUMN review_result; ALTER TABLE releases DROP COLUMN review_issues; ALTER TABLE releases DROP COLUMN review_lesson; ALTER TABLE releases DROP COLUMN review_by; ALTER TABLE releases DROP COLUMN review_at; ALTER TABLE releases DROP COLUMN window_from; ALTER TABLE releases DROP COLUMN window_to; ALTER TABLE releases DROP COLUMN announce;
                 PRAGMA user_version = 2;
                 """);
             return 0;

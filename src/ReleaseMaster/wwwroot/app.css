@@ -259,3 +259,8 @@ tr.retired td{color:var(--muted)}
 .tabs .pill{margin-left:6px}
 table.sheets select{min-width:180px}
 table.cells td{vertical-align:top;min-width:120px}
+.two.even{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.switch{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:600;font-size:14px;cursor:pointer}
+.switch input{width:20px;height:20px;accent-color:var(--blue)}
+.lesson{background:#EEF3FF;border:1px solid #C7D7FB;border-radius:10px;padding:12px 14px;font-size:14px;line-height:1.5}
+.results{display:flex;flex-wrap:wrap;gap:8px}

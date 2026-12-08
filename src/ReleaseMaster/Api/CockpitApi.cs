@@ -54,13 +54,14 @@ public static class CockpitApi
                 x => (x.GetInt32(0), x.GetInt32(1)), id, DistributionApi.CurrentSeal(db, id)).Single();
             var stage = Lifecycle.Stage(entries.Count,
                 entries.All(e => e.Status != Statuses.Draft), entries.All(e => e.Status == Statuses.Approved),
-                r.Status == Statuses.Approved, sent, acked, archived.Length > 0);
+                r.Status == Statuses.Approved, Lifecycle.LiveDone(r.Planned, DateOnly.FromDateTime(DateTime.Now)), archived.Length > 0);
             return Results.Ok(new
             {
                 release = r, nogo, archived, stage, stages = Lifecycle.Stages,
                 gates, readiness = Gates.Readiness(gates),
                 todos = Todos(entries), systems = Systems(entries),
                 risk = Risk.Max(entries.Select(e => e.Risk)), entries = entries.Count, sent, acked,
+                review = GoLiveApi.ReviewOf(db, id), lessons = GoLiveApi.Lessons(db, id),
             });
         });
 
@@ -82,6 +83,8 @@ public static class CockpitApi
             var r = ReleaseApi.Get(db, id);
             if (r is null) return Results.NotFound();
             if (r.Status != Statuses.Approved) return Http.Fail(409, "Archivieren geht erst nach dem Go.");
+            if ((string)tx.Scalar("SELECT review_result FROM releases WHERE id=$a", id)! is { Length: 0 })
+                return Http.Fail(409, "Archivieren geht erst nach der Nachbetrachtung: drei kurze Fragen im Cockpit.");
             tx.Exec("UPDATE releases SET archived_at=$a WHERE id=$b", DateTime.UtcNow.ToString("o"), id);
             tx.Audit(u.Login(), "Release archiviert", $"Release #{id}");
             return Results.Ok();

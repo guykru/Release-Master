@@ -556,6 +556,10 @@ async function cockpitPage(rid) {
     r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
       c.sent ? c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Nächster Schritt: verteilen.') : null,
     msg,
+    c.lessons.length ? h('section', { class: 'card stack', 'aria-label': 'Lehren aus früheren Releases' }, h('h2', { text: 'Aus früheren Releases' }),
+      ...c.lessons.map(l => h('div', { class: 'lesson' }, l.text, h('div', { class: 'muted', text: l.release + ' · ' + l.apps + ' · ' + l.by }))))
+      : null,
+    r.status === 'Freigegeben' && (c.stage === 'Nachbetrachtung' || c.review.result || c.archived) ? reviewCard(rid, c) : null,
     h('div', { class: 'cockpit' },
       h('section', { class: 'card stack center' }, h('h2', { text: 'Bereitschaft' }), ring(c.readiness, !openGates.length),
         h('strong', { text: openGates.length ? 'Noch ' + openGates.length + ' offene Gates' : 'Alle Gates erfüllt' }),
@@ -572,7 +576,7 @@ async function cockpitPage(rid) {
         h('div', { class: 'row' },
           r.status !== 'Freigegeben' ? h('button', { type: 'button', class: 'btn go', text: 'Go erteilen und versiegeln', disabled: !!why, onclick: go }) : null,
           r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go', onclick: () => { nogoForm.hidden = !nogoForm.hidden; reason.focus(); } }) : null,
-          r.status === 'Freigegeben' && !c.archived && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'Archivieren', onclick: archive }) : null,
+          r.status === 'Freigegeben' && !c.archived && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'Archivieren', onclick: archive, disabled: !c.review.result, title: c.review.result ? '' : 'Erst die Nachbetrachtung ausfüllen' }) : null,
           link('#/pruefung/' + rid, 'Vollständigkeit im Detail'),
           h('span', { class: 'muted grow', text: why })),
         nogoForm,
@@ -595,6 +599,29 @@ async function cockpitPage(rid) {
         h('div', { class: 'stack' }, link('#/kalender', 'Kalender und Freeze-Fenster')))),
     releaseAppsCard(rid));
   pollPresence('Cockpit ' + r.name, document.getElementById('pres'));
+}
+
+/** Nachbetrachtung in drei Fragen. Vor dem Archivieren Pflicht; die Lehre erscheint bei späteren Releases derselben Applikation. */
+function reviewCard(rid, c) {
+  const rv = c.review, edit = !c.archived && (can('Autor') || can('Freigeber'));
+  const RESULTS = ['Erfolgreich', 'Mit Problemen', 'Zurückgerollt'];
+  let result = rv.result;
+  const issues = h('textarea', { rows: '3', value: rv.issues, disabled: !edit, placeholder: 'Was lief nicht wie geplant? Störungen, Verzögerungen, Überraschungen.' });
+  const lesson = h('textarea', { rows: '2', value: rv.lesson, disabled: !edit, placeholder: 'Eine Lehre für das nächste Mal, z. B. «Migration mit Produktionsmenge testen».' });
+  const btns = h('div', { class: 'results', role: 'group', 'aria-label': 'Ergebnis' });
+  const draw = () => btns.replaceChildren(...RESULTS.map(x => h('button', { type: 'button', class: 'chip' + (x === result ? ' on' : ''), 'aria-pressed': String(x === result), text: x, disabled: !edit,
+    onclick: () => { result = x; draw(); } })));
+  draw();
+  const save = async (ev) => { ev.preventDefault();
+    try { await api('/api/releases/' + rid + '/review', 'PUT', { result, issues: issues.value, lesson: lesson.value }); toast('Nachbetrachtung gespeichert.'); cockpitPage(rid); } catch (e) { fail(e); } };
+  return h('form', { class: 'card stack', 'aria-label': 'Nachbetrachtung', onsubmit: save },
+    h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Nachbetrachtung' }),
+      rv.at ? h('span', { class: 'muted', text: 'Zuletzt ' + dt(rv.at) + ' von ' + rv.by }) : h('span', { class: 'muted', text: 'Drei Fragen, zwei Minuten. Danach lässt sich das Release archivieren.' })),
+    h('div', { class: 'stack tight' }, h('strong', { text: '1 · Ergebnis' }), btns),
+    field('2 · Was lief nicht wie geplant?', issues),
+    field('3 · Eine Lehre für das nächste Mal', lesson),
+    h('p', { class: 'muted', text: 'Die Lehre erscheint im Cockpit jedes späteren Release, das dieselbe Applikation betrifft.' }),
+    edit ? h('div', null, h('button', { class: 'btn p', text: 'Nachbetrachtung speichern' })) : null);
 }
 
 // ---------- Kalender ----------
@@ -698,6 +725,7 @@ async function distributePage(rid) {
     out,
     h('div', { class: 'tiles' }, ...groups.map(([t, a, n, q]) => h('div', { class: 'card tile' }, h('div', { class: 'kicker', text: t }), h('div', { class: 'n' }, String(a), h('small', { text: ' / ' + n })),
       h('span', { class: 'bar big' }, h('span', { class: 'fill ' + (n ? 'w' + Math.round(a / n * 4) : 'w0') })), h('div', { class: 'muted', text: q ? q + ' Fragen offen' : 'Keine Fragen' })))),
+    announceCard(rid),
     h('div', { class: 'two' },
       h('section', { class: 'card stack' }, h('h2', { text: 'Empfänger' }),
         h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Name', 'Zielgruppe', 'Verteilt', 'Geöffnet', 'Bestätigt', 'Frage', ''].map(t => h('th', { text: t })))),
@@ -712,6 +740,44 @@ async function distributePage(rid) {
       h('aside', { class: 'stack' }, h('h2', { text: 'Vorschau für Empfänger' }), preview)));
   drawPreview();
   void cockpit;
+}
+
+// ---------- Vorankündigung ----------
+let announceAudience = 'fach';
+/** Wartungsfenster und automatische Vorankündigung 7 und 1 Tag vorher. Der Text entsteht aus den Daten des Release. */
+function announceCard(rid) {
+  const box = h('section', { class: 'card stack', 'aria-label': 'Vorankündigung' }, h('h2', { text: 'Vorankündigung' }), h('p', { class: 'muted', text: 'Wird geladen …' }));
+  const draw = async () => {
+    let g; try { g = await api('/api/releases/' + rid + '/golive'); } catch (e) { box.replaceChildren(h('h2', { text: 'Vorankündigung' }), note(e.message)); return; }
+    const edit = can('Autor');
+    const from = h('input', { type: 'time', value: g.windowFrom, disabled: !edit, 'aria-label': 'Fenster von' });
+    const to = h('input', { type: 'time', value: g.windowTo, disabled: !edit, 'aria-label': 'Fenster bis' });
+    const days = new Set(g.announce);
+    const save = async () => { try { await api('/api/releases/' + rid + '/golive', 'PUT', { windowFrom: from.value, windowTo: to.value, announce: [...days] }); toast('Gespeichert.'); draw(); } catch (e) { fail(e); } };
+    const sw = (d, label) => h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: days.has(d), disabled: !edit,
+      onchange: ev => { ev.target.checked ? days.add(d) : days.delete(d); save(); } }), h('span', { text: label }));
+    const total = Object.values(g.recipients).reduce((a, b) => a + b, 0);
+    const A = { it: 'IT-Betrieb', fach: 'Fachbereich', mgmt: 'Management' };
+    const mail = g.preview[announceAudience];
+    const KIND = (k) => k === 'Korrektur' ? 'Terminänderung' : k.replace('T-', '') + (k === 'T-1' ? ' Tag vorher' : ' Tage vorher');
+    box.replaceChildren(
+      h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Vorankündigung' }), h('span', { class: 'muted', text: g.when })),
+      h('p', { class: 'muted', text: 'Betroffene erfahren vorher, wann was nicht verfügbar ist. Den Text baut die App aus Datum, Fenster, erwarteter Unterbrechung und den Einträgen. Verschiebt sich der Termin, geht automatisch eine Korrektur an alle, die schon informiert sind.' }),
+      h('div', { class: 'two even' },
+        h('div', { class: 'stack' },
+          h('div', { class: 'row' }, field('Wartungsfenster von', from), field('bis', to), edit ? h('button', { type: 'button', class: 'btn', text: 'Fenster speichern', onclick: save }) : null),
+          h('div', { class: 'stack tight' }, sw(7, '7 Tage vorher ankündigen'), sw(1, '1 Tag vorher ankündigen')),
+          !g.mail ? note('Es ist kein Mailserver eingerichtet. Die App verschickt nichts; kopieren Sie den Text rechts bei Bedarf selbst.', 'warn')
+            : !total ? note('Noch keine Empfänger erfasst. Die Ankündigung geht an alle Empfänger unten.', 'warn')
+            : h('p', { class: 'muted', text: days.size ? 'Geht an ' + total + ' Empfänger.' : 'Ausgeschaltet.' }),
+          g.sent.length ? h('ul', { class: 'plain' }, ...g.sent.map(x => h('li', { text: dt(x.ts) + ' · ' + KIND(x.kind) + ' für ' + dateCh(x.planned) + ' · ' + x.sent + ' Empfänger' }))) : null),
+        h('div', { class: 'stack' },
+          h('div', { class: 'chips', role: 'group', 'aria-label': 'Vorschau für' }, ...Object.entries(A).map(([k, t]) => h('button', { type: 'button', class: 'chip' + (k === announceAudience ? ' on' : ''),
+            'aria-pressed': String(k === announceAudience), text: t, onclick: () => { announceAudience = k; draw(); } }))),
+          h('article', { class: 'card stack pubcard' }, h('strong', { text: mail.subject }), h('div', { class: 'pre', text: mail.body })))));
+  };
+  draw();
+  return box;
 }
 
 // ---------- Prüfer-Modus ----------
@@ -1827,6 +1893,8 @@ function helpPage() {
     ['Gates erfüllen', 'Das Cockpit zeigt, was vor dem Go erfüllt sein muss: vollständige Einträge, getesteter Rollback bei hohem Risiko, geprüfte Einträge, kein Freeze am Einführungstag und Texte für alle Zielgruppen. «Was jetzt zu tun ist» nennt, wer was erledigen muss.'],
     ['Go oder No-Go', 'Sind alle Gates grün, erteilt eine Person mit der Rolle Freigeber das Go. Das versiegelt die Fassung mit einem Prüfwert. Wer mitgeschrieben hat, darf je nach Einstellung unter «Freigabe» nicht oder nur mit Begründung freigeben. Ein No-Go braucht eine Begründung.'],
     ['Verteilen und Kenntnisnahme', 'Unter «Verteilen» erfassen Sie Empfänger je Zielgruppe. Jede Person erhält einen eigenen Link, liest ihre Fassung ohne Anmeldung, bestätigt «gelesen und verstanden» oder stellt eine Frage. Das Cockpit zählt die Bestätigungen.'],
+    ['Vorankündigen', 'Unter «Verteilen» tragen Sie das Wartungsfenster ein und schalten die Vorankündigung 7 und 1 Tag vorher ein. Die App schreibt den Text selbst und schickt bei einem neuen Termin eine Korrektur.'],
+    ['Nachbetrachtung', 'Am Tag nach der Einführung erscheint im Cockpit die Nachbetrachtung: Ergebnis, was nicht wie geplant lief, und eine Lehre. Erst danach lässt sich das Release archivieren. Die Lehre zeigt das Cockpit bei späteren Releases derselben Applikation.'],
     ['Nachweisen', 'Im Prüfer-Modus prüfen Sie Siegel und Audit-Kette, laden das Nachweis-Paket als ZIP und sehen mit der Zeitreise jeden früheren Stand. Externe Prüfer erhalten einen befristeten Lese-Link.']];
   const faq = [['Warum ist «Go erteilen» gesperrt?', 'Neben dem Knopf steht der Grund: offene Gates, fehlende Rolle Freigeber oder Sie haben selbst an diesem Release geschrieben.'],
     ['Wie übernehme ich unsere Applikationsliste?', 'Unter «Bibliothek», Tab «Applikationen», auf «Aus Excel oder Word importieren» klicken. Sie wählen das Tabellenblatt oder die Tabelle im Word-Dokument, ordnen die Spalten zu und sehen vor dem Speichern, was neu ist und was sich ändert. Name und Kunde erkennen eine Applikation wieder, ein zweiter Import aktualisiert also statt doppelt anzulegen. Im Cockpit verknüpfen Sie ein Release mit den betroffenen Applikationen.'],
