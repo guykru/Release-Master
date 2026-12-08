@@ -57,6 +57,7 @@ und läuft on-premise.
 |---|---|
 | **Release-Cockpit** | Beantwortet die Frage «Dürfen wir live gehen?»: Bereitschaft in Prozent, Ablauf in sechs Phasen, offene Aufgaben mit Namen, Risiko nach betroffenem System. |
 | **Release-Gates** | Vor dem Go müssen erfüllt sein: alle Einträge vollständig, Rollback bei hohem Risiko getestet, alle Einträge von einer zweiten Person geprüft, Einführungsdatum ausserhalb jedes Freeze-Fensters, Texte für alle Zielgruppen. Das Gate «Heat-Changes vom CAB genehmigt» folgt mit der Heat-Anbindung. |
+| **Entwürfe löschen** | Im Cockpit, als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Nur solange das Release nie versiegelt wurde; der Audit-Trail behält den Vermerk. Versiegelte Releases bleiben als Nachweis erhalten und werden archiviert. |
 | **Go und No-Go** | Das Go versiegelt die Fassung. Ein No-Go braucht eine Begründung, die im Audit-Trail steht. Wird das Einführungsdatum nach dem Go verschoben, ist das Release wieder offen und braucht ein neues Go. |
 | **Vier-Augen-Prinzip** | Wer mitgeschrieben hat, darf nicht freigeben, auch nicht als Administrator. Unter Einstellungen › Freigabe einstellbar: «Streng» (Standard), «Mit Begründung» oder «Aus». Jede Ausnahme steht im Audit-Trail und im Siegel; eine Lockerung bestätigt eine zweite administrierende Person. Für Bankkunden unter FINMA ist «Streng» meist Pflicht. |
 | **Risiko-Ampel** | Aus Auswirkung, Unterbrechung und Rollback: Niedrig, Mittel oder Hoch. |

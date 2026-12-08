@@ -497,6 +497,15 @@ async function cockpitPage(rid) {
   const nogoForm = h('form', { class: 'stack', hidden: true, onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/releases/' + rid + '/nogo', 'POST', { reason: reason.value }); toast('No-Go festgehalten.', 'warn'); cockpitPage(rid); } catch (e) { fail(e); } } },
     reason, h('div', null, h('button', { class: 'btn', text: 'No-Go festhalten' })));
+  const deletable = !detail.seals.length && r.status !== 'Freigegeben' && (can('Autor') || can('Administrator'));
+  const delName = h('input', { 'aria-label': 'Name des Release zur Bestätigung', placeholder: r.name, autocomplete: 'off' });
+  const delForm = h('form', { class: 'stack', hidden: true, onsubmit: async ev => { ev.preventDefault();
+    try { await api('/api/releases/' + rid, 'DELETE', { confirm: delName.value });
+      if (currentRelease === Number(rid)) { currentRelease = null; currentReleaseInfo = null; localStorage.removeItem('rm-release'); }
+      toast('Release «' + r.name + '» gelöscht. Der Audit-Trail behält den Eintrag.'); location.hash = '#/'; } catch (e) { fail(e); } } },
+    note('Löscht den Entwurf mit allen Einträgen, Kommentaren und Empfängern. Das lässt sich nicht rückgängig machen; im Audit-Trail bleibt vermerkt, wer wann gelöscht hat.', 'warn'),
+    field('Zur Bestätigung den Namen eingeben: ' + r.name, delName),
+    h('div', null, h('button', { class: 'btn danger', text: 'Endgültig löschen' })));
   const archive = async () => { try { await api('/api/releases/' + rid + '/archive', 'POST'); toast('Archiviert.'); cockpitPage(rid); } catch (e) { fail(e); } };
   const maxRisk = (x) => ({ Hoch: 'w4', Mittel: 'w2', Niedrig: 'w1' })[x] || 'w0';
   setPage(
@@ -527,7 +536,9 @@ async function cockpitPage(rid) {
           r.status === 'Freigegeben' && !c.archived && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'Archivieren', onclick: archive }) : null,
           link('#/pruefung/' + rid, 'Vollständigkeit im Detail'),
           h('span', { class: 'muted grow', text: why })),
-        nogoForm)),
+        nogoForm,
+        deletable ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s', text: 'Entwurf löschen …', onclick: () => { delForm.hidden = !delForm.hidden; delName.focus(); } })) : null,
+        delForm)),
     h('div', { class: 'cockpit three' },
       h('section', { class: 'card stack' }, h('h2', { text: 'Was jetzt zu tun ist' }),
         c.todos.length ? h('ul', { class: 'todos' }, ...c.todos.slice(0, 6).map(t => h('li', null, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(t.who) }),
@@ -1497,6 +1508,7 @@ function helpPage() {
     ['Wie übernehme ich unsere Applikationsliste?', 'Unter «Applikationen» auf «Aus Excel oder Word importieren» klicken. Sie wählen das Tabellenblatt oder die Tabelle im Word-Dokument, ordnen die Spalten zu und sehen vor dem Speichern, was neu ist und was sich ändert. Name und Kunde erkennen eine Applikation wieder, ein zweiter Import aktualisiert also statt doppelt anzulegen. Im Cockpit verknüpfen Sie ein Release mit den betroffenen Applikationen.'],
     ['Wie finde ich schnell etwas?', 'Strg K (auf dem Mac Cmd K) öffnet die Suche. Sie findet Releases, Einträge des aktuellen Release und alle Seiten. Pfeiltasten und Enter genügen.'],
     ['Jemand anderes bearbeitet denselben Eintrag.', 'Der Eintrag ist während der Bearbeitung für zwei Minuten gesperrt. Sie sehen, wer daran arbeitet, und können kommentieren. Speichert jemand eine veraltete Fassung, zeigt die App den aktuellen Stand statt ihn zu überschreiben.'],
+    ['Wie lösche ich ein Release?', 'Im Cockpit mit «Entwurf löschen …», als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Das geht nur, solange das Release nie versiegelt wurde. Versiegelte Releases bleiben als Nachweis erhalten und lassen sich archivieren.'],
     ['Kann ich eine freigegebene Fassung korrigieren?', 'Die versiegelte Fassung bleibt unverändert im Archiv. Eine Korrektur öffnet das Release wieder und braucht ein neues Go. «Änderungen seit Freigabe» zeigt den Unterschied.'],
     ['Was geht per E-Mail hinaus?', 'Nur der persönliche Link für die Empfänger, wenn ein SMTP-Server eingerichtet ist. Ohne Mailserver zeigt das Tool die Links zum Kopieren.'],
     ['Verlassen Daten unser Netz?', 'Nein. Die App läuft auf Ihrem Server mit eigener Datenbank. Import und Assistent arbeiten nur mit Servern in Ihrem Netz.'],
