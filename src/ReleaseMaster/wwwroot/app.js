@@ -670,17 +670,19 @@ async function auditorPage(rid) {
     const list = await api('/api/auditor-links');
     const name = h('input', { required: true, 'aria-label': 'Name des Prüfers', placeholder: 'z. B. K. Schmid, Revision' });
     const days = h('input', { type: 'number', min: '1', max: '90', value: '30', 'aria-label': 'Laufzeit in Tagen' });
+    const customers = [...new Set((await api('/api/releases')).map(x => x.customer).filter(Boolean))].sort();
+    const cust = h('select', { 'aria-label': 'Kunde' }, ...customers.map(c => h('option', { value: c, text: c, selected: c === r.customer })));
     const fresh = h('div');
     links.replaceChildren(
-      list.length ? h('ul', { class: 'plain' }, ...list.map(l => h('li', { class: 'row' }, h('strong', { text: l.name }),
+      list.length ? h('ul', { class: 'plain' }, ...list.map(l => h('li', { class: 'row' }, h('strong', { text: l.name }), h('span', { text: l.customer }),
         h('span', { class: 'muted grow', text: l.active ? 'gültig bis ' + dt(l.expires) : l.revokedAt ? 'widerrufen ' + dt(l.revokedAt) : 'abgelaufen' }),
         l.active ? h('button', { type: 'button', class: 'btn s', text: 'Widerrufen', onclick: async () => { try { await api('/api/auditor-links/' + l.id, 'DELETE'); drawLinks(); } catch (e) { fail(e); } } }) : null)))
         : h('p', { class: 'muted', text: 'Noch keine Prüfer-Links.' }),
       h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
-        try { const x = await api('/api/auditor-links', 'POST', { name: name.value, days: Number(days.value) }); await drawLinks();
+        try { const x = await api('/api/auditor-links', 'POST', { name: name.value, days: Number(days.value), customer: cust.value }); await drawLinks();
           links.append(h('div', { class: 'card stack' }, h('strong', { text: 'Link für ' + name.value + ' (nur jetzt sichtbar)' }),
             h('input', { value: x.url, readonly: true, class: 'mono', 'aria-label': 'Prüfer-Link', onfocus: e => e.target.select() }))); } catch (e) { fail(e); } } },
-        field('Prüfer', name), field('Tage gültig (höchstens 90)', days), h('div', null, h('button', { class: 'btn', text: 'Link erstellen' }))), fresh);
+        field('Prüfer', name), field('Kunde (der Prüfer sieht nur dessen Releases)', cust), field('Tage gültig (höchstens 90)', days), h('div', null, h('button', { class: 'btn', text: 'Link erstellen' }))), fresh);
   };
   setPage(head('Prüfer-Modus · ' + r.name, 'Alles, was die Revision sehen will', 'Siegel prüfen, Nachweis-Paket herunterladen, frühere Stände ansehen. Externe Prüfer erhalten einen zeitlich begrenzten Lese-Link.',
       h('button', { type: 'button', class: 'btn p', text: 'Siegel und Kette prüfen', onclick: verify }),

@@ -22,7 +22,7 @@
   const travel = h('div');
   const pick = (r) => travel.replaceChildren(timeTravel(h, (ts) => api('/api/public/audit/releases/' + r.id + '/at?ts=' + encodeURIComponent(ts)), dt));
   show(
-    h('div', { class: 'banner', role: 'note' }, logo(), h('span', null, 'Prüfer-Zugang für ', h('strong', { text: d.name }), ' · nur lesen · gültig bis ' + dt(d.expires) + ' · jeder Aufruf wird protokolliert')),
+    h('div', { class: 'banner', role: 'note' }, logo(), h('span', null, 'Prüfer-Zugang für ', h('strong', { text: d.name }), ' · Kunde ' + d.customer + ' · nur lesen · gültig bis ' + dt(d.expires) + ' · jeder Aufruf wird protokolliert')),
     h('div', { class: 'head' }, h('div', null, h('div', { class: 'kicker', text: 'Prüfer-Modus' }), h('h1', { text: 'Alles, was die Revision sehen will' })),
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn p', text: 'Siegel und Kette prüfen', onclick: verify }))),
     result,

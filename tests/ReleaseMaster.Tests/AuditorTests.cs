@@ -15,9 +15,9 @@ public sealed class AuditorTests(AppFactory app) : IClassFixture<AppFactory>
         return c;
     }
 
-    private async Task<(long Id, string Token)> NewLink(string name = "K. Schmid, Revision", int days = 30)
+    private async Task<(long Id, string Token)> NewLink(string name = "K. Schmid, Revision", int days = 30, string customer = "Musterbank AG")
     {
-        var r = await app.Admin().PostAsJsonAsync("/api/auditor-links", new { name, days });
+        var r = await app.Admin().PostAsJsonAsync("/api/auditor-links", new { name, days, customer });
         var body = await r.Content.ReadFromJsonAsync<JsonElement>();
         var url = body.GetProperty("url").GetString()!;
         Assert.Contains("/pruefung.html#", url);
@@ -100,11 +100,50 @@ public sealed class AuditorTests(AppFactory app) : IClassFixture<AppFactory>
     [InlineData(0)]
     [InlineData(91)]
     public async Task Laufzeit_ausserhalb_1_bis_90_Tage_abgelehnt(int days) =>
-        Assert.Equal(HttpStatusCode.BadRequest, (await app.Admin().PostAsJsonAsync("/api/auditor-links", new { name = "X", days })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await app.Admin().PostAsJsonAsync("/api/auditor-links", new { name = "X", days, customer = "Musterbank AG" })).StatusCode);
 
     [Fact]
     public async Task Nur_Admin_legt_Pruefer_Links_an() =>
-        Assert.Equal(HttpStatusCode.Forbidden, (await app.As("pl-autor", "Autor").PostAsJsonAsync("/api/auditor-links", new { name = "X", days = 5 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.As("pl-autor", "Autor").PostAsJsonAsync("/api/auditor-links", new { name = "X", days = 5, customer = "Musterbank AG" })).StatusCode);
+
+    [Fact]
+    public async Task Pruefer_Link_braucht_bekannten_Kunden()
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, (await app.Admin().PostAsJsonAsync("/api/auditor-links", new { name = "X", days = 5 })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await app.Admin().PostAsJsonAsync("/api/auditor-links", new { name = "X", days = 5, customer = "Gibt es nicht AG" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Pruefer_sieht_nur_seinen_Kunden()
+    {
+        var (mine, _) = await Flow.SealedRelease(app, "Eigene Bank Release");
+        var admin = app.Admin();
+        var other = await Flow.Release(admin, "Geheimprojekt Andere Bank", customer: "Andere Bank AG");
+        var eid = await Flow.Entry(admin, other);
+        (await admin.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" })).EnsureSuccessStatusCode();
+        var approver = app.As("freigeber", "Prüfer", "Freigeber");
+        (await approver.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).EnsureSuccessStatusCode();
+        (await approver.PostAsync($"/api/releases/{other}/approve", null)).EnsureSuccessStatusCode();
+
+        var c = Auditor((await NewLink("Revision Musterbank")).Token);
+        var home = await c.GetFromJsonAsync<JsonElement>("/api/public/audit");
+        Assert.Equal("Musterbank AG", home.GetProperty("customer").GetString());
+        Assert.All(home.GetProperty("releases").EnumerateArray(), r => Assert.Equal("Musterbank AG", r.GetProperty("customer").GetString()));
+        Assert.DoesNotContain(home.GetProperty("releases").EnumerateArray(), r => r.GetProperty("id").GetInt64() == other);
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync($"/api/public/audit/releases/{other}/evidence")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync($"/api/public/audit/releases/{other}/at?ts=2030-01-01T00:00:00Z")).StatusCode);
+        var v = await c.GetFromJsonAsync<JsonElement>("/api/public/audit/verify");
+        var otherSeal = app.ScalarLong($"SELECT MAX(id) FROM seals WHERE release_id={other}");
+        Assert.DoesNotContain(v.GetProperty("seals").EnumerateArray(), x => x.GetProperty("id").GetInt64() == otherSeal);
+        Assert.NotEmpty(v.GetProperty("seals").EnumerateArray());
+
+        using var zip = new ZipArchive(new MemoryStream(await c.GetByteArrayAsync($"/api/public/audit/releases/{mine}/evidence")));
+        var csv = new StreamReader(zip.GetEntry("audit-trail.csv")!.Open()).ReadToEnd();
+        Assert.Contains($"Release #{mine}", csv);
+        Assert.DoesNotContain("Andere Bank", csv);
+        Assert.DoesNotContain($"Release #{other}", csv);
+        Assert.Contains("vorheriger_pruefwert", csv.Split('\n')[0]);
+    }
 
     [Fact]
     public async Task Zeitreise_zeigt_alten_Titel()

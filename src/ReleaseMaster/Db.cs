@@ -126,7 +126,7 @@ public sealed class Db(string path, bool pooling = true)
             CREATE INDEX recipients_token ON recipients(token_hash);
             CREATE TABLE auditor_links(
               id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, expires TEXT NOT NULL,
-              created_by TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT NOT NULL DEFAULT '');
+              created_by TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT NOT NULL DEFAULT '', customer TEXT NOT NULL DEFAULT '');
             CREATE TABLE entry_history(
               id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id INTEGER NOT NULL, release_id INTEGER NOT NULL, ts TEXT NOT NULL,
               user TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, content TEXT NOT NULL);

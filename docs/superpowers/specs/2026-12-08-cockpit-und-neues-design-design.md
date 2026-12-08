@@ -82,3 +82,7 @@ bekommt einen fertigen Nachweis. Alles läuft weiterhin on-premise, ohne Cloud-D
 ## Für den Bauenden offen
 
 Feinheiten der Texte, Anordnung im Panel, genaue Fehlermeldungen.
+
+## Nachtrag 08.12.2026 (Entscheid Guy)
+
+Ein Prüfer-Link gilt für genau einen Kunden. Der Prüfer sieht nur dessen versiegelte Releases und Siegel; im Nachweis-Paket enthält audit-trail.csv nur die Zeilen zu diesem Release, jede mit vorherigem Prüfwert, damit sie einzeln nachrechenbar bleibt. Das interne Nachweis-Paket enthält weiterhin den ganzen Audit-Trail.
