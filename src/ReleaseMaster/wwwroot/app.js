@@ -166,7 +166,7 @@ function renderTop(active) {
         h('span', { class: 'nvt' }, h('strong', { text: me.display }), h('span', { class: 'k', text: me.roles.join(', ') || 'keine Rolle' }))),
       h('div', { class: 'whomenu' },
         h('a', { class: 'nv' + (active === '#/hilfe' ? ' on' : ''), href: '#/hilfe', 'aria-current': active === '#/hilfe' ? 'page' : null }, svg(ICON_INFO), h('span', { text: 'Anleitung' })),
-        me.canChangePassword ? h('a', { class: 'nv', href: '#/konto' }, h('span', { text: 'Konto' })) : null,
+        h('a', { class: 'nv', href: '#/konto' }, h('span', { text: 'Mein Konto' })),
         h('button', { type: 'button', class: 'nv', text: 'Abmelden', onclick: logout }))));
 }
 const logoImg = () => { const i = h('img', { src: 'logo-negativ.svg', alt: '', width: '34', height: '34' }); i.addEventListener('error', () => i.remove()); return i; };
@@ -268,12 +268,47 @@ function loginPage() {
   login.focus();
 }
 
-function accountPage() {
+const PROVIDER_NAMES = { Lokal: 'Sprachmodell im eigenen Netz', Claude: 'Claude (Anthropic)', AzureOpenAI: 'Azure OpenAI', OpenAI: 'OpenAI' };
+const KEY_HELP = {
+  Claude: 'Schlüssel aus der Claude Console Ihrer Firma (platform.claude.com › API Keys). Er beginnt mit sk-ant-.',
+  AzureOpenAI: 'Schlüssel Ihrer Azure-OpenAI-Ressource (Azure-Portal › Ressource › Schlüssel und Endpunkt) oder den Ihnen zugeteilten Schlüssel.',
+  OpenAI: 'Schlüssel aus dem Firmenkonto bei OpenAI (platform.openai.com › API keys), in der Organisation Ihrer Firma.',
+};
+
+async function accountPage() {
   const cur = h('input', { type: 'password', autocomplete: 'current-password' });
   const nw = h('input', { type: 'password', autocomplete: 'new-password', minlength: '12' });
-  setPage(head('', 'Konto', me.display + ' · ' + me.login), h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
+  const pw = me.canChangePassword ? h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/auth/password', 'POST', { current: cur.value, new: nw.value }); toast('Passwort geändert.'); cur.value = nw.value = ''; } catch (e) { fail(e); } } },
-    h('h2', { text: 'Passwort ändern' }), field('Bisheriges Passwort', cur), field('Neues Passwort (mindestens 12 Zeichen)', nw), h('div', null, h('button', { class: 'btn p', text: 'Speichern' }))));
+    h('h2', { text: 'Passwort ändern' }), field('Bisheriges Passwort', cur), field('Neues Passwort (mindestens 12 Zeichen)', nw), h('div', null, h('button', { class: 'btn p', text: 'Speichern' }))) : null;
+  setPage(head('', 'Mein Konto', me.display + ' · ' + me.login), h('div', { class: 'stack' }, await myKeyCard(), pw));
+}
+
+/** Eigener Schlüssel für den Assistenten. Er wird nie angezeigt, auch nicht teilweise. */
+async function myKeyCard() {
+  let a; try { a = await api('/api/assistant'); } catch { return null; }
+  const card = h('div', { class: 'card stack' }, h('h2', { text: 'KI-Assistent' }));
+  if (!a.setup) { card.append(h('p', { class: 'muted', text: 'Der Assistent ist noch nicht eingerichtet. Das macht ein Administrator unter Einstellungen › Assistent.' })); return card; }
+  if (a.local) { card.append(h('p', { class: 'muted', text: 'Der Assistent nutzt ein Sprachmodell im eigenen Netz. Sie brauchen keinen Schlüssel.' })); return card; }
+  const state = { ok: pill('Schlüssel hinterlegt', 'ok'), fehlt: pill('Kein Schlüssel', 'warn'), unlesbar: pill('Schlüssel nicht mehr lesbar, bitte neu hinterlegen', 'bad') }[a.key];
+  const key = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: a.key === 'ok' ? 'Neuen Schlüssel einfügen, um ihn zu ersetzen' : 'Schlüssel einfügen' });
+  const msg = h('div');
+  card.append(
+    h('div', { class: 'row' }, h('span', { text: 'Anbieter: ' + PROVIDER_NAMES[a.provider] + (a.model ? ' · ' + a.model : '') }), state),
+    h('p', { text: 'Der Assistent arbeitet mit dem Schlüssel Ihres eigenen Firmenkontos. Private Konten sind nicht erlaubt.' }),
+    h('p', { class: 'muted', text: KEY_HELP[a.provider] || '' }),
+    h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
+      try { await api('/api/assistant/my-key', 'PUT', { key: key.value }); key.value = ''; assistantOn = null; toast('Schlüssel gespeichert.'); accountPage(); } catch (e) { fail(e); } } },
+      field('API-Schlüssel', key),
+      h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Speichern' }),
+        a.key === 'ok' ? h('button', { type: 'button', class: 'btn s', text: 'Verbindung testen', onclick: async () => {
+          msg.replaceChildren(note('Teste …', 'ok'));
+          try { await api('/api/assistant/test', 'POST'); msg.replaceChildren(note('Verbindung klappt.', 'ok')); } catch (e) { msg.replaceChildren(note(e.message, 'bad')); } } }) : null,
+        a.key !== 'fehlt' ? h('button', { type: 'button', class: 'btn s', text: 'Schlüssel löschen', onclick: async () => {
+          try { await api('/api/assistant/my-key', 'DELETE'); assistantOn = null; toast('Schlüssel gelöscht.'); accountPage(); } catch (e) { fail(e); } } }) : null)),
+    msg,
+    h('p', { class: 'muted', text: 'Ihr Schlüssel wird verschlüsselt gespeichert und an Ihr Konto gebunden. Niemand sonst kann ihn sehen oder benutzen, auch Administratoren nicht. Jede Nutzung steht mit Ihrem Namen im Audit-Trail, ohne Inhalt. Die Texte des Eintrags gehen dabei an den Anbieter.' }));
+  return card;
 }
 
 // ---------- Übersicht ----------
@@ -306,10 +341,10 @@ async function overview() {
 
 // ---------- Board mit Detail-Panel ----------
 let boardAudience = 'alle', boardOnlyChanged = false;
-let assistantOn = null;
+let assistantOn = null, assistantInfo = null;
 async function board(rid, openId) {
   const data = await api('/api/releases/' + rid);
-  if (assistantOn === null) { try { assistantOn = (await api('/api/assistant')).configured; } catch { assistantOn = false; } }
+  if (assistantOn === null) { try { assistantInfo = await api('/api/assistant'); assistantOn = assistantInfo.configured; } catch { assistantOn = false; } }
   const r = data.release, entries = data.entries;
   let changed = new Set();
   if (boardOnlyChanged) { try { const d = await api('/api/releases/' + rid + '/diff?base=sealed');
@@ -411,7 +446,9 @@ function entryPanel(e, rid) {
         ta, sug,
         can('Autor') ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s p', text: 'Speichern', onclick: () => save(ta.value) }),
           panelAudience !== 'it' && assistantOn ? h('button', { type: 'button', class: 'btn s', onclick: ask }, '✦ Aus IT-Text formulieren') : null,
-          panelAudience !== 'it' && assistantOn ? h('span', { class: 'muted', text: 'Sprachmodell im eigenen Netz, nichts verlässt das Haus.' }) : null) : null);
+          panelAudience !== 'it' && assistantOn ? h('span', { class: 'muted', text: assistantInfo.local ? 'Sprachmodell im eigenen Netz, nichts verlässt das Haus.' : 'Mit Ihrem Firmenkonto bei ' + PROVIDER_NAMES[assistantInfo.provider] + '. Die Texte dieses Eintrags gehen an den Anbieter.' }) : null,
+          panelAudience !== 'it' && !assistantOn && assistantInfo && assistantInfo.setup && assistantInfo.key !== 'ok' && !assistantInfo.local
+            ? h('a', { class: 'muted', href: '#/konto', text: 'Assistent nutzen: eigenen Schlüssel unter «Mein Konto» hinterlegen' }) : null) : null);
     }
   };
   drawTabs(); draw();
@@ -1824,7 +1861,6 @@ const SECTION_KEYS = {
   'Allgemein': [['General:Company', 'Firmenname'], ['General:Language', 'Sprache'], ['General:TimeZone', 'Zeitzone'], ['General:BaseUrl', 'Adresse des Tools für Links in E-Mails']],
   'E-Mail': [['Mail:Host', 'SMTP-Server'], ['Mail:Port', 'Port'], ['Mail:Ssl', 'Verschlüsselt (ja/nein)'], ['Mail:From', 'Absender'], ['Mail:PickupDirectory', 'Oder: Ablageordner statt SMTP']],
   'Kalender': [['Calendar:MaintenanceDays', 'Wartungstage (z. B. Sa, So)']],
-  'Assistent': [['Assistant:Url', 'Adresse des Sprachmodell-Servers'], ['Assistant:Model', 'Modellname']],
   'Heat-Anbindung': [['Heat:Url', 'Adresse des Heat-Servers'], ['Heat:Account', 'Dienstkonto'], ['Heat:IntervalMinutes', 'Abgleich alle … Minuten']],
   'Import': [['Import:Sure', 'Ampel grün ab (%)'], ['Import:Check', 'Ampel gelb ab (%)']],
   'Archiv': [['Archive:Years', 'Aufbewahrung in Jahren'], ['Archive:Format', 'Format']],
@@ -1833,7 +1869,6 @@ const SECTION_HINTS = {
   'Allgemein': 'Die Adresse brauchen E-Mails an Empfänger und Prüfer-Links, z. B. https://release.firma.ch. Leer: die Adresse, unter der Sie gerade arbeiten.',
   'E-Mail': 'Ohne SMTP-Server zeigt das Tool die persönlichen Links zum Kopieren an. Ein Ablageordner legt jede Mail als Datei ab, die Ihr Mailserver abholt.',
   'Kalender': 'An diesen Wochentagen schlägt der Kalender Einführungen vor. Freeze-Fenster und Termine pflegen Sie direkt im Kalender.',
-  'Assistent': 'Der Assistent schlägt Texte für Fachbereich und Management vor. Er braucht einen eigenen Server mit OpenAI-kompatibler Schnittstelle im Firmennetz (z. B. Ollama oder vLLM, Adresse wie http://llm.intern:11434/v1). Es gehen keine Daten ins Internet. Leer: Assistent aus.',
 };
 let settingsSection = 'Allgemein';
 async function settingsPage() {
@@ -1842,7 +1877,7 @@ async function settingsPage() {
   const show = async (s) => {
     settingsSection = s;
     side.replaceChildren(...SECTIONS.map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
-    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : keySection(s))); }
+    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Assistent' ? assistantSection() : keySection(s))); }
     catch (e) { fail(e); }
   };
   setPage(head('', 'Einstellungen', 'Alles, was ein Administrator einrichtet, an einem Ort. Jede Änderung steht im Audit-Trail.'), h('div', { class: 'settings' }, side, content));
@@ -1859,6 +1894,36 @@ async function keySection(name) {
     h('h2', { text: name }), ...inputs.map(([k, l, i]) => field(l + ' (' + all[k].source + ')', i)),
     name === 'Heat-Anbindung' ? h('p', { class: 'muted', text: 'Der Abgleich mit Heat selbst folgt in einer späteren Version. Die Angaben hier sind schon gespeichert.' }) : null,
     SECTION_HINTS[name] ? h('p', { class: 'muted', text: SECTION_HINTS[name] }) : null,
+    h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
+}
+
+async function assistantSection() {
+  const all = await loadSettings();
+  let pick = all['Assistant:Provider'].value;
+  const P = [['Claude', 'Claude (Anthropic), empfohlen', 'Über das Firmenkonto in der Claude Console. Jede Person hinterlegt ihren eigenen Schlüssel.'],
+    ['AzureOpenAI', 'Azure OpenAI', 'Über die Azure-OpenAI-Ressource im Azure-Mandanten der Firma. Jede Person hinterlegt ihren eigenen Schlüssel.'],
+    ['OpenAI', 'OpenAI', 'Nur mit der Organisation der Firma (Organisations-ID). Jede Person hinterlegt ihren eigenen Schlüssel.'],
+    ['Lokal', 'Sprachmodell im eigenen Netz', 'Eigener Server mit OpenAI-kompatibler Schnittstelle (z. B. Ollama oder vLLM). Es gehen keine Daten ins Internet, es braucht keine Schlüssel.']];
+  const url = h('input', { value: all['Assistant:Url'].value }), model = h('input', { value: all['Assistant:Model'].value }), org = h('input', { value: all['Assistant:OpenAIOrg'].value, placeholder: 'org-…' });
+  const box = h('div', { class: 'stack' }), extra = h('div', { class: 'stack' });
+  const draw = () => {
+    box.replaceChildren(...P.map(([k, t, d]) => h('label', { class: 'choice' + (k === pick ? ' on' : '') },
+      h('input', { type: 'radio', name: 'prov', value: k, checked: k === pick, onchange: () => { pick = k; draw(); } }), h('span', null, h('strong', { text: t }), h('br'), h('span', { class: 'muted', text: d })))));
+    url.placeholder = pick === 'Lokal' ? 'http://llm.intern:11434/v1' : 'https://firma.openai.azure.com';
+    model.placeholder = pick === 'Claude' ? 'claude-opus-5-5' : pick === 'Lokal' ? 'llama3.1' : '';
+    extra.replaceChildren(...[
+      pick === 'Lokal' || pick === 'AzureOpenAI' ? field(pick === 'Lokal' ? 'Adresse des Sprachmodell-Servers (leer: Assistent aus)' : 'Adresse der Azure-OpenAI-Ressource', url) : null,
+      field(pick === 'AzureOpenAI' ? 'Name der Bereitstellung (Deployment)' : 'Modellname', model),
+      pick === 'OpenAI' ? field('Organisations-ID der Firma', org) : null,
+      pick !== 'Lokal' ? h('div', { class: 'msg warn' }, h('strong', { text: 'Nur Firmenkonten. ' }),
+        'Private Konten bei KI-Anbietern sind nicht erlaubt. Es gibt keinen gemeinsamen Schlüssel: Jede Person hinterlegt unter «Mein Konto» den Schlüssel ihres eigenen Firmenkontos. Niemand, auch kein Administrator, kann den Schlüssel einer anderen Person sehen oder benutzen. ',
+        'Die Texte eines Eintrags gehen beim Formulieren an den Anbieter. Klären Sie vorher mit Datenschutz und Compliance, ob das für Ihre Daten zulässig ist.') : null].filter(Boolean));
+  };
+  draw();
+  return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
+    try { await api('/api/settings', 'PUT', { 'Assistant:Provider': pick, 'Assistant:Url': url.value, 'Assistant:Model': model.value, 'Assistant:OpenAIOrg': org.value }); assistantOn = null; toast('Gespeichert.'); } catch (e) { fail(e); } } },
+    h('h2', { text: 'Assistent' }), h('p', { class: 'muted', text: 'Der Assistent schlägt Texte für Fachbereich und Management vor. Nichts wird ohne «Übernehmen» gespeichert.' }),
+    h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Welches Sprachmodell formuliert?' }), box), extra,
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
 }
 
@@ -1988,7 +2053,7 @@ function helpPage() {
     ['Wie lösche ich ein Release?', 'Im Cockpit mit «Entwurf löschen …», als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Das geht nur, solange das Release nie versiegelt wurde. Versiegelte Releases bleiben als Nachweis erhalten und lassen sich archivieren.'],
     ['Kann ich eine freigegebene Fassung korrigieren?', 'Die versiegelte Fassung bleibt unverändert im Archiv. Eine Korrektur öffnet das Release wieder und braucht ein neues Go. «Änderungen seit Freigabe» zeigt den Unterschied.'],
     ['Was geht per E-Mail hinaus?', 'Nur der persönliche Link für die Empfänger, wenn ein SMTP-Server eingerichtet ist. Ohne Mailserver zeigt das Tool die Links zum Kopieren.'],
-    ['Verlassen Daten unser Netz?', 'Nein. Die App läuft auf Ihrem Server mit eigener Datenbank. Import und Assistent arbeiten nur mit Servern in Ihrem Netz.'],
+    ['Verlassen Daten unser Netz?', 'Nur wenn Sie es so einrichten. Die App läuft auf Ihrem Server mit eigener Datenbank. Der Import arbeitet nur in Ihrem Netz. Den Assistenten richtet Ihr Administrator ein: entweder im eigenen Netz oder über das Firmenkonto eines KI-Anbieters wie Claude. Dann gehen die Texte des Eintrags, den Sie formulieren lassen, an diesen Anbieter.'],
     ['Wo stelle ich Anmeldung, E-Mail oder den Assistenten ein?', 'Unter «Einstellungen» in der Seitenleiste. Sie sind nur für Administratoren sichtbar. Anleitung, Konto und Abmelden finden Sie im Menü unter Ihrem Namen.']];
   setPage(head('', 'So funktioniert Release Master', 'Vom ersten Eintrag bis zum Nachweis für die Revision in acht Schritten.'),
     h('div', { class: 'two' },

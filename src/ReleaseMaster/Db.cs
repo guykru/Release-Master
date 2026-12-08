@@ -67,6 +67,11 @@ public sealed class Db(string path, bool pooling = true)
               id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, from_version TEXT NOT NULL, to_version TEXT NOT NULL,
               user TEXT NOT NULL, ok INTEGER NOT NULL, message TEXT NOT NULL);
             """);
+        // Eigene KI-Schlüssel der Benutzer, verschlüsselt und an die Benutzer-ID gebunden. Ausserhalb der Schemaversion.
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS assistant_keys(
+              user_id INTEGER PRIMARY KEY REFERENCES users(id), provider TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+            """);
         return 0;
     });
 
