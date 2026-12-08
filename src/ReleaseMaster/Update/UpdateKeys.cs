@@ -6,8 +6,16 @@ namespace ReleaseMaster.Update;
 /// </summary>
 public static class UpdateKeys
 {
-    /// <summary>Leer, solange der Herausgeber noch keinen Schlüssel erzeugt hat: dann sind Updates aus der App abgeschaltet.</summary>
-    public static readonly string[] Embedded = [];
+    /// <summary>Update-Schlüssel des Herausgebers (seit 08.12.2026). Der private Teil ist das Secret UPDATE_SIGNING_KEY.</summary>
+    public static readonly string[] Embedded =
+    [
+        """
+        -----BEGIN PUBLIC KEY-----
+        MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZf8LMzHFK7RSYYKUmckLJCHD9+HR
+        hrmDci7KJ3cFc7eqf+327zJKVsQNKtieOyRR103EGLHnrvZdDVteXCk6vQ==
+        -----END PUBLIC KEY-----
+        """,
+    ];
 
     public static string[] Trusted(IConfiguration cfg) =>
     [

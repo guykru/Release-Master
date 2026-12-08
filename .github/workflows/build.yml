@@ -23,6 +23,21 @@ jobs:
       - name: Tests
         run: dotnet test tests/ReleaseMaster.Tests -c Release
 
+      - name: Update-Schlüssel prüfen
+        # Passt das Secret zum öffentlichen Schlüssel im Programm? Sonst könnten installierte Versionen
+        # die veröffentlichten Setups nicht prüfen. Gibt nichts vom Schlüssel aus.
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then echo "::warning::Secret UPDATE_SIGNING_KEY ist nicht gesetzt (oder für diesen Lauf nicht verfügbar)."; exit 0; fi
+          secret_pub=$(printf '%s\n' "$UPDATE_SIGNING_KEY" | openssl ec -pubout 2>/dev/null | grep -v -- '-----' | tr -d '\n')
+          [ -n "$secret_pub" ] || { echo "::error::Secret UPDATE_SIGNING_KEY ist kein gültiger EC-Schlüssel."; exit 1; }
+          if grep -o '[A-Za-z0-9+/=]\{20,\}' src/ReleaseMaster/Update/UpdateKeys.cs | tr -d '\n' | grep -qF "$secret_pub"; then
+            echo "Secret UPDATE_SIGNING_KEY passt zum eingebauten öffentlichen Schlüssel."
+          else
+            echo "::error::Secret UPDATE_SIGNING_KEY passt nicht zum öffentlichen Schlüssel in src/ReleaseMaster/Update/UpdateKeys.cs."; exit 1
+          fi
+
 
   pdfa:
     # Prüft das PDF/A aus dem Archiv mit veraPDF. PDFsharp nennt seine PDF/A-Unterstützung selbst eine Vorschau.
