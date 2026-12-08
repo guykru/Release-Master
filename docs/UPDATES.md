@@ -37,6 +37,8 @@ openssl ec -in rm-update.pem -pubout
 
 ## Eine Version veröffentlichen
 
+**Standardregel (Entscheid Guy, 8.12.2026):** Nach jeder gemergten Änderung auf `main` wird eine neue Version getaggt (nächste Patch-Nummer, z. B. `v0.2.1`), damit sich das Update in der App jederzeit testen lässt. Den Tag setzt Guy oder, nach seinem Go, Claude; die Umgebung der Cloud-Sitzungen blockiert Tag-Pushes teils.
+
 ```
 git tag v0.2.0
 git push origin v0.2.0
