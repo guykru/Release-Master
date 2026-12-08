@@ -13,20 +13,20 @@ public sealed class AuditTests
     public async Task Unveraenderte_Kette_wird_als_gueltig_gemeldet()
     {
         using var app = new AppFactory();
-        var http = app.CreateClient();
+        var http = app.Admin();
         await http.PostAsJsonAsync("/api/releases", new { name = "A" });
         await http.PostAsJsonAsync("/api/releases/1/entries", new { category = "Neu" });
 
         var v = await Verify(http);
         Assert.True(v.GetProperty("ok").GetBoolean());
-        Assert.Equal(2, v.GetProperty("count").GetInt32());
+        Assert.Equal(3, v.GetProperty("count").GetInt32()); // Ersteinrichtung, Release, Eintrag
     }
 
     [Fact]
     public async Task Audit_Eintraege_lassen_sich_weder_aendern_noch_loeschen()
     {
         using var app = new AppFactory();
-        await app.CreateClient().PostAsJsonAsync("/api/releases", new { name = "A" });
+        await app.Admin().PostAsJsonAsync("/api/releases", new { name = "A" });
 
         Assert.Throws<SqliteException>(() => app.Sql("UPDATE audit SET detail='manipuliert'"));
         Assert.Throws<SqliteException>(() => app.Sql("DELETE FROM audit"));
@@ -36,7 +36,7 @@ public sealed class AuditTests
     public async Task Manipulation_an_der_Datei_wird_erkannt()
     {
         using var app = new AppFactory();
-        var http = app.CreateClient();
+        var http = app.Admin();
         await http.PostAsJsonAsync("/api/releases", new { name = "A" });
         await http.PostAsJsonAsync("/api/releases", new { name = "B" });
         await http.PostAsJsonAsync("/api/releases", new { name = "C" });
@@ -53,7 +53,7 @@ public sealed class AuditTests
     public async Task Entfernter_Eintrag_in_der_Mitte_wird_erkannt()
     {
         using var app = new AppFactory();
-        var http = app.CreateClient();
+        var http = app.Admin();
         await http.PostAsJsonAsync("/api/releases", new { name = "A" });
         await http.PostAsJsonAsync("/api/releases", new { name = "B" });
         await http.PostAsJsonAsync("/api/releases", new { name = "C" });

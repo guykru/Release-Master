@@ -6,7 +6,7 @@ namespace ReleaseMaster.Tests;
 
 public sealed class ApiTests(AppFactory app) : IClassFixture<AppFactory>
 {
-    private readonly HttpClient _http = app.CreateClient();
+    private readonly HttpClient _http = app.Admin();
 
     private async Task<long> NewRelease(string name = "Kernbank 2026.12")
     {
@@ -69,7 +69,7 @@ public sealed class ApiTests(AppFactory app) : IClassFixture<AppFactory>
         var id = await NewRelease();
         var e = await _http.PostAsJsonAsync($"/api/releases/{id}/entries", new { category = "Neu" });
         var eid = (await e.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt64();
-        var r = await _http.PutAsJsonAsync($"/api/entries/{eid}", new { category = "Quatsch" });
+        var r = await _http.PutAsJsonAsync($"/api/entries/{eid}", new { category = "Quatsch", rev = 1 });
         Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
     }
 
@@ -95,7 +95,7 @@ public sealed class ApiTests(AppFactory app) : IClassFixture<AppFactory>
         var e = await _http.PostAsJsonAsync($"/api/releases/{id}/entries", new { category = "Sicherheit", title = "TLS 1.3" });
         var eid = (await e.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt64();
 
-        var put = await _http.PutAsJsonAsync($"/api/entries/{eid}", new { category = "Neu", title = "TLS 1.3 überall" });
+        var put = await _http.PutAsJsonAsync($"/api/entries/{eid}", new { category = "Neu", title = "TLS 1.3 überall", rev = 1 });
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);
         var list = await _http.GetFromJsonAsync<JsonElement>($"/api/releases/{id}/entries");
         Assert.Equal("TLS 1.3 überall", list[0].GetProperty("title").GetString());

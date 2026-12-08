@@ -1,0 +1,66 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace ReleaseMaster.Domain;
+
+/// <summary>Inhalt einer versiegelten Fassung. Wird als JSON gespeichert und so auch geprüft.</summary>
+public sealed record SealedEntry(string Reference, string Category, string Title, string Description, string TextBusiness,
+    string TextTech, string Impact, string Owner, string TestEvidence, string Rollback, string ImpactLevel, string Downtime, string Risk);
+
+public sealed record SealedRelease(long ReleaseId, string Name, string Customer, string Version, string Planned,
+    string ApprovedBy, string[] Authors, string Ts, SealedEntry[] Entries);
+
+public static class Seal
+{
+    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    public static SealedEntry From(Entry e) => new(e.Reference, e.Category, e.Title, e.Description, e.TextBusiness, e.TextTech,
+        e.Impact, e.Owner, e.TestEvidence, e.Rollback, e.ImpactLevel, e.Downtime, e.Risk);
+
+    public static string Serialize(SealedRelease r) => JsonSerializer.Serialize(r, Json);
+    public static SealedRelease Parse(string content) => JsonSerializer.Deserialize<SealedRelease>(content, Json)!;
+
+    /// <summary>Prüfwert einer Fassung. Der Wert der vorherigen Fassung geht ein, so entsteht eine Kette.</summary>
+    public static string Hash(string prevHash, string content) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prevHash + "\n" + content)));
+}
+
+/// <summary>Unterschiede zwischen zwei Ständen. Einträge werden über das Heat-Ticket, sonst über den Titel zugeordnet.</summary>
+public static class ReleaseDiff
+{
+    public sealed record Row(string Kind, string Reference, string Title, string Old, string New, string[] Fields);
+
+    private static string Key(SealedEntry e) => e.Reference.Length > 0 ? "ref:" + e.Reference.ToLowerInvariant() : "title:" + e.Title.ToLowerInvariant();
+
+    public static List<Row> Compare(IEnumerable<SealedEntry> before, IEnumerable<SealedEntry> after)
+    {
+        var old = before.GroupBy(Key).ToDictionary(g => g.Key, g => g.First());
+        var rows = new List<Row>();
+        var seen = new HashSet<string>();
+        foreach (var n in after)
+        {
+            var k = Key(n);
+            seen.Add(k);
+            if (!old.TryGetValue(k, out var o)) { rows.Add(new("Neu", n.Reference, n.Title, "", n.Description, [])); continue; }
+            var fields = Changed(o, n);
+            rows.Add(new(fields.Length == 0 ? "Unverändert" : "Geändert", n.Reference, n.Title, o.Description, n.Description, fields));
+        }
+        foreach (var (k, o) in old)
+            if (!seen.Contains(k)) rows.Add(new("Entfernt", o.Reference, o.Title, o.Description, "", []));
+        return rows;
+    }
+
+    private static string[] Changed(SealedEntry a, SealedEntry b)
+    {
+        var f = new List<string>();
+        if (a.Title != b.Title) f.Add("Titel");
+        if (a.Category != b.Category) f.Add("Kategorie");
+        if (a.Description != b.Description) f.Add("Beschreibung");
+        if (a.TextBusiness != b.TextBusiness) f.Add("Fachtext");
+        if (a.TextTech != b.TextTech) f.Add("Technik");
+        if (a.Impact != b.Impact) f.Add("Betroffene Systeme");
+        if (a.Risk != b.Risk) f.Add($"Risiko {a.Risk} → {b.Risk}");
+        return f.ToArray();
+    }
+}

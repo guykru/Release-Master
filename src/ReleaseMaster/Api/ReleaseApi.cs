@@ -1,0 +1,156 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text;
+using ReleaseMaster.Auth;
+using ReleaseMaster.Domain;
+
+namespace ReleaseMaster.Api;
+
+public sealed record ReleaseRow(long Id, string Name, string Customer, string Version, string Status, string Planned);
+
+public static class ReleaseApi
+{
+    public static ReleaseRow? Get(Db db, long id) => db.Query(
+        "SELECT id, name, customer, version, status, planned FROM releases WHERE id=$a",
+        r => new ReleaseRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)), id).FirstOrDefault();
+
+    public static List<Entry> Entries(Db db, long releaseId) =>
+        db.Query($"SELECT {Entry.Columns} FROM entries WHERE release_id=$a ORDER BY id", Entry.Read, releaseId);
+
+    public static string[] Authors(Db db, long releaseId) =>
+        db.Query("SELECT DISTINCT user FROM authors WHERE release_id=$a ORDER BY user", r => r.GetString(0), releaseId).ToArray();
+
+    public static void Map(WebApplication app)
+    {
+        app.MapGet("/api/releases", (Db db) =>
+        {
+            var entries = db.Query($"SELECT {Entry.Columns} FROM entries", Entry.Read).ToLookup(e => e.ReleaseId);
+            return db.Query("SELECT id, name, customer, version, status, planned FROM releases ORDER BY planned DESC, id DESC",
+                r => new ReleaseRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)))
+                .Select(r => new
+                {
+                    r.Id, r.Name, r.Customer, r.Version, r.Status, r.Planned,
+                    entries = entries[r.Id].Count(),
+                    risk = Risk.Max(entries[r.Id].Select(e => e.Risk)),
+                    gaps = entries[r.Id].Sum(e => Completeness.Gaps(e).Length),
+                });
+        });
+
+        app.MapPost("/api/releases", (ReleaseIn input, ClaimsPrincipal u, Db d) =>
+        {
+            var name = input.Name?.Trim() ?? "";
+            var customer = input.Customer?.Trim() ?? "";
+            var planned = input.Planned ?? "";
+            if (name.Length == 0) return Results.BadRequest("Name fehlt");
+            if (name.Length > Limits.Name) return Results.BadRequest($"Name ist länger als {Limits.Name} Zeichen");
+            if (customer.Length > Limits.Name) return Results.BadRequest($"Kunde ist länger als {Limits.Name} Zeichen");
+            if (planned.Length > 0 && !DateOnly.TryParseExact(planned, "yyyy-MM-dd", out _))
+                return Results.BadRequest("Einführung muss ein Datum im Format JJJJ-MM-TT sein");
+            var id = d.Write(tx =>
+            {
+                var rid = tx.Insert("INSERT INTO releases(name, customer, version, status, planned) VALUES($a,$b,'v0.1','Entwurf',$c)", name, customer, planned);
+                tx.Audit(u.Login(), "Release erstellt", $"#{rid} {name}");
+                return rid;
+            });
+            return Results.Ok(new { id });
+        }).RequireAuthorization(Roles.Author);
+
+        app.MapGet("/api/releases/{id:long}", (long id, Db db) =>
+        {
+            var r = Get(db, id);
+            if (r is null) return Results.NotFound();
+            var entries = Entries(db, id);
+            var comments = db.Query("SELECT c.entry_id, COUNT(*) FROM comments c JOIN entries e ON e.id=c.entry_id WHERE e.release_id=$a GROUP BY c.entry_id",
+                x => (x.GetInt64(0), x.GetInt64(1)), id).ToDictionary(x => x.Item1, x => x.Item2);
+            return Results.Ok(new
+            {
+                release = r,
+                risk = Risk.Max(entries.Select(e => e.Risk)),
+                authors = Authors(db, id),
+                seals = db.Query("SELECT id, version, ts, approved_by, hash FROM seals WHERE release_id=$a ORDER BY id",
+                    x => new { id = x.GetInt64(0), version = x.GetString(1), ts = x.GetString(2), approvedBy = x.GetString(3), hash = x.GetString(4) }, id),
+                entries = entries.Select(e => EntryApi.Dto(e, comments.GetValueOrDefault(e.Id))),
+            });
+        });
+
+        // Freigabe im Vier-Augen-Prinzip: Wer mitgeschrieben hat, darf nicht freigeben, auch nicht als Administrator.
+        app.MapPost("/api/releases/{id:long}/approve", (long id, ClaimsPrincipal u, Db db) =>
+        {
+            var user = u.Login();
+            return db.Write(tx =>
+            {
+                var r = Get(db, id);
+                if (r is null) return Results.NotFound();
+                var entries = Entries(db, id);
+                if (entries.Count == 0) return Http.Fail(409, "Ein Release ohne Einträge kann nicht freigegeben werden.");
+                var authors = Authors(db, id);
+                if (authors.Contains(user, StringComparer.OrdinalIgnoreCase))
+                    return Http.Fail(403, "Sie haben an diesem Release mitgeschrieben. Freigeben muss eine andere Person.");
+                var open = entries.Where(e => e.Status != Statuses.Approved).Select(e => e.Title).ToArray();
+                if (open.Length > 0) return Http.Fail(409, $"Noch nicht freigegebene Einträge: {string.Join(", ", open)}");
+                var gaps = entries.Where(e => Completeness.Gaps(e).Length > 0).Select(e => e.Title).ToArray();
+                if (gaps.Length > 0) return Http.Fail(409, $"Unvollständige Einträge: {string.Join(", ", gaps)}");
+
+                var count = (long)tx.Scalar("SELECT COUNT(*) FROM seals WHERE release_id=$a", id)!;
+                var version = $"v{count + 1}.0";
+                var ts = DateTime.UtcNow.ToString("o");
+                var content = Seal.Serialize(new SealedRelease(id, r.Name, r.Customer, version, r.Planned, user, authors, ts,
+                    entries.Select(Seal.From).ToArray()));
+                var prev = tx.Scalar("SELECT hash FROM seals ORDER BY id DESC LIMIT 1") as string ?? "";
+                var hash = Seal.Hash(prev, content);
+                var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
+                    id, version, ts, user, content, hash, prev);
+                tx.Exec("UPDATE releases SET status=$a, version=$b WHERE id=$c", Statuses.Approved, version, id);
+                tx.Audit(user, "Release freigegeben und versiegelt", $"Release #{id} {version}, Fassung #{sid}, Prüfwert {hash}");
+                return Results.Ok(new { id = sid, version, hash });
+            });
+        }).RequireAuthorization(Roles.Approver);
+
+        app.MapGet("/api/releases/{id:long}/diff", (long id, string? @base, Db db) =>
+        {
+            var r = Get(db, id);
+            if (r is null) return Results.NotFound();
+            var current = Entries(db, id).Select(Seal.From).ToList();
+            string sql = @base == "previous"
+                ? "SELECT s.content, s.version, rl.name FROM seals s JOIN releases rl ON rl.id=s.release_id WHERE rl.customer=$a AND s.release_id<>$b ORDER BY s.id DESC LIMIT 1"
+                : "SELECT s.content, s.version, rl.name FROM seals s JOIN releases rl ON rl.id=s.release_id WHERE s.release_id=$b AND $a=$a ORDER BY s.id DESC LIMIT 1";
+            var b = db.Query(sql, x => (Content: x.GetString(0), Version: x.GetString(1), Name: x.GetString(2)), r.Customer, id).FirstOrDefault();
+            if (b.Content is null)
+                return Results.Ok(new { baseLabel = "", rows = ReleaseDiff.Compare([], current) });
+            return Results.Ok(new { baseLabel = $"{b.Name} {b.Version}", rows = ReleaseDiff.Compare(Seal.Parse(b.Content).Entries, current) });
+        });
+
+        app.MapGet("/api/archive", (Db db) => db.Query(
+            "SELECT s.id, s.release_id, r.name, r.customer, s.version, s.ts, s.approved_by, s.hash FROM seals s JOIN releases r ON r.id=s.release_id ORDER BY s.id DESC",
+            x => new { id = x.GetInt64(0), releaseId = x.GetInt64(1), name = x.GetString(2), customer = x.GetString(3), version = x.GetString(4),
+                ts = x.GetString(5), approvedBy = x.GetString(6), hash = x.GetString(7) }));
+
+        // Rechnet den Prüfwert nach und prüft, ob die Fassung richtig in der Kette steht.
+        app.MapGet("/api/archive/{id:long}/verify", (long id, Db db) =>
+        {
+            var rows = db.Query("SELECT id, content, hash, prev_hash FROM seals WHERE id<=$a ORDER BY id DESC LIMIT 2",
+                x => (Id: x.GetInt64(0), Content: x.GetString(1), Hash: x.GetString(2), Prev: x.GetString(3)), id);
+            if (rows.Count == 0 || rows[0].Id != id) return Results.NotFound();
+            var s = rows[0];
+            var expectedPrev = rows.Count > 1 ? rows[1].Hash : "";
+            var ok = Seal.Hash(s.Prev, s.Content) == s.Hash && s.Prev == expectedPrev;
+            return Results.Ok(new { ok, hash = s.Hash });
+        });
+
+        app.MapGet("/api/archive/{id:long}/html", (long id, Db db) =>
+        {
+            var s = db.Query("SELECT content, hash FROM seals WHERE id=$a", x => (Content: x.GetString(0), Hash: x.GetString(1)), id).FirstOrDefault();
+            if (s.Content is null) return Results.NotFound();
+            var r = Seal.Parse(s.Content);
+            var h = new StringBuilder();
+            static string E(string v) => v.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;").Replace("'", "&#39;");
+            h.Append($"<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\"><title>{E(r.Name)} {E(r.Version)}</title></head><body>");
+            h.Append($"<h1>Release Notes {E(r.Name)} {E(r.Version)}</h1><p>Kunde: {E(r.Customer)} · Einführung: {E(r.Planned)}</p>");
+            h.Append($"<p>Freigegeben von {E(r.ApprovedBy)} am {E(r.Ts)} · Autoren: {E(string.Join(", ", r.Authors))}</p>");
+            foreach (var e in r.Entries)
+                h.Append($"<h2>{E(e.Category)}: {E(e.Title)}</h2><p>{E(e.Description)}</p><p>Heat: {E(e.Reference)} · Risiko: {E(e.Risk)} · Verantwortlich: {E(e.Owner)} · Betroffen: {E(e.Impact)}</p>");
+            h.Append($"<hr><p>Prüfwert (SHA-256): {E(s.Hash)}</p></body></html>");
+            return Results.File(Encoding.UTF8.GetBytes(h.ToString()), "text/html; charset=utf-8", $"ReleaseNotes-{id}.html");
+        });
+    }
+}

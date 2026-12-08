@@ -1,0 +1,171 @@
+using System.Security.Claims;
+using ReleaseMaster.Auth;
+using ReleaseMaster.Domain;
+
+namespace ReleaseMaster.Api;
+
+public sealed record MoveIn(string? Status);
+public sealed record CommentIn(string? Text);
+
+public static class EntryApi
+{
+    public static object Dto(Entry e, long comments = 0)
+    {
+        var locked = e.LockedFor("", DateTime.UtcNow) ? e.LockedBy : "";
+        return new
+        {
+            e.Id, e.ReleaseId, e.Status, e.Category, e.Title, e.Description, e.TextBusiness, e.TextTech, e.Impact, e.Reference,
+            e.Owner, e.TestEvidence, e.Rollback, e.ImpactLevel, e.Downtime, e.Rev, e.Risk,
+            gaps = Completeness.Gaps(e), comments, lockedBy = locked,
+        };
+    }
+
+    private static Entry? Get(Db db, long id) => db.Query($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
+
+    private static void Author(Db.Tx tx, long releaseId, long entryId, string user) =>
+        tx.Exec("INSERT OR IGNORE INTO authors(release_id, entry_id, user) VALUES($a,$b,$c)", releaseId, entryId, user);
+
+    /// <summary>Nach einer Änderung an einem freigegebenen Release braucht es eine neue Freigabe.</summary>
+    private static void Reopen(Db.Tx tx, long releaseId, string user)
+    {
+        if (tx.Exec("UPDATE releases SET status=$a WHERE id=$b AND status=$c", Statuses.Draft, releaseId, Statuses.Approved) > 0)
+            tx.Audit(user, "Release wieder geöffnet", $"Release #{releaseId}, die Änderung braucht eine neue Freigabe");
+    }
+
+    public static void Map(WebApplication app)
+    {
+        app.MapGet("/api/releases/{id:long}/entries", (long id, Db d) =>
+            ReleaseApi.Get(d, id) is null ? Results.NotFound() : Results.Ok(ReleaseApi.Entries(d, id).Select(e => Dto(e))));
+
+        app.MapPost("/api/releases/{id:long}/entries", (long id, EntryIn e, ClaimsPrincipal u, Db d) =>
+        {
+            if (Limits.Check(e) is { } error) return Results.BadRequest(error);
+            var user = u.Login();
+            var eid = d.Write(tx =>
+            {
+                if (tx.Scalar("SELECT 1 FROM releases WHERE id=$a", id) is null) return (long?)null;
+                var eid = tx.Insert("""
+                    INSERT INTO entries(release_id, category, title, description, impact, reference, owner, test_evidence, rollback,
+                      impact_level, downtime, text_business, text_tech)
+                    VALUES($a,$b,$c,$d,$e,$f,$g,$h,$i,$j,$k,$l,$m)
+                    """, id, e.Category ?? Limits.Categories[0], e.Title ?? "", e.Description ?? "", e.Impact ?? "", e.Reference ?? "",
+                    e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "");
+                Author(tx, id, eid, user);
+                Reopen(tx, id, user);
+                tx.Audit(user, "Eintrag hinzugefügt", $"Release #{id}, Eintrag #{eid}");
+                return eid;
+            });
+            return eid is null ? Results.NotFound() : Results.Ok(new { id = eid });
+        }).RequireAuthorization(Roles.Author);
+
+        // Speichern nur auf dem Stand, den man gelesen hat (rev). Sonst 409 mit dem aktuellen Stand.
+        app.MapPut("/api/entries/{id:long}", (long id, EntryIn e, ClaimsPrincipal u, Db d) =>
+        {
+            if (Limits.Check(e) is { } error) return Results.BadRequest(error);
+            if (e.Rev is null) return Results.BadRequest("Revision fehlt");
+            var user = u.Login();
+            return d.Write(tx =>
+            {
+                var cur = Get(d, id);
+                if (cur is null) return Results.NotFound();
+                if (cur.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
+                if (cur.Rev != e.Rev) return Results.Json(new { message = "Jemand hat den Eintrag inzwischen geändert.", current = Dto(cur) }, statusCode: 409);
+                tx.Exec("""
+                    UPDATE entries SET category=$a, title=$b, description=$c, impact=$d, reference=$e, owner=$f, test_evidence=$g,
+                      rollback=$h, impact_level=$i, downtime=$j, text_business=$k, text_tech=$l, rev=rev+1 WHERE id=$m
+                    """, e.Category ?? Limits.Categories[0], e.Title ?? "", e.Description ?? "", e.Impact ?? "", e.Reference ?? "",
+                    e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "", id);
+                Author(tx, cur.ReleaseId, id, user);
+                Reopen(tx, cur.ReleaseId, user);
+                tx.Audit(user, "Eintrag geändert", $"Eintrag #{id}, Revision {cur.Rev + 1}");
+                return Results.Ok(new { rev = cur.Rev + 1 });
+            });
+        }).RequireAuthorization(Roles.Author);
+
+        app.MapDelete("/api/entries/{id:long}", (long id, ClaimsPrincipal u, Db d) =>
+        {
+            var user = u.Login();
+            return d.Write(tx =>
+            {
+                var cur = Get(d, id);
+                if (cur is null) return Results.NotFound();
+                if (cur.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
+                tx.Exec("DELETE FROM entries WHERE id=$a", id);
+                Author(tx, cur.ReleaseId, id, user);
+                Reopen(tx, cur.ReleaseId, user);
+                tx.Audit(user, "Eintrag entfernt", $"Eintrag #{id} {cur.Title}");
+                return Results.Ok();
+            });
+        }).RequireAuthorization(Roles.Author);
+
+        // Board: Eintrag in eine andere Spalte schieben.
+        app.MapPost("/api/entries/{id:long}/move", (long id, MoveIn input, ClaimsPrincipal u, Db d) =>
+        {
+            var user = u.Login();
+            var target = input.Status ?? "";
+            if (!Statuses.All.Contains(target)) return Results.BadRequest("Unbekannter Status");
+            return d.Write(tx =>
+            {
+                var cur = Get(d, id);
+                if (cur is null) return Results.NotFound();
+                if (cur.Status == target) return Results.Ok();
+                var reviewer = u.IsInRole(Roles.Reviewer) || u.IsInRole(Roles.Approver);
+                if (target == Statuses.Approved)
+                {
+                    if (!reviewer) return Http.Fail(403, "Freigeben dürfen Prüfer und Freigeber.");
+                    if (cur.Status != Statuses.Review) return Http.Fail(409, "Ein Eintrag wird zuerst geprüft.");
+                    if (Completeness.Gaps(cur) is { Length: > 0 } g) return Http.Fail(409, "Es fehlt noch: " + string.Join(", ", g));
+                    if (tx.Scalar("SELECT 1 FROM authors WHERE entry_id=$a AND user=$b", id, user) is not null)
+                        return Http.Fail(403, "Sie haben an diesem Eintrag mitgeschrieben. Freigeben muss eine andere Person.");
+                }
+                else if (!u.IsInRole(Roles.Author) && !reviewer) return Http.Fail(403, "Dafür braucht es die Rolle Autor oder Prüfer.");
+                tx.Exec("UPDATE entries SET status=$a, rev=rev+1 WHERE id=$b", target, id);
+                if (target != Statuses.Approved) Reopen(tx, cur.ReleaseId, user);
+                tx.Audit(user, "Eintrag verschoben", $"Eintrag #{id}: {cur.Status} → {target}");
+                return Results.Ok();
+            });
+        });
+
+        // Wer bearbeitet, sperrt den Eintrag für zwei Minuten. Die Oberfläche verlängert die Sperre, solange sie offen ist.
+        app.MapPost("/api/entries/{id:long}/lock", (long id, ClaimsPrincipal u, Db d) =>
+        {
+            var user = u.Login();
+            return d.Write(tx =>
+            {
+                var cur = Get(d, id);
+                if (cur is null) return Results.NotFound();
+                if (cur.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
+                tx.Exec("UPDATE entries SET locked_by=$a, locked_until=$b WHERE id=$c", user, DateTime.UtcNow.AddMinutes(2).ToString("o"), id);
+                return Results.Ok();
+            });
+        }).RequireAuthorization(Roles.Author);
+
+        app.MapPost("/api/entries/{id:long}/unlock", (long id, ClaimsPrincipal u, Db d) =>
+        {
+            d.Write(tx => tx.Exec("UPDATE entries SET locked_by='', locked_until='' WHERE id=$a AND locked_by=$b", id, u.Login()));
+            return Results.Ok();
+        });
+
+        app.MapGet("/api/entries/{id:long}", (long id, Db d) => Get(d, id) is { } e ? Results.Ok(Dto(e)) : Results.NotFound());
+
+        app.MapGet("/api/entries/{id:long}/comments", (long id, Db d) => d.Query(
+            "SELECT c.id, c.user, COALESCE(u.display, c.user), c.ts, c.text FROM comments c LEFT JOIN users u ON u.login=c.user WHERE c.entry_id=$a ORDER BY c.id",
+            r => new { id = r.GetInt64(0), user = r.GetString(1), display = r.GetString(2), ts = r.GetString(3), text = r.GetString(4) }, id));
+
+        app.MapPost("/api/entries/{id:long}/comments", (long id, CommentIn input, ClaimsPrincipal u, Db d) =>
+        {
+            var text = input.Text?.Trim() ?? "";
+            if (text.Length == 0) return Results.BadRequest("Kommentar ist leer");
+            if (text.Length > Limits.Text) return Results.BadRequest($"Kommentar ist länger als {Limits.Text} Zeichen");
+            var user = u.Login();
+            var cid = d.Write(tx =>
+            {
+                if (tx.Scalar("SELECT 1 FROM entries WHERE id=$a", id) is null) return (long?)null;
+                var cid = tx.Insert("INSERT INTO comments(entry_id, user, ts, text) VALUES($a,$b,$c,$d)", id, user, DateTime.UtcNow.ToString("o"), text);
+                tx.Audit(user, "Kommentar", $"Eintrag #{id}, Kommentar #{cid}");
+                return cid;
+            });
+            return cid is null ? Results.NotFound() : Results.Ok(new { id = cid });
+        });
+    }
+}

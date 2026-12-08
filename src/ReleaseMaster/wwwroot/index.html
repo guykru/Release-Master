@@ -7,29 +7,8 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header>Release Master</header>
-<main>
-<div class="card">
-  <h1>Release Notes</h1>
-  <p class="muted">Grundgerüst. Anmeldung, Freigabe, Import und Heat-Anbindung folgen.</p>
-  <form id="newRel" class="row">
-    <input name="name" placeholder="Release, z. B. Kernbank 2026.12" required aria-label="Release">
-    <input name="customer" placeholder="Kunde" aria-label="Kunde">
-    <input name="planned" type="date" aria-label="Einführung">
-    <button>Release anlegen</button>
-  </form>
-  <table><thead><tr><th>Release</th><th>Kunde</th><th>Version</th><th>Status</th><th>Einführung</th><th></th></tr></thead><tbody id="rels"></tbody></table>
-</div>
-<div class="card" id="detail" hidden>
-  <h2 id="dTitle"></h2>
-  <div id="entries"></div>
-  <button class="sec" id="addEntry">Eintrag hinzufügen</button>
-</div>
-<div class="card">
-  <h2>Audit-Trail</h2>
-  <table><thead><tr><th>Zeit (UTC)</th><th>Benutzer</th><th>Ereignis</th><th>Detail</th><th>Prüfwert</th></tr></thead><tbody id="audit"></tbody></table>
-</div>
-</main>
+<header class="top" id="top"></header>
+<main id="main" aria-live="polite"></main>
 <script src="app.js"></script>
 </body>
 </html>
