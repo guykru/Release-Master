@@ -5,8 +5,14 @@ using ReleaseMaster.Setup;
 
 namespace ReleaseMaster.Update;
 
-/// <summary>Auftrag des Dienstes an den Update-Helfer. Mehr als Dateiname, Signatur und Benutzer übernimmt der Helfer nicht.</summary>
-public sealed record UpdateOrder(string File, string Sig, string User);
+/// <summary>
+/// Auftrag des Dienstes an den Update-Helfer. Mehr als Dateiname, Signatur und Benutzer übernimmt der Helfer nicht.
+/// Art «zertifikat»: Leserecht auf das in config.json eingetragene Zertifikat nachtragen (z. B. nach einer Erneuerung).
+/// </summary>
+public sealed record UpdateOrder(string File, string Sig, string User, string? Kind = null)
+{
+    public const string Certificate = "zertifikat";
+}
 
 /// <summary>Wo Dienst und Update-Helfer Aufträge, Arbeitskopien und Protokolle ablegen.</summary>
 public static class UpdateHelperPaths
@@ -29,6 +35,7 @@ public static class UpdateHelperPaths
     /// <summary>Protokolle und Rückgabewerte: für den Dienst lesbar.</summary>
     public static string StatusDir(string root) => Path.Combine(root, "status");
     public static string LogFile(string root, string version) => Path.Combine(StatusDir(root), $"update-{version}.log");
+    public static string CertificateLog(string root) => Path.Combine(StatusDir(root), "zertifikat.log");
 }
 
 /// <summary>Startet das Setup und wartet auf das Ende. Gibt den Rückgabewert zurück.</summary>
@@ -42,7 +49,7 @@ public interface IInstallerRunner
 /// Er kopiert das Setup in seinen eigenen Ordner, prüft dort Signatur, Plattform und Version und installiert erst dann.
 /// Selbst ein übernommener Dienst kann so höchstens eine echte, signierte, neuere Version installieren lassen.
 /// </summary>
-public sealed class UpdateHelper(string dataDir, string root, UpdateEnvironment env, IInstallerRunner installer)
+public sealed class UpdateHelper(string dataDir, string root, UpdateEnvironment env, IInstallerRunner installer, Func<string>? certificateFix = null)
 {
     public const int MaxOrderBytes = 256 * 1024;
     /// <summary>Rückgabewert, wenn der Helfer den Auftrag ablehnt (das Setup lief nicht).</summary>
@@ -75,10 +82,11 @@ public sealed class UpdateHelper(string dataDir, string root, UpdateEnvironment 
         UpdateOrder? order;
         try { order = JsonSerializer.Deserialize<UpdateOrder>(text, Json); }
         catch (JsonException) { order = null; }
+        if (order?.Kind == UpdateOrder.Certificate) return FixCertificate();
         UpdateSignatureInfo info;
         try
         {
-            if (order is null || string.IsNullOrEmpty(order.File) || string.IsNullOrEmpty(order.Sig)) throw new UpdateException("Auftrag unvollständig.");
+            if (order is null || order.Kind is not null || string.IsNullOrEmpty(order.File) || string.IsNullOrEmpty(order.Sig)) throw new UpdateException("Auftrag unvollständig.");
             info = UpdateSignature.Read(order.Sig);
         }
         catch (UpdateException e)
@@ -123,11 +131,29 @@ public sealed class UpdateHelper(string dataDir, string root, UpdateEnvironment 
         return code;
     }
 
+    /// <summary>Das Zertifikat steht in config.json, die der Dienst nicht schreiben kann; er kann nur um das Nachtragen bitten.</summary>
+    private int FixCertificate()
+    {
+        var log = UpdateHelperPaths.CertificateLog(root);
+        TryDelete(log);
+        if (certificateFix is null) { Append(log, "Unter diesem System nicht nötig."); return 0; }
+        try
+        {
+            Append(log, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {certificateFix()}");
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Append(log, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} Fehler: {e.Message}");
+            return Rejected;
+        }
+    }
+
     private void PrepareDirs()
     {
         var workDir = UpdateHelperPaths.WorkDir(root);
         var statusDir = UpdateHelperPaths.StatusDir(root);
-        if (OperatingSystem.IsWindows()) DataDir.EnsureProtected(root);
+        if (OperatingSystem.IsWindows()) ServiceAccount.PrepareHelperDir(root, new System.Security.Principal.SecurityIdentifier(ServiceAccount.Sid));
         Directory.CreateDirectory(root);
         Directory.CreateDirectory(workDir);
         Directory.CreateDirectory(statusDir);
@@ -264,7 +290,8 @@ public static class UpdateHelperCommand
         var env = new UpdateEnvironment(UpdatePlatform.CurrentOs, UpdatePlatform.CurrentArch,
             typeof(Db).Assembly.GetName().Version?.ToString() ?? "0.0.0", UpdateKeys.Trusted(cfg.Build()), "");
         IInstallerRunner runner = OperatingSystem.IsWindows() ? new MsiInstallerRunner() : new PkgInstallerRunner();
-        var helper = new UpdateHelper(dataDir, UpdateHelperPaths.DefaultRoot, env, runner);
+        var helper = new UpdateHelper(dataDir, UpdateHelperPaths.DefaultRoot, env, runner,
+            OperatingSystem.IsWindows() ? () => OperatingSystem.IsWindows() ? FixWindowsCertificate(dataDir) : "" : null);
 
         if (OperatingSystem.IsWindows() && Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService())
         {
@@ -276,6 +303,21 @@ public static class UpdateHelperCommand
             return 0;
         }
         return helper.Run() is 0 or 3010 ? 0 : 1;
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static string FixWindowsCertificate(string dataDir)
+    {
+        var result = ServiceAccount.GrantCertificate(dataDir, new System.Security.Principal.SecurityIdentifier(ServiceAccount.Sid));
+        // Der Dienst lädt das Zertifikat nur beim Start.
+        using var sc = new System.ServiceProcess.ServiceController(ServiceAccount.ServiceName);
+        if (sc.Status != System.ServiceProcess.ServiceControllerStatus.Stopped)
+        {
+            sc.Stop();
+            sc.WaitForStatus(System.ServiceProcess.ServiceControllerStatus.Stopped, TimeSpan.FromMinutes(1));
+        }
+        sc.Start();
+        return result + ", Dienst neu gestartet.";
     }
 
     /// <summary>Als Windows-Dienst: Auftrag abarbeiten, dann den Dienst beenden. Hält das MSI den Dienst an, läuft msiexec weiter.</summary>

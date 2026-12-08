@@ -11,12 +11,13 @@ public static class DataDir
         ? "/Library/Application Support/ReleaseMaster"
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReleaseMaster");
 
-    public static void EnsureProtected(string dir)
+    /// <param name="forService">false für den Ordner des Update-Helfers: Dort darf der Dienst nichts schreiben.</param>
+    public static void EnsureProtected(string dir, bool forService = true)
     {
         Directory.CreateDirectory(dir);
         try
         {
-            if (OperatingSystem.IsWindows()) RestrictWindows(dir);
+            if (OperatingSystem.IsWindows()) RestrictWindows(dir, forService);
             else File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         catch (Exception e) when (e is UnauthorizedAccessException or IOException or InvalidOperationException)
@@ -34,20 +35,24 @@ public static class DataDir
     /// übernommen, und alles im Ordner erbt wieder nur die Rechte des Ordners.
     /// </summary>
     [SupportedOSPlatform("windows")]
-    private static void RestrictWindows(string dir)
+    private static void RestrictWindows(string dir, bool forService)
     {
         const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
         using var me = WindowsIdentity.GetCurrent();
         var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-        // Den Besitz vergeben darf nur das System oder ein Administrator mit erhöhten Rechten (Dienst und Setup).
-        var takeOwnership = me.IsSystem || new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator);
+        // Rechte und Besitz vergibt nur das System oder ein Administrator mit erhöhten Rechten (Setup, Befehle auf
+        // dem Server). Der Dienst selbst läuft unter NT SERVICE\ReleaseMaster und lässt die Rechte, wie sie sind.
+        if (!me.IsSystem && !new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator)) return;
+        var service = new SecurityIdentifier(Setup.ServiceAccount.Sid);
 
         var acl = new DirectorySecurity();
         acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        if (takeOwnership) acl.SetOwner(admins);
+        acl.SetOwner(admins);
         SecurityIdentifier[] allowed = [new(WellKnownSidType.LocalSystemSid, null), admins, me.User!];
         foreach (var sid in allowed.Distinct())
             acl.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+        // Der Dienst darf lesen und schreiben, aber keine Rechte ändern und nichts löschen, was ihm nicht gehört.
+        if (forService) acl.AddAccessRule(new FileSystemAccessRule(service, FileSystemRights.Modify, inherit, PropagationFlags.None, AccessControlType.Allow));
         var root = new DirectoryInfo(dir);
         root.SetAccessControl(acl);
 
@@ -60,14 +65,14 @@ public static class DataDir
                 {
                     var s = new DirectorySecurity();
                     s.SetAccessRuleProtection(isProtected: false, preserveInheritance: false);
-                    if (takeOwnership) s.SetOwner(admins);
+                    s.SetOwner(admins);
                     d.SetAccessControl(s);
                 }
                 else if (entry is FileInfo f)
                 {
                     var s = new FileSecurity();
                     s.SetAccessRuleProtection(isProtected: false, preserveInheritance: false);
-                    if (takeOwnership) s.SetOwner(admins);
+                    s.SetOwner(admins);
                     f.SetAccessControl(s);
                 }
             }
@@ -76,5 +81,23 @@ public static class DataDir
                 Console.Error.WriteLine($"Warnung: Zugriffsrechte für {entry.FullName} konnten nicht zurückgesetzt werden: {e.Message}");
             }
         }
+        if (forService) ProtectConfig(Path.Combine(dir, Setup.AppConfig.FileName), admins, service);
+    }
+
+    /// <summary>
+    /// config.json enthält Update-Schlüssel und das Zertifikat. Der Dienst darf sie nur lesen; sonst könnte ein
+    /// übernommener Dienst dem Update-Helfer einen eigenen Schlüssel unterschieben.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private static void ProtectConfig(string path, SecurityIdentifier admins, SecurityIdentifier service)
+    {
+        if (!File.Exists(path)) return;
+        var s = new FileSecurity();
+        s.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        s.SetOwner(admins);
+        s.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+        s.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, AccessControlType.Allow));
+        s.AddAccessRule(new FileSystemAccessRule(service, FileSystemRights.Read, AccessControlType.Allow));
+        new FileInfo(path).SetAccessControl(s);
     }
 }

@@ -111,9 +111,16 @@ public sealed class BackupScheduler(Db db, IDataProtectionProvider dp, IConfigur
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            return $"Der Dienst kann nicht in {folder} schreiben: {e.Message}";
+            return $"Der Dienst kann nicht in {folder} schreiben: {e.Message}" + RightsHint(folder);
         }
     }
+
+    /// <summary>Wem das Schreibrecht fehlt: lokal dem Dienstkonto, auf einer Freigabe dem Computerkonto des Servers.</summary>
+    public static string RightsHint(string folder) =>
+        !OperatingSystem.IsWindows() ? ""
+        : folder.StartsWith(@"\\", StringComparison.Ordinal)
+            ? $" Auf der Freigabe braucht das Computerkonto {Environment.MachineName}$ Schreibrecht."
+            : $" Bitte dem Konto «{ReleaseMaster.Setup.ServiceAccount.AccountName}» das Recht «Ändern» auf den Ordner geben.";
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {

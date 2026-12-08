@@ -29,7 +29,7 @@
           <File Id="ServiceExe" Source="$(var.PublishDir)\ReleaseMaster.exe" KeyPath="yes" />
           <ServiceInstall Id="ServiceInstall" Name="ReleaseMaster" DisplayName="Release Master"
                           Description="Release Notes erstellen, freigeben und nachweisen."
-                          Type="ownProcess" Start="auto" ErrorControl="normal" />
+                          Type="ownProcess" Start="auto" ErrorControl="normal" Account="NT SERVICE\ReleaseMaster" />
           <ServiceControl Id="ServiceControl" Name="ReleaseMaster" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
           <!-- Update-Helfer: dieselbe Programmdatei mit vollen Rechten, startet nur, wenn der Dienst ein geprüftes Update übergibt.
                Er prüft das Setup selbst noch einmal und installiert es; danach beendet er sich. -->
@@ -54,6 +54,8 @@
     <CustomAction Id="RunConfigure" FileRef="ServiceExe" Execute="deferred" Impersonate="no" Return="check" 
                   ExeCommand="configure --mode &quot;[MODE]&quot; --port &quot;[PORT]&quot; --host &quot;[HOSTNAME]&quot; --cert-thumbprint &quot;[CERT_THUMBPRINT]&quot; --auth &quot;[AUTH]&quot; --admin-group &quot;[ADMIN_GROUP]&quot; --initial-admin &quot;[INITIAL_ADMIN]&quot;" />
 
+    <CustomAction Id="GrantServiceAccount" FileRef="ServiceExe" Execute="deferred" Impersonate="no" Return="check" ExeCommand="dienstkonto" />
+
     <!-- Daten und Konfiguration bleiben beim Deinstallieren erhalten; nur die Firewallregel wird entfernt. -->
     <CustomAction Id="RemoveFirewallRule" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
                   ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall delete rule name=&quot;Release Master&quot;" />
@@ -63,6 +65,9 @@
       <!-- Bei einer Reparatur nur für Administratoren: Windows führt sie auch für normale Benutzer mit vollen Rechten aus,
            und diese könnten sonst über ADMIN_GROUP oder AUTH die Anmeldung umstellen. -->
       <Custom Action="RunConfigure" After="RollbackConfigure" Condition="NOT REMOVE~=&quot;ALL&quot; AND (NOT Installed OR AdminUser)" />
+      <!-- Nach dem Einrichten der Dienste, vor dem Start: Rechte für NT SERVICE\ReleaseMaster ergänzen (Datenordner,
+           Zertifikat, Sicherungsordner, Start des Update-Helfers). Ergänzt nur, nimmt nichts weg. -->
+      <Custom Action="GrantServiceAccount" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RemoveFirewallRule" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
 

@@ -142,6 +142,15 @@ jobs:
           if ((Invoke-RestMethod http://127.0.0.1:5080/api/audit -WebSession $s).Count -lt 2) { exit 1 }
           if (-not (Invoke-RestMethod http://127.0.0.1:5080/api/audit/verify -WebSession $s).ok) { exit 1 }
           if ((Invoke-WebRequest http://127.0.0.1:5080/ -UseBasicParsing).StatusCode -ne 200) { exit 1 }
+          # Der Dienst läuft unter dem eigenen Konto, nicht als LocalSystem; config.json kann er nur lesen.
+          $svc = Get-CimInstance Win32_Service -Filter "Name='ReleaseMaster'"
+          if ($svc.StartName -ne 'NT SERVICE\ReleaseMaster') { "Dienst läuft unter $($svc.StartName)"; exit 1 }
+          $cfgRule = (Get-Acl "$env:ProgramData\ReleaseMaster\config.json").Access | Where-Object { $_.IdentityReference.Value -eq 'NT SERVICE\ReleaseMaster' }
+          if (-not $cfgRule -or ($cfgRule.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::WriteData)) { "config.json für den Dienst nicht nur lesbar"; $cfgRule | Format-List; exit 1 }
+          $dirRule = (Get-Acl "$env:ProgramData\ReleaseMaster").Access | Where-Object { $_.IdentityReference.Value -eq 'NT SERVICE\ReleaseMaster' }
+          if (-not ($dirRule.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Modify)) { "Dienst darf im Datenverzeichnis nicht schreiben"; exit 1 }
+          $helperRule = (Get-Acl "$env:ProgramData\ReleaseMaster-Update").Access | Where-Object { $_.IdentityReference.Value -eq 'NT SERVICE\ReleaseMaster' }
+          if ($helperRule) { "Dienst hat Rechte im Ordner des Update-Helfers"; exit 1 }
           # Das Datenverzeichnis darf für gewöhnliche Benutzer nicht lesbar sein.
           $acl = (Get-Acl "$env:ProgramData\ReleaseMaster").Access | ForEach-Object { $_.IdentityReference.Value }
           if ($acl -match 'Users|Benutzer|Everyone|Jeder') { $acl; exit 1 }
@@ -230,6 +239,11 @@ jobs:
           if (-not (Get-ChildItem "$env:ProgramData\ReleaseMaster\backups\Vor-Wiederherstellung_*.rmbackup")) { "Sicherheitskopie fehlt"; exit 1 }
           # Automatische Sicherung in einen Ordner, sofort ausgelöst.
           New-Item -ItemType Directory -Force C:\rm-sicherung | Out-Null
+          # Wie in der Anleitung: Ein neuer lokaler Sicherungsordner braucht Schreibrecht für das Dienstkonto.
+          icacls C:\rm-sicherung /inheritance:r /grant:r "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" | Out-Null
+          $denied = Invoke-WebRequest http://127.0.0.1:5080/api/backup/test-folder -Method Post -ContentType 'application/json' -Body '{"folder":"C:\\rm-sicherung"}' -WebSession $s -SkipHttpErrorCheck
+          if ($denied.StatusCode -ne 400 -or $denied.Content -notmatch 'NT SERVICE') { "Fehlendes Recht nicht erkannt: $($denied.StatusCode) $($denied.Content)"; exit 1 }
+          icacls C:\rm-sicherung /grant "NT SERVICE\ReleaseMaster:(OI)(CI)M" | Out-Null
           Invoke-RestMethod http://127.0.0.1:5080/api/backup/settings -Method Put -ContentType 'application/json' -Body '{"enabled":true,"folder":"C:\\rm-sicherung","time":"02:00","keep":3,"encrypt":true,"password":"ci-sicherung-passwort"}' -WebSession $s | Out-Null
           Invoke-RestMethod http://127.0.0.1:5080/api/backup/run -Method Post -WebSession $s | Out-Null
           if (-not (Get-ChildItem C:\rm-sicherung\ReleaseMaster_*.rmbackup)) { "Automatische Sicherung fehlt"; exit 1 }

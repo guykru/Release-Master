@@ -83,7 +83,7 @@ public sealed class ReviewPackage2Tests
         // Wiederherstellen einer Sicherung ohne Geheimnis lässt das hier eingetragene stehen.
         var p = Backups.Check(new MemoryStream(Backup(d)), null, Backups.WorkDir(d.Dir));
         Backups.Restore(d.Db, d.Dir, p, "admin");
-        Assert.Contains("streng-geheim", File.ReadAllText(AppConfig.PathIn(d.Dir)));
+        Assert.Equal("streng-geheim", (string?)AppConfig.ReadMerged(d.Dir)["Auth"]!["Oidc"]!["ClientSecret"]);
     }
 
     [Fact]

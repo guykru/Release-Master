@@ -18,6 +18,10 @@ if (args is ["notfall-admin", ..])
 if (args is ["sign-update", ..])
     return ReleaseMaster.Update.SignUpdateCommand.Run(args, Environment.GetEnvironmentVariable(ReleaseMaster.Update.SignUpdateCommand.KeyVariable), Console.Out);
 
+// Vom Setup aufgerufen: Rechte für das Dienstkonto NT SERVICE\ReleaseMaster (Windows).
+if (args is ["dienstkonto"])
+    return ServiceAccount.Run(Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.Out);
+
 // Update-Helfer: installiert mit vollen Rechten, was der Dienst geprüft übergibt, und prüft es selbst noch einmal.
 if (args is ["updater"])
     return ReleaseMaster.Update.UpdateHelperCommand.Run(args);
@@ -97,6 +101,19 @@ if (AuthSetup.Mode(builder.Configuration, db) == AuthModes.Local && !Users.Any(d
 
 var app = builder.Build();
 if (listen.Warning is not null) app.Logger.LogWarning("{Warning}", listen.Warning);
+if (OperatingSystem.IsWindows() && listen.Warning?.StartsWith(ListenPlan.KeyAccessDenied, StringComparison.Ordinal) == true)
+{
+    try
+    {
+        if (new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.StartWindowsHelper)
+            .RequestCertificateFix(DateTime.UtcNow))
+            app.Logger.LogWarning("Update-Helfer gebeten, das Leserecht auf das HTTPS-Zertifikat nachzutragen.");
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException or ReleaseMaster.Update.UpdateException)
+    {
+        app.Logger.LogWarning("Update-Helfer konnte nicht angestossen werden: {Message}", e.Message);
+    }
+}
 if (listen.UrlsIgnored && !string.IsNullOrEmpty(app.Configuration["Urls"]))
     app.Logger.LogWarning("Die Einstellung Urls wird im Servermodus ohne Anmeldung ignoriert.");
 

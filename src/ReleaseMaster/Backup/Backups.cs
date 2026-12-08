@@ -20,7 +20,7 @@ public static partial class Backups
     public const int Format = 1;
     public const string SafetyPrefix = "Vor-Wiederherstellung_";
     private const string DbEntry = "releasemaster.db", ManifestEntry = "manifest.json", SettingsEntry = "settings.json";
-    private static readonly string[] CarriedSections = ["Auth", "General"];
+    private static readonly string[] CarriedSections = AppConfig.OverlaySections;
 
     public static string WorkDir(string dataDir) => Path.Combine(dataDir, "restore-tmp");
     public static string SafetyDir(string dataDir) => Path.Combine(dataDir, "backups");
@@ -205,28 +205,25 @@ public static partial class Backups
     private static JsonObject CarriedSettings(string dataDir, bool secrets)
     {
         var result = new JsonObject();
-        var path = AppConfig.PathIn(dataDir);
-        if (!File.Exists(path)) return result;
-        if (JsonNode.Parse(File.ReadAllText(path), documentOptions: AppConfig.ReadOptions) is not JsonObject root) return result;
+        var root = AppConfig.ReadMerged(dataDir);
         foreach (var name in CarriedSections)
             if (root[name] is JsonObject section) result[name] = section.DeepClone();
         if (!secrets && result["Auth"]?["Oidc"] is JsonObject oidc) oidc.Remove("ClientSecret");
         return result;
     }
 
+    /// <summary>Schreibt Anmeldung und Allgemeines nach config.app.json; config.json kann der Dienst nur lesen.</summary>
     private static void ApplySettings(string dataDir, string json)
     {
         if (JsonNode.Parse(json) is not JsonObject carried || carried.Count == 0) return;
-        var path = AppConfig.PathIn(dataDir);
-        var root = File.Exists(path) && JsonNode.Parse(File.ReadAllText(path), documentOptions: AppConfig.ReadOptions) is JsonObject o ? o : new JsonObject();
+        var current = AppConfig.ReadMerged(dataDir);
+        var overlay = AppConfig.Read(AppConfig.OverlayIn(dataDir)) ?? new JsonObject();
         // Fehlt das Geheimnis in der Sicherung (ohne Passwort gesichert), bleibt das hier eingetragene stehen.
-        var secret = root["Auth"]?["Oidc"]?["ClientSecret"]?.DeepClone();
+        var secret = current["Auth"]?["Oidc"]?["ClientSecret"]?.DeepClone();
         foreach (var name in CarriedSections)
-            if (carried[name] is JsonObject section) root[name] = section.DeepClone();
-        if (secret is not null && root["Auth"]?["Oidc"] is JsonObject oidc && oidc["ClientSecret"] is null) oidc["ClientSecret"] = secret;
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(tmp, path, overwrite: true);
+            if (carried[name] is JsonObject section) overlay[name] = section.DeepClone();
+        if (secret is not null && overlay["Auth"]?["Oidc"] is JsonObject oidc && oidc["ClientSecret"] is null) oidc["ClientSecret"] = secret;
+        AppConfig.Write(AppConfig.OverlayIn(dataDir), overlay);
     }
 
     /// <summary>Grösste Datenbank, die aus einer Sicherung entpackt wird (Schutz gegen präparierte ZIP-Dateien).</summary>
