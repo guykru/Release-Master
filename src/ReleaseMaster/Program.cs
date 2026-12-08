@@ -94,6 +94,7 @@ CockpitApi.Map(app);
 CalendarApi.Map(app);
 DistributionApi.Map(app);
 AuditorApi.Map(app);
+AppApi.Map(app);
 AssistantApi.Map(app);
 AdminApi.Map(app, dataDir);
 BackupApi.Map(app, dataDir);
