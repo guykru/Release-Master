@@ -3,6 +3,7 @@ name: Build Installer
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -87,12 +88,14 @@ jobs:
           timestamp-digest: SHA256
 
       - name: WiX installieren
-        run: dotnet tool install --global wix --version 5.0.2
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
 
       - name: MSI bauen
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          wix build installer/Package.wxs -arch x64 -d "PublishDir=$PWD\publish" -d "Version=$env:VERSION" -d "Manufacturer=$env:MANUFACTURER" -o "out\ReleaseMaster-$env:VERSION.msi"
+          wix build installer/Package.wxs installer/SetupDialogs.wxs -arch x64 -culture de-DE -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "PublishDir=$PWD\publish" -d "Version=$env:VERSION" -d "Manufacturer=$env:MANUFACTURER" -o "out\ReleaseMaster-$env:VERSION.msi"
 
       - name: MSI signieren
         if: env.AZURE_CLIENT_ID != ''
@@ -128,12 +131,73 @@ jobs:
           $acl = (Get-Acl "$env:ProgramData\ReleaseMaster").Access | ForEach-Object { $_.IdentityReference.Value }
           if ($acl -match 'Users|Benutzer|Everyone|Jeder') { $acl; exit 1 }
 
+      - name: Als Server einrichten und prüfen
+        run: |
+          $msi = (Get-ChildItem out\*.msi).FullName
+          $cfg = "$env:ProgramData\ReleaseMaster\config.json"
+          # Scheitert der Dienststart (Port belegt), wird die Einrichtung zurückgesetzt: config.json wie vorher, keine Firewallregel.
+          $before = (Get-FileHash $cfg).Hash
+          $blocker = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 8444)
+          $blocker.Start()
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn REINSTALL=ALL REINSTALLMODE=vomus MODE=Server PORT=8444 ADMIN_GROUP=RM-Admins /l*v busy.log" -Wait -PassThru
+          $blocker.Stop()
+          if ($p.ExitCode -eq 0) { "Installation trotz belegtem Port erfolgreich"; exit 1 }
+          if (-not (Select-String -Path "$env:ProgramData\ReleaseMaster\setup.log" -Pattern 'Port 8444 ist bereits' -Quiet)) { "setup.log ohne Grund für belegten Port"; exit 1 }
+          if ((Get-FileHash $cfg).Hash -ne $before) { "config.json nicht zurückgesetzt"; Get-Content $cfg; exit 1 }
+          if (Get-NetFirewallRule -DisplayName 'Release Master' -ErrorAction SilentlyContinue) { "Firewallregel nach Abbruch noch da"; exit 1 }
+          foreach ($i in 1..30) { try { Invoke-RestMethod http://127.0.0.1:5080/api/health | Out-Null; break } catch { Start-Sleep -Seconds 2 } }
+
+          # Fehlerhafte Angaben müssen die Installation abbrechen und den Grund in setup.log hinterlassen.
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn MODE=Server PORT=abc ADMIN_GROUP=RM-Admins /l*v bad.log" -Wait -PassThru
+          if ($p.ExitCode -eq 0) { "Ungültiger Port wurde angenommen"; exit 1 }
+          if (-not (Select-String -Path "$env:ProgramData\ReleaseMaster\setup.log" -Pattern 'Port' -Quiet)) { "setup.log ohne Grund"; exit 1 }
+
+          # Reparatur mit Servermodus (dieselbe Version, deshalb REINSTALL).
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn REINSTALL=ALL REINSTALLMODE=vomus MODE=Server PORT=8443 HOSTNAME=rm-test.example AUTH=Local /l*v server.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content server.log -Tail 80; Get-Content "$env:ProgramData\ReleaseMaster\setup.log" -ErrorAction SilentlyContinue; exit 1 }
+          Get-Content $cfg
+          $r = $null
+          foreach ($i in 1..30) {
+            try { $r = Invoke-RestMethod https://127.0.0.1:8443/api/health -SkipCertificateCheck; break } catch { Start-Sleep -Seconds 2 }
+          }
+          if ($null -eq $r -or $r.status -ne 'ok') { "HTTPS antwortet nicht"; Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='ReleaseMaster'} -MaxEvents 10 | Format-List TimeCreated, Message; exit 1 }
+          # Daten aus dem Einzelplatzbetrieb sind noch da.
+          # Ohne Anmeldung keine Daten; mit dem Benutzer aus der Ersteinrichtung sind sie da.
+          try { Invoke-RestMethod https://127.0.0.1:8443/api/releases -SkipCertificateCheck; "Daten ohne Anmeldung lesbar"; exit 1 } catch { }
+          Invoke-RestMethod https://127.0.0.1:8443/api/auth/login -SkipCertificateCheck -Method Post -ContentType 'application/json' -Body '{"login":"ci","password":"ci-passwort-lang-genug"}' -SessionVariable s | Out-Null
+          if ((Invoke-RestMethod https://127.0.0.1:8443/api/releases -SkipCertificateCheck -WebSession $s).Count -lt 1) { "Daten fehlen"; exit 1 }
+          # Server: HTTPS im Netz, der alte HTTP-Port ist zu.
+          try { Invoke-RestMethod http://127.0.0.1:5080/api/health -TimeoutSec 3; "HTTP 5080 offen"; exit 1 } catch { }
+          $listen = Get-NetTCPConnection -LocalPort 8443 -State Listen
+          if ($listen.LocalAddress -notcontains '0.0.0.0') { $listen; "Server lauscht nicht im Netz"; exit 1 }
+          # Fremde Hostnamen werden abgewiesen (Schutz gegen DNS-Rebinding).
+          $code = try { (Invoke-WebRequest https://127.0.0.1:8443/api/health -SkipCertificateCheck -Headers @{Host='evil.example'}).StatusCode } catch { $_.Exception.Response.StatusCode.value__ }
+          if ($code -ne 400) { "Hostfilter greift nicht ($code)"; exit 1 }
+          if (-not (Get-NetFirewallRule -DisplayName 'Release Master' -ErrorAction SilentlyContinue)) { "Firewallregel fehlt"; exit 1 }
+          $port = (Get-NetFirewallRule -DisplayName 'Release Master' | Get-NetFirewallPortFilter).LocalPort
+          if ($port -ne '8443') { "Firewallregel hat Port $port"; exit 1 }
+
+          # Erneute Installation ohne Angaben ändert die Einrichtung nicht.
+          $hash = (Get-FileHash $cfg).Hash
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn REINSTALL=ALL REINSTALLMODE=vomus /l*v repair.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content repair.log -Tail 60; exit 1 }
+          if ((Get-FileHash $cfg).Hash -ne $hash) { "config.json wurde verändert"; exit 1 }
+
+          # Deinstallieren: Firewallregel weg, Daten bleiben.
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn /l*v remove.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content remove.log -Tail 60; exit 1 }
+          if (Get-NetFirewallRule -DisplayName 'Release Master' -ErrorAction SilentlyContinue) { "Firewallregel noch da"; exit 1 }
+          if (-not (Test-Path "$env:ProgramData\ReleaseMaster\releasemaster.db")) { "Datenbank wurde gelöscht"; exit 1 }
+          if (-not (Test-Path $cfg)) { "config.json wurde gelöscht"; exit 1 }
+
       - uses: actions/upload-artifact@v4
         with:
           name: ReleaseMaster-${{ env.VERSION }}
           path: out/*.msi
 
   macos:
+    # Mac-Minuten zählen bei privaten Repositorys zehnfach: nur auf main, bei Versionen (Tag v…) und von Hand.
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     strategy:
       matrix:
@@ -159,6 +223,16 @@ jobs:
           mkdir -p pkgroot/usr/local/lib out
           cp -R installer/macos/root/ pkgroot/
           cp -R publish pkgroot/usr/local/lib/releasemaster
+          cp installer/macos/uninstall.sh pkgroot/usr/local/lib/releasemaster/uninstall.sh
+          chmod 755 pkgroot/usr/local/lib/releasemaster/uninstall.sh
+          # Zwei kleine Programme in «Programme»: Oberfläche öffnen und Deinstallieren.
+          mkdir -p pkgroot/Applications
+          osacompile -o "pkgroot/Applications/Release Master.app" installer/macos/apps/open.applescript
+          osacompile -o "pkgroot/Applications/Release Master deinstallieren.app" installer/macos/apps/uninstall.applescript
+          for app in "Release Master" "Release Master deinstallieren"; do
+            plutil -replace CFBundleIdentifier -string "ch.releasemaster.$(echo "$app" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')" "pkgroot/Applications/$app.app/Contents/Info.plist"
+            plutil -replace CFBundleShortVersionString -string "$VERSION" "pkgroot/Applications/$app.app/Contents/Info.plist"
+          done
 
       - name: Zertifikate laden
         if: env.MACOS_CERT_P12_BASE64 != ''
@@ -176,10 +250,16 @@ jobs:
         run: |
           find pkgroot/usr/local/lib/releasemaster -type f \( -name "*.dylib" -o -name "ReleaseMaster" \) -print0 |
             xargs -0 codesign --force --timestamp --options runtime --entitlements installer/macos/entitlements.plist --sign "Developer ID Application"
+          for app in pkgroot/Applications/*.app; do
+            codesign --force --deep --timestamp --options runtime --sign "Developer ID Application" "$app"
+          done
 
       - name: Paket bauen
         run: |
-          pkgbuild --root pkgroot --scripts installer/macos/scripts --identifier ch.releasemaster.app --version "$VERSION" --install-location / "out/unsigned.pkg"
+          # Programme nicht «verschiebbar»: sonst installiert macOS sie an den Ort einer gleichnamigen App statt nach /Applications.
+          pkgbuild --analyze --root pkgroot components.plist
+          i=0; while plutil -extract $i xml1 -o /dev/null components.plist 2>/dev/null; do plutil -replace $i.BundleIsRelocatable -bool NO components.plist; i=$((i+1)); done
+          pkgbuild --root pkgroot --component-plist components.plist --scripts installer/macos/scripts --identifier ch.releasemaster.app --version "$VERSION" --install-location / "out/unsigned.pkg"
           PKG="out/ReleaseMaster-$VERSION-${{ matrix.rid }}.pkg"
           if [ -n "$MACOS_CERT_P12_BASE64" ]; then
             productsign --timestamp --sign "Developer ID Installer" out/unsigned.pkg "$PKG"
@@ -197,6 +277,17 @@ jobs:
           sudo installer -pkg out/*.pkg -target /
           sleep 8
           curl -fsS http://127.0.0.1:5080/api/health || { sudo cat /Library/Logs/ReleaseMaster.log; exit 1; }
+          test -d "/Applications/Release Master.app" || { echo "Programm fehlt"; exit 1; }
+          test -d "/Applications/Release Master deinstallieren.app" || { echo "Deinstallationsprogramm fehlt"; exit 1; }
+          # Deinstallieren ohne --purge: Dienst und Programme weg, Daten bleiben.
+          sudo /usr/local/lib/releasemaster/uninstall.sh
+          sleep 2
+          ! curl -fsS -m 3 http://127.0.0.1:5080/api/health || { echo "Dienst läuft noch"; exit 1; }
+          test ! -e /Library/LaunchDaemons/ch.releasemaster.service.plist || { echo "LaunchDaemon noch da"; exit 1; }
+          test ! -e "/Applications/Release Master.app" || { echo "Programm noch da"; exit 1; }
+          test ! -e /usr/local/lib/releasemaster || { echo "Programmverzeichnis noch da"; exit 1; }
+          ! pkgutil --pkgs | grep -q ch.releasemaster.app || { echo "Paket noch registriert"; exit 1; }
+          sudo test -f "/Library/Application Support/ReleaseMaster/releasemaster.db" || { echo "Daten gelöscht"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -205,7 +296,7 @@ jobs:
 
   screenshots:
     # Hält die Bilder im README aktuell: startet die Anwendung und fotografiert sie.
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     # Nur auf die Tests warten, nicht auf die Installer-Bauten (macOS ist davon unabhängig).
     needs: [test]
     runs-on: ubuntu-latest

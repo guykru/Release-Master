@@ -1,0 +1,71 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+
+namespace ReleaseMaster.Setup;
+
+/// <summary>Ob die Anwendung jede Anfrage an /api nur nach erfolgreicher Anmeldung beantwortet.</summary>
+public static class AuthSupport
+{
+    // Die Anmeldung wird für alle /api-Aufrufe ausser health, auth/* und setup erzwungen (siehe Auth/AuthSetup.cs).
+    // Nur deshalb darf ein Server im Netz erreichbar sein; wer das abschaltet, muss hier false setzen.
+    public const bool Available = true;
+}
+
+/// <summary>Wo und wie Kestrel lauscht, abgeleitet aus der Konfiguration.</summary>
+public sealed record ListenPlan(bool AnyIp, int Port, X509Certificate2? Certificate, string? Warning)
+{
+    /// <summary>Im Servermodus ohne Anmeldung darf auch eine von Hand gesetzte «Urls» den Dienst nicht ins Netz bringen.</summary>
+    public bool UrlsIgnored { get; init; }
+
+    public static ListenPlan Resolve(IConfiguration c, bool authAvailable, Func<string, X509Certificate2?> loadByThumbprint)
+    {
+        var isServer = string.Equals(c["Server:Mode"], "Server", StringComparison.OrdinalIgnoreCase);
+        var port = int.TryParse(c["Server:Port"], out var p) && p is >= 1 and <= 65535
+            ? p
+            : isServer ? ConfigureCommand.ServerPort : ConfigureCommand.DesktopPort;
+        if (!isServer) return new(false, port, null, null);
+        if (!authAvailable) return ResolveServer(c, port, false, loadByThumbprint) with { UrlsIgnored = true };
+        return ResolveServer(c, port, true, loadByThumbprint);
+    }
+
+    private static ListenPlan ResolveServer(IConfiguration c, int port, bool authAvailable, Func<string, X509Certificate2?> loadByThumbprint)
+    {
+
+        var (cert, error) = LoadCertificate(c, loadByThumbprint);
+        if (cert is null)
+            return new(false, ConfigureCommand.DesktopPort, null,
+                $"Servermodus, aber kein nutzbares HTTPS-Zertifikat: {error} Der Dienst ist nur lokal über http://127.0.0.1:{ConfigureCommand.DesktopPort} erreichbar.");
+        if (!authAvailable)
+            return new(false, port, cert,
+                $"Servermodus: Die Anmeldung ist in dieser Version noch nicht verfügbar. Der Dienst ist deshalb nur lokal über https://127.0.0.1:{port} erreichbar.");
+        var expiry = cert.NotAfter < DateTime.Now.AddDays(30)
+            ? $"Das HTTPS-Zertifikat läuft am {cert.NotAfter:dd.MM.yyyy} ab. Bitte rechtzeitig ersetzen."
+            : null;
+        return new(true, port, cert, expiry);
+    }
+
+    private static (X509Certificate2? Cert, string? Error) LoadCertificate(IConfiguration c, Func<string, X509Certificate2?> loadByThumbprint)
+    {
+        var thumbprint = c["Https:CertificateThumbprint"];
+        if (!string.IsNullOrEmpty(thumbprint))
+        {
+            var cert = loadByThumbprint(thumbprint);
+            return cert is { HasPrivateKey: true }
+                ? (cert, null)
+                : (null, $"Zertifikat {thumbprint} fehlt im Speicher oder hat keinen privaten Schlüssel.");
+        }
+        var path = c["Https:CertificatePath"];
+        if (string.IsNullOrEmpty(path)) return (null, "Es ist kein Zertifikat angegeben.");
+        if (!File.Exists(path)) return (null, $"Zertifikatsdatei {path} wurde nicht gefunden.");
+        try
+        {
+            // Kein EphemeralKeySet: Windows (SChannel) kann TLS nur mit einem gespeicherten Schlüssel anbieten.
+            var cert = new X509Certificate2(path, c["Https:CertificatePassword"]);
+            return cert.HasPrivateKey ? (cert, null) : (null, $"Zertifikatsdatei {path} enthält keinen privaten Schlüssel.");
+        }
+        catch (CryptographicException e)
+        {
+            return (null, $"Zertifikatsdatei {path} liess sich nicht öffnen ({e.Message}).");
+        }
+    }
+}
