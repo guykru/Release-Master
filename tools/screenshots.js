@@ -130,7 +130,28 @@ const PW = 'beispiel-passwort-1234';
   const recvCtx = await ctx(); const recv = await recvCtx.newPage(); recv.on('pageerror', e => errors.push(e.message));
   await recv.goto(sent.links[1].url.replace(/^https?:\/\/[^/]+/, BASE)); await recv.locator('.pubcard').first().waitFor(); await shot(recv, 'empfang');
 
-  await admin.goto(BASE + `/#/release/${cur}`); await admin.locator('.gates li').first().waitFor(); await shot(admin, 'cockpit');
+  // Applikationsliste: Excel über die Oberfläche, Word über die Schnittstelle, dann mit dem aktuellen Release verknüpfen.
+  const sample = (f) => require('path').join(__dirname, 'beispiele', f);
+  await call(admin, 'POST', '/api/apps', { name: 'Kernbanken-System', customer: 'Musterbank AG', version: '2026.09', owner: 'R. Meier', criticality: 'sehr hoch', vendor: 'intern', operatingHours: '24/7', dataClass: 'streng vertraulich' });
+  await call(admin, 'POST', '/api/apps', { name: 'E-Banking Portal', customer: 'Musterbank AG', version: '8.2', owner: 'T. Frei', criticality: 'hoch', vendor: 'Partner X', operatingHours: '24/7', dataClass: 'vertraulich' });
+  await admin.goto(BASE + '/#/applikationen/import');
+  await admin.setInputFiles('input[type=file]', sample('Applikationsliste_2026.xlsx'));
+  await admin.getByText('Welches Tabellenblatt?').waitFor(); await shot(admin, 'app-import-datei');
+  await admin.getByRole('button', { name: 'Weiter zu den Spalten' }).click(); await admin.locator('.valrow').first().waitFor();
+  await admin.getByLabel('Feld für Bemerkung intern').selectOption('Nicht übernehmen'); await shot(admin, 'app-import-spalten');
+  await admin.getByRole('button', { name: 'Vorschau anzeigen' }).click(); await admin.getByRole('button', { name: /Import speichern/ }).waitFor(); await shot(admin, 'app-import-vorschau');
+  await admin.getByRole('button', { name: /Import speichern/ }).click(); await admin.getByText('Import gespeichert').waitFor();
+  const word = await admin.request.post(BASE + '/api/apps/import/read?name=Systemuebersicht_KSN.docx', { data: require('fs').readFileSync(sample('Systemuebersicht_KSN.docx')), headers: { 'Content-Type': 'application/octet-stream' } });
+  const wr = await word.json(); const wt = wr.tables[1];
+  await call(admin, 'POST', '/api/apps/import/commit', { file: wr.file, table: wt.name, header: wt.header, rows: wt.rows, lines: wt.lines, mapping: wt.mapping.map(m => m.field),
+    defaultCustomer: 'Kantonsspital Nord', retireMissing: false, fileHash: wr.hash, saveTemplate: true });
+  const apps = await call(admin, 'GET', '/api/apps');
+  const appId = (n) => apps.find(a => a.name === n).id;
+  await call(admin, 'PUT', `/api/releases/${cur}/apps`, { appIds: [appId('Kernbanken-System'), appId('Zahlungsverkehr SIC/euroSIC'), appId('Instant Payments Gateway')] });
+  await call(admin, 'PUT', `/api/releases/${old}/apps`, { appIds: [appId('Kernbanken-System')] });
+  await admin.goto(BASE + `/#/applikationen/${appId('Kernbanken-System')}`); await admin.locator('.panel .relline').first().waitFor(); await shot(admin, 'applikationen');
+
+  await admin.goto(BASE + `/#/release/${cur}`); await admin.locator('.applist li').first().waitFor(); await shot(admin, 'cockpit');
   await admin.goto(BASE + `/#/board/${cur}/${e2}`); await admin.locator('.panel').first().waitFor(); await shot(admin, 'board-panel');
   await admin.goto(BASE + '/#/kalender/2026-12'); await admin.locator('.cal .day').first().waitFor(); await shot(admin, 'kalender');
   await admin.goto(BASE + `/#/verteilen/${old}`); await admin.locator('tbody tr').first().waitFor(); await shot(admin, 'verteilen');

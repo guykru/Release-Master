@@ -30,7 +30,7 @@ und läuft on-premise.
 
 ## Ablauf eines Release
 
-1. **Sammeln:** Einträge auf dem Board erfassen oder aus Word, Excel und CSV importieren.
+1. **Sammeln:** Einträge auf dem Board erfassen oder aus Word, Excel und CSV importieren; betroffene Applikationen aus der Applikationsliste verknüpfen.
 2. **Bearbeiten:** Ein Klick auf eine Karte öffnet das Detail-Panel mit den Texten für IT-Betrieb,
    Fachbereich und Management, dem Überblick und den Kommentaren.
 3. **Planen:** Im Kalender ein Datum ausserhalb der Freeze-Fenster wählen; Konflikte meldet die App vorher.
@@ -73,7 +73,22 @@ und läuft on-premise.
 | **Import** | Word (.docx), Excel (.xlsx) und CSV werden auf dem Server gelesen. Jeder erkannte Eintrag erhält eine Ampel für die Sicherheit der Erkennung. |
 | **Kommentare und Präsenz** | Kommentare mit `@Benutzername`. Sperre während der Bearbeitung, Revisionen gegen Überschreiben, Anzeige, wer gerade aktiv ist. |
 | **Release-Diff und Zeitleiste** | Was sich seit der letzten Freigabe geändert hat; alle Releases eines Kunden in zeitlicher Folge. |
-| **Suchen mit Strg K** | Releases, Einträge und Seiten finden, auf dem Mac mit Cmd K. |
+| **Suchen mit Strg K** | Releases, Einträge, Applikationen und Seiten finden, auf dem Mac mit Cmd K. |
+
+### Applikationsliste
+
+| | |
+|---|---|
+| **Inventar** | Alle Applikationen je Kunde mit Version, Verantwortlichen, Kritikalität (sehr hoch, hoch, mittel, tief), Status, Lieferant, Datenklasse, Betriebszeit und Beschreibung. Spalten ohne eigenes Feld bleiben als «Weitere Angaben» erhalten und sind durchsuchbar. |
+| **Import aus Excel und Word** | In vier Schritten: Datei wählen (jedes Excel-Blatt und jede Tabelle in Word, auch CSV), Spalten zuordnen mit Vorschlag und Übersetzung eigener Stufen («Stufe 1» → sehr hoch), Vorschau mit Neu, Geändert (alt → neu) und Fehlern, Speichern. Name und Kunde erkennen eine Applikation wieder: ein zweiter Import aktualisiert, statt doppelt anzulegen; leere Zellen überschreiben nichts. Die Zuordnung lässt sich als Vorlage merken. Fehlt eine Applikation in der Datei, bleibt sie unverändert oder wird auf Wunsch ausser Betrieb gesetzt, aber nur beim Kunden der Datei. |
+| **Verknüpfung mit Releases** | Im Cockpit hält «Betroffene Applikationen» fest, was ein Release betrifft. Das Detail einer Applikation zeigt ihre Releases und woher jeder Wert stammt (Datei, Blatt, Zeile). Ein Import ist ein Eintrag im Audit-Trail mit Prüfsumme der Datei. |
+
+<table>
+<tr><td><img src="docs/screenshots/applikationen.png" alt="Applikationsliste mit Detail und verknüpften Releases"><br><sub>Applikationsliste mit Detail</sub></td>
+<td><img src="docs/screenshots/app-import-spalten.png" alt="Import: Spalten zuordnen und Werte übersetzen"><br><sub>Import: Spalten zuordnen</sub></td></tr>
+<tr><td><img src="docs/screenshots/app-import-vorschau.png" alt="Import: Vorschau mit neuen, geänderten und fehlerhaften Zeilen"><br><sub>Import: Vorschau vor dem Speichern</sub></td>
+<td><img src="docs/screenshots/app-import-datei.png" alt="Import: Tabellenblatt wählen"><br><sub>Import: Blatt oder Word-Tabelle wählen</sub></td></tr>
+</table>
 
 ### Verteilen und nachweisen
 
@@ -100,10 +115,10 @@ und läuft on-premise.
 | Rolle | Darf |
 |---|---|
 | Leser | alles sehen und kommentieren |
-| Autor | Releases und Einträge erfassen, Empfänger pflegen und verteilen, Einführung verschieben |
+| Autor | Releases und Einträge erfassen, Empfänger pflegen und verteilen, Einführung verschieben, Applikationen erfassen, importieren und mit Releases verknüpfen |
 | Prüfer | Einträge auf dem Board als zweite Person freigeben |
 | Freigeber | Go oder No-Go für ein ganzes Release, archivieren |
-| Administrator | Einstellungen, Benutzer, Freeze-Fenster, Termine und Prüfer-Links |
+| Administrator | Einstellungen, Benutzer, Freeze-Fenster, Termine, Prüfer-Links, Applikationen löschen |
 
 Eine Person kann mehrere Rollen haben. Sobald es zwei Administratoren gibt, wird eine neue Freigeber- oder
 Administratorrolle erst wirksam, wenn die andere Person sie bestätigt.

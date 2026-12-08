@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -31,6 +31,7 @@ public sealed class Db(string path, bool pooling = true)
             if (version < 1) CreateV1(tx);
             if (version < 2) MigrateV2(tx);
             if (version < 3) MigrateV3(tx);
+            if (version < 4) MigrateV4(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -131,6 +132,26 @@ public sealed class Db(string path, bool pooling = true)
               id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id INTEGER NOT NULL, release_id INTEGER NOT NULL, ts TEXT NOT NULL,
               user TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, content TEXT NOT NULL);
             CREATE INDEX entry_history_release ON entry_history(release_id, ts);
+            """);
+    }
+
+    /// <summary>Schema 4: Applikationsliste, Verknüpfung zu Releases und Vorlagen für den Import.</summary>
+    private static void MigrateV4(Tx tx)
+    {
+        tx.Exec("""
+            CREATE TABLE applications(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE, customer TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
+              version TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', criticality TEXT NOT NULL DEFAULT '',
+              status TEXT NOT NULL DEFAULT 'Aktiv', vendor TEXT NOT NULL DEFAULT '', data_class TEXT NOT NULL DEFAULT '',
+              operating_hours TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', extra TEXT NOT NULL DEFAULT '{}',
+              origin TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '',
+              UNIQUE(name, customer));
+            CREATE TABLE release_apps(
+              release_id INTEGER NOT NULL REFERENCES releases(id), app_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+              PRIMARY KEY(release_id, app_id));
+            CREATE INDEX release_apps_app ON release_apps(app_id);
+            CREATE TABLE import_templates(
+              signature TEXT PRIMARY KEY, name TEXT NOT NULL, mapping TEXT NOT NULL, updated_at TEXT NOT NULL);
             """);
     }
 

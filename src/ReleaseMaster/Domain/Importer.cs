@@ -98,7 +98,7 @@ public static partial class Importer
         return result;
     }
 
-    private static int HeadingLevel(string? style)
+    internal static int HeadingLevel(string? style)
     {
         if (style is null) return 0;
         var m = Regex.Match(style, @"^(Heading|berschrift|Überschrift|Titre|Titolo)\s*(\d)$", RegexOptions.IgnoreCase);
@@ -141,7 +141,7 @@ public static partial class Importer
         return Table(fileName, rows, "Zeile");
     }
 
-    private static int ColumnIndex(string cellRef)
+    internal static int ColumnIndex(string cellRef)
     {
         var n = 0; var any = false;
         foreach (var ch in cellRef.TakeWhile(char.IsLetter)) { n = n * 26 + (char.ToUpperInvariant(ch) - 'A' + 1); any = true; }
@@ -157,7 +157,7 @@ public static partial class Importer
         return Table(fileName, lines.Select(l => SplitCsv(l, sep)).ToList(), "Zeile");
     }
 
-    private static string[] SplitCsv(string line, char sep)
+    internal static string[] SplitCsv(string line, char sep)
     {
         var res = new List<string>(); var sb = new StringBuilder(); var quoted = false;
         for (var i = 0; i < line.Length; i++)

@@ -1,0 +1,187 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Http.Features;
+using ReleaseMaster.Auth;
+using ReleaseMaster.Domain;
+
+namespace ReleaseMaster.Api;
+
+public sealed record AppIn(string? Name, string? Customer, string? Version, string? Owner, string? Criticality, string? Status,
+    string? Vendor, string? DataClass, string? OperatingHours, string? Description, Dictionary<string, string>? Extra);
+
+public sealed record AppLinksIn(long[]? AppIds);
+
+/// <summary>Applikationsliste: lesen, pflegen, aus Dateien importieren und mit Releases verknüpfen.</summary>
+public static class AppApi
+{
+    private sealed record Linked(long AppId, long Id, string Name, string Status, string Planned);
+
+    private static ILookup<long, Linked> Links(Db db) => db.Query(
+        "SELECT ra.app_id, r.id, r.name, r.status, r.planned FROM release_apps ra JOIN releases r ON r.id=ra.release_id ORDER BY r.planned DESC, r.id DESC",
+        r => new Linked(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4))).ToLookup(x => x.AppId);
+
+    private static object Dto(AppRecord a, IEnumerable<Linked> releases)
+    {
+        var today = DateTime.Now.ToString("yyyy-MM-dd");
+        var rel = releases.ToList();
+        return new
+        {
+            a.Id, name = a.F["name"], customer = a.F["customer"], version = a.F["version"], owner = a.F["owner"], criticality = a.F["criticality"],
+            status = a.F["status"], vendor = a.F["vendor"], dataClass = a.F["data_class"], operatingHours = a.F["operating_hours"],
+            description = a.F["description"], extra = a.Extra.Select(e => new { key = e.Key, value = e.Value }), a.Origin, a.UpdatedAt, a.UpdatedBy,
+            releases = rel.Select(r => new { r.Id, r.Name, r.Status, r.Planned }),
+            nextRelease = rel.Where(r => string.CompareOrdinal(r.Planned, today) >= 0).OrderBy(r => r.Planned).Select(r => r.Planned).FirstOrDefault() ?? "",
+        };
+    }
+
+    private static Dictionary<string, string> Fields(AppIn a) => new()
+    {
+        ["name"] = a.Name?.Trim() ?? "", ["customer"] = a.Customer?.Trim() ?? "", ["version"] = a.Version?.Trim() ?? "",
+        ["owner"] = a.Owner?.Trim() ?? "", ["criticality"] = a.Criticality?.Trim() ?? "", ["status"] = a.Status is { Length: > 0 } s ? s.Trim() : "Aktiv",
+        ["vendor"] = a.Vendor?.Trim() ?? "", ["data_class"] = a.DataClass?.Trim() ?? "", ["operating_hours"] = a.OperatingHours?.Trim() ?? "",
+        ["description"] = a.Description?.Trim() ?? "",
+    };
+
+    private static Dictionary<string, string> ExtraOf(AppIn a) =>
+        (a.Extra ?? []).Where(e => e.Key.Trim().Length > 0 && (e.Value ?? "").Trim().Length > 0)
+            .GroupBy(e => e.Key.Trim()).ToDictionary(g => g.Key, g => g.Last().Value.Trim());
+
+    private static bool Exists(Db.Tx tx, string name, string customer, long exceptId) => Apps.All(tx)
+        .Any(x => x.Id != exceptId && x.Key == Apps.Key(name, customer));
+
+    public static void Map(WebApplication app)
+    {
+        app.MapGet("/api/apps", (Db db) =>
+        {
+            var links = Links(db);
+            return Apps.All(db).Select(a => Dto(a, links[a.Id]));
+        });
+
+        app.MapGet("/api/apps/{id:long}", (long id, Db db) =>
+            Apps.Get(db, id) is { } a ? Results.Ok(Dto(a, Links(db)[id])) : Results.NotFound());
+
+        app.MapPost("/api/apps", (AppIn input, ClaimsPrincipal u, Db db) =>
+        {
+            var f = Fields(input); var extra = ExtraOf(input);
+            if (Apps.Check(f, extra) is { } bad) return Results.BadRequest(bad);
+            return db.Write(tx =>
+            {
+                if (Exists(tx, f["name"], f["customer"], 0)) return Http.Fail(409, "Diese Applikation gibt es für diesen Kunden schon.");
+                var id = Apps.Insert(tx, f, extra, $"Von Hand erfasst am {DateTime.Now:dd.MM.yyyy} durch {u.Display()}", u.Login());
+                tx.Audit(u.Login(), "Applikation erfasst", $"#{id} {f["name"]} ({(f["customer"].Length > 0 ? f["customer"] : "ohne Kunde")})");
+                return Results.Ok(new { id });
+            });
+        }).RequireAuthorization(Roles.Author);
+
+        app.MapPut("/api/apps/{id:long}", (long id, AppIn input, ClaimsPrincipal u, Db db) =>
+        {
+            var f = Fields(input); var extra = ExtraOf(input);
+            if (Apps.Check(f, extra) is { } bad) return Results.BadRequest(bad);
+            return db.Write(tx =>
+            {
+                var old = Apps.All(tx).FirstOrDefault(x => x.Id == id);
+                if (old is null) return Results.NotFound();
+                if (Exists(tx, f["name"], f["customer"], id)) return Http.Fail(409, "Diese Applikation gibt es für diesen Kunden schon.");
+                var changed = Apps.Fields.Where(x => old.F[x.Column] != f[x.Column]).Select(x => $"{x.Label}: {old.F[x.Column]} → {f[x.Column]}").ToList();
+                if (Apps.ExtraJson(old.Extra) != Apps.ExtraJson(extra)) changed.Add("Weitere Angaben");
+                if (changed.Count == 0) return Results.Ok();
+                Apps.Update(tx, id, f, extra, old.Origin.StartsWith("Von Hand", StringComparison.Ordinal) ? old.Origin : old.Origin + $" · bearbeitet am {DateTime.Now:dd.MM.yyyy}", u.Login());
+                tx.Audit(u.Login(), "Applikation geändert", $"#{id} {f["name"]}: {string.Join("; ", changed)}");
+                return Results.Ok();
+            });
+        }).RequireAuthorization(Roles.Author);
+
+        app.MapDelete("/api/apps/{id:long}", (long id, ClaimsPrincipal u, Db db) => db.Write(tx =>
+        {
+            var name = tx.Scalar("SELECT name FROM applications WHERE id=$a", id) as string;
+            if (name is null) return Results.NotFound();
+            tx.Exec("DELETE FROM applications WHERE id=$a", id);
+            tx.Audit(u.Login(), "Applikation gelöscht", $"#{id} {name}");
+            return Results.Ok();
+        })).RequireAuthorization(Roles.Admin);
+
+        // Liest alle Tabellen einer Datei und schlägt je Tabelle eine Zuordnung vor (gemerkte Vorlage zuerst).
+        app.MapPost("/api/apps/import/read", async (string? name, HttpContext ctx, Db db) =>
+        {
+            if (string.IsNullOrWhiteSpace(name)) return Results.BadRequest("Dateiname fehlt");
+            if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f) f.MaxRequestBodySize = AdminApi.ImportMaxBytes;
+            using var ms = new MemoryStream();
+            try { await ctx.Request.Body.CopyToAsync(ms); }
+            catch (BadHttpRequestException) { return Results.BadRequest("Die Datei ist grösser als 20 MB."); }
+            if (ms.Length == 0) return Results.BadRequest("Die Datei ist leer.");
+            var hash = Convert.ToHexString(SHA256.HashData(ms.ToArray()));
+            ms.Position = 0;
+            var file = Path.GetFileName(name);
+            try
+            {
+                var tables = TableReader.Read(file, ms);
+                return Results.Ok(new
+                {
+                    file, hash, choices = AppImport.Choices,
+                    customers = Customers(db),
+                    tables = tables.Select(t =>
+                    {
+                        var template = AppImport.Template(db, t.Header);
+                        var suggest = AppImport.Suggest(t.Header);
+                        return new
+                        {
+                            t.Name, t.Header, t.Rows, t.Lines, template = template is not null,
+                            mapping = t.Header.Select((_, i) => new { field = template?[i] ?? suggest[i].Field, sure = template is not null || suggest[i].Sure }),
+                        };
+                    }),
+                });
+            }
+            catch (ImportException e) { return Results.BadRequest(e.Message); }
+        }).RequireAuthorization(Roles.Author);
+
+        app.MapPost("/api/apps/import/preview", (ImportRequest r, Db db) =>
+        {
+            try { return Results.Ok(AppImport.Preview(db, Clean(r))); }
+            catch (ImportException e) { return Results.BadRequest(e.Message); }
+        }).RequireAuthorization(Roles.Author);
+
+        app.MapPost("/api/apps/import/commit", (ImportRequest r, ClaimsPrincipal u, Db db) =>
+        {
+            try { return Results.Ok(AppImport.Commit(db, Clean(r), u.Login())); }
+            catch (ImportException e) { return Results.BadRequest(e.Message); }
+        }).RequireAuthorization(Roles.Author);
+
+        app.MapGet("/api/releases/{id:long}/apps", (long id, Db db) =>
+        {
+            if (ReleaseApi.Get(db, id) is null) return Results.NotFound();
+            var ids = db.Query("SELECT app_id FROM release_apps WHERE release_id=$a", r => r.GetInt64(0), id).ToHashSet();
+            var links = Links(db);
+            return Results.Ok(Apps.All(db).Where(a => ids.Contains(a.Id)).Select(a => Dto(a, links[a.Id])));
+        });
+
+        app.MapPut("/api/releases/{id:long}/apps", (long id, AppLinksIn input, ClaimsPrincipal u, Db db) => db.Write(tx =>
+        {
+            if (tx.Scalar("SELECT name FROM releases WHERE id=$a", id) is not string release) return Results.NotFound();
+            var wanted = (input.AppIds ?? []).Distinct().ToHashSet();
+            var all = Apps.All(tx).ToDictionary(a => a.Id);
+            if (wanted.Any(w => !all.ContainsKey(w))) return Results.BadRequest("Unbekannte Applikation");
+            var current = tx.Read("SELECT app_id FROM release_apps WHERE release_id=$a", r => r.GetInt64(0), id).ToHashSet();
+            var add = wanted.Except(current).ToList();
+            var remove = current.Except(wanted).ToList();
+            foreach (var a in add) tx.Exec("INSERT INTO release_apps(release_id, app_id) VALUES($a,$b)", id, a);
+            foreach (var a in remove) tx.Exec("DELETE FROM release_apps WHERE release_id=$a AND app_id=$b", id, a);
+            if (add.Count + remove.Count > 0)
+                tx.Audit(u.Login(), "Applikationen verknüpft", $"Release #{id} {release}: " + string.Join("; ",
+                    add.Select(a => "+ " + all[a].Name).Concat(remove.Select(a => "− " + (all.TryGetValue(a, out var x) ? x.Name : "#" + a)))));
+            return Results.Ok();
+        })).RequireAuthorization(Roles.Author);
+    }
+
+    /// <summary>Kunden aus Releases und Applikationen, für die Auswahl «Kunde für Zeilen ohne Kunden-Spalte».</summary>
+    private static List<string> Customers(Db db) => db.Query(
+        "SELECT customer FROM releases WHERE customer<>'' UNION SELECT customer FROM applications WHERE customer<>'' ORDER BY 1",
+        r => r.GetString(0)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    private static string Cut(string s) => s.Length > 200 ? s[..200] : s;
+
+    private static ImportRequest Clean(ImportRequest r) => r with
+    {
+        File = Cut(Path.GetFileName(r.File ?? "")), Table = Cut(r.Table ?? ""), Header = r.Header ?? [], Rows = r.Rows ?? [], Lines = r.Lines ?? [],
+        Mapping = r.Mapping ?? [], DefaultCustomer = r.DefaultCustomer ?? "", FileHash = r.FileHash ?? "",
+    };
+}

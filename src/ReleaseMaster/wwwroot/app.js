@@ -87,7 +87,7 @@ const ICONS = {
   calendar: ['M3 5h18v16H3z', 'M3 10h18', 'M8 3v4', 'M16 3v4'], send: ['M22 3 11 14', 'M22 3l-7 18-4-7-7-4z'],
   shield: ['M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z', 'M9 12l2 2 4-4'], list: ['M8 6h13', 'M8 12h13', 'M8 18h13', 'M3 6h.01', 'M3 12h.01', 'M3 18h.01'],
   upload: ['M12 15V3', 'M7 8l5-5 5 5', 'M4 15v5h16v-5'], time: ['c:12,12,9', 'M12 7v5l3 2'], archive: ['M3 4h18v5H3z', 'M5 9v11h14V9', 'M10 13h4'],
-  audit: ['M9 3h6l1 3h4v15H4V6h4z', 'M9 13l2 2 4-4'], search: ['c:11,11,7', 'M20 20l-3.5-3.5'],
+  audit: ['M9 3h6l1 3h4v15H4V6h4z', 'M9 13l2 2 4-4'], apps: ['M3 3h7v7H3z', 'M14 3h7v7h-7z', 'M3 14h7v7H3z', 'M14 14h7v7h-7z'], search: ['c:11,11,7', 'M20 20l-3.5-3.5'],
 };
 let currentRelease = Number(localStorage.getItem('rm-release')) || null;
 let currentReleaseInfo = null;
@@ -120,7 +120,7 @@ function renderTop(active) {
       item('#/kalender', 'Kalender', 'calendar', 'kalender'), relItem('verteilen', 'Verteilen', 'send', 'verteilen'), relItem('pruefer', 'Prüfer-Modus', 'shield', 'pruefer')),
     h('div', { class: 'nvsep' }),
     h('nav', { class: 'nvgroup', 'aria-label': 'Allgemein' },
-      item('#/', 'Alle Releases', 'list', '#/'), item('#/zeitleiste', 'Zeitleiste', 'time', '#/zeitleiste'), item('#/import', 'Import', 'upload', '#/import'),
+      item('#/', 'Alle Releases', 'list', '#/'), item('#/applikationen', 'Applikationen', 'apps', 'applikationen'), item('#/zeitleiste', 'Zeitleiste', 'time', '#/zeitleiste'), item('#/import', 'Import', 'upload', '#/import'),
       item('#/archiv', 'Archiv', 'archive', '#/archiv'), item('#/audit', 'Audit-Trail', 'audit', '#/audit')),
     h('div', { class: 'grow' }),
     h('div', { class: 'nvgroup' },
@@ -144,6 +144,9 @@ const routes = [
   [/^#\/kalender(?:\/(\d{4})-(\d{2}))?$/, 'kalender', calendarPage],
   [/^#\/verteilen\/(\d+)$/, 'verteilen', distributePage],
   [/^#\/pruefer\/(\d+)$/, 'pruefer', auditorPage],
+  [/^#\/applikationen$/, 'applikationen', () => appsPage()],
+  [/^#\/applikationen\/import$/, 'applikationen', appImportPage],
+  [/^#\/applikationen\/(\d+)$/, 'applikationen', appsPage],
   [/^#\/zeitleiste$/, '#/zeitleiste', timelinePage],
   [/^#\/import$/, '#/import', importPage],
   [/^#\/archiv$/, '#/archiv', archivePage],
@@ -539,7 +542,8 @@ async function cockpitPage(rid) {
           : h('p', { class: 'muted', text: 'Noch keine betroffenen Systeme erfasst.' }),
         h('p', { class: 'muted', text: 'Quelle: Feld «Betroffene Systeme» und Risiko-Ampel der Einträge.' })),
       h('section', { class: 'card stack' }, h('h2', { text: 'Gerade aktiv' }), h('div', { id: 'pres', class: 'muted' }),
-        h('div', { class: 'stack' }, link('#/kalender', 'Kalender und Freeze-Fenster'), link('#/pruefer/' + rid, 'Prüfer-Modus und Nachweis-Paket')))));
+        h('div', { class: 'stack' }, link('#/kalender', 'Kalender und Freeze-Fenster'), link('#/pruefer/' + rid, 'Prüfer-Modus und Nachweis-Paket')))),
+    releaseAppsCard(rid));
   pollPresence('Cockpit ' + r.name, document.getElementById('pres'));
 }
 
@@ -712,7 +716,7 @@ async function openPalette() {
   const input = h('input', { 'aria-label': 'Suchen oder Befehl', placeholder: 'Release, Eintrag oder Befehl suchen …', autocomplete: 'off' });
   const list = h('ul', { class: 'pallist', role: 'listbox' });
   const base = [
-    ['Seite', 'Alle Releases', '#/'], ['Seite', 'Kalender und Freeze-Fenster', '#/kalender'], ['Seite', 'Import', '#/import'], ['Seite', 'Archiv', '#/archiv'],
+    ['Seite', 'Alle Releases', '#/'], ['Seite', 'Kalender und Freeze-Fenster', '#/kalender'], ['Seite', 'Applikationen', '#/applikationen'], ['Seite', 'Applikationsliste importieren', '#/applikationen/import'], ['Seite', 'Import', '#/import'], ['Seite', 'Archiv', '#/archiv'],
     ['Seite', 'Audit-Trail', '#/audit'], ['Seite', 'Anleitung', '#/hilfe']].concat(can('Administrator') ? [['Seite', 'Einstellungen', '#/einstellungen']] : []);
   if (currentRelease) base.unshift(['Aktion', 'Cockpit öffnen', '#/release/' + currentRelease], ['Aktion', 'Board öffnen', '#/board/' + currentRelease],
     ['Aktion', 'Verteilen und Kenntnisnahme', '#/verteilen/' + currentRelease], ['Aktion', 'Prüfer-Modus und Nachweis-Paket', '#/pruefer/' + currentRelease],
@@ -742,6 +746,8 @@ async function openPalette() {
     paletteItems = paletteItems.concat(rels.map(r => ({ kind: 'Release', text: r.name + (r.customer ? ' · ' + r.customer : ''), href: '#/release/' + r.id })));
     if (currentRelease) { const d = await api('/api/releases/' + currentRelease);
       paletteItems = paletteItems.concat(d.entries.map(e => ({ kind: 'Eintrag', text: e.title || '(ohne Titel)', href: '#/board/' + currentRelease + '/' + e.id }))); }
+    const apps = await api('/api/apps');
+    paletteItems = paletteItems.concat(apps.map(a => ({ kind: 'Applikation', text: a.name + (a.customer ? ' · ' + a.customer : ''), href: '#/applikationen/' + a.id })));
     if (!box.hidden) draw();
   } catch { /* Palette funktioniert auch ohne */ }
 }
@@ -905,6 +911,245 @@ async function importPage() {
     h('p', { class: 'muted', text: 'Einträge werden in Word an Überschriften erkannt, in Excel und CSV an der Kopfzeile (Titel, Beschreibung, Kategorie, Ticket). PDF folgt in einer späteren Version.' }),
     status, box);
   draw();
+}
+
+// ---------- Applikationen ----------
+const CRIT = ['sehr hoch', 'hoch', 'mittel', 'tief'];
+const APP_STATUS = ['Aktiv', 'Ausser Betrieb'];
+const critPill = (c) => c ? pill(c, 'crit crit-' + (CRIT.indexOf(c) + 1)) : h('span', { class: 'muted', text: '–' });
+let appsFilter = { q: '', customer: '', retired: false };
+let appEditing = null;
+
+async function appsPage(selId) {
+  const all = await api('/api/apps');
+  const customers = [...new Set(all.map(a => a.customer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+  const sel = selId ? all.find(a => a.id === selId) : null;
+  const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const active = all.filter(a => a.status === 'Aktiv');
+  const body = h('tbody');
+  const count = h('span', { class: 'muted' });
+  const draw = () => {
+    const q = appsFilter.q.trim().toLowerCase();
+    const list = all.filter(a => (appsFilter.retired || a.status === 'Aktiv') && (!appsFilter.customer || a.customer === appsFilter.customer)
+      && (!q || [a.name, a.owner, a.customer, a.vendor, a.version].concat(a.extra.map(e => e.value)).some(v => (v || '').toLowerCase().includes(q))));
+    body.replaceChildren(...list.map(a => h('tr', { class: 'clickrow' + (sel && sel.id === a.id ? ' on' : '') + (a.status === 'Aktiv' ? '' : ' retired'), onclick: () => { location.hash = '#/applikationen/' + a.id; } },
+      h('td', null, h('a', { href: '#/applikationen/' + a.id, text: a.name }), a.status === 'Aktiv' ? null : h('div', null, pill('Ausser Betrieb'))),
+      h('td', { text: a.version || '–' }), h('td', { class: 'opt', text: a.owner || '–' }), h('td', { text: a.customer || '–' }), h('td', null, critPill(a.criticality)),
+      h('td', { class: 'opt', text: a.nextRelease ? dateCh(a.nextRelease) : '–' }))));
+    count.textContent = list.length + ' von ' + all.length + ' angezeigt';
+    if (!list.length) body.append(h('tr', null, h('td', { colspan: '6', class: 'muted', text: all.length ? 'Keine Applikation passt zur Suche.' : 'Noch keine Applikationen. Importieren Sie eine Liste aus Excel oder Word oder erfassen Sie eine von Hand.' })));
+  };
+  const search = h('input', { type: 'search', value: appsFilter.q, placeholder: 'Suchen nach Name, Verantwortliche, Kunde', 'aria-label': 'Applikation suchen', oninput: e => { appsFilter.q = e.target.value; draw(); } });
+  const chips = h('div', { class: 'chips' });
+  const drawChips = () => chips.replaceChildren(...[['', 'Alle Kunden']].concat(customers.map(c => [c, c])).map(([k, t]) =>
+    h('button', { type: 'button', class: 'chip' + (appsFilter.customer === k ? ' on' : ''), text: t, 'aria-pressed': String(appsFilter.customer === k), onclick: () => { appsFilter.customer = k; drawChips(); draw(); } })),
+    h('label', { class: 'checkline' }, h('input', { type: 'checkbox', checked: appsFilter.retired, onchange: e => { appsFilter.retired = e.target.checked; draw(); } }), 'Ausser Betrieb zeigen'));
+  drawChips();
+  const tile = (n, t) => h('div', { class: 'card tile' }, h('div', { class: 'muted', text: t }), h('div', { class: 'n', text: n }));
+  const panel = appEditing ? appForm(appEditing === 'neu' ? null : sel, customers) : sel ? appDetail(sel) : null;
+  setPage(
+    head('Stammdaten', 'Applikationen', 'Eine Liste für alle: gepflegt in der App oder per Import aus Excel und Word. Releases verweisen auf diese Einträge.',
+      can('Autor') ? h('button', { type: 'button', class: 'btn', text: 'Neue Applikation', onclick: () => { appEditing = 'neu'; appsPage(selId); } }) : null,
+      can('Autor') ? link('#/applikationen/import', 'Aus Excel oder Word importieren', true) : null),
+    h('div', { class: 'tiles' }, tile(active.length, 'Applikationen in Betrieb'), tile(active.filter(a => a.criticality === 'sehr hoch' || a.criticality === 'hoch').length, 'Kritikalität hoch oder sehr hoch'),
+      tile(active.filter(a => !a.owner).length, 'Ohne Verantwortliche'), tile(active.filter(a => a.nextRelease && a.nextRelease <= soon).length, 'Mit Release in den nächsten 30 Tagen')),
+    h('div', { class: 'boardwrap' + (panel ? ' withpanel' : '') },
+      h('section', { class: 'card stack' }, h('div', { class: 'row' }, search), chips,
+        h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...[['Applikation'], ['Version'], ['Verantwortlich', 'opt'], ['Kunde'], ['Kritikalität'], ['Nächstes Release', 'opt']].map(([t, c]) => h('th', { class: c, text: t })))), body)),
+        count),
+      panel));
+  draw();
+}
+
+function appDetail(a) {
+  const facts = [['Kunde', a.customer], ['Version', a.version], ['Verantwortlich', a.owner], ['Status', a.status], ['Lieferant', a.vendor],
+    ['Datenklasse', a.dataClass], ['Betriebszeit', a.operatingHours]].filter(([, v]) => v);
+  const del = async () => { if (!confirm('Applikation «' + a.name + '» löschen? Verknüpfungen mit Releases werden entfernt.')) return;
+    try { await api('/api/apps/' + a.id, 'DELETE'); toast('Gelöscht.'); location.hash = '#/applikationen'; } catch (e) { fail(e); } };
+  return h('aside', { class: 'panel', 'aria-label': 'Details zur Applikation' },
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'kicker', text: a.customer || 'Ohne Kunde' }), h('h2', { class: 'mt0', text: a.name })),
+      h('a', { class: 'btn s', href: '#/applikationen', 'aria-label': 'Details schliessen', text: '×' })),
+    h('div', { class: 'row' }, critPill(a.criticality), a.status === 'Aktiv' ? null : pill('Ausser Betrieb')),
+    a.description ? h('p', { class: 'mt0', text: a.description }) : null,
+    h('dl', { class: 'facts' }, ...facts.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])),
+    h('h3', { class: 'mt0', text: 'Releases dieser Applikation' }),
+    a.releases.length ? h('div', { class: 'stack tight' }, ...a.releases.map(r => h('a', { class: 'relline', href: '#/release/' + r.id },
+      h('strong', { class: 'grow', text: r.name }), h('span', { class: 'muted', text: (r.planned ? dateCh(r.planned) + ' · ' : '') + r.status }))))
+      : h('p', { class: 'muted mt0', text: 'Noch in keinem Release verknüpft. Verknüpfen im Cockpit des Release.' }),
+    a.extra.length ? [h('h3', { class: 'mt0', text: 'Weitere Angaben' }), h('dl', { class: 'facts' }, ...a.extra.flatMap(e => [h('dt', { text: e.key }), h('dd', { text: e.value })]))] : null,
+    h('h3', { class: 'mt0', text: 'Herkunft' }), h('p', { class: 'muted mt0', text: a.origin || '–' }),
+    h('div', { class: 'row' }, can('Autor') ? h('button', { type: 'button', class: 'btn', text: 'Bearbeiten', onclick: () => { appEditing = a.id; appsPage(a.id); } }) : null,
+      can('Administrator') ? h('button', { type: 'button', class: 'btn', text: 'Löschen', onclick: del }) : null));
+}
+
+function appForm(a, customers) {
+  const v = a || { name: '', customer: appsFilter.customer, version: '', owner: '', criticality: '', status: 'Aktiv', vendor: '', dataClass: '', operatingHours: '', description: '', extra: [] };
+  const inp = (name, value, extra) => h('input', Object.assign({ name, value: value || '' }, extra || {}));
+  const extraBox = h('div', { class: 'stack tight' });
+  const extraRow = (k, val) => h('div', { class: 'row tight extra' }, h('input', { value: k, placeholder: 'Bezeichnung', 'aria-label': 'Bezeichnung' }),
+    h('input', { value: val, placeholder: 'Wert', 'aria-label': 'Wert' }), h('button', { type: 'button', class: 'btn s', 'aria-label': 'Angabe entfernen', text: '×', onclick: e => e.target.closest('.extra').remove() }));
+  v.extra.forEach(e => extraBox.append(extraRow(e.key, e.value)));
+  const list = h('datalist', { id: 'custlist' }, ...customers.map(c => h('option', { value: c })));
+  const cancel = () => { appEditing = null; appsPage(a ? a.id : undefined); };
+  const save = async (ev) => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    const body = Object.fromEntries(['name', 'customer', 'version', 'owner', 'criticality', 'status', 'vendor', 'dataClass', 'operatingHours', 'description'].map(k => [k, f.get(k) || '']));
+    body.extra = Object.fromEntries([...extraBox.querySelectorAll('.extra')].map(r => [...r.querySelectorAll('input')].map(i => i.value.trim())).filter(([k, x]) => k && x));
+    try {
+      if (a) { await api('/api/apps/' + a.id, 'PUT', body); appEditing = null; toast('Gespeichert.'); appsPage(a.id); }
+      else { const r = await api('/api/apps', 'POST', body); appEditing = null; toast('Erfasst.'); location.hash = '#/applikationen/' + r.id; }
+    } catch (e) { fail(e); }
+  };
+  return h('aside', { class: 'panel', 'aria-label': a ? 'Applikation bearbeiten' : 'Neue Applikation' },
+    h('h2', { class: 'mt0', text: a ? a.name + ' bearbeiten' : 'Neue Applikation' }),
+    h('form', { class: 'stack', onsubmit: save },
+      field('Name', inp('name', v.name, { required: true, maxlength: '200' })), field('Kunde', inp('customer', v.customer, { list: 'custlist', maxlength: '200' })), list,
+      h('div', { class: 'grid2' }, field('Version', inp('version', v.version)), field('Verantwortlich', inp('owner', v.owner)),
+        field('Kritikalität', select(CRIT, v.criticality, { name: 'criticality' })), field('Status', h('select', { name: 'status' }, ...APP_STATUS.map(s => h('option', { value: s, text: s, selected: s === v.status })))),
+        field('Lieferant', inp('vendor', v.vendor)), field('Datenklasse', inp('dataClass', v.dataClass)), field('Betriebszeit', inp('operatingHours', v.operatingHours))),
+      field('Beschreibung', h('textarea', { name: 'description', rows: '3', text: v.description })),
+      h('h3', { class: 'mt0', text: 'Weitere Angaben' }), extraBox,
+      h('div', null, h('button', { type: 'button', class: 'btn s', text: 'Angabe hinzufügen', onclick: () => extraBox.append(extraRow('', '')) })),
+      h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Speichern' }), h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: cancel }))));
+}
+
+// Import der Applikationsliste in vier Schritten. Der Zustand bleibt beim Wechsel der Seite erhalten.
+let appImport = null;
+const IMPORT_STEPS = ['Datei', 'Spalten zuordnen', 'Vorschau', 'Gespeichert'];
+
+async function appImportPage() {
+  if (!can('Autor')) return setPage(note('Importieren dürfen Personen mit der Rolle Autor.'));
+  const s = appImport || (appImport = { step: 1 });
+  const box = h('div', { class: 'stack' });
+  const go = (n) => { s.step = n; appImportPage(); };
+  const t = () => s.read && s.read.tables[s.part || 0];
+  const request = () => ({ file: s.read.file, table: t().name, header: t().header, rows: t().rows, lines: t().lines, mapping: s.mapping,
+    defaultCustomer: s.customer || '', values: s.values || {}, retireMissing: !!s.retire, fileHash: s.read.hash, saveTemplate: s.saveTemplate !== false });
+  const pickTable = (i) => { s.part = i; s.mapping = t().mapping.map(m => m.field); s.sure = t().mapping.map(m => m.sure); s.template = t().template; s.values = {}; };
+
+  if (s.step === 1) {
+    const file = h('input', { type: 'file', accept: '.xlsx,.docx,.csv', 'aria-label': 'Datei auswählen' });
+    const status = h('div');
+    file.addEventListener('change', async () => {
+      const f = file.files[0]; if (!f) return;
+      status.replaceChildren(note('Datei wird gelesen …'));
+      try { s.read = await api('/api/apps/import/read?name=' + encodeURIComponent(f.name), 'POST', undefined, f); s.size = f.size;
+        const best = s.read.tables.reduce((b, x, i) => x.rows.length > s.read.tables[b].rows.length ? i : b, 0); pickTable(best); appImportPage(); }
+      catch (e) { status.replaceChildren(note(f.name + ': ' + e.message, 'bad')); }
+    });
+    const custInput = h('input', { list: 'custlist2', value: s.customer || '', placeholder: 'z. B. Musterbank AG', oninput: e => { s.customer = e.target.value; } });
+    box.append(h('div', { class: 'two' },
+      h('section', { class: 'card stack' },
+        h('div', { class: 'dropzone' }, field(s.read ? 'Andere Datei wählen' : 'Datei wählen (Excel, Word oder CSV)', file),
+          s.read ? h('div', null, h('strong', { text: s.read.file }), h('div', { class: 'muted', text: Math.max(1, Math.round(s.size / 1000)) + ' kB · ' + s.read.tables.length + (s.read.tables.length === 1 ? ' Tabelle' : ' Tabellen') })) : null),
+        status,
+        s.read ? [h('h2', { class: 'mt0', text: s.read.file.toLowerCase().endsWith('.docx') ? 'Welche Tabelle im Dokument?' : s.read.tables.length > 1 ? 'Welches Tabellenblatt?' : 'Gefundene Tabelle' }),
+          h('div', { class: 'grid2' }, ...s.read.tables.map((x, i) => h('label', { class: 'choice' + ((s.part || 0) === i ? ' on' : '') },
+            h('input', { type: 'radio', name: 'part', checked: (s.part || 0) === i, onchange: () => { pickTable(i); appImportPage(); } }),
+            h('div', { class: 'stack tight' }, h('strong', { text: x.name }), h('span', { class: 'muted', text: x.rows.length + (x.rows.length === 1 ? ' Zeile, ' : ' Zeilen, ') + x.header.length + ' Spalten' + (x.template ? ' · Vorlage bekannt' : '') }),
+              h('span', { class: 'mono small', text: x.header.slice(0, 5).join(' | ') + (x.header.length > 5 ? ' …' : '') })))))] : null),
+      h('aside', { class: 'card stack' }, h('h2', { class: 'mt0', text: 'Was gelesen wird' }),
+        h('ul', { class: 'plainlist' }, h('li', { text: 'Excel (.xlsx): jedes Tabellenblatt, die erste Zeile mit Inhalt als Spaltenköpfe.' }),
+          h('li', { text: 'Word (.docx): jede Tabelle im Dokument, ihre erste Zeile als Spaltenköpfe.' }), h('li', { text: 'CSV mit Komma oder Strichpunkt.' }),
+          h('li', { text: 'Verbundene Zellen werden aufgefüllt. Die Datei bleibt auf diesem Server und wird nicht abgelegt.' })),
+        field('Kunde für Zeilen ohne Kunden-Spalte', custInput), h('datalist', { id: 'custlist2' }, ...(s.read ? s.read.customers : []).map(c => h('option', { value: c }))))));
+  }
+
+  if (s.step === 2) {
+    const tb = t();
+    const vals = h('div', { class: 'stack tight' });
+    const loadValues = async () => {
+      try { const p = await api('/api/apps/import/preview', 'POST', request()); s.preview = p;
+        vals.replaceChildren(...(p.criticalityValues.length ? p.criticalityValues.map(c => h('div', { class: 'valrow' }, h('span', { class: 'mono', text: c.raw }), '→',
+          select(CRIT, (s.values || {})[c.raw] || c.suggested, { 'aria-label': 'Kritikalität für ' + c.raw, onchange: e => { s.values = Object.assign(s.values || {}, { [c.raw]: e.target.value }); } }),
+          h('span', { class: 'muted', text: c.count + '×' }))) : [h('p', { class: 'muted mt0', text: 'Keine Spalte für Kritikalität zugeordnet oder keine Werte.' })]));
+      } catch (e) { vals.replaceChildren(note(e.message, 'warn')); }
+    };
+    const examples = (i) => tb.rows.map(r => r[i]).filter(Boolean).slice(0, 2).join(', ');
+    box.append(h('div', { class: 'two' },
+      h('section', { class: 'card stack' }, h('h2', { class: 'mt0', text: 'Spalten zuordnen' }),
+        h('p', { class: 'muted mt0', text: s.template ? 'Diese Spalten kennt Release Master schon: die gemerkte Zuordnung ist eingesetzt.' : 'Vorschlag aus den Spaltenköpfen. Name und Kunde zusammen erkennen eine Applikation wieder, damit beim nächsten Import nichts doppelt entsteht.' }),
+        h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Spalte in der Datei', 'Beispielwerte', 'Feld in Release Master', 'Erkennung'].map(x => h('th', { text: x })))),
+          h('tbody', null, ...tb.header.map((col, i) => h('tr', null, h('td', null, h('strong', { text: col })), h('td', { class: 'muted', text: examples(i) || '–' }),
+            h('td', null, h('select', { 'aria-label': 'Feld für ' + col, onchange: e => { s.mapping[i] = e.target.value; s.sure[i] = true; e.target.closest('tr').lastChild.replaceChildren(pill('Gewählt', 'ok')); loadValues(); } },
+              ...s.read.choices.map(c => h('option', { value: c, text: c, selected: c === s.mapping[i] })))),
+            h('td', null, s.sure[i] ? pill('Sicher', 'ok') : pill('Bitte prüfen', 'warn'))))))),
+        h('label', { class: 'checkline' }, h('input', { type: 'checkbox', checked: s.saveTemplate !== false, onchange: e => { s.saveTemplate = e.target.checked; } }),
+          'Zuordnung als Vorlage merken, damit der nächste Import mit denselben Spalten ohne diesen Schritt geht')),
+      h('aside', { class: 'card stack' }, h('h2', { class: 'mt0', text: 'Werte übersetzen' }), h('p', { class: 'muted mt0', text: 'Die Datei nutzt eigene Stufen, Release Master feste Begriffe.' }), vals,
+        h('h2', { class: 'mt0', text: 'Spalten ohne eigenes Feld' }),
+        h('p', { class: 'muted mt0', text: '«Weitere Angaben» werden mit ihrem Spaltennamen gespeichert und sind durchsuchbar. «Nicht übernehmen» bleibt draussen.' }))));
+    loadValues();
+  }
+
+  if (s.step === 3) {
+    let p;
+    try { p = s.preview = await api('/api/apps/import/preview', 'POST', request()); }
+    catch (e) { s.step = 2; toast(e.message, 'bad'); return appImportPage(); }
+    const filter = s.filter || '';
+    const tbody = h('tbody');
+    const B = { 'Neu': 'imp-neu', 'Geändert': 'imp-geaendert', 'Unverändert': 'imp-gleich', 'Fehler': 'bad' };
+    const drawRows = () => tbody.replaceChildren(...p.rows.filter(r => !s.filter || r.status === s.filter).slice(0, 500).map(r => h('tr', null,
+      h('td', null, pill(r.status, B[r.status])), h('td', { class: 'muted', text: r.line }), h('td', null, h('strong', { text: r.name })), h('td', { text: r.customer || '–' }),
+      h('td', null, r.message ? r.message : r.changes.length ? h('div', { class: 'stack tight' }, ...r.changes.map(c => h('span', { text: c }))) : h('span', { class: 'muted', text: r.status === 'Neu' ? 'wird angelegt' : 'keine Änderung' })))));
+    const chips = h('div', { class: 'chips' });
+    const drawChips = () => chips.replaceChildren(...[['', 'Alle ' + p.rows.length], ['Neu', p.new + ' neu'], ['Geändert', p.changed + ' geändert'], ['Fehler', p.errors + ' Fehler'], ['Unverändert', p.unchanged + ' unverändert']]
+      .map(([k, l]) => h('button', { type: 'button', class: 'chip' + ((s.filter || '') === k ? ' on' : ''), 'aria-pressed': String((s.filter || '') === k), text: l, onclick: () => { s.filter = k; drawChips(); drawRows(); } })));
+    drawChips(); drawRows();
+    box.append(h('section', { class: 'card stack' }, chips,
+      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Status', 'Zeile', 'Applikation', 'Kunde', 'Was passiert'].map(x => h('th', { text: x })))), tbody)),
+      p.rows.length > 500 ? h('p', { class: 'muted', text: 'Angezeigt sind die ersten 500 Zeilen. Gespeichert werden alle.' }) : null,
+      p.missing.length ? h('div', { class: 'msg warn row' }, h('span', { class: 'grow' }, h('strong', { text: p.missing.length + (p.missing.length === 1 ? ' Applikation fehlt' : ' Applikationen fehlen') + ' in der Datei ' }),
+        '(' + p.missing.slice(0, 5).join(', ') + (p.missing.length > 5 ? ' …' : '') + '). Was soll mit ihnen geschehen?'),
+        h('select', { 'aria-label': 'Umgang mit fehlenden Applikationen', onchange: e => { s.retire = e.target.value === 'retire'; } },
+          h('option', { value: 'keep', text: 'Unverändert lassen', selected: !s.retire }), h('option', { value: 'retire', text: 'Als ausser Betrieb markieren', selected: !!s.retire }))) : null));
+  }
+
+  if (s.step === 4) {
+    const r = s.result;
+    const tile = (n, l) => h('div', { class: 'tile' }, h('div', { class: 'n', text: n }), h('div', { class: 'muted', text: l }));
+    box.append(h('section', { class: 'card stack', role: 'status' }, h('h2', { class: 'mt0', text: 'Import gespeichert' }),
+      h('div', { class: 'tiles mini four' }, tile(r.new, 'neu angelegt'), tile(r.changed, 'aktualisiert'), tile(r.unchanged, 'unverändert'), tile(r.errors, 'übersprungen')),
+      r.retired ? h('p', { class: 'mt0', text: r.retired + ' als ausser Betrieb markiert.' }) : null,
+      h('p', { class: 'muted mt0', text: 'Im Audit-Trail steht ein Eintrag mit Dateiname, Zahlen und Prüfsumme der Datei. Jede neue oder geänderte Applikation zeigt in ihrer Herkunft, aus welcher Zeile sie stammt.' }),
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn p', text: 'Zur Applikationsliste', onclick: () => { appImport = null; location.hash = '#/applikationen'; } }),
+        h('button', { type: 'button', class: 'btn', text: 'Weitere Datei importieren', onclick: () => { appImport = null; appImportPage(); } }))));
+  }
+
+  const save = async () => { try { s.result = await api('/api/apps/import/commit', 'POST', request()); go(4); } catch (e) { fail(e); } };
+  const nextLabel = s.step === 1 ? 'Weiter zu den Spalten' : s.step === 2 ? 'Vorschau anzeigen'
+    : 'Import speichern: ' + (s.preview ? s.preview.new + ' neu, ' + s.preview.changed + ' geändert' : '');
+  setPage(head('Applikationen', 'Applikationsliste importieren', 'Die Datei wird nur auf diesem Server gelesen. Gespeichert wird erst im letzten Schritt, und der ganze Import steht als ein Eintrag im Audit-Trail.',
+      link('#/applikationen', 'Zurück zu Applikationen')),
+    h('ol', { class: 'phases', 'aria-label': 'Schritte des Imports' }, ...IMPORT_STEPS.map((x, i) => h('li', { class: i + 1 < s.step ? 'done' : i + 1 === s.step ? 'now' : '', 'aria-current': i + 1 === s.step ? 'step' : null },
+      h('span', { class: 'n', text: String(i + 1).padStart(2, '0') }), x))),
+    box,
+    s.step < 4 ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Zurück', disabled: s.step === 1, onclick: () => go(s.step - 1) }), h('span', { class: 'grow' }),
+      h('button', { type: 'button', class: 'btn p', text: nextLabel, disabled: s.step === 1 && !s.read || s.step === 3 && s.preview && !s.preview.new && !s.preview.changed && !s.retire,
+        onclick: () => s.step === 3 ? save() : go(s.step + 1) })) : null);
+}
+
+/** Karte im Cockpit: welche Applikationen das Release betrifft. */
+function releaseAppsCard(rid) {
+  const card = h('section', { class: 'card stack' }, h('h2', { class: 'mt0', text: 'Betroffene Applikationen' }), h('p', { class: 'muted', text: 'Wird geladen …' }));
+  (async () => {
+    const [linked, all] = await Promise.all([api('/api/releases/' + rid + '/apps'), api('/api/apps')]);
+    const ids = new Set(linked.map(a => a.id));
+    const save = async (next) => { try { await api('/api/releases/' + rid + '/apps', 'PUT', { appIds: [...next] }); card.replaceWith(releaseAppsCard(rid)); } catch (e) { fail(e); } };
+    const rel = currentReleaseInfo;
+    const options = all.filter(a => !ids.has(a.id) && a.status === 'Aktiv').sort((a, b) => (b.customer === (rel && rel.customer)) - (a.customer === (rel && rel.customer)) || a.name.localeCompare(b.name, 'de'));
+    const add = h('select', { 'aria-label': 'Applikation hinzufügen' }, h('option', { value: '', text: 'Applikation hinzufügen …' }),
+      ...options.map(a => h('option', { value: a.id, text: a.name + (a.customer ? ' · ' + a.customer : '') })));
+    add.addEventListener('change', () => { if (add.value) save(new Set([...ids, Number(add.value)])); });
+    card.replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow mt0', text: 'Betroffene Applikationen' }), link('#/applikationen', 'Applikationsliste')),
+      linked.length ? h('ul', { class: 'applist' }, ...linked.map(a => h('li', null, h('a', { class: 'grow', href: '#/applikationen/' + a.id, text: a.name }),
+        critPill(a.criticality), h('span', { class: 'muted', text: a.owner || '' }),
+        can('Autor') ? h('button', { type: 'button', class: 'btn s', 'aria-label': a.name + ' entfernen', text: '×', onclick: () => { const n = new Set(ids); n.delete(a.id); save(n); } }) : null)))
+        : h('p', { class: 'muted mt0', text: all.length ? 'Noch keine Applikation verknüpft.' : 'Die Applikationsliste ist noch leer. Zuerst Applikationen erfassen oder importieren.' }),
+      can('Autor') && options.length ? add : null);
+  })().catch(fail);
+  return card;
 }
 
 // ---------- Archiv ----------
@@ -1249,6 +1494,7 @@ function helpPage() {
     ['Verteilen und Kenntnisnahme', 'Unter «Verteilen» erfassen Sie Empfänger je Zielgruppe. Jede Person erhält einen eigenen Link, liest ihre Fassung ohne Anmeldung, bestätigt «gelesen und verstanden» oder stellt eine Frage. Das Cockpit zählt die Bestätigungen.'],
     ['Nachweisen', 'Im Prüfer-Modus prüfen Sie Siegel und Audit-Kette, laden das Nachweis-Paket als ZIP und sehen mit der Zeitreise jeden früheren Stand. Externe Prüfer erhalten einen befristeten Lese-Link.']];
   const faq = [['Warum ist «Go erteilen» gesperrt?', 'Neben dem Knopf steht der Grund: offene Gates, fehlende Rolle Freigeber oder Sie haben selbst an diesem Release geschrieben.'],
+    ['Wie übernehme ich unsere Applikationsliste?', 'Unter «Applikationen» auf «Aus Excel oder Word importieren» klicken. Sie wählen das Tabellenblatt oder die Tabelle im Word-Dokument, ordnen die Spalten zu und sehen vor dem Speichern, was neu ist und was sich ändert. Name und Kunde erkennen eine Applikation wieder, ein zweiter Import aktualisiert also statt doppelt anzulegen. Im Cockpit verknüpfen Sie ein Release mit den betroffenen Applikationen.'],
     ['Wie finde ich schnell etwas?', 'Strg K (auf dem Mac Cmd K) öffnet die Suche. Sie findet Releases, Einträge des aktuellen Release und alle Seiten. Pfeiltasten und Enter genügen.'],
     ['Jemand anderes bearbeitet denselben Eintrag.', 'Der Eintrag ist während der Bearbeitung für zwei Minuten gesperrt. Sie sehen, wer daran arbeitet, und können kommentieren. Speichert jemand eine veraltete Fassung, zeigt die App den aktuellen Stand statt ihn zu überschreiben.'],
     ['Kann ich eine freigegebene Fassung korrigieren?', 'Die versiegelte Fassung bleibt unverändert im Archiv. Eine Korrektur öffnet das Release wieder und braucht ein neues Go. «Änderungen seit Freigabe» zeigt den Unterschied.'],

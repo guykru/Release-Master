@@ -1,0 +1,86 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace ReleaseMaster.Domain;
+
+/// <summary>Eine Applikation der Applikationsliste. <c>F</c> hält die festen Felder, Schlüssel ist der Spaltenname.</summary>
+public sealed record AppRecord(long Id, Dictionary<string, string> F, Dictionary<string, string> Extra, string Origin, string UpdatedAt, string UpdatedBy)
+{
+    public string Name => F["name"];
+    public string Customer => F["customer"];
+    public string Key => Apps.Key(Name, Customer);
+}
+
+/// <summary>Felder, Grenzen und Laden der Applikationsliste.</summary>
+public static class Apps
+{
+    /// <summary>Feste Felder: Bezeichnung in der Oberfläche, Spalte in der Datenbank, höchste Länge.</summary>
+    public static readonly (string Label, string Column, int Max)[] Fields =
+    [
+        ("Name", "name", 200), ("Kunde", "customer", 200), ("Version", "version", 200), ("Verantwortlich", "owner", 200),
+        ("Kritikalität", "criticality", 20), ("Status", "status", 20), ("Lieferant", "vendor", 200), ("Datenklasse", "data_class", 200),
+        ("Betriebszeit", "operating_hours", 200), ("Beschreibung", "description", 4000),
+    ];
+
+    public static readonly string[] Criticalities = ["sehr hoch", "hoch", "mittel", "tief"];
+    public static readonly string[] Statuses = ["Aktiv", "Ausser Betrieb"];
+    public const int MaxExtra = 50, MaxExtraValue = 1000;
+
+    private static readonly string Columns = "id, " + string.Join(", ", Fields.Select(f => f.Column)) + ", extra, origin, updated_at, updated_by";
+
+    /// <summary>Wiedererkennung über Name und Kunde, ohne Gross- und Kleinschreibung.</summary>
+    public static string Key(string name, string customer) => name.Trim().ToLowerInvariant() + "\u0001" + customer.Trim().ToLowerInvariant();
+
+    private static AppRecord Read(SqliteDataReader r)
+    {
+        var f = new Dictionary<string, string>();
+        for (var i = 0; i < Fields.Length; i++) f[Fields[i].Column] = r.GetString(i + 1);
+        var n = Fields.Length + 1;
+        return new AppRecord(r.GetInt64(0), f, ParseExtra(r.GetString(n)), r.GetString(n + 1), r.GetString(n + 2), r.GetString(n + 3));
+    }
+
+    public static Dictionary<string, string> ParseExtra(string json)
+    {
+        try { return JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? []; }
+        catch (JsonException) { return []; }
+    }
+
+    public static string ExtraJson(Dictionary<string, string> extra) => JsonSerializer.Serialize(extra);
+
+    public static List<AppRecord> All(Db db) => db.Query($"SELECT {Columns} FROM applications ORDER BY customer, name", Read);
+
+    public static List<AppRecord> All(Db.Tx tx) => tx.Read($"SELECT {Columns} FROM applications ORDER BY customer, name", Read);
+
+    public static AppRecord? Get(Db db, long id) => db.Query($"SELECT {Columns} FROM applications WHERE id=$a", Read, id).FirstOrDefault();
+
+    /// <summary>Prüft Felder und Weitere Angaben. Gibt eine Meldung zurück oder null.</summary>
+    public static string? Check(Dictionary<string, string> f, Dictionary<string, string> extra)
+    {
+        foreach (var (label, column, max) in Fields)
+            if (f.TryGetValue(column, out var v) && v.Length > max) return $"{label} ist länger als {max} Zeichen";
+        if (f.GetValueOrDefault("name", "").Trim().Length == 0) return "Name fehlt";
+        if (f.GetValueOrDefault("criticality", "") is { Length: > 0 } c && !Criticalities.Contains(c)) return "Unbekannte Kritikalität";
+        if (f.GetValueOrDefault("status", "Aktiv") is var s && !Statuses.Contains(s)) return "Unbekannter Status";
+        if (extra.Count > MaxExtra) return $"Höchstens {MaxExtra} weitere Angaben";
+        if (extra.Any(e => e.Key.Length > 200 || e.Value.Length > MaxExtraValue)) return $"Eine weitere Angabe ist länger als {MaxExtraValue} Zeichen";
+        return null;
+    }
+
+    public static long Insert(Db.Tx tx, Dictionary<string, string> f, Dictionary<string, string> extra, string origin, string user)
+    {
+        var cols = Fields.Select(x => x.Column).ToArray();
+        var values = cols.Select(c => (object)f.GetValueOrDefault(c, c == "status" ? "Aktiv" : "").Trim())
+            .Concat([ExtraJson(extra), origin, DateTime.UtcNow.ToString("o"), user]).ToArray();
+        var names = string.Join(", ", cols) + ", extra, origin, updated_at, updated_by";
+        var ps = string.Join(", ", values.Select((_, i) => "$" + (char)('a' + i)));
+        return tx.Insert($"INSERT INTO applications({names}) VALUES({ps})", values);
+    }
+
+    public static void Update(Db.Tx tx, long id, Dictionary<string, string> f, Dictionary<string, string> extra, string origin, string user)
+    {
+        var cols = Fields.Select(x => x.Column).ToArray();
+        var values = cols.Select(c => (object)f.GetValueOrDefault(c, "").Trim()).Concat([ExtraJson(extra), origin, DateTime.UtcNow.ToString("o"), user, id]).ToArray();
+        var sets = string.Join(", ", cols.Concat(["extra", "origin", "updated_at", "updated_by"]).Select((c, i) => $"{c}=${(char)('a' + i)}"));
+        tx.Exec($"UPDATE applications SET {sets} WHERE id=${(char)('a' + values.Length - 1)}", values);
+    }
+}
