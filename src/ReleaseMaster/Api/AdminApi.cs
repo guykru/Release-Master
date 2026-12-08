@@ -67,8 +67,10 @@ public static class AdminApi
             });
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPut("/api/settings", (Dictionary<string, string> values, ClaimsPrincipal u, Db db) =>
+        app.MapPut("/api/settings", (Dictionary<string, string?> input, ClaimsPrincipal u, Db db) =>
         {
+            if (input.Any(x => x.Value is null)) return Results.BadRequest("Ein Wert fehlt");
+            var values = input.ToDictionary(x => x.Key, x => x.Value!);
             foreach (var (k, v) in values)
             {
                 if (!Settings.Any(s => s.Key == k)) return Results.BadRequest($"Unbekannte Einstellung {k}");

@@ -41,7 +41,7 @@ public static partial class Importer
                 _ => throw new ImportException("Dateityp wird nicht unterstützt. Möglich sind .docx, .xlsx und .csv."),
             };
         }
-        catch (Exception e) when (e is InvalidDataException or XmlException or IOException or KeyNotFoundException)
+        catch (Exception e) when (e is InvalidDataException or XmlException or IOException or KeyNotFoundException or ArgumentException)
         {
             throw new ImportException($"Die Datei {fileName} liess sich nicht lesen. Ist sie beschädigt oder ein anderes Format?");
         }
@@ -69,8 +69,7 @@ public static partial class Importer
     {
         using var zip = new ZipArchive(content, ZipArchiveMode.Read);
         var part = zip.GetEntry("word/document.xml") ?? throw new ImportException("Keine Word-Datei: word/document.xml fehlt.");
-        using var s = part.Open();
-        var doc = XDocument.Load(s);
+        var doc = TableReader.LoadXml(part);
         var paragraphs = doc.Descendants(W + "p").Select(p => (
             Level: HeadingLevel(p.Element(W + "pPr")?.Element(W + "pStyle")?.Attribute(W + "val")?.Value),
             Text: string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Trim()))
@@ -117,24 +116,27 @@ public static partial class Importer
         var shared = new List<string>();
         if (zip.GetEntry("xl/sharedStrings.xml") is { } ss)
         {
-            using var s = ss.Open();
-            shared = XDocument.Load(s).Descendants(S + "si").Select(si => string.Concat(si.Descendants(S + "t").Select(t => t.Value))).ToList();
+            shared = TableReader.LoadXml(ss).Descendants(S + "si").Select(si => string.Concat(si.Descendants(S + "t").Select(t => t.Value))).ToList();
         }
         var sheet = zip.Entries.Where(e => e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.Ordinal)).OrderBy(e => e.FullName).FirstOrDefault()
             ?? throw new ImportException("Keine Excel-Datei: kein Tabellenblatt gefunden.");
-        using var sh = sheet.Open();
         var rows = new List<string[]>();
-        foreach (var row in XDocument.Load(sh).Descendants(S + "row"))
+        long total = 0;
+        foreach (var row in TableReader.LoadXml(sheet).Descendants(S + "row"))
         {
             var cells = new SortedDictionary<int, string>();
             foreach (var c in row.Elements(S + "c"))
             {
                 var col = ColumnIndex(c.Attribute("r")?.Value ?? "");
                 var v = c.Element(S + "v")?.Value ?? string.Concat(c.Descendants(S + "t").Select(t => t.Value));
-                if (c.Attribute("t")?.Value == "s" && int.TryParse(v, out var idx)) v = idx < shared.Count ? shared[idx] : "";
-                cells[col < 0 ? cells.Count : col] = v;
+                if (c.Attribute("t")?.Value == "s" && int.TryParse(v, out var idx)) v = idx >= 0 && idx < shared.Count ? shared[idx] : "";
+                if (col < 0) col = cells.Count;
+                if (!TableReader.ColumnAllowed(col, v)) continue;
+                cells[col] = v;
             }
             var arr = new string[cells.Count == 0 ? 0 : cells.Keys.Max() + 1];
+            if ((total += arr.Length) > TableReader.MaxCells)
+                throw new ImportException($"Die Tabelle ist zu gross (mehr als {TableReader.MaxCells} Zellen). Bitte die Liste aufteilen.");
             foreach (var (k, v) in cells) arr[k] = v;
             rows.Add(arr.Select(x => x ?? "").ToArray());
         }

@@ -37,7 +37,7 @@ public static class TableReader
                 _ => throw new ImportException("Dateityp wird nicht unterstützt. Möglich sind .xlsx, .docx und .csv."),
             };
         }
-        catch (Exception e) when (e is InvalidDataException or XmlException or IOException or KeyNotFoundException)
+        catch (Exception e) when (e is InvalidDataException or XmlException or IOException or KeyNotFoundException or ArgumentException)
         {
             throw new ImportException($"Die Datei {fileName} liess sich nicht lesen. Ist sie beschädigt oder ein anderes Format?");
         }
@@ -46,6 +46,50 @@ public static class TableReader
                 ? "Im Word-Dokument wurde keine Tabelle gefunden. Die Applikationen müssen in einer Tabelle stehen."
                 : "In der Datei wurde keine Tabelle mit Inhalt gefunden.");
         return tables;
+    }
+
+    /// <summary>Grenzen gegen präparierte Dateien, die entpackt oder als Tabelle aufgespannt den Speicher füllen würden.</summary>
+    public const int MaxCols = 500, MaxCells = 1_000_000;
+    public const long MaxPartBytes = 50L * 1024 * 1024;
+
+    /// <summary>Liest einen XML-Teil aus einer Office-Datei: begrenzte Grösse, keine DTD, keine externen Verweise.</summary>
+    internal static XDocument LoadXml(ZipArchiveEntry entry)
+    {
+        using var s = new LimitedStream(entry.Open(), MaxPartBytes);
+        using var reader = XmlReader.Create(s, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+        return XDocument.Load(reader);
+    }
+
+    /// <summary>Spalte einer Zelle prüfen: leere Zellen weit rechts werden übergangen (false), gefüllte sind ein Fehler.</summary>
+    internal static bool ColumnAllowed(int col, string value)
+    {
+        if (col < MaxCols) return true;
+        if (value.Length == 0) return false;
+        throw new ImportException($"Die Tabelle hat mehr als {MaxCols} Spalten. Bitte nur den benötigten Bereich importieren.");
+    }
+
+    private static ImportException TooLarge() => new($"Die Tabelle ist zu gross (mehr als {MaxCells} Zellen). Bitte die Liste aufteilen.");
+
+    private sealed class LimitedStream(Stream inner, long max) : Stream
+    {
+        private long _read;
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var n = inner.Read(buffer, offset, count);
+            if ((_read += n) > max)
+                throw new ImportException($"Die Datei ist entpackt grösser als {max / 1024 / 1024} MB und wird nicht gelesen.");
+            return n;
+        }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => _read; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
     }
 
     /// <summary>Macht aus rohen Zeilen eine Tabelle: erste nicht leere Zeile ist die Kopfzeile, leere Zeilen fallen weg.</summary>
@@ -71,7 +115,7 @@ public static class TableReader
     private static List<SourceTable> Xlsx(Stream content)
     {
         using var zip = new ZipArchive(content, ZipArchiveMode.Read);
-        XDocument Load(string path) { using var s = zip.GetEntry(path)!.Open(); return XDocument.Load(s); }
+        XDocument Load(string path) => LoadXml(zip.GetEntry(path)!);
 
         var shared = zip.GetEntry("xl/sharedStrings.xml") is null ? new List<string>()
             : Load("xl/sharedStrings.xml").Descendants(S + "si").Select(si => string.Concat(si.Descendants(S + "t").Select(t => t.Value))).ToList();
@@ -79,8 +123,9 @@ public static class TableReader
         var sheets = new List<(string Name, string Path)>();
         if (zip.GetEntry("xl/workbook.xml") is not null && zip.GetEntry("xl/_rels/workbook.xml.rels") is not null)
         {
-            var rels = Load("xl/_rels/workbook.xml.rels").Descendants(P + "Relationship")
-                .ToDictionary(r => (string)r.Attribute("Id")!, r => (string)r.Attribute("Target")!);
+            var rels = new Dictionary<string, string>();
+            foreach (var r in Load("xl/_rels/workbook.xml.rels").Descendants(P + "Relationship"))
+                if ((string?)r.Attribute("Id") is { } relId && (string?)r.Attribute("Target") is { } relTarget) rels[relId] = relTarget;
             foreach (var sh in Load("xl/workbook.xml").Descendants(S + "sheet"))
                 if (rels.TryGetValue((string?)sh.Attribute(R + "id") ?? "", out var target))
                     sheets.Add(((string?)sh.Attribute("name") ?? "", target.StartsWith('/') ? target.TrimStart('/') : "xl/" + target));
@@ -106,8 +151,10 @@ public static class TableReader
                     var idx = Importer.ColumnIndex((string?)c.Attribute("r") ?? "");
                     col = idx >= 0 ? idx : col + 1;
                     var v = c.Element(S + "v")?.Value ?? string.Concat(c.Descendants(S + "t").Select(t => t.Value));
-                    if ((string?)c.Attribute("t") == "s" && int.TryParse(v, out var si)) v = si < shared.Count ? shared[si] : "";
+                    if ((string?)c.Attribute("t") == "s" && int.TryParse(v, out var si)) v = si >= 0 && si < shared.Count ? shared[si] : "";
+                    if (!ColumnAllowed(col, v)) continue;
                     cells[(rowNo, col)] = v;
+                    if (cells.Count > MaxCells) throw TooLarge();
                 }
             }
             // Verbundene Zellen: der Wert oben links gilt für den ganzen Bereich.
@@ -116,7 +163,8 @@ public static class TableReader
                 var parts = ((string?)m.Attribute("ref") ?? "").Split(':');
                 if (parts.Length != 2) continue;
                 var (r1, c1) = Ref(parts[0]); var (r2, c2) = Ref(parts[1]);
-                if (r1 < 1 || c1 < 0 || r2 - r1 > MaxRows || c2 - c1 > 200) continue;
+                if (r1 < 1 || c1 < 0 || r2 < r1 || c2 < c1 || r2 - r1 > MaxRows || c2 - c1 > 200 || c2 >= MaxCols) continue;
+                if (cells.Count + (long)(r2 - r1 + 1) * (c2 - c1 + 1) > MaxCells) throw TooLarge();
                 var value = cells.GetValueOrDefault((r1, c1), "");
                 for (var r = r1; r <= r2; r++)
                     for (var c = c1; c <= c2; c++)
@@ -124,7 +172,10 @@ public static class TableReader
             }
             if (cells.Count == 0) continue;
             var width = cells.Keys.Max(k => k.Col) + 1;
-            var raw = cells.Keys.Select(k => k.Row).Distinct().Order()
+            // Zeilen nur mit leeren Zellen zählen nicht; sonst würde jede davon auf volle Breite aufgespannt.
+            var filled = cells.Where(c => c.Value.Trim().Length > 0).Select(c => c.Key.Row).ToHashSet();
+            if ((long)filled.Count * width > MaxCells) throw TooLarge();
+            var raw = filled.Order()
                 .Select(r => (r, Enumerable.Range(0, width).Select(c => cells.GetValueOrDefault((r, c), "")).ToArray())).ToList();
             if (Build($"Blatt «{name}»", raw) is { } t) result.Add(t);
         }
@@ -142,8 +193,7 @@ public static class TableReader
     {
         using var zip = new ZipArchive(content, ZipArchiveMode.Read);
         var part = zip.GetEntry("word/document.xml") ?? throw new ImportException("Keine Word-Datei: word/document.xml fehlt.");
-        XDocument doc;
-        using (var s = part.Open()) doc = XDocument.Load(s);
+        var doc = LoadXml(part);
         var body = doc.Root?.Element(W + "body");
         if (body is null) return [];
 

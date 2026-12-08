@@ -30,7 +30,8 @@ public static class AuthApi
             if (Users.Any(db)) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
             var remote = ctx.Connection.RemoteIpAddress;
             var local = remote is not null && IPAddress.IsLoopback(remote);
-            if (!local && input.Code?.Trim().ToUpperInvariant() != AuthSetup.EnsureSetupCode(dataDir))
+            if (!local && !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                    System.Text.Encoding.UTF8.GetBytes(input.Code?.Trim().ToUpperInvariant() ?? ""), System.Text.Encoding.UTF8.GetBytes(AuthSetup.EnsureSetupCode(dataDir))))
                 return Http.Fail(403, "Der Code für die Ersteinrichtung stimmt nicht. Er steht in der Datei ersteinrichtung.txt im Datenverzeichnis.");
             var login = input.Login?.Trim() ?? "";
             if (cfg["Auth:InitialAdmin"] is { Length: > 0 } initial) login = initial;
@@ -54,6 +55,8 @@ public static class AuthApi
         {
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Die Anmeldung läuft über " + (state.Mode == AuthModes.Windows ? "Windows" : "das Firmenkonto") + ".");
             var login = input.Login?.Trim() ?? "";
+            // Kein echter Benutzername ist so lang; so landet auch kein beliebig langer Text im Audit-Trail.
+            if (login.Length > Limits.Name || (input.Password ?? "").Length > 1000) return Http.Fail(401, "Benutzername oder Passwort stimmt nicht.");
             if (throttle.Blocked(login)) return Http.Fail(429, "Zu viele Fehlversuche. Bitte in 5 Minuten erneut versuchen.");
             var user = Users.Find(db, login);
             if (user is null || !user.Active || user.PasswordHash.Length == 0 || !Passwords.Verify(input.Password ?? "", user.PasswordHash))

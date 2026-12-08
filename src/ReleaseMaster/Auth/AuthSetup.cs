@@ -139,8 +139,10 @@ public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : ICl
         if (state.Mode == AuthModes.Local || login.Length == 0) return null;
         var first = !db.Query("SELECT 1 FROM users LIMIT 1", r => 1).Any();
         var initial = cfg["Auth:InitialAdmin"];
-        var admin = (first && string.IsNullOrEmpty(initial)) || login.Equals(initial, StringComparison.OrdinalIgnoreCase)
-            || (state.Mode == AuthModes.Windows && cfg["Auth:AdminGroup"] is { Length: > 0 } g && p.IsInRole(g));
+        var group = state.Mode == AuthModes.Windows ? cfg["Auth:AdminGroup"] ?? "" : "";
+        // «Wer zuerst kommt, wird Administrator» gilt nur, wenn das Setup weder Person noch Gruppe festgelegt hat.
+        var admin = (first && string.IsNullOrEmpty(initial) && group.Length == 0) || login.Equals(initial, StringComparison.OrdinalIgnoreCase)
+            || (group.Length > 0 && p.IsInRole(group));
         var roles = admin ? Roles.Join([Roles.Admin, Roles.Author, Roles.Reviewer]) : Roles.Reader;
         var display = p.FindFirst("name")?.Value ?? login;
         db.Write(tx =>
@@ -160,7 +162,17 @@ public sealed class LoginThrottle
 
     public bool Blocked(string login) => _fails.TryGetValue(login, out var f) && f.Count >= 5 && f.Until > DateTime.UtcNow;
 
-    public void Fail(string login) => _fails.AddOrUpdate(login, _ => (1, DateTime.UtcNow.AddMinutes(5)),
+    public void Fail(string login)
+    {
+        // Abgelaufene Einträge räumen, damit erfundene Benutzernamen den Speicher nicht füllen.
+        if (_fails.Count > 10_000)
+            foreach (var (k, f) in _fails)
+                if (f.Until < DateTime.UtcNow) _fails.TryRemove(k, out _);
+        if (_fails.Count > 50_000) _fails.Clear();
+        Add(login);
+    }
+
+    private void Add(string login) => _fails.AddOrUpdate(login, _ => (1, DateTime.UtcNow.AddMinutes(5)),
         (_, f) => (f.Until < DateTime.UtcNow ? 1 : f.Count + 1, DateTime.UtcNow.AddMinutes(5)));
 
     public void Success(string login) => _fails.TryRemove(login, out _);

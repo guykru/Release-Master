@@ -79,6 +79,8 @@ public static class Backups
                 if ((int?)manifest["format"] is not { } format) throw Invalid();
                 if (format > Format) throw new BackupException("Diese Sicherung stammt aus einer neueren Version von Release Master. Bitte zuerst aktualisieren.");
                 settings = zip.GetEntry(SettingsEntry) is null ? "{}" : ReadEntry(zip, SettingsEntry);
+                // Schon hier prüfen: sonst scheitert die Wiederherstellung erst, nachdem die Datenbank ersetzt ist.
+                if (JsonNode.Parse(settings) is not JsonObject) throw Invalid();
                 ExtractLimited(zip.GetEntry(DbEntry) ?? throw Invalid(), dbFile);
             }
             if (!string.Equals(Sha256(dbFile), (string?)manifest["dbSha256"], StringComparison.OrdinalIgnoreCase))
@@ -103,6 +105,7 @@ public static class Backups
         {
             TryDelete(dbFile);
             throw e is InvalidDataException or JsonException or SqliteException or KeyNotFoundException or IOException
+                or InvalidOperationException or FormatException
                 ? Invalid() : e;
         }
         catch
@@ -127,13 +130,20 @@ public static class Backups
         Prune(dir, SafetyPrefix, 5);
 
         db.ReplaceFrom(p.DbPath);
-        ApplySettings(dataDir, p.SettingsJson);
+        // Der Eintrag im Audit-Trail kommt sofort nach dem Ersetzen: was danach noch schiefgeht, darf ihn nicht verhindern.
         db.Write(tx =>
         {
             tx.Audit(user, "Sicherung wiederhergestellt",
                 $"Stand vom {p.CreatedUtc:yyyy-MM-dd HH:mm} UTC, Server {p.Machine}, Version {p.AppVersion}. Vorheriger Stand: {Path.GetFileName(safety)}");
             return 0;
         });
+        try { ApplySettings(dataDir, p.SettingsJson); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            db.Write(tx => { tx.Audit(user, "Einstellungen aus Sicherung nicht übernommen", e.Message); return 0; });
+            throw new BackupException("Die Daten sind wiederhergestellt, aber die Einstellungen zur Anmeldung aus der Sicherung "
+                + $"konnten nicht in config.json geschrieben werden: {e.Message}");
+        }
         TryDelete(p.DbPath);
         return safety;
     }

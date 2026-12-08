@@ -90,6 +90,18 @@ app.Use(async (ctx, next) =>
     if (ctx.Request.Path.StartsWithSegments("/api")) h.CacheControl = "no-store";
     await next();
 });
+// Schutz gegen fremde Seiten, die im Namen eines angemeldeten Benutzers etwas auslösen (CSRF). Wichtig vor allem bei
+// Windows-Anmeldung: der Browser meldet dort von selbst an, auch wenn die Anfrage von einer anderen Seite kommt.
+app.Use(async (ctx, next) =>
+{
+    if (CrossSite.Blocks(ctx.Request))
+    {
+        ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await ctx.Response.WriteAsJsonAsync(new { error = "Die Anfrage kommt von einer anderen Seite und wurde abgelehnt." });
+        return;
+    }
+    await next();
+});
 app.UseDefaultFiles();
 // Der Browser fragt bei jedem Aufruf nach, ob sich die Oberfläche geändert hat (wichtig nach einem Update).
 app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "no-cache" });
@@ -122,6 +134,24 @@ app.MapGet("/api/audit/verify", (Db d) => d.VerifyAudit());
 
 app.Run();
 return 0;
+
+/// <summary>Erkennt ändernde Anfragen an /api, die der Browser im Auftrag einer fremden Seite schickt.</summary>
+public static class CrossSite
+{
+    public static bool Blocks(HttpRequest req)
+    {
+        if (HttpMethods.IsGet(req.Method) || HttpMethods.IsHead(req.Method) || HttpMethods.IsOptions(req.Method)) return false;
+        if (!req.Path.StartsWithSegments("/api")) return false;
+        // Aktuelle Browser sagen selbst, woher die Anfrage kommt. «none» heisst: vom Benutzer direkt ausgelöst.
+        var site = req.Headers["Sec-Fetch-Site"].ToString();
+        if (site.Length > 0) return site is not ("same-origin" or "none");
+        // Ältere Browser: Origin muss zur eigenen Adresse passen. Programme ohne Browser senden keines von beiden.
+        var origin = req.Headers.Origin.ToString();
+        if (origin.Length == 0) return false;
+        return !Uri.TryCreate(origin, UriKind.Absolute, out var o)
+            || !string.Equals(o.Authority, req.Host.Value, StringComparison.OrdinalIgnoreCase);
+    }
+}
 
 /// <summary>Grenzen für Eingaben. Die Kategorien müssen zur Auswahl in wwwroot/app.js passen.</summary>
 public static class Limits

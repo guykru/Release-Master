@@ -70,10 +70,12 @@ public sealed class BackupScheduler(Db db, IDataProtectionProvider dp, IConfigur
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { message += $". Alte Stände konnten nicht gelöscht werden: {e.Message}"; }
             run = new BackupRun(now, file, new FileInfo(file).Length, true, message);
         }
-        catch (Exception e) when (e is BackupException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception e) when (e is BackupException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
+            or Microsoft.Data.Sqlite.SqliteException)
         {
             Backups.TryDelete(tmp);
-            run = new BackupRun(now, file, 0, false, e is BackupException ? e.Message : $"Ordner nicht beschreibbar: {e.Message}");
+            run = new BackupRun(now, file, 0, false, e is BackupException ? e.Message
+                : e is Microsoft.Data.Sqlite.SqliteException ? $"Datenbank konnte nicht gesichert werden: {e.Message}" : $"Ordner nicht beschreibbar: {e.Message}");
         }
         db.Write(tx =>
         {
