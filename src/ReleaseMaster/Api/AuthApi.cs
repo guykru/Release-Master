@@ -28,9 +28,7 @@ public static class AuthApi
         {
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Die Ersteinrichtung gilt nur für eigene Benutzer.");
             if (Users.Any(db)) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
-            var remote = ctx.Connection.RemoteIpAddress;
-            var local = remote is not null && IPAddress.IsLoopback(remote);
-            if (!local && !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+            if (!AuthSetup.TrustedLocal(ctx, cfg) && !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
                     System.Text.Encoding.UTF8.GetBytes(input.Code?.Trim().ToUpperInvariant() ?? ""), System.Text.Encoding.UTF8.GetBytes(AuthSetup.EnsureSetupCode(dataDir))))
                 return Http.Fail(403, "Der Code für die Ersteinrichtung stimmt nicht. Er steht in der Datei ersteinrichtung.txt im Datenverzeichnis.");
             var login = input.Login?.Trim() ?? "";
@@ -81,8 +79,11 @@ public static class AuthApi
         app.MapGet("/api/auth/oidc", () => Results.Challenge(new AuthenticationProperties { RedirectUri = "/" }, [AuthSetup.OidcScheme]))
             .AllowAnonymous();
 
-        app.MapPost("/api/auth/logout", async (HttpContext ctx) =>
+        app.MapPost("/api/auth/logout", async (HttpContext ctx, Db db) =>
         {
+            // Abmelden beendet alle Sitzungen dieser Person, auch auf anderen Geräten und in kopierten Cookies.
+            if (ctx.User.HasClaim(c => c.Type == AuthSetup.ActiveClaim) && Users.Find(db, ctx.User.Login()) is { } user)
+                db.Write(tx => { Users.EndSessions(tx, user.Id); return 0; });
             await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return Results.Ok();
         }).AllowAnonymous();
@@ -98,13 +99,21 @@ public static class AuthApi
             };
         });
 
-        app.MapPost("/api/auth/password", (PasswordIn input, ClaimsPrincipal u, Db db) =>
+        app.MapPost("/api/auth/password", async (PasswordIn input, ClaimsPrincipal u, HttpContext ctx, Db db) =>
         {
             var user = Users.Find(db, u.Login());
             if (state.Mode != AuthModes.Local || user is null) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
             if (!Passwords.Verify(input.Current ?? "", user.PasswordHash)) return Http.Fail(403, "Das bisherige Passwort stimmt nicht.");
             if ((input.New ?? "").Length < Passwords.MinLength) return Http.Fail(400, $"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
-            db.Write(tx => { tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), user.Id); tx.Audit(user.Login, "Passwort geändert", ""); return 0; });
+            db.Write(tx =>
+            {
+                tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), user.Id);
+                Users.EndSessions(tx, user.Id);
+                tx.Audit(user.Login, "Passwort geändert", "Alle anderen Sitzungen beendet");
+                return 0;
+            });
+            // Diese Sitzung bleibt, alle anderen sind mit dem neuen Stempel ungültig.
+            await SignIn(ctx, user.Login);
             return Results.Ok();
         });
 

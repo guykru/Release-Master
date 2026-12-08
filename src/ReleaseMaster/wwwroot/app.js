@@ -62,6 +62,9 @@ const dt = (iso) => iso ? new Date(iso).toLocaleString('de-CH', { dateStyle: 'sh
 const dateCh = (d) => d ? d.split('-').reverse().join('.') : '';
 const initials = (name) => name.split(/[\s.@-]+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase();
 const can = (role) => !!me && me.roles.includes(role);
+// Audit-Trail: Prüfer, Freigeber, Administrator. Empfänger und Verteilung: alle ausser reinen Lesern.
+const canAudit = () => can('Prüfer') || can('Freigeber') || can('Administrator');
+const canWork = () => can('Autor') || canAudit();
 const field = (label, input) => h('label', { class: 'f' }, label, input);
 const select = (opts, value, extra) => h('select', extra || {}, ...[''].concat(opts).map(o => h('option', { value: o, text: o || 'Bitte wählen', selected: o === (value || '') })));
 const head = (kicker, title, sub, ...actions) => h('div', { class: 'head' },
@@ -118,11 +121,11 @@ function renderTop(active) {
     h('button', { type: 'button', class: 'searchbtn', onclick: openPalette }, svg(ICONS.search), h('span', { text: 'Suchen' }), h('kbd', { text: 'Strg K' })),
     h('nav', { class: 'nvgroup', 'aria-label': 'Release' },
       relItem('release', 'Cockpit', 'cockpit', 'cockpit'), relItem('board', 'Board', 'board', 'board'),
-      item('#/kalender', 'Kalender', 'calendar', 'kalender'), relItem('verteilen', 'Verteilen', 'send', 'verteilen'), relItem('pruefer', 'Prüfer-Modus', 'shield', 'pruefer')),
+      item('#/kalender', 'Kalender', 'calendar', 'kalender'), canWork() ? relItem('verteilen', 'Verteilen', 'send', 'verteilen') : null, relItem('pruefer', 'Prüfer-Modus', 'shield', 'pruefer')),
     h('div', { class: 'nvsep' }),
     h('nav', { class: 'nvgroup', 'aria-label': 'Allgemein' },
       item('#/', 'Alle Releases', 'list', '#/'), item('#/applikationen', 'Applikationen', 'apps', 'applikationen'), item('#/listen', 'Listen', 'table', 'listen'), item('#/zeitleiste', 'Zeitleiste', 'time', '#/zeitleiste'), item('#/import', 'Import', 'upload', '#/import'),
-      item('#/archiv', 'Archiv', 'archive', '#/archiv'), item('#/audit', 'Audit-Trail', 'audit', '#/audit')),
+      item('#/archiv', 'Archiv', 'archive', '#/archiv'), canAudit() ? item('#/audit', 'Audit-Trail', 'audit', '#/audit') : null),
     h('div', { class: 'grow' }),
     h('div', { class: 'nvgroup' },
       h('a', { class: 'nv' + (active === '#/hilfe' ? ' on' : ''), href: '#/hilfe' }, svg(ICON_INFO), h('span', { text: 'Anleitung' })),
@@ -210,7 +213,7 @@ function loginPage() {
       h('h1', { text: 'Ersteinrichtung' }),
       h('p', { class: 'sub', text: 'Legen Sie den ersten Administrator an. Diese Person erhält zusätzlich die Rollen Autor und Prüfer.' }),
       field('Benutzername', login), field('Name', display), field('Passwort (mindestens 12 Zeichen)', pw),
-      field('Code für die Einrichtung (nur von einem anderen Rechner aus nötig)', code),
+      field('Code für die Einrichtung (auf einem Server immer nötig, am Einzelplatz nur von einem anderen Rechner aus). Er steht in der Datei ersteinrichtung.txt im Datenverzeichnis.', code),
       h('p', { class: 'muted', text: 'Der Code steht in der Datei ersteinrichtung.txt im Datenverzeichnis des Dienstes.' }),
       err, h('button', { class: 'btn p', text: 'Einrichten und anmelden' }),
       h('p', { class: 'muted' }, 'Umzug von einem anderen Server? ', h('a', { href: '#', onclick: ev => { ev.preventDefault(); setPage(h('div', { class: 'stack login wide' },
@@ -355,7 +358,7 @@ function entryPanel(e, rid) {
         const full = await api('/api/entries/' + e.id);
         const bodyIn = Object.fromEntries(['category', 'title', 'description', 'textBusiness', 'textTech', 'textMgmt', 'impact', 'reference', 'owner', 'testEvidence', 'impactLevel', 'downtime', 'rollback'].map(k => [k, full[k] || '']));
         bodyIn[key] = value; bodyIn.rev = full.rev;
-        try { await api('/api/entries/' + e.id, 'PUT', bodyIn); e[key] = value; toast('Gespeichert.'); } catch (x) { fail(x); }
+        try { const r = await api('/api/entries/' + e.id, 'PUT', bodyIn); e[key] = value; toast(savedText(e, r)); } catch (x) { fail(x); }
       };
       const ask = async () => {
         sug.replaceChildren(note('Der Assistent formuliert …', 'ok'));
@@ -423,7 +426,7 @@ async function entryPage(eid) {
   const save = async (ev) => {
     ev.preventDefault();
     const body = Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, v.value])); body.rev = e.rev;
-    try { const r = await api('/api/entries/' + eid, 'PUT', body); e.rev = r.rev; toast('Gespeichert.'); }
+    try { const r = await api('/api/entries/' + eid, 'PUT', body); e.rev = r.rev; toast(savedText(e, r)); }
     catch (x) {
       if (x.status === 409) { e = x.body.current; toast('Jemand hat den Eintrag inzwischen geändert. Sie sehen jetzt den aktuellen Stand, Ihre Änderung ist nicht gespeichert.', 'warn');
         for (const k of Object.keys(inp)) inp[k].value = e[k] || ''; refresh(); }
@@ -512,7 +515,7 @@ async function cockpitPage(rid) {
   const maxRisk = (x) => ({ Hoch: 'w4', Mittel: 'w2', Niedrig: 'w1' })[x] || 'w0';
   setPage(
     head('Release-Cockpit · ' + (r.customer || 'Ohne Kunde') + ' · ' + r.version, r.name, 'Eine Frage zählt: Dürfen wir live gehen? Die Gates unten beantworten sie.',
-      link('#/board/' + rid, 'Board'), link('#/verteilen/' + rid, 'Verteilen', r.status === 'Freigegeben')),
+      link('#/board/' + rid, 'Board'), canWork() ? link('#/verteilen/' + rid, 'Verteilen', r.status === 'Freigegeben') : null),
     h('ol', { class: 'phases', 'aria-label': 'Ablauf des Release' }, ...c.stages.map((s, i) => h('li', { class: i < stageIdx ? 'done' : i === stageIdx ? 'now' : '', 'aria-current': i === stageIdx ? 'step' : null },
       h('span', { class: 'n', text: String(i + 1).padStart(2, '0') }), s))),
     c.nogo ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'No-Go: ' }), c.nogo) : null,
@@ -612,6 +615,13 @@ async function calendarPage(year, month) {
             field('Termin', evTitle), field('Datum', evDate), h('div', null, h('button', { class: 'btn s', text: 'Termin anlegen' }))),
           h('p', { class: 'muted', text: 'Wartungstage stellen Sie unter Einstellungen › Kalender ein (jetzt: ' + (cal.maintenanceDays.join(', ') || 'keine') + ').' })) : null)));
   syncDate();
+}
+
+// Ein freigegebener Eintrag geht nach einer Änderung zurück in die Prüfung; das soll niemand übersehen.
+function savedText(e, r) {
+  const back = r && r.status && e.status === 'Freigegeben' && r.status !== e.status;
+  if (r && r.status) e.status = r.status;
+  return back ? 'Gespeichert. Der Eintrag war freigegeben und geht zurück in die Prüfung.' : 'Gespeichert.';
 }
 
 // ---------- Verteilen ----------
@@ -730,7 +740,7 @@ async function openPalette() {
   const list = h('ul', { class: 'pallist', role: 'listbox' });
   const base = [
     ['Seite', 'Alle Releases', '#/'], ['Seite', 'Kalender und Freeze-Fenster', '#/kalender'], ['Seite', 'Applikationen', '#/applikationen'], ['Seite', 'Listen', '#/listen'], ['Seite', 'Excel oder Word importieren', '#/applikationen/import'], ['Seite', 'Import', '#/import'], ['Seite', 'Archiv', '#/archiv'],
-    ['Seite', 'Audit-Trail', '#/audit'], ['Seite', 'Anleitung', '#/hilfe']].concat(can('Administrator') ? [['Seite', 'Einstellungen', '#/einstellungen']] : []);
+    ['Seite', 'Anleitung', '#/hilfe']].concat(canAudit() ? [['Seite', 'Audit-Trail', '#/audit']] : []).concat(can('Administrator') ? [['Seite', 'Einstellungen', '#/einstellungen']] : []);
   if (currentRelease) base.unshift(['Aktion', 'Cockpit öffnen', '#/release/' + currentRelease], ['Aktion', 'Board öffnen', '#/board/' + currentRelease],
     ['Aktion', 'Verteilen und Kenntnisnahme', '#/verteilen/' + currentRelease], ['Aktion', 'Prüfer-Modus und Nachweis-Paket', '#/pruefer/' + currentRelease],
     ['Aktion', 'Änderungen seit der letzten Freigabe', '#/diff/' + currentRelease]);
@@ -1741,19 +1751,24 @@ async function usersSection() {
     const active = h('input', { type: 'checkbox', checked: u.active });
     return h('tr', null, h('td', null, h('strong', { text: u.display }), h('div', { class: 'muted', text: u.login })),
       h('td', null, boxes, u.pendingRoles.length ? h('div', { class: 'row' }, pill('Wartet auf Bestätigung: ' + u.pendingRoles.join(', '), 'warn'),
-        u.pendingBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'von Ihnen beantragt' }) : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/users/' + u.id + '/confirm', 'POST'); toast('Bestätigt.'); settingsPage(); } catch (e) { fail(e); } } })) : null),
+        u.pendingBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'von Ihnen beantragt' }) : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/users/' + u.id + '/confirm', 'POST'); toast('Bestätigt.'); settingsPage(); } catch (e) { fail(e); } } })) : null,
+        u.pendingChange ? h('div', { class: 'row' }, pill('Wartet auf Bestätigung: ' + u.pendingChange, 'warn'),
+          u.pendingChangeBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'von Ihnen beantragt' }) : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/users/' + u.id + '/confirm', 'POST'); toast('Bestätigt.'); settingsPage(); } catch (e) { fail(e); } } }),
+          h('button', { type: 'button', class: 'btn s', text: 'Verwerfen', onclick: async () => { try { await api('/api/users/' + u.id + '/reject', 'POST'); toast('Verworfen.'); settingsPage(); } catch (e) { fail(e); } } })) : null),
       h('td', null, h('label', { class: 'row' }, active, 'Aktiv')),
       h('td', null, h('div', { class: 'stack' }, h('button', { type: 'button', class: 'btn s', text: 'Speichern', onclick: async () => {
-        try { const r = await api('/api/users/' + u.id, 'PUT', { roles: pickRoles(boxes), active: active.checked }); toast(r.pending.length ? 'Gespeichert. ' + r.pending.join(', ') + ' wird wirksam, wenn eine zweite administrierende Person bestätigt.' : 'Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } }),
+        try { const r = await api('/api/users/' + u.id, 'PUT', { roles: pickRoles(boxes), active: active.checked }); const waits = r.pending.concat(r.pendingChange ? [r.pendingChange] : []);
+          toast(waits.length ? 'Gespeichert. ' + waits.join(', ') + ' wird wirksam, wenn eine zweite administrierende Person bestätigt.' : 'Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } }),
         me.mode === 'Local' ? h('button', { type: 'button', class: 'btn s', text: 'Passwort setzen', onclick: async () => { const pw = prompt('Neues Passwort für ' + u.login + ' (mindestens 12 Zeichen)');
-          if (pw) try { await api('/api/users/' + u.id + '/password', 'POST', { new: pw }); toast('Passwort gesetzt.'); } catch (e) { fail(e); } } }) : null)));
+          if (pw) try { const r = await api('/api/users/' + u.id + '/password', 'POST', { new: pw });
+            toast(r && r.pending ? 'Beantragt. Das neue Passwort gilt, wenn eine zweite administrierende Person bestätigt.' : 'Passwort gesetzt. Alle Sitzungen dieser Person sind beendet.'); settingsPage(); } catch (e) { fail(e); } } }) : null)));
   });
   const login = h('input', { required: true }), display = h('input'), pw = h('input', { type: 'password', autocomplete: 'new-password' });
   const newRoles = roleBoxes(['Leser'], 'neu');
   return h('div', { class: 'stack' },
     h('div', { class: 'card stack' }, h('h2', { text: 'Benutzer' }),
       h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Name', 'Rollen', 'Status', ''].map(t => h('th', { text: t })))), h('tbody', null, ...rows))),
-      h('p', { class: 'muted', text: 'Freigeber und Administrator werden erst wirksam, wenn eine zweite administrierende Person bestätigt. Wer an einem Release mitgeschrieben hat, kann es nicht freigeben, auch nicht als Administrator.' })),
+      h('p', { class: 'muted', text: 'Freigeber und Administrator werden erst wirksam, wenn eine zweite administrierende Person bestätigt. Dasselbe gilt, wenn eine andere administrierende Person gesperrt wird, die Rolle verliert oder ein neues Passwort bekommt. Wer an einem Release mitgeschrieben hat, kann es nicht freigeben, auch nicht als Administrator.' })),
     h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
       try { await api('/api/users', 'POST', { login: login.value, display: display.value, password: pw.value, roles: pickRoles(newRoles) }); toast('Benutzer angelegt.'); settingsPage(); } catch (e) { fail(e); } } },
       h('h2', { text: 'Benutzer hinzufügen' }), h('div', { class: 'grid2' }, field('Benutzername', login), field('Name', display),

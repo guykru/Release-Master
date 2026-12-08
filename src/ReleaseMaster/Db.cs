@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 5;
+    public const int SchemaVersion = 6;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -33,6 +33,7 @@ public sealed class Db(string path, bool pooling = true)
             if (version < 3) MigrateV3(tx);
             if (version < 4) MigrateV4(tx);
             if (version < 5) MigrateV5(tx);
+            if (version < 6) MigrateV6(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -175,6 +176,23 @@ public sealed class Db(string path, bool pooling = true)
               position INTEGER NOT NULL, cells TEXT NOT NULL, origin TEXT NOT NULL DEFAULT '');
             CREATE INDEX list_rows_list ON list_rows(list_id, position);
             """);
+    }
+
+    /// <summary>
+    /// Schema 6: Sitzungen lassen sich beenden (Stempel je Benutzer), heikle Änderungen an Administratoren warten auf eine
+    /// zweite Person, und Empfängerlinks laufen ab (Zeitpunkt der Ausstellung).
+    /// </summary>
+    private static void MigrateV6(Tx tx)
+    {
+        tx.Exec("""
+            ALTER TABLE users ADD COLUMN session_stamp TEXT NOT NULL DEFAULT '';
+            ALTER TABLE users ADD COLUMN pending_change TEXT NOT NULL DEFAULT '';
+            ALTER TABLE users ADD COLUMN pending_change_by TEXT NOT NULL DEFAULT '';
+            ALTER TABLE users ADD COLUMN pending_hash TEXT NOT NULL DEFAULT '';
+            ALTER TABLE recipients ADD COLUMN token_at TEXT NOT NULL DEFAULT '';
+            """);
+        // Bestehende Links gelten ab dem Versand, ersatzweise ab jetzt.
+        tx.Exec("UPDATE recipients SET token_at = CASE WHEN sent_at <> '' THEN sent_at ELSE $a END WHERE token_hash <> ''", DateTime.UtcNow.ToString("o"));
     }
 
     private static void Bind(SqliteCommand cmd, object[] args)

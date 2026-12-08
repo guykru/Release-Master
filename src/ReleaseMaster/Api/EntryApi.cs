@@ -86,15 +86,18 @@ public static class EntryApi
                 if (cur.Rev != e.Rev) return Results.Json(new { message = "Jemand hat den Eintrag inzwischen geändert.", current = Dto(cur) }, statusCode: 409);
                 tx.Exec("""
                     UPDATE entries SET category=$a, title=$b, description=$c, impact=$d, reference=$e, owner=$f, test_evidence=$g,
-                      rollback=$h, impact_level=$i, downtime=$j, text_business=$k, text_tech=$l, text_mgmt=$m, rev=rev+1 WHERE id=$n
+                      rollback=$h, impact_level=$i, downtime=$j, text_business=$k, text_tech=$l, text_mgmt=$m, rev=rev+1,
+                      status=CASE WHEN status=$o THEN $p ELSE status END WHERE id=$n
                     """, e.Category ?? Limits.Categories[0], e.Title ?? "", e.Description ?? "", e.Impact ?? "", e.Reference ?? "",
                     e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "",
-                    e.TextMgmt ?? cur.TextMgmt, id);
+                    e.TextMgmt ?? cur.TextMgmt, id, Statuses.Approved, Statuses.Review);
                 Author(tx, cur.ReleaseId, id, user);
                 Snapshot(tx, id, user);
                 Reopen(tx, cur.ReleaseId, user);
-                tx.Audit(user, "Eintrag geändert", $"Eintrag #{id}, Revision {cur.Rev + 1}");
-                return Results.Ok(new { rev = cur.Rev + 1 });
+                // Was geprüft wurde, ist nicht mehr das, was jetzt dasteht: der Eintrag geht zurück in die Prüfung.
+                var back = cur.Status == Statuses.Approved;
+                tx.Audit(user, "Eintrag geändert", $"Eintrag #{id}, Revision {cur.Rev + 1}" + (back ? $", Freigabe aufgehoben: {Statuses.Approved} → {Statuses.Review}" : ""));
+                return Results.Ok(new { rev = cur.Rev + 1, status = back ? Statuses.Review : cur.Status });
             });
         }).RequireAuthorization(Roles.Author);
 

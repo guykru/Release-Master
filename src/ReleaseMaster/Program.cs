@@ -10,6 +10,10 @@ using ReleaseMaster.Setup;
 if (args is ["configure", ..])
     return ConfigureCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default);
 
+// Notfallzugang, wenn keine zweite administrierende Person mehr bestätigen kann.
+if (args is ["notfall-admin", ..])
+    return AdminCommand.Run(args, Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.Out);
+
 // Sichern und Wiederherstellen von der Kommandozeile (Umzug, Skripte).
 if (args is ["sign-update", ..])
     return ReleaseMaster.Update.SignUpdateCommand.Run(args, Environment.GetEnvironmentVariable(ReleaseMaster.Update.SignUpdateCommand.KeyVariable), Console.Out);
@@ -60,6 +64,10 @@ builder.Services.AddHttpClient<ReleaseMaster.Domain.Assistant>(c => c.Timeout = 
 var keys = builder.Services.AddDataProtection().SetApplicationName("ReleaseMaster")
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")));
 if (OperatingSystem.IsWindows()) keys.ProtectKeysWithDpapi(protectToLocalMachine: true);
+// In der App geänderte Angaben zur Anmeldung gelten vor denen aus config.json, wie die Anmeldeart selbst.
+builder.Configuration.AddInMemoryCollection(db.Query(
+    "SELECT key, value FROM settings WHERE key IN ('Auth:AdminGroup','Auth:Oidc:Authority','Auth:Oidc:ClientId') AND value <> ''",
+    r => new KeyValuePair<string, string?>(r.GetString(0), r.GetString(1))));
 AuthSetup.Add(builder, db);
 builder.Services.AddHostedService<ReleaseMaster.Backup.BackupScheduler>();
 builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, dataDir, ReleaseMaster.Update.UpdateHttp.Create,
@@ -72,7 +80,11 @@ builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, d
 // Die Suche läuft nur dort, wo es Setups gibt (nicht in den Tests unter Linux).
 if (ReleaseMaster.Update.UpdatePlatform.Supported) builder.Services.AddHostedService<ReleaseMaster.Update.UpdateScheduler>();
 if (AuthSetup.Mode(builder.Configuration, db) == AuthModes.Local && !Users.Any(db))
-    Console.WriteLine($"Ersteinrichtung offen. Code für die Einrichtung von einem anderen Rechner aus: {AuthSetup.EnsureSetupCode(dataDir)}");
+{
+    // Der Code selbst gehört nicht ins Protokoll: das ist je nach System für mehr Leute lesbar als das Datenverzeichnis.
+    AuthSetup.EnsureSetupCode(dataDir);
+    Console.WriteLine($"Ersteinrichtung offen. Der Code dafür steht in {Path.Combine(dataDir, "ersteinrichtung.txt")}.");
+}
 
 var app = builder.Build();
 if (listen.Warning is not null) app.Logger.LogWarning("{Warning}", listen.Warning);
@@ -127,10 +139,11 @@ UpdateApi.Map(app);
 
 app.MapGet("/api/audit", (Db d) => d.Query(
     "SELECT id, ts, user, action, detail, hash FROM audit ORDER BY id DESC LIMIT 200",
-    r => new AuditDto(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5))));
+    r => new AuditDto(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5))))
+    .RequireAuthorization(AuthSetup.AuditPolicy);
 
 // Rechnet die Kette des Audit-Trails nach und meldet den ersten Eintrag, der nicht mehr stimmt.
-app.MapGet("/api/audit/verify", (Db d) => d.VerifyAudit());
+app.MapGet("/api/audit/verify", (Db d) => d.VerifyAudit()).RequireAuthorization(AuthSetup.AuditPolicy);
 
 app.Run();
 return 0;

@@ -151,6 +151,8 @@ public static class ConfigureCommand
         var authMode = (string?)auth["Mode"];
         if (isServer && authMode == "Windows" && string.IsNullOrEmpty((string?)auth["AdminGroup"]))
             throw new SetupException("Bei Anmeldeart «Windows» auf einem Server muss eine Administratorgruppe angegeben werden.");
+        if (o.AuthMode is not null && authMode == "Oidc" && string.IsNullOrEmpty((string?)auth["InitialAdmin"]))
+            throw new SetupException("Bei Anmeldung über ein Firmenkonto (OIDC) muss der erste Administrator angegeben werden (--initial-admin, Anmeldename wie im Firmenkonto).");
 
         var shortName = machineFqdn.Split('.')[0];
         var hostName = (string?)server["HostName"];

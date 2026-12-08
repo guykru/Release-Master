@@ -67,7 +67,7 @@ public static class AdminApi
             });
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPut("/api/settings", (Dictionary<string, string?> input, ClaimsPrincipal u, Db db) =>
+        app.MapPut("/api/settings", (Dictionary<string, string?> input, ClaimsPrincipal u, Db db, IConfiguration cfg) =>
         {
             if (input.Any(x => x.Value is null)) return Results.BadRequest("Ein Wert fehlt");
             var values = input.ToDictionary(x => x.Key, x => x.Value!);
@@ -79,6 +79,11 @@ public static class AdminApi
                 if (k is "Import:Sure" or "Import:Check" or "Archive:Years" or "Heat:IntervalMinutes" or "Mail:Port" && !int.TryParse(v, out _))
                     return Results.BadRequest($"{k} muss eine Zahl sein");
             }
+            if (values.Keys.Any(k => k.StartsWith("Auth:", StringComparison.Ordinal)) && AuthChangeProblem(values, db, cfg) is { } problem)
+                return Results.BadRequest(problem);
+            if (values.TryGetValue("General:BaseUrl", out var baseUrl) && baseUrl.Length > 0
+                && !(Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https"))
+                return Results.BadRequest("Die Adresse muss mit http:// oder https:// beginnen.");
             db.Write(tx =>
             {
                 foreach (var (k, v) in values)
@@ -177,7 +182,7 @@ public static class AdminApi
         {
             var u = User.Read(r);
             return new { u.Id, u.Login, u.Display, roles = Roles.Parse(u.Roles), pendingRoles = Roles.Parse(u.PendingRoles), u.PendingBy, u.Active,
-                hasPassword = u.PasswordHash.Length > 0 };
+                hasPassword = u.PasswordHash.Length > 0, u.PendingChange, u.PendingChangeBy };
         })).RequireAuthorization(Roles.Admin);
 
         app.MapPost("/api/users", (UserIn input, ClaimsPrincipal me, Db db) =>
@@ -220,31 +225,76 @@ public static class AdminApi
             var alone = !OtherAdminExists(db, me.Login());
             var direct = wanted.Where(r => alone || !Roles.Privileged.Contains(r) || current.Contains(r)).ToArray();
             var pending = wanted.Where(r => !alone && Roles.Privileged.Contains(r) && !current.Contains(r)).ToArray();
+            // Eine andere administrierende Person sperren oder ihr die Rolle nehmen: Das würde das Vier-Augen-Prinzip
+            // aushebeln (danach wäre man allein und dürfte alles sofort). Deshalb wartet auch das auf eine zweite Person.
+            var change = "";
+            if (IsOtherAdmin(u, me.Login()))
+            {
+                if (!active) { change = PendingChanges.Deactivate; active = true; }
+                else if (!direct.Contains(Roles.Admin)) { change = PendingChanges.RemoveAdmin; direct = [.. direct, Roles.Admin]; }
+            }
             var losesAdmin = current.Contains(Roles.Admin) && (!direct.Contains(Roles.Admin) || !active);
             if (losesAdmin && AdminCount(db) <= 1) return Http.Fail(409, "Der letzte Administrator kann nicht entfernt oder gesperrt werden.");
             db.Write(tx =>
             {
                 tx.Exec("UPDATE users SET display=$a, roles=$b, pending_roles=$c, pending_by=$d, active=$e WHERE id=$f",
                     display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", active ? 1 : 0, id);
+                if (!active) Users.EndSessions(tx, id);
+                if (change.Length > 0)
+                    tx.Exec("UPDATE users SET pending_change=$a, pending_change_by=$b, pending_hash='' WHERE id=$c", change, me.Login(), id);
                 tx.Audit(me.Login(), "Benutzer geändert", $"{u.Login}: Rollen {Roles.Join(direct)}, aktiv {(active ? "ja" : "nein")}"
-                    + (pending.Length > 0 ? $", wartet auf Bestätigung: {Roles.Join(pending)}" : ""));
+                    + (pending.Length > 0 ? $", wartet auf Bestätigung: {Roles.Join(pending)}" : "")
+                    + (change.Length > 0 ? $", wartet auf Bestätigung: {change}" : ""));
                 return 0;
             });
-            return Results.Ok(new { pending });
+            return Results.Ok(new { pending, pendingChange = change });
         }).RequireAuthorization(Roles.Admin);
 
         app.MapPost("/api/users/{id:long}/confirm", (long id, ClaimsPrincipal me, Db db) =>
         {
             var u = Users.Get(db, id);
             if (u is null) return Results.NotFound();
-            if (u.PendingRoles.Length == 0) return Http.Fail(409, "Es wartet keine Rolle auf Bestätigung.");
-            if (u.PendingBy.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) || u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase))
-                return Http.Fail(403, "Bestätigen muss eine zweite administrierende Person.");
-            var roles = Roles.Join(Roles.Parse(u.Roles + "," + u.PendingRoles));
+            if (u.PendingRoles.Length == 0 && u.PendingChange.Length == 0) return Http.Fail(409, "Es wartet nichts auf Bestätigung.");
+            bool Same(string a) => a.Equals(me.Login(), StringComparison.OrdinalIgnoreCase);
+            // Neue Rechte bestätigt nie die Person selbst. Dem Entzug der eigenen Rechte darf sie dagegen zustimmen.
+            var rolesOk = u.PendingRoles.Length > 0 && !Same(u.PendingBy) && !Same(u.Login);
+            var changeOk = u.PendingChange.Length > 0 && !Same(u.PendingChangeBy);
+            if (!rolesOk && !changeOk) return Http.Fail(403, "Bestätigen muss eine zweite administrierende Person.");
+            if (changeOk && u.PendingChange != PendingChanges.Password && AdminCount(db) <= 1)
+                return Http.Fail(409, "Der letzte Administrator kann nicht entfernt oder gesperrt werden.");
             db.Write(tx =>
             {
-                tx.Exec("UPDATE users SET roles=$a, pending_roles='', pending_by='' WHERE id=$b", roles, id);
-                tx.Audit(me.Login(), "Rolle bestätigt", $"{u.Login}: {u.PendingRoles}, beantragt von {u.PendingBy}");
+                if (rolesOk)
+                {
+                    tx.Exec("UPDATE users SET roles=$a, pending_roles='', pending_by='' WHERE id=$b", Roles.Join(Roles.Parse(u.Roles + "," + u.PendingRoles)), id);
+                    tx.Audit(me.Login(), "Rolle bestätigt", $"{u.Login}: {u.PendingRoles}, beantragt von {u.PendingBy}");
+                }
+                if (changeOk)
+                {
+                    if (u.PendingChange == PendingChanges.Deactivate) tx.Exec("UPDATE users SET active=0 WHERE id=$a", id);
+                    else if (u.PendingChange == PendingChanges.RemoveAdmin)
+                        tx.Exec("UPDATE users SET roles=$a WHERE id=$b", Roles.Join(Roles.Parse(u.Roles).Where(r => r != Roles.Admin).DefaultIfEmpty(Roles.Reader)), id);
+                    else if (u.PendingChange == PendingChanges.Password && u.PendingHash.Length > 0)
+                        tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", u.PendingHash, id);
+                    tx.Exec("UPDATE users SET pending_change='', pending_change_by='', pending_hash='' WHERE id=$a", id);
+                    Users.EndSessions(tx, id);
+                    tx.Audit(me.Login(), "Änderung bestätigt", $"{u.Login}: {u.PendingChange}, beantragt von {u.PendingChangeBy}");
+                }
+                return 0;
+            });
+            return Results.Ok();
+        }).RequireAuthorization(Roles.Admin);
+
+        // Wartende Rollen und Änderungen verwerfen. Das darf jede administrierende Person, auch die betroffene.
+        app.MapPost("/api/users/{id:long}/reject", (long id, ClaimsPrincipal me, Db db) =>
+        {
+            var u = Users.Get(db, id);
+            if (u is null) return Results.NotFound();
+            if (u.PendingRoles.Length == 0 && u.PendingChange.Length == 0) return Http.Fail(409, "Es wartet nichts auf Bestätigung.");
+            db.Write(tx =>
+            {
+                tx.Exec("UPDATE users SET pending_roles='', pending_by='', pending_change='', pending_change_by='', pending_hash='' WHERE id=$a", id);
+                tx.Audit(me.Login(), "Beantragte Änderung verworfen", $"{u.Login}: {string.Join(", ", new[] { u.PendingRoles, u.PendingChange }.Where(x => x.Length > 0))}");
                 return 0;
             });
             return Results.Ok();
@@ -256,10 +306,58 @@ public static class AdminApi
             if (u is null) return Results.NotFound();
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
             if ((input.New ?? "").Length < Passwords.MinLength) return Results.BadRequest($"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
-            db.Write(tx => { tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), id); tx.Audit(me.Login(), "Passwort zurückgesetzt", u.Login); return 0; });
-            return Results.Ok();
+            // Mit dem Passwort einer anderen administrierenden Person könnte man sich als sie anmelden und sich selbst bestätigen.
+            var wait = IsOtherAdmin(u, me.Login());
+            db.Write(tx =>
+            {
+                if (wait)
+                {
+                    tx.Exec("UPDATE users SET pending_change=$a, pending_change_by=$b, pending_hash=$c WHERE id=$d", PendingChanges.Password, me.Login(), Passwords.Hash(input.New!), id);
+                    tx.Audit(me.Login(), "Passwort zurücksetzen beantragt", $"{u.Login}, wartet auf eine zweite administrierende Person");
+                }
+                else
+                {
+                    tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), id);
+                    Users.EndSessions(tx, id);
+                    tx.Audit(me.Login(), "Passwort zurückgesetzt", u.Login + ", alle Sitzungen beendet");
+                }
+                return 0;
+            });
+            return Results.Ok(new { pending = wait });
         }).RequireAuthorization(Roles.Admin);
     }
+
+    /// <summary>
+    /// Prüft eine Änderung an der Anmeldung, bevor sie gespeichert wird. Sonst sperrt ein Wechsel der Anmeldeart beim
+    /// nächsten Start alle aus: ohne Admin-Gruppe ist bei Windows niemand Administrator, ohne die Angaben zum
+    /// Firmenkonto startet die Anmeldung gar nicht.
+    /// </summary>
+    private static string? AuthChangeProblem(Dictionary<string, string> values, Db db, IConfiguration cfg)
+    {
+        string Now(string key) => values.TryGetValue(key, out var v) ? v : Setting(db, cfg, key);
+        var mode = AuthModes.All.FirstOrDefault(m => m.Equals(Now("Auth:Mode"), StringComparison.OrdinalIgnoreCase)) ?? AuthModes.Local;
+        if (mode == AuthModes.Windows)
+        {
+            if (Now("Auth:AdminGroup").Length == 0)
+                return "Für die Windows-Anmeldung braucht es die AD-Gruppe der Administratoren. Sonst wäre nach dem Neustart niemand mehr Administrator.";
+        }
+        if (mode == AuthModes.Oidc)
+        {
+            if (Now("Auth:Oidc:Authority").Length == 0 || Now("Auth:Oidc:ClientId").Length == 0)
+                return "Für die Anmeldung über das Firmenkonto braucht es Adresse (Authority) und Client-ID.";
+            if (!Uri.TryCreate(Now("Auth:Oidc:Authority"), UriKind.Absolute, out var a) || a.Scheme != "https")
+                return "Die Adresse (Authority) des Firmenkontos muss mit https:// beginnen.";
+            if (string.IsNullOrEmpty(cfg["Auth:Oidc:ClientSecret"]))
+                return "Das Client-Geheimnis fehlt. Es wird aus Sicherheitsgründen nicht hier, sondern auf dem Server in config.json eingetragen (Auth:Oidc:ClientSecret).";
+            var initial = cfg["Auth:InitialAdmin"] ?? "";
+            if (initial.Length == 0)
+                return "Der erste Administrator fehlt. Bitte auf dem Server in config.json eintragen (Auth:InitialAdmin, Anmeldename wie im Firmenkonto). Sonst wäre nach dem Neustart niemand Administrator.";
+        }
+        return null;
+    }
+
+    private static bool IsOtherAdmin(User u, string me) =>
+        u.Active && Roles.Parse(u.Roles).Contains(Roles.Admin) && !u.Login.Equals(me, StringComparison.OrdinalIgnoreCase);
 
     private static bool OtherAdminExists(Db db, string me) => db.Query("SELECT login, roles, active FROM users", r => (r.GetString(0), r.GetString(1), r.GetInt64(2)))
         .Any(x => x.Item3 == 1 && !x.Item1.Equals(me, StringComparison.OrdinalIgnoreCase) && Roles.Parse(x.Item2).Contains(Roles.Admin));

@@ -36,7 +36,7 @@ und läuft on-premise.
 3. **Planen:** Im Kalender ein Datum ausserhalb der Freeze-Fenster wählen; Konflikte meldet die App vorher.
 4. **Gates erfüllen:** Das Cockpit zeigt, was vor dem Go fehlt und wer es erledigen muss.
 5. **Go oder No-Go:** Eine Person mit der Rolle Freigeber erteilt das Go. Die Fassung wird eingefroren und versiegelt.
-6. **Verteilen:** Jeder Empfänger erhält einen persönlichen Link zu seiner Fassung.
+6. **Verteilen:** Jeder Empfänger erhält einen persönlichen Link zu seiner Fassung. Der Link gilt 90 Tage.
 7. **Kenntnisnahme:** Empfänger bestätigen «gelesen und verstanden» oder stellen eine Frage.
 8. **Nachweisen:** Prüfer-Modus mit Kette prüfen, Nachweis-Paket und Zeitreise.
 
@@ -123,14 +123,18 @@ und läuft on-premise.
 
 | Rolle | Darf |
 |---|---|
-| Leser | alles sehen und kommentieren |
+| Leser | Releases, Einträge und Archiv sehen und kommentieren (ohne Audit-Trail und Empfängerliste) |
 | Autor | Releases und Einträge erfassen, Empfänger pflegen und verteilen, Einführung verschieben, Applikationen erfassen, importieren und mit Releases verknüpfen |
-| Prüfer | Einträge auf dem Board als zweite Person freigeben |
+| Prüfer | Einträge auf dem Board als zweite Person freigeben, Audit-Trail lesen |
 | Freigeber | Go oder No-Go für ein ganzes Release, archivieren |
 | Administrator | Einstellungen, Benutzer, Freeze-Fenster, Termine, Prüfer-Links, Applikationen löschen |
 
 Eine Person kann mehrere Rollen haben. Sobald es zwei Administratoren gibt, wird eine neue Freigeber- oder
-Administratorrolle erst wirksam, wenn die andere Person sie bestätigt.
+Administratorrolle erst wirksam, wenn die andere Person sie bestätigt. Dasselbe gilt, wenn eine andere
+administrierende Person gesperrt wird, die Rolle verliert oder ein neues Passwort bekommt: Niemand kann sich
+allein zum einzigen Administrator machen. Den Audit-Trail lesen Prüfer, Freigeber und Administratoren.
+
+Wird ein freigegebener Eintrag bearbeitet, geht er zurück in die Prüfung.
 
 ## Compliance-Hinweise
 
@@ -244,13 +248,19 @@ Solange keine Zertifikate hinterlegt sind, sind die Installer unsigniert und bei
 ## Erster Start
 
 Mit eigenen Benutzern (Vorgabe) führt die App beim ersten Aufruf durch die **Ersteinrichtung** und legt
-den ersten Administrator an. Auf dem Server selbst geht das direkt; von einem anderen Rechner aus braucht
-es den Code aus der Datei `ersteinrichtung.txt` im Datenverzeichnis (er steht auch im Protokoll des
-Dienstes). Danach unter Einstellungen weitere Benutzer anlegen.
+den ersten Administrator an. Am Einzelplatz geht das am selben Rechner direkt. Auf einem Server und von
+einem anderen Rechner aus braucht es den Code aus der Datei `ersteinrichtung.txt` im Datenverzeichnis.
+Danach unter Einstellungen weitere Benutzer anlegen.
 
 Solange es nur einen Administrator gibt, gelten neue Rollen sofort. Sobald es einen zweiten gibt, wird
 eine neue Freigeber- oder Administratorrolle erst wirksam, wenn eine andere administrierende Person sie
 bestätigt.
+
+**Notfallzugang:** Kann keine zweite administrierende Person mehr bestätigen (Passwort vergessen, Austritt,
+ausgesperrt nach einem Wechsel der Anmeldeart), hilft die Kommandozeile des Servers, als Administrator:
+`ReleaseMaster.exe notfall-admin <Anmeldename>`. Die Person wird aktiv und Administrator, bei eigenen
+Benutzern mit einem neuen Passwort. Mit `--anmeldung-aus-datei` gilt für die Anmeldung wieder `config.json`.
+Jeder Aufruf steht im Audit-Trail.
 
 ## E-Mail, Kalender und Assistent einrichten
 
@@ -269,13 +279,17 @@ Unter Einstellungen (Administratoren):
 ## Anmeldung einstellen
 
 Die Anmeldeart steht in `Auth:Mode` (Konfigurationsdatei des Setups oder Umgebungsvariable `Auth__Mode`)
-und lässt sich unter Einstellungen › Anmeldung ändern. Ein Wechsel gilt nach einem Neustart des Dienstes.
+und lässt sich unter Einstellungen › Anmeldung ändern. Ein Wechsel gilt nach einem Neustart des Dienstes
+und wird nur angenommen, wenn alle nötigen Angaben vorhanden sind (sonst wäre danach niemand mehr Administrator).
+
+Eine Sitzung endet nach 30 Minuten ohne Aktivität und spätestens nach 12 Stunden. Abmelden, ein neues Passwort
+und Sperren beenden alle Sitzungen der Person sofort, auch auf anderen Geräten.
 
 | `Auth:Mode` | Weitere Schlüssel |
 |---|---|
 | `Local` (Vorgabe) | `Auth:InitialAdmin`: Benutzername des ersten Administrators (optional) |
 | `Windows` | `Auth:AdminGroup`: AD-Gruppe, deren Mitglieder Administrator sind. Alle anderen werden bei der ersten Anmeldung als Leser angelegt. |
-| `Oidc` | `Auth:Oidc:Authority`, `Auth:Oidc:ClientId`, `Auth:Oidc:ClientSecret`; Rückruf-Adresse `/signin-oidc`. `Auth:InitialAdmin` wird Administrator. |
+| `Oidc` | `Auth:Oidc:Authority`, `Auth:Oidc:ClientId`, `Auth:Oidc:ClientSecret`; Rückruf-Adresse `/signin-oidc`. `Auth:InitialAdmin` (Pflicht) wird Administrator, alle anderen Leser. |
 
 ## Betrieb
 

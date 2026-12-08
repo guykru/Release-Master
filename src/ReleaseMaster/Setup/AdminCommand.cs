@@ -1,0 +1,64 @@
+using System.Security.Cryptography;
+using ReleaseMaster.Auth;
+
+namespace ReleaseMaster.Setup;
+
+/// <summary>
+/// <c>ReleaseMaster notfall-admin &lt;Anmeldename&gt; [--anmeldung-aus-datei]</c>: Notfallzugang von der Kommandozeile des Servers.
+/// In der App brauchen Änderungen an Administratoren eine zweite Person. Fällt diese aus (Passwort vergessen, Austritt,
+/// ausgesperrt nach einem Wechsel der Anmeldeart), hilft nur noch, wer ohnehin Zugriff auf den Server und die Daten hat.
+/// Jeder Aufruf steht im Audit-Trail.
+/// </summary>
+public static class AdminCommand
+{
+    public const string AuditUser = "Kommandozeile";
+
+    public static int Run(string[] args, string dataDir, TextWriter output)
+    {
+        var login = args.Skip(1).FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal))?.Trim() ?? "";
+        var resetAuth = args.Contains("--anmeldung-aus-datei");
+        if (login.Length is 0 or > Limits.Name || args.Skip(1).Any(a => a.StartsWith("--", StringComparison.Ordinal) && a != "--anmeldung-aus-datei"))
+        {
+            output.WriteLine("Aufruf: ReleaseMaster notfall-admin <Anmeldename> [--anmeldung-aus-datei]");
+            output.WriteLine("  Macht die Person zur aktiven Administratorin. Bei eigenen Benutzern wird ein neues Passwort gesetzt und angezeigt.");
+            output.WriteLine("  --anmeldung-aus-datei  verwirft in der App geänderte Angaben zur Anmeldung; es gilt wieder config.json.");
+            return 2;
+        }
+        var file = Path.Combine(dataDir, "releasemaster.db");
+        if (!File.Exists(file)) { output.WriteLine($"Keine Datenbank in {dataDir}."); return 1; }
+        var db = new Db(file, pooling: false);
+        db.Init();
+        if (resetAuth)
+            db.Write(tx =>
+            {
+                tx.Exec("DELETE FROM settings WHERE key LIKE 'Auth:%'");
+                tx.Audit(AuditUser, "Notfallzugang", "Angaben zur Anmeldung aus der App verworfen, es gilt config.json");
+                return 0;
+            });
+        var cfg = new ConfigurationBuilder();
+        AppConfig.AddTo(cfg, AppConfig.PathIn(dataDir));
+        var local = AuthSetup.Mode(cfg.Build(), db) == AuthModes.Local;
+        var password = local ? Convert.ToBase64String(RandomNumberGenerator.GetBytes(15)) : "";
+        db.Write(tx =>
+        {
+            var existing = tx.Read($"SELECT {User.Columns} FROM users WHERE login=$a", User.Read, login).FirstOrDefault();
+            var roles = Roles.Join(Roles.Parse((existing?.Roles ?? "") + "," + Roles.Admin));
+            long id;
+            if (existing is null) id = tx.Insert("INSERT INTO users(login, display, roles) VALUES($a,$a,$b)", login, roles);
+            else
+            {
+                id = existing.Id;
+                tx.Exec("UPDATE users SET roles=$a, active=1, pending_change='', pending_change_by='', pending_hash='' WHERE id=$b", roles, id);
+            }
+            if (local) tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(password), id);
+            Users.EndSessions(tx, id);
+            tx.Audit(AuditUser, "Notfallzugang", $"{login} ist aktiv und Administrator" + (local ? ", neues Passwort gesetzt" : "")
+                + $". Ausgeführt am Server von {Environment.UserName}");
+            return 0;
+        });
+        output.WriteLine($"{login} ist jetzt aktiv und Administrator. Der Vorgang steht im Audit-Trail.");
+        if (local) output.WriteLine($"Neues Passwort (bitte nach der Anmeldung ändern): {password}");
+        if (resetAuth) output.WriteLine("Die Anmeldung richtet sich wieder nach config.json. Bitte den Dienst neu starten.");
+        return 0;
+    }
+}

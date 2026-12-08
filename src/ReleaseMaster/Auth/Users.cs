@@ -1,12 +1,18 @@
 namespace ReleaseMaster.Auth;
 
 public sealed record User(long Id, string Login, string Display, string Roles, string PendingRoles, string PendingBy,
-    string PasswordHash, bool Active)
+    string PasswordHash, bool Active, string SessionStamp = "", string PendingChange = "", string PendingChangeBy = "", string PendingHash = "")
 {
-    public const string Columns = "id, login, display, roles, pending_roles, pending_by, password_hash, active";
+    public const string Columns = "id, login, display, roles, pending_roles, pending_by, password_hash, active, session_stamp, pending_change, pending_change_by, pending_hash";
 
     public static User Read(Microsoft.Data.Sqlite.SqliteDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetString(2),
-        r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetInt64(7) == 1);
+        r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetInt64(7) == 1, r.GetString(8), r.GetString(9), r.GetString(10), r.GetString(11));
+}
+
+/// <summary>Heikle Änderungen an einer administrierenden Person. Sie gelten erst, wenn eine zweite Person bestätigt.</summary>
+public static class PendingChanges
+{
+    public const string Deactivate = "Sperren", RemoveAdmin = "Administratorrolle entziehen", Password = "Passwort zurücksetzen";
 }
 
 public static class Users
@@ -18,4 +24,12 @@ public static class Users
         db.Query($"SELECT {User.Columns} FROM users WHERE id=$a", User.Read, id).FirstOrDefault();
 
     public static bool Any(Db db) => db.Query("SELECT 1 FROM users LIMIT 1", r => 1).Count > 0;
+
+    /// <summary>Beendet alle Sitzungen dieses Benutzers: Cookies mit dem alten Stempel gelten nicht mehr.</summary>
+    public static string EndSessions(Db.Tx tx, long id)
+    {
+        var stamp = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+        tx.Exec("UPDATE users SET session_stamp=$a WHERE id=$b", stamp, id);
+        return stamp;
+    }
 }

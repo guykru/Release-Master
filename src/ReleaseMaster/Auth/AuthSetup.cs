@@ -30,6 +30,11 @@ public static class AuthModes
 public static class AuthSetup
 {
     public const string ActiveClaim = "rm_active", DisplayClaim = "rm_display", OidcScheme = "oidc";
+    public const string AuditPolicy = "Audit", WorkPolicy = "Mitarbeit";
+    private const string StartItem = "rm_start", StampItem = "rm_stamp";
+
+    /// <summary>Nach dieser Zeit braucht es eine neue Anmeldung, auch wenn die Sitzung ständig benutzt wurde.</summary>
+    public static readonly TimeSpan MaxSession = TimeSpan.FromHours(12);
 
     /// <summary>Die Anmeldeart. Eine Änderung in den Einstellungen gilt ab dem nächsten Start des Dienstes.</summary>
     public static string Mode(IConfiguration cfg, Db db)
@@ -61,6 +66,26 @@ public static class AuthSetup
             // Eine API antwortet mit Statuscodes statt mit Umleitungen auf eine Anmeldeseite.
             o.Events.OnRedirectToLogin = c => { c.Response.StatusCode = 401; return Task.CompletedTask; };
             o.Events.OnRedirectToAccessDenied = c => { c.Response.StatusCode = 403; return Task.CompletedTask; };
+            // Jede Sitzung trägt ihren Beginn und den Stempel des Benutzers. Abmelden, Passwortwechsel und Sperren
+            // ändern den Stempel; damit ist auch ein kopiertes Cookie sofort wertlos.
+            o.Events.OnSigningIn = c =>
+            {
+                c.Properties.Items[StartItem] = DateTimeOffset.UtcNow.ToString("o");
+                c.Properties.Items[StampItem] = Users.Find(db, c.Principal?.Identity?.Name ?? "")?.SessionStamp ?? "";
+                return Task.CompletedTask;
+            };
+            o.Events.OnValidatePrincipal = async c =>
+            {
+                var started = c.Properties.Items.TryGetValue(StartItem, out var s)
+                    && DateTimeOffset.TryParse(s, null, System.Globalization.DateTimeStyles.RoundtripKind, out var t) ? t : (DateTimeOffset?)null;
+                c.Properties.Items.TryGetValue(StampItem, out var stamp);
+                var current = Users.Find(db, c.Principal?.Identity?.Name ?? "")?.SessionStamp ?? "";
+                if (started is null || DateTimeOffset.UtcNow - started > MaxSession || (stamp ?? "") != current)
+                {
+                    c.RejectPrincipal();
+                    await c.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                }
+            };
         });
         if (mode == AuthModes.Windows) auth.AddNegotiate();
         if (mode == AuthModes.Oidc)
@@ -86,12 +111,24 @@ public static class AuthSetup
             foreach (var role in Roles.All)
                 o.AddPolicy(role, p => p.RequireAuthenticatedUser().RequireClaim(ActiveClaim).RequireRole(role));
             o.AddPolicy("Pruefen", p => p.RequireClaim(ActiveClaim).RequireRole(Roles.Reviewer, Roles.Approver));
+            // Namen und Adressen der Empfänger: für alle, die am Release arbeiten, nicht für reine Leser.
+            o.AddPolicy(WorkPolicy, p => p.RequireClaim(ActiveClaim).RequireRole(Roles.Author, Roles.Reviewer, Roles.Approver, Roles.Admin));
+            // Der Audit-Trail nennt alle Benutzer und Vorgänge; Leser und Autoren brauchen ihn nicht.
+            o.AddPolicy(AuditPolicy, p => p.RequireClaim(ActiveClaim).RequireRole(Roles.Reviewer, Roles.Approver, Roles.Admin));
         });
     }
 
     public static string Login(this ClaimsPrincipal u) => u.Identity?.Name ?? "";
     public static string Display(this ClaimsPrincipal u) => u.FindFirst(DisplayClaim)?.Value ?? u.Login();
     public static string[] RoleList(this ClaimsPrincipal u) => Roles.All.Where(u.IsInRole).ToArray();
+
+    /// <summary>
+    /// Ersteinrichtung ohne Code: nur am Einzelplatz und nur vom selben Rechner. Auf einem Server teilen sich oft mehrere
+    /// Personen den Rechner (Terminalserver), oder ein Proxy davor lässt jede Anfrage lokal aussehen; dort gilt immer der Code.
+    /// </summary>
+    public static bool TrustedLocal(HttpContext ctx, IConfiguration cfg) =>
+        !string.Equals(cfg["Server:Mode"], "Server", StringComparison.OrdinalIgnoreCase)
+        && ctx.Connection.RemoteIpAddress is { } remote && System.Net.IPAddress.IsLoopback(remote);
 
     /// <summary>Für eigene Benutzer: Code für die Ersteinrichtung, liegt im Datenverzeichnis.</summary>
     public static string EnsureSetupCode(string dataDir)
@@ -140,8 +177,9 @@ public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : ICl
         var first = !db.Query("SELECT 1 FROM users LIMIT 1", r => 1).Any();
         var initial = cfg["Auth:InitialAdmin"];
         var group = state.Mode == AuthModes.Windows ? cfg["Auth:AdminGroup"] ?? "" : "";
-        // «Wer zuerst kommt, wird Administrator» gilt nur, wenn das Setup weder Person noch Gruppe festgelegt hat.
-        var admin = (first && string.IsNullOrEmpty(initial) && group.Length == 0) || login.Equals(initial, StringComparison.OrdinalIgnoreCase)
+        // «Wer zuerst kommt, wird Administrator» gilt nur bei Windows-Anmeldung am Einzelplatz, wenn das Setup weder Person
+        // noch Gruppe festgelegt hat. Bei einem Firmenkonto (OIDC) könnte sonst jede Person des Mandanten die erste sein.
+        var admin = (first && state.Mode == AuthModes.Windows && string.IsNullOrEmpty(initial) && group.Length == 0) || login.Equals(initial, StringComparison.OrdinalIgnoreCase)
             || (group.Length > 0 && p.IsInRole(group));
         var roles = admin ? Roles.Join([Roles.Admin, Roles.Author, Roles.Reviewer]) : Roles.Reader;
         var display = p.FindFirst("name")?.Value ?? login;

@@ -23,8 +23,13 @@ public static class DistributionApi
     private static Rcpt Read(Microsoft.Data.Sqlite.SqliteDataReader r) => new(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4),
         r.GetString(5), r.GetString(6), r.GetString(7), r.GetString(8), r.GetString(9));
 
+    /// <summary>So lange gilt ein persönlicher Link. Danach braucht es «Erinnern» oder eine neue Verteilung.</summary>
+    public const int LinkDays = 90;
+
     private static Rcpt? ByToken(Db db, HttpContext ctx) =>
-        Tokens.FromRequest(ctx) is { } h ? db.Query($"SELECT {Cols} FROM recipients WHERE token_hash=$a", Read, h).FirstOrDefault() : null;
+        Tokens.FromRequest(ctx) is { } h
+            ? db.Query($"SELECT {Cols} FROM recipients WHERE token_hash=$a AND token_at>$b", Read, h, DateTime.UtcNow.AddDays(-LinkDays).ToString("o")).FirstOrDefault()
+            : null;
 
     public sealed record View(object Head, List<object> Items);
 
@@ -94,7 +99,7 @@ public static class DistributionApi
             {
                 // Neue Fassung: frühere Öffnung, Bestätigung und Frage gelten nicht mehr (sie bleiben im Audit-Trail).
                 tx.Exec("""
-                    UPDATE recipients SET token_hash=$a, sent_at=$b,
+                    UPDATE recipients SET token_hash=$a, sent_at=$b, token_at=$b,
                       opened_at=CASE WHEN seal_id=$c THEN opened_at ELSE '' END, ack_at=CASE WHEN seal_id=$c THEN ack_at ELSE '' END,
                       question=CASE WHEN seal_id=$c THEN question ELSE '' END, question_at=CASE WHEN seal_id=$c THEN question_at ELSE '' END,
                       seal_id=$c
@@ -115,7 +120,8 @@ public static class DistributionApi
     public static void Map(WebApplication app)
     {
         app.MapGet("/api/releases/{id:long}/recipients", (long id, Db db) => db.Query($"SELECT {Cols} FROM recipients WHERE release_id=$a ORDER BY audience, name", Read, id)
-            .Select(p => new { p.Id, p.Name, p.Email, p.Audience, audienceLabel = Audiences[p.Audience], p.SentAt, p.OpenedAt, p.AckAt, p.Question, p.QuestionAt }));
+            .Select(p => new { p.Id, p.Name, p.Email, p.Audience, audienceLabel = Audiences[p.Audience], p.SentAt, p.OpenedAt, p.AckAt, p.Question, p.QuestionAt }))
+            .RequireAuthorization(AuthSetup.WorkPolicy);
 
         app.MapGet("/api/releases/{id:long}/preview", (long id, string? audience, Db db) =>
         {
