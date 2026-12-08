@@ -233,3 +233,4 @@ tr.retired td{color:var(--muted)}
 .valrow{display:grid;grid-template-columns:minmax(70px,auto) 16px minmax(0,1fr) 32px;gap:8px;align-items:center}
 .crit{white-space:nowrap}
 .withpanel .opt{display:none}
+.row.end{align-items:flex-end}

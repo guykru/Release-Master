@@ -251,7 +251,7 @@ async function overview() {
     chips.replaceChildren(...filters.map(f => h('button', { type: 'button', class: 'chip' + (f === overviewFilter ? ' on' : ''), text: f, 'aria-pressed': String(f === overviewFilter), onclick: () => { overviewFilter = f; draw(); } })));
   };
   const chips = h('div', { class: 'chips' });
-  const form = can('Autor') ? h('form', { class: 'card row', onsubmit: async ev => { ev.preventDefault(); const f = new FormData(ev.target);
+  const form = can('Autor') ? h('form', { class: 'card row end', onsubmit: async ev => { ev.preventDefault(); const f = new FormData(ev.target);
     try { const r = await api('/api/releases', 'POST', { name: f.get('name'), customer: f.get('customer'), planned: f.get('planned') }); location.hash = '#/board/' + r.id; } catch (e) { fail(e); } } },
     h('div', { class: 'grow' }, field('Neues Release', h('input', { name: 'name', placeholder: 'z. B. Kernbankenplattform 2027.01', required: true }))),
     h('div', { class: 'grow' }, field('Kunde', h('input', { name: 'customer', placeholder: 'z. B. Musterbank AG' }))),
