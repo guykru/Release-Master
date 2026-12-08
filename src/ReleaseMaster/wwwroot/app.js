@@ -481,12 +481,12 @@ async function archivePage() {
       h('td', null, dt(s.ts), h('div', { class: 'muted', text: s.approvedBy })), h('td', { class: 'mono', text: s.hash.slice(0, 8) + ' … ' + s.hash.slice(-8), title: s.hash }), st,
       h('td', null, h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s', text: 'Prüfen', onclick: async () => { const v = await api('/api/archive/' + s.id + '/verify');
         st.replaceChildren(pill(v.ok ? 'Unverändert, geprüft' : 'Verändert!', v.ok ? 'ok' : 'bad')); } }),
-        h('a', { href: '/api/archive/' + s.id + '/html', text: 'Herunterladen' }))));
+        h('a', { href: '/api/archive/' + s.id + '/pdf', text: 'PDF/A' }), h('a', { href: '/api/archive/' + s.id + '/html', text: 'HTML' }))));
   }));
   setPage(head('', 'Archiv', 'Freigegebene Fassungen sind eingefroren und mit einem SHA-256-Prüfwert versiegelt. Jede Fassung enthält den Prüfwert der vorherigen.'),
     h('div', { class: 'card stack' }, list.length ? h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Release', 'Fassung', 'Freigegeben', 'Prüfwert (SHA-256)', 'Prüfung', ''].map(t => h('th', { text: t })))), body))
       : h('p', { class: 'muted', text: 'Noch keine freigegebene Fassung.' }),
-      h('p', { class: 'muted', text: '«Prüfen» rechnet den Prüfwert neu und vergleicht ihn mit dem gespeicherten Wert und der Kette. Download als HTML zum Drucken; PDF/A folgt.' })));
+      h('p', { class: 'muted', text: '«Prüfen» rechnet den Prüfwert neu und vergleicht ihn mit dem gespeicherten Wert und der Kette. Download als PDF/A zum Ablegen oder als HTML.' })));
 }
 
 // ---------- Audit-Trail ----------

@@ -137,6 +137,16 @@ public static class ReleaseApi
             return Results.Ok(new { ok, hash = s.Hash });
         });
 
+        // Versiegelte Fassung als PDF/A zum Ablegen und für Revisoren.
+        app.MapGet("/api/archive/{id:long}/pdf", (long id, Db db) =>
+        {
+            var s = db.Query("SELECT content, hash, version FROM seals WHERE id=$a", x => (Content: x.GetString(0), Hash: x.GetString(1), Version: x.GetString(2)), id).FirstOrDefault();
+            if (s.Content is null) return Results.NotFound();
+            var r = Seal.Parse(s.Content);
+            var name = string.Concat($"ReleaseNotes-{r.Name}-{s.Version}".Select(c => char.IsLetterOrDigit(c) || c is '-' or '.' ? c : '_'));
+            return Results.File(PdfArchive.Render(r, s.Hash), "application/pdf", name + ".pdf");
+        });
+
         app.MapGet("/api/archive/{id:long}/html", (long id, Db db) =>
         {
             var s = db.Query("SELECT content, hash FROM seals WHERE id=$a", x => (Content: x.GetString(0), Hash: x.GetString(1)), id).FirstOrDefault();
