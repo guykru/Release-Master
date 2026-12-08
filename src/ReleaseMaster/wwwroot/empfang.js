@@ -22,6 +22,8 @@
     h('div', { class: 'row' }, logo(), h('span', { class: 'muted', text: (r.customer ? r.customer + ' · ' : '') + 'Release-Info für ' + d.audienceLabel })),
     h('h1', { text: r.name }),
     h('p', { class: 'muted', text: 'Einführung ' + (dateCh(r.planned) || 'offen') + ' · Fassung ' + r.version + ' · freigegeben am ' + dt(r.ts) }),
+    d.live ? h('div', { class: 'msg ' + (d.live.state === 'Abgeschlossen' ? 'ok' : 'warn'), role: 'status' }, h('strong', { text: d.live.title + '. ' }), d.live.text,
+      d.live.hypercareContact ? h('div', { text: 'Bei Problemen' + (d.live.hypercareUntil ? ' bis ' + dateCh(d.live.hypercareUntil) : '') + ': ' + d.live.hypercareContact }) : null) : null,
     h('p', { text: 'Guten Tag ' + d.name + '. Hier steht, was sich für Sie ändert.' }),
     ...d.items.map(i => h('section', { class: 'item' },
       h('h2', { text: i.title }), h('p', { text: i.text }),

@@ -113,6 +113,7 @@ const AREAS = [
     ['cockpit', 'Cockpit', () => '#/release/' + currentRelease],
     ['board', 'Board', () => '#/board/' + currentRelease],
     ['verteilen', 'Verteilen', () => '#/verteilen/' + currentRelease, canWork],
+    ['golive', 'Go-Live', () => '#/golive/' + currentRelease, canWork],
     ['pruefer', 'Prüfer-Modus', () => '#/pruefer/' + currentRelease]] },
   { key: 'kalender', label: 'Kalender', icon: 'calendar', href: () => '#/kalender', tabs: [
     ['kalender', 'Kalender', () => '#/kalender'],
@@ -180,6 +181,7 @@ const routes = [
   [/^#\/zielgruppen\/(\d+)$/, 'verteilen', audiencePage],
   [/^#\/kalender(?:\/(\d{4})-(\d{2}))?$/, 'kalender', calendarPage],
   [/^#\/verteilen\/(\d+)$/, 'verteilen', distributePage],
+  [/^#\/golive\/(\d+)$/, 'golive', goLivePage],
   [/^#\/pruefer\/(\d+)$/, 'pruefer', auditorPage],
   [/^#\/applikationen$/, 'applikationen', () => appsPage()],
   [/^#\/applikationen\/import$/, 'applikationen', appImportPage],
@@ -206,7 +208,7 @@ async function route() {
     const m = hash.match(re);
     if (m) {
       const args = m.slice(1).map(x => x === undefined ? undefined : Number(x));
-      const rid = ['cockpit', 'board', 'verteilen', 'pruefer'].includes(active) && !/eintrag/.test(hash) ? args[0] : null;
+      const rid = ['cockpit', 'board', 'verteilen', 'golive', 'pruefer'].includes(active) && !/eintrag/.test(hash) ? args[0] : null;
       if (rid && rid !== (currentReleaseInfo && currentReleaseInfo.id)) { try { setCurrentRelease((await api('/api/releases/' + rid)).release); } catch { /* still */ } }
       else if (!currentReleaseInfo && currentRelease) { try { setCurrentRelease((await api('/api/releases/' + currentRelease)).release); } catch { currentRelease = null; localStorage.removeItem('rm-release'); } }
       renderTop(active);
@@ -556,6 +558,8 @@ async function cockpitPage(rid) {
     r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
       c.sent ? c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Nächster Schritt: verteilen.') : null,
     msg,
+    c.live.live === 'Läuft' ? h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Go-Live läuft. ' }), 'Seit ' + dt(c.live.startedAt) + '. ', h('a', { href: '#/golive/' + rid, text: 'Zum Ablauf' })) : null,
+    c.live.live === 'Zurückgerollt' ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'Zurückgerollt. ' }), c.live.rollbackReason) : null,
     c.lessons.length ? h('section', { class: 'card stack', 'aria-label': 'Lehren aus früheren Releases' }, h('h2', { text: 'Aus früheren Releases' }),
       ...c.lessons.map(l => h('div', { class: 'lesson' }, l.text, h('div', { class: 'muted', text: l.release + ' · ' + l.apps + ' · ' + l.by }))))
       : null,
@@ -605,8 +609,9 @@ async function cockpitPage(rid) {
 function reviewCard(rid, c) {
   const rv = c.review, edit = !c.archived && (can('Autor') || can('Freigeber'));
   const RESULTS = ['Erfolgreich', 'Mit Problemen', 'Zurückgerollt'];
-  let result = rv.result;
-  const issues = h('textarea', { rows: '3', value: rv.issues, disabled: !edit, placeholder: 'Was lief nicht wie geplant? Störungen, Verzögerungen, Überraschungen.' });
+  const rolled = c.live.live === 'Zurückgerollt';
+  let result = rv.result || (rolled ? 'Zurückgerollt' : '');
+  const issues = h('textarea', { rows: '3', value: rv.issues || (rolled ? 'Rollback: ' + c.live.rollbackReason : ''), disabled: !edit, placeholder: 'Was lief nicht wie geplant? Störungen, Verzögerungen, Überraschungen.' });
   const lesson = h('textarea', { rows: '2', value: rv.lesson, disabled: !edit, placeholder: 'Eine Lehre für das nächste Mal, z. B. «Migration mit Produktionsmenge testen».' });
   const btns = h('div', { class: 'results', role: 'group', 'aria-label': 'Ergebnis' });
   const draw = () => btns.replaceChildren(...RESULTS.map(x => h('button', { type: 'button', class: 'chip' + (x === result ? ' on' : ''), 'aria-pressed': String(x === result), text: x, disabled: !edit,
@@ -740,6 +745,83 @@ async function distributePage(rid) {
       h('aside', { class: 'stack' }, h('h2', { text: 'Vorschau für Empfänger' }), preview)));
   drawPreview();
   void cockpit;
+}
+
+// ---------- Go-Live-Tag ----------
+/** Ablaufplan mit Uhrzeit und Person, Point of no Return, Rollback-Entscheid und Hypercare. */
+async function goLivePage(rid) {
+  const [detail, g] = await Promise.all([api('/api/releases/' + rid), api('/api/releases/' + rid + '/live')]);
+  const r = detail.release, L = g.live, state = L.live, sealed = r.status === 'Freigegeben';
+  const lead = can('Autor') || can('Freigeber'), editable = can('Autor') && state !== 'Läuft';
+  const reload = () => goLivePage(rid);
+  const call = async (url, method, body, msg) => { try { await api(url, method || 'POST', body); if (msg) toast(msg); reload(); } catch (e) { fail(e); } };
+  const STATE = { '': ['Geplant', ''], 'Läuft': ['Läuft', 'warn'], 'Abgeschlossen': ['Abgeschlossen', 'ok'], 'Zurückgerollt': ['Zurückgerollt', 'bad'] };
+
+  // Ablauf: bearbeiten, solange er nicht läuft; sonst abhaken.
+  let rows = g.steps.map(s => ({ ...s }));
+  const list = h('div', { class: 'stack' });
+  const ponrLine = () => h('div', { class: 'ponr', role: 'separator', text: 'Point of no Return · ab hier ist ein Rollback nur mit Datenverlust oder gar nicht möglich' });
+  const drawEdit = () => {
+    list.replaceChildren(
+      ...rows.map((s, i) => h('div', { class: 'steprow' },
+        h('input', { type: 'time', value: s.time, 'aria-label': 'Uhrzeit Schritt ' + (i + 1), oninput: ev => { s.time = ev.target.value; } }),
+        h('input', { class: 'grow', value: s.title, placeholder: 'Was passiert?', 'aria-label': 'Schritt ' + (i + 1), oninput: ev => { s.title = ev.target.value; } }),
+        h('input', { value: s.who, placeholder: 'Wer?', 'aria-label': 'Verantwortlich Schritt ' + (i + 1), oninput: ev => { s.who = ev.target.value; } }),
+        h('label', { class: 'switch', title: 'Point of no Return liegt vor diesem Schritt' }, h('input', { type: 'radio', name: 'ponr', checked: s.ponr, onchange: () => { rows.forEach(x => { x.ponr = x === s; }); } }), h('span', { text: 'PoNR' })),
+        h('button', { type: 'button', class: 'btn s', text: 'Entfernen', 'aria-label': 'Schritt ' + (i + 1) + ' entfernen', onclick: () => { rows.splice(i, 1); drawEdit(); } }))),
+      rows.length ? null : h('p', { class: 'muted', text: 'Noch kein Ablauf. Erfassen Sie die Schritte des Einführungstags mit Uhrzeit und verantwortlicher Person.' }),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'btn', text: 'Schritt hinzufügen', onclick: () => { rows.push({ time: rows.length ? rows[rows.length - 1].time : '06:00', title: '', who: '', ponr: false }); drawEdit(); } }),
+        rows.some(x => x.ponr) ? h('button', { type: 'button', class: 'btn', text: 'PoNR entfernen', onclick: () => { rows.forEach(x => { x.ponr = false; }); drawEdit(); } }) : null,
+        h('span', { class: 'grow' }),
+        g.template && !g.steps.length ? h('button', { type: 'button', class: 'btn', text: 'Ablauf aus «' + g.template.name + '» übernehmen', onclick: () => call('/api/releases/' + rid + '/live/copy', 'POST', { from: g.template.id }, 'Ablauf übernommen.') }) : null,
+        h('button', { type: 'button', class: 'btn p', text: 'Ablauf speichern', onclick: () => call('/api/releases/' + rid + '/live/steps', 'PUT', { steps: rows.map(x => ({ time: x.time, title: x.title, who: x.who, ponr: !!x.ponr })) }, 'Ablauf gespeichert.') })));
+  };
+  const drawRun = () => {
+    const next = g.steps.find(s => !s.doneAt);
+    list.replaceChildren(h('ol', { class: 'plain steps' }, ...g.steps.flatMap(s => [s.ponr ? ponrLine() : null,
+      h('li', { class: 'steprun' + (s.doneAt ? ' done' : '') + (state === 'Zurückgerollt' && !s.doneAt ? ' dim' : '') },
+        h('span', { class: 'time', text: s.time }),
+        h('div', { class: 'grow' }, h('strong', { text: s.title }), s.who ? h('div', { class: 'muted', text: s.who }) : null),
+        s.doneAt ? h('span', { class: 'okt', text: 'erledigt ' + dt(s.doneAt) + ' · ' + s.doneBy }) : null,
+        state === 'Läuft' && lead && next && next.id === s.id ? h('button', { type: 'button', class: 'btn s p', text: 'Erledigt', onclick: () => call('/api/releases/' + rid + '/live/steps/' + s.id + '/done') }) : null)])));
+  };
+  if (editable && state === '') drawEdit(); else drawRun();
+
+  // Entscheid
+  const reason = h('textarea', { rows: '2', 'aria-label': 'Grund für den Rollback', placeholder: 'Was ist passiert? Pflicht, steht im Audit-Trail und in der Nachbetrachtung.' });
+  const decide = state === 'Läuft' && lead ? h('section', { class: 'card stack' }, h('h2', { text: 'Entscheid' }),
+      g.pastPonr ? note('Der Point of no Return ist überschritten. Ein Rollback ist jetzt riskant; prüfen Sie den Fix-Forward-Plan.', 'warn')
+        : h('p', { class: 'muted', text: 'Geht etwas schief, löst die Leitung den Rollback aus. Empfänger sehen den Status sofort.' }),
+      field('Grund', reason),
+      h('div', null, h('button', { type: 'button', class: 'btn danger', text: 'Rollback auslösen', onclick: () => call('/api/releases/' + rid + '/live/rollback', 'POST', { reason: reason.value }, 'Rollback festgehalten.') })))
+    : state === 'Zurückgerollt' ? h('section', { class: 'card stack' }, h('h2', { text: 'Entscheid' }), note('Rollback ' + dt(L.endedAt) + ': ' + L.rollbackReason, 'bad'),
+      h('p', { class: 'muted', text: 'Für einen neuen Versuch im Kalender einen neuen Termin wählen. Danach braucht es ein neues Go.' }))
+    : null;
+
+  // Hypercare
+  const until = h('input', { type: 'date', value: L.hypercareUntil, disabled: !can('Autor'), 'aria-label': 'Hypercare bis' });
+  const contact = h('input', { value: L.hypercareContact, disabled: !can('Autor'), placeholder: 'z. B. S. Brunner, Pikett 044 000 00 00', 'aria-label': 'Ansprechperson' });
+  const hyper = h('section', { class: 'card stack' }, h('h2', { text: 'Hypercare' }),
+    h('p', { class: 'muted', text: 'Erhöhte Bereitschaft nach der Einführung. Empfänger sehen die Ansprechperson auf ihrer Seite.' }),
+    field('Bis', until), field('Ansprechperson', contact),
+    can('Autor') ? h('div', null, h('button', { type: 'button', class: 'btn', text: 'Speichern', onclick: () => call('/api/releases/' + rid + '/live/hypercare', 'PUT', { until: until.value, contact: contact.value }, 'Gespeichert.') })) : null);
+
+  const pub = { 'Läuft': ['Wartung läuft', 'Die Einführung läuft. Einzelne Systeme sind in dieser Zeit nicht verfügbar.'], 'Abgeschlossen': ['Einführung abgeschlossen', 'Alle Systeme sind wieder verfügbar.'],
+    'Zurückgerollt': ['Einführung verschoben', 'Der bisherige Stand läuft wieder. Ein neuer Termin folgt.'] }[state];
+  const [label, kind] = STATE[state] || STATE[''];
+  const done = g.steps.filter(s => s.doneAt).length;
+  setPage(head('Go-Live · ' + r.name, 'Der Einführungstag', 'Ablauf abhaken, bei Problemen den Rollback entscheiden, danach Hypercare. Jeder Schritt steht mit Zeit und Person im Audit-Trail.',
+      kind ? pill(label, kind) : pill(label),
+      state === '' && lead ? h('button', { type: 'button', class: 'btn p', text: 'Go-Live starten', disabled: !sealed || !g.steps.length,
+        title: !sealed ? 'Erst nach dem Go' : !g.steps.length ? 'Zuerst den Ablauf erfassen' : '', onclick: () => call('/api/releases/' + rid + '/live/start', 'POST', null, 'Go-Live gestartet.') }) : null),
+    sealed || state ? null : note('Den Ablauf können Sie schon planen. Starten lässt sich der Go-Live erst nach dem Go im Cockpit.'),
+    h('div', { class: 'two' },
+      h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Ablauf' }),
+        g.steps.length ? h('span', { class: 'muted', text: done + ' von ' + g.steps.length + ' erledigt' }) : null), list),
+      h('div', { class: 'stack' }, decide, hyper,
+        h('section', { class: 'card stack' }, h('h2', { text: 'Das sehen Betroffene' }),
+          pub ? h('div', { class: 'lesson' }, h('strong', { text: pub[0] }), h('div', { text: pub[1] })) : h('p', { class: 'muted', text: 'Sobald der Go-Live startet, zeigt der persönliche Link der Empfänger den aktuellen Stand.' })))));
 }
 
 // ---------- Vorankündigung ----------
@@ -1894,6 +1976,7 @@ function helpPage() {
     ['Go oder No-Go', 'Sind alle Gates grün, erteilt eine Person mit der Rolle Freigeber das Go. Das versiegelt die Fassung mit einem Prüfwert. Wer mitgeschrieben hat, darf je nach Einstellung unter «Freigabe» nicht oder nur mit Begründung freigeben. Ein No-Go braucht eine Begründung.'],
     ['Verteilen und Kenntnisnahme', 'Unter «Verteilen» erfassen Sie Empfänger je Zielgruppe. Jede Person erhält einen eigenen Link, liest ihre Fassung ohne Anmeldung, bestätigt «gelesen und verstanden» oder stellt eine Frage. Das Cockpit zählt die Bestätigungen.'],
     ['Vorankündigen', 'Unter «Verteilen» tragen Sie das Wartungsfenster ein und schalten die Vorankündigung 7 und 1 Tag vorher ein. Die App schreibt den Text selbst und schickt bei einem neuen Termin eine Korrektur.'],
+    ['Go-Live-Tag', 'Im Tab «Go-Live» planen Sie den Ablauf mit Uhrzeit, Person und Point of no Return, übernehmen ihn auf Wunsch aus einem früheren Release und haken ihn am Einführungstag ab. Ein Rollback braucht einen Grund. Empfänger sehen den Stand über ihren Link.'],
     ['Nachbetrachtung', 'Am Tag nach der Einführung erscheint im Cockpit die Nachbetrachtung: Ergebnis, was nicht wie geplant lief, und eine Lehre. Erst danach lässt sich das Release archivieren. Die Lehre zeigt das Cockpit bei späteren Releases derselben Applikation.'],
     ['Nachweisen', 'Im Prüfer-Modus prüfen Sie Siegel und Audit-Kette, laden das Nachweis-Paket als ZIP und sehen mit der Zeitreise jeden früheren Stand. Externe Prüfer erhalten einen befristeten Lese-Link.']];
   const faq = [['Warum ist «Go erteilen» gesperrt?', 'Neben dem Knopf steht der Grund: offene Gates, fehlende Rolle Freigeber oder Sie haben selbst an diesem Release geschrieben.'],

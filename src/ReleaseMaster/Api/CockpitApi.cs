@@ -52,16 +52,17 @@ public static class CockpitApi
             var (sent, acked) = r.Status != Statuses.Approved ? (0, 0) : db.Query(
                 "SELECT COUNT(*) FILTER (WHERE sent_at<>''), COUNT(*) FILTER (WHERE ack_at<>'') FROM recipients WHERE release_id=$a AND seal_id=$b",
                 x => (x.GetInt32(0), x.GetInt32(1)), id, DistributionApi.CurrentSeal(db, id)).Single();
+            var live = LiveApi.StateOf(db, id);
             var stage = Lifecycle.Stage(entries.Count,
                 entries.All(e => e.Status != Statuses.Draft), entries.All(e => e.Status == Statuses.Approved),
-                r.Status == Statuses.Approved, Lifecycle.LiveDone(r.Planned, DateOnly.FromDateTime(DateTime.Now)), archived.Length > 0);
+                r.Status == Statuses.Approved, live.Live is LiveApi.Done or LiveApi.RolledBack || Lifecycle.LiveDone(r.Planned, DateOnly.FromDateTime(DateTime.Now)), archived.Length > 0);
             return Results.Ok(new
             {
                 release = r, nogo, archived, stage, stages = Lifecycle.Stages,
                 gates, readiness = Gates.Readiness(gates),
                 todos = Todos(entries), systems = Systems(entries),
                 risk = Risk.Max(entries.Select(e => e.Risk)), entries = entries.Count, sent, acked,
-                review = GoLiveApi.ReviewOf(db, id), lessons = GoLiveApi.Lessons(db, id),
+                review = GoLiveApi.ReviewOf(db, id), lessons = GoLiveApi.Lessons(db, id), live,
             });
         });
 
