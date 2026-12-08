@@ -17,6 +17,7 @@ public sealed class AuthorRuleTests(AppFactory app) : IClassFixture<AppFactory>
     {
         category = "Sicherheit", title, description = "Alte Protokolle aus", reference = "CHG-1", owner = "S. Brunner",
         testEvidence = "Protokoll", rollback = "Getestet", impactLevel = "Hoch", downtime = "Keine",
+        textBusiness = "Sicherere Verbindungen.", textMgmt = "Sicherheit auf aktuellem Stand.",
     };
 
     private async Task<string> Rule() =>
@@ -26,7 +27,7 @@ public sealed class AuthorRuleTests(AppFactory app) : IClassFixture<AppFactory>
     private async Task<long> ReleaseByChef(HttpClient chef, string name)
     {
         var pruefer = app.As("regel-pruefer", "Prüfer");
-        var rid = await Id(await chef.PostAsJsonAsync("/api/releases", new { name }));
+        var rid = await Id(await chef.PostAsJsonAsync("/api/releases", new { name, planned = "2026-12-19" }));
         var eid = await Id(await chef.PostAsJsonAsync($"/api/releases/{rid}/entries", Complete(name)));
         await chef.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" });
         Assert.Equal(HttpStatusCode.OK, (await pruefer.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).StatusCode);
