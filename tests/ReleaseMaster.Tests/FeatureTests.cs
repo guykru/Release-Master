@@ -338,13 +338,13 @@ public sealed class FeatureTests(AppFactory app) : IClassFixture<AppFactory>
     public async Task Einstellungen_speichern_und_unbekannte_ablehnen()
     {
         var admin = app.Admin();
-        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/settings", new Dictionary<string, string> { ["Heat:Url"] = "https://heat.example" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/settings", new Dictionary<string, string> { ["Assistant:Url"] = "https://llm.example" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/settings", new Dictionary<string, string> { ["Boese"] = "x" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/settings", new Dictionary<string, string> { ["Auth:Mode"] = "Quatsch" })).StatusCode);
         var list = await admin.GetFromJsonAsync<JsonElement>("/api/settings");
-        Assert.Equal("https://heat.example", list.EnumerateArray().Single(x => x.GetProperty("key").GetString() == "Heat:Url").GetProperty("value").GetString());
+        Assert.Equal("https://llm.example", list.EnumerateArray().Single(x => x.GetProperty("key").GetString() == "Assistant:Url").GetProperty("value").GetString());
         var autor = app.As("kein-admin", "Autor");
-        Assert.Equal(HttpStatusCode.Forbidden, (await autor.PutAsJsonAsync("/api/settings", new Dictionary<string, string> { ["Heat:Url"] = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await autor.PutAsJsonAsync("/api/settings", new Dictionary<string, string> { ["Assistant:Url"] = "x" })).StatusCode);
     }
 
     private static Dictionary<string, object?> Merge(object o, long rev)
