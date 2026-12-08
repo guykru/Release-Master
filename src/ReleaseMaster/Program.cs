@@ -11,6 +11,10 @@ if (args is ["configure", ..])
     return ConfigureCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default);
 
 // Notfallzugang, wenn keine zweite administrierende Person mehr bestätigen kann.
+// macOS: Befehle, die Daten ändern, laufen unter dem Dienstkonto weiter, auch wenn sie mit sudo gestartet werden.
+if (args is ["notfall-admin" or "backup" or "restore", ..])
+    DataDir.DropToServiceAccount();
+
 if (args is ["notfall-admin", ..])
     return AdminCommand.Run(args, Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.Out);
 

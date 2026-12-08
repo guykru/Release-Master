@@ -6,6 +6,11 @@
   <key>ProgramArguments</key>
   <array><string>/Library/ReleaseMaster/ReleaseMaster</string></array>
   <key>WorkingDirectory</key><string>/Library/ReleaseMaster</string>
+  <!-- Eigener Systembenutzer (vom Paket angelegt), nicht root. -->
+  <key>UserName</key><string>_releasemaster</string>
+  <key>GroupName</key><string>_releasemaster</string>
+  <key>EnvironmentVariables</key>
+  <dict><key>HOME</key><string>/Library/Application Support/ReleaseMaster/home</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>/Library/Logs/ReleaseMaster.log</string>

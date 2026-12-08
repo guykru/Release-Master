@@ -61,8 +61,30 @@ public static class AppConfig
     public static void Write(string path, JsonObject root)
     {
         var tmp = path + ".tmp";
-        File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        DataDir.WriteNew(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         File.Move(tmp, path, overwrite: true);
+    }
+
+    /// <summary>
+    /// Ob config.json vom Setup stammt: Besitzer Administratoren/System bzw. root. Fehlt die Datei, könnte der Dienst
+    /// sie selbst anlegen; der Update-Helfer übernimmt Schlüssel und Zertifikat deshalb nur aus einer solchen Datei.
+    /// </summary>
+    public static bool IsFromSetup(string path)
+    {
+        var f = new FileInfo(path);
+        if (!f.Exists || f.LinkTarget is not null) return false;
+        if (OperatingSystem.IsWindows())
+        {
+            var owner = f.GetAccessControl().GetOwner(typeof(System.Security.Principal.SecurityIdentifier)) as System.Security.Principal.SecurityIdentifier;
+            return owner is not null && (owner.IsWellKnown(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid)
+                || owner.IsWellKnown(System.Security.Principal.WellKnownSidType.LocalSystemSid));
+        }
+        if (!OperatingSystem.IsMacOS()) return true;
+        var psi = new System.Diagnostics.ProcessStartInfo("/usr/bin/stat", ["-f", "%u", path]) { RedirectStandardOutput = true };
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var uid = p.StandardOutput.ReadToEnd().Trim();
+        p.WaitForExit();
+        return p.ExitCode == 0 && uid == "0";
     }
 
     internal static readonly JsonDocumentOptions ReadOptions = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
@@ -90,6 +112,8 @@ public static class ConfigureCommand
             DataDir.EnsureProtected(dataDir);
             // Die Firewallregel nur anfassen, wenn sich etwas geändert hat; so bleiben Anpassungen des Betriebs erhalten.
             if (Apply(SetupOptions.Parse(args), dataDir, ThumbprintExists, MachineFqdn(), PortFree)) ApplyFirewall(dataDir);
+            // Neu geschriebene Dateien (config.json, Zertifikat) erhalten die Rechte für das Dienstkonto.
+            DataDir.EnsureProtected(dataDir);
             Log(dataDir, $"Konfiguration gespeichert: {AppConfig.PathIn(dataDir)}");
             return 0;
         }
@@ -216,8 +240,8 @@ public static class ConfigureCommand
             https["CertificatePassword"] = password;
         }
 
-        if (exists) File.Copy(path, path + ".bak", overwrite: true);
-        else File.WriteAllText(path + ".new", "");
+        if (exists) DataDir.WriteNew(path + ".bak", File.ReadAllBytes(path));
+        else DataDir.WriteNew(path + ".new", "");
         AppConfig.Write(path, root);
         if (File.Exists(overlay)) File.Move(overlay, overlay + ".bak", overwrite: true);
         return true;
@@ -226,7 +250,14 @@ public static class ConfigureCommand
     private static void Log(string dataDir, string message, bool error = false)
     {
         (error ? Console.Error : Console.Out).WriteLine(message);
-        try { File.AppendAllText(Path.Combine(dataDir, "setup.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}{Environment.NewLine}"); }
+        try
+        {
+            // Neu schreiben statt anhängen: Auch der Dienst kann im Datenverzeichnis Dateien anlegen, etwa einen Verweis.
+            var log = Path.Combine(dataDir, "setup.log");
+            var before = File.Exists(log) && new FileInfo(log).LinkTarget is null ? File.ReadAllText(log) : "";
+            if (before.Length > 256 * 1024) before = before[^(128 * 1024)..];
+            DataDir.WriteNew(log, before + $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}{Environment.NewLine}");
+        }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }

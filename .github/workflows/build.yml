@@ -420,6 +420,14 @@ jobs:
           curl -fsS -b jar -H 'Content-Type: application/json' -d '{"name":"Mac-Test"}' $BASE/api/releases >/dev/null
           [ "$(releases)" = 1 ] || { echo "Release nicht angelegt"; exit 1; }
 
+          # Der Dienst läuft als _releasemaster, nicht als root. config.json kann er lesen, aber weder ändern noch ersetzen.
+          SVC_UID=$(id -u _releasemaster)
+          ps -axo uid=,command= | awk -v u="$SVC_UID" '$1 == u && $2 == "/Library/ReleaseMaster/ReleaseMaster"' | grep -q . || { ps -axo uid=,command= | grep ReleaseMaster; echo "Dienst läuft nicht als _releasemaster"; exit 1; }
+          sudo -u _releasemaster test -r "$DATA/config.json" || { echo "config.json für den Dienst nicht lesbar"; exit 1; }
+          if sudo -u _releasemaster test -w "$DATA/config.json"; then echo "config.json für den Dienst schreibbar"; exit 1; fi
+          if sudo -u _releasemaster mv "$DATA/config.json" "$DATA/ersetzt.json" 2>/dev/null; then echo "config.json für den Dienst ersetzbar"; exit 1; fi
+          [ "$(sudo stat -f %Su "$DATA/config.json")" = root ] || { echo "config.json gehört nicht root"; exit 1; }
+
           # Update aus der App (nur für den Test gebaut, signiert mit einem Testschlüssel): Die App startet das Paket
           # über einen eigenen LaunchDaemon, der Dienst kommt mit der neuen Version zurück, Daten bleiben.
           dotnet publish src/ReleaseMaster -c Release -r ${{ matrix.rid }} --self-contained true -o publish-update -p:Version=$TEST_UPDATE_VERSION
@@ -455,8 +463,10 @@ jobs:
           curl -fsS -b jar $BASE/api/update/status | python3 -c 'import json,sys; r=json.load(sys.stdin)["runs"]; sys.exit(0 if r and r[0]["ok"] else 1)' || { echo "Update nicht als abgeschlossen eingetragen"; exit 1; }
 
           # Sicherung auf der Kommandozeile.
-          sudo /Library/ReleaseMaster/ReleaseMaster backup "$RUNNER_TEMP/mac.rmbackup" --no-password
-          test -s "$RUNNER_TEMP/mac.rmbackup" || { echo "Sicherung fehlt"; exit 1; }
+          # Der Befehl läuft unter dem Dienstkonto weiter; die Datei muss deshalb an einen Ort, den es erreicht.
+          sudo /Library/ReleaseMaster/ReleaseMaster backup /tmp/rm-ci-mac.rmbackup --no-password
+          test -s /tmp/rm-ci-mac.rmbackup || { echo "Sicherung fehlt"; exit 1; }
+          [ "$(stat -f %Su /tmp/rm-ci-mac.rmbackup)" = _releasemaster ] || { echo "Befehl lief nicht unter dem Dienstkonto"; exit 1; }
 
           # Deinstallieren ohne --purge: Dienst und Programme weg, Daten bleiben.
           sudo /Library/ReleaseMaster/uninstall.sh
@@ -475,10 +485,21 @@ jobs:
           wait_up
           login
           [ "$(releases)" = 1 ] || { echo "Daten nach Neuinstallation nicht da"; exit 1; }
+          # Nach Befehlen mit sudo kann der Dienst weiterhin schreiben.
+          curl -fsS -b jar -H 'Content-Type: application/json' -d '{"name":"Nach Neuinstallation"}' $BASE/api/releases >/dev/null
+          [ "$(releases)" = 2 ] || { echo "Dienst kann nach Neuinstallation nicht schreiben"; exit 1; }
+
+          # Server auf Port 443 ohne root (macOS erlaubt das für alle Adressen), mit selbst ausgestelltem Zertifikat.
+          sudo /Library/ReleaseMaster/ReleaseMaster configure --mode Server --port 443 --auth Local
+          sudo launchctl kickstart -k system/ch.releasemaster.service
+          for i in $(seq 1 30); do curl -fsSk https://127.0.0.1/api/health >/dev/null 2>&1 && break; sleep 2; done
+          curl -fsSk https://127.0.0.1/api/health >/dev/null || { echo "HTTPS auf Port 443 läuft nicht"; sudo tail -40 /Library/Logs/ReleaseMaster.log; exit 1; }
+          [ "$(sudo stat -f %Su:%Sg "$DATA/selfsigned.pfx")" = root:_releasemaster ] || { echo "Zertifikat gehört nicht root:_releasemaster"; exit 1; }
 
           # Deinstallieren mit --purge: auch die Daten sind weg.
           sudo /Library/ReleaseMaster/uninstall.sh --purge
           sudo test ! -e "$DATA" || { echo "Daten trotz --purge noch da"; exit 1; }
+          ! id -u _releasemaster >/dev/null 2>&1 || { echo "Benutzer _releasemaster nach --purge noch da"; exit 1; }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

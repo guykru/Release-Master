@@ -17,6 +17,8 @@ pkgutil --forget ch.releasemaster.app >/dev/null 2>&1 || true
 
 if [ "${1:-}" = "--purge" ]; then
   rm -rf "/Library/Application Support/ReleaseMaster"
+  dscl . -delete /Users/_releasemaster 2>/dev/null || true
+  dscl . -delete /Groups/_releasemaster 2>/dev/null || true
   echo "Release Master und alle Daten wurden entfernt."
 else
   echo "Release Master wurde entfernt. Die Daten liegen weiterhin in /Library/Application Support/ReleaseMaster."

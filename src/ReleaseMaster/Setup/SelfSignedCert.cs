@@ -23,7 +23,7 @@ public static class SelfSignedCert
 
         var password = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
         var path = System.IO.Path.Combine(dataDir, FileName);
-        File.WriteAllBytes(path, cert.Export(X509ContentType.Pfx, password));
+        DataDir.WriteNew(path, cert.Export(X509ContentType.Pfx, password));
         return (path, password);
     }
 }

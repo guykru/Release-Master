@@ -18,6 +18,11 @@ public static class DataDir
         try
         {
             if (OperatingSystem.IsWindows()) RestrictWindows(dir, forService);
+            else if (forService && MacServiceIds() is { } ids)
+            {
+                // macOS mit eigenem Dienstkonto: Rechte setzt nur root (Setup, Befehle mit sudo).
+                if (Environment.IsPrivilegedProcess && !OperatingSystem.IsWindows()) ProtectMac(dir, ids.Gid);
+            }
             else File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         catch (Exception e) when (e is UnauthorizedAccessException or IOException or InvalidOperationException)
@@ -26,6 +31,92 @@ public static class DataDir
             Console.Error.WriteLine($"Warnung: Zugriffsrechte für {dir} konnten nicht eingeschränkt werden: {e.Message}");
         }
     }
+
+    /// <summary>macOS: Benutzer, unter dem der Dienst läuft (vom Paket angelegt).</summary>
+    public const string MacUser = "_releasemaster";
+
+    /// <summary>Benutzer- und Gruppennummer von _releasemaster, oder null (nicht macOS oder noch nicht angelegt).</summary>
+    public static (uint Uid, uint Gid)? MacServiceIds()
+    {
+        if (!OperatingSystem.IsMacOS()) return null;
+        return Id("-u") is { } uid && Id("-g") is { } gid ? (uid, gid) : null;
+
+        static uint? Id(string flag)
+        {
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("/usr/bin/id", [flag, MacUser]) { RedirectStandardOutput = true, RedirectStandardError = true };
+                using var p = System.Diagnostics.Process.Start(psi)!;
+                var output = p.StandardOutput.ReadToEnd();
+                p.WaitForExit();
+                return p.ExitCode == 0 && uint.TryParse(output.Trim(), out var v) ? v : null;
+            }
+            catch (System.ComponentModel.Win32Exception) { return null; }
+        }
+    }
+
+    /// <summary>
+    /// macOS: Ordner root:_releasemaster mit Sticky-Bit (1770). Der Dienst schreibt seine eigenen Dateien, kann aber
+    /// config.json (Update-Schlüssel, Zertifikat) und das Zertifikat von root weder ändern noch umbenennen noch löschen.
+    /// </summary>
+    [UnsupportedOSPlatform("windows")]
+    private static void ProtectMac(string dir, uint gid)
+    {
+        Check(Lchown(dir, 0, gid), dir);
+        File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute | UnixFileMode.StickyBit);
+        foreach (var name in new[] { Setup.AppConfig.FileName, Setup.SelfSignedCert.FileName })
+        {
+            var f = new FileInfo(Path.Combine(dir, name));
+            if (!f.Exists || f.LinkTarget is not null) continue;
+            Check(Lchown(f.FullName, 0, gid), f.FullName);
+            File.SetUnixFileMode(f.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead);
+        }
+
+        static void Check(int rc, string path)
+        {
+            if (rc != 0) throw new IOException($"Besitz von {path} liess sich nicht setzen (Fehler {System.Runtime.InteropServices.Marshal.GetLastPInvokeError()}).");
+        }
+    }
+
+    /// <summary>
+    /// macOS: Befehle, die mit sudo gestartet werden und die Daten ändern (notfall-admin, backup, restore), laufen als
+    /// _releasemaster weiter. So entstehen im Datenverzeichnis keine Dateien, die der Dienst nicht mehr schreiben kann,
+    /// und root fasst nichts an, was der Dienst dort hinlegen konnte.
+    /// </summary>
+    public static void DropToServiceAccount()
+    {
+        if (!OperatingSystem.IsMacOS() || !Environment.IsPrivilegedProcess || MacServiceIds() is not { } ids) return;
+        if (SetGroups(1, [ids.Gid]) != 0 || SetGid(ids.Gid) != 0 || SetUid(ids.Uid) != 0 || GetUid() != ids.Uid)
+            throw new InvalidOperationException($"Konnte nicht zum Benutzer {MacUser} wechseln.");
+    }
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "lchown", SetLastError = true)]
+    private static extern int Lchown(string path, uint owner, uint group);
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "setgroups", SetLastError = true)]
+    private static extern int SetGroups(int count, uint[] groups);
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "setgid", SetLastError = true)]
+    private static extern int SetGid(uint gid);
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "setuid", SetLastError = true)]
+    private static extern int SetUid(uint uid);
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "getuid")]
+    private static extern uint GetUid();
+
+    /// <summary>
+    /// Schreibt eine Datei neu, ohne einem Verweis zu folgen: Was am Ort liegt, wird zuerst entfernt, dann wird die
+    /// Datei exklusiv angelegt. Liegt in der Zwischenzeit wieder etwas dort, schlägt das Schreiben fehl. Für root
+    /// (bzw. System) in einem Ordner, in dem auch der Dienst Dateien anlegen kann.
+    /// </summary>
+    public static void WriteNew(string path, ReadOnlySpan<byte> content)
+    {
+        if (File.Exists(path) || new FileInfo(path).LinkTarget is not null) File.Delete(path);
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        using var f = new FileStream(path, options);
+        f.Write(content);
+    }
+
+    public static void WriteNew(string path, string text) => WriteNew(path, System.Text.Encoding.UTF8.GetBytes(text));
 
     /// <summary>
     /// Unter C:\ProgramData dürfen sonst alle lokalen Benutzer lesen. Zugriff erhalten nur das System,
