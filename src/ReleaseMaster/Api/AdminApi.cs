@@ -20,6 +20,7 @@ public static class AdminApi
         ("Archive:Years", "10"), ("Archive:Format", "JSON und HTML, PDF/A folgt"),
         ("Calendar:MaintenanceDays", "Sa"), ("General:BaseUrl", ""),
         ("Mail:Host", ""), ("Mail:Port", "25"), ("Mail:Ssl", "nein"), ("Mail:From", ""), ("Mail:PickupDirectory", ""),
+        ("Assistant:Url", ""), ("Assistant:Model", ""),
     ];
 
     /// <summary>Aktueller Wert einer Einstellung: zuerst Datenbank, dann Konfiguration, dann Vorgabe.</summary>
