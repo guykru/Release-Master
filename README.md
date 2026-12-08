@@ -2,56 +2,157 @@
 
 # Release Master
 
-Web-Tool für Release Notes, das autonom beim Kunden läuft: ein Dienst mit lokaler Datenbank, bedient im
-Browser von mehreren Personen gleichzeitig. Für Windows und macOS. Gedacht für IT-Dienstleister mit
-ISO 27001 und Bankkunden unter FINMA: Audit-Trail, Vier-Augen-Freigabe und versiegelte Fassungen.
+**Release Notes, Freigabe und Prüfnachweis in einem Werkzeug, das vollständig bei Ihnen läuft.**
 
-![Board mit Risiko-Ampel, Vollständigkeit und Kommentaren](docs/screenshots/board.png)
+Release Master ersetzt Release Notes aus Word und PDF durch ein gemeinsames Board im Browser. Ein Release
+wird gesammelt, geprüft, mit Vier-Augen-Prinzip freigegeben, versiegelt, an die richtigen Leute verteilt und
+bleibt für die Revision nachweisbar. Alles läuft als Dienst mit eigener Datenbank auf Ihrem Server oder
+Rechner (Windows oder macOS). Es braucht keine Cloud und keinen Datenbankserver, und keine Daten verlassen
+Ihr Netz.
 
-Die Bilder erzeugt der Bau auf GitHub bei jedem Stand neu aus der laufenden Anwendung
-(`tools/screenshots.js`).
+Gebaut für IT-Dienstleister mit ISO 27001 und Bankkunden unter FINMA. Dort zählt nicht nur, *was* sich
+ändert, sondern auch, *wer* es geprüft und freigegeben hat und *wer* es zur Kenntnis genommen hat.
 
-## Was die App kann
+![Release-Cockpit mit Gates, Bereitschaft und offenen Aufgaben](docs/screenshots/cockpit.png)
+
+## Warum Release Master
+
+| Bisher | Mit Release Master |
+|---|---|
+| Word-Dokument per Mail, mehrere Fassungen im Umlauf | Ein Board, eine Fassung; jede Änderung mit Name und Zeit im Audit-Trail |
+| Freigabe per «OK» in einer Mail | Go erst, wenn alle Gates erfüllt sind, durch eine zweite Person, versiegelt mit SHA-256 |
+| PDF im Anhang, niemand weiss, wer es gelesen hat | Persönlicher Link je Empfänger, Fassung je Zielgruppe, Bestätigung «gelesen und verstanden» |
+| Für die Revision Unterlagen zusammensuchen | Prüfer-Modus mit Nachweis-Paket (ZIP mit Prüfsummen) und befristetem Lese-Link |
+
+Vergleichbare Werkzeuge decken jeweils einen Teil ab: Release Notes (z. B. LaunchNotes, Beamer), Freigabe-Gates
+(Azure DevOps, ServiceNow) oder Prüfnachweise (GitLab Release Evidence). Release Master bringt alles zusammen
+und läuft on-premise.
+
+## Ablauf eines Release
+
+1. **Sammeln:** Einträge auf dem Board erfassen oder aus Word, Excel und CSV importieren.
+2. **Bearbeiten:** Ein Klick auf eine Karte öffnet das Detail-Panel mit den Texten für IT-Betrieb,
+   Fachbereich und Management, dem Überblick und den Kommentaren.
+3. **Planen:** Im Kalender ein Datum ausserhalb der Freeze-Fenster wählen; Konflikte meldet die App vorher.
+4. **Gates erfüllen:** Das Cockpit zeigt, was vor dem Go fehlt und wer es erledigen muss.
+5. **Go oder No-Go:** Eine Person mit der Rolle Freigeber erteilt das Go. Die Fassung wird eingefroren und versiegelt.
+6. **Verteilen:** Jeder Empfänger erhält einen persönlichen Link zu seiner Fassung.
+7. **Kenntnisnahme:** Empfänger bestätigen «gelesen und verstanden» oder stellen eine Frage.
+8. **Nachweisen:** Prüfer-Modus mit Kette prüfen, Nachweis-Paket und Zeitreise.
+
+<table>
+<tr><td><img src="docs/screenshots/board-panel.png" alt="Board mit Detail-Panel und Texten je Zielgruppe"><br><sub>Board mit Detail-Panel</sub></td>
+<td><img src="docs/screenshots/kalender.png" alt="Change-Kalender mit Freeze-Fenster und Konfliktprüfung"><br><sub>Change-Kalender mit Freeze-Fenster</sub></td></tr>
+<tr><td><img src="docs/screenshots/verteilen.png" alt="Verteilen mit Stand der Kenntnisnahme je Zielgruppe"><br><sub>Verteilen und Kenntnisnahme</sub></td>
+<td><img src="docs/screenshots/empfang.png" alt="Seite für Empfänger mit Bestätigung"><br><sub>Was der Empfänger sieht (ohne Anmeldung)</sub></td></tr>
+<tr><td><img src="docs/screenshots/pruefer.png" alt="Prüfer-Modus mit Zeitreise und Nachweis-Paket"><br><sub>Prüfer-Modus</sub></td>
+<td><img src="docs/screenshots/befehlspalette.png" alt="Suche mit Strg K"><br><sub>Suchen mit Strg K</sub></td></tr>
+</table>
+
+## Funktionen
+
+### Planen und freigeben
 
 | | |
 |---|---|
-| **Übersicht und Zeitleiste** | Alle Releases mit Status, Risiko und Vollständigkeit; pro Kunde in zeitlicher Folge. |
-| **Board** | Einträge wandern von Entwurf über In Prüfung nach Freigegeben. Jede Karte zeigt Risiko, Vollständigkeit, Kommentare und wer gerade daran arbeitet. |
-| **Risiko-Ampel** | Aus Auswirkung, Unterbrechung und Rollback berechnet: Niedrig, Mittel oder Hoch. |
-| **Vollständigkeits-Check** | Heat-Ticket, Testnachweis, verantwortliche Person und Rollback. Fehlt etwas, ist die Freigabe gesperrt. |
-| **Vier-Augen-Freigabe** | Wer an einem Release mitgeschrieben hat, kann es nicht freigeben, auch nicht als Administrator. Ein Administrator kann unter Einstellungen > Freigabe Ausnahmen zulassen: «Streng» (Standard), «Mit Begründung» oder «Aus». Jede Ausnahme steht im Audit-Trail und im versiegelten Dokument; eine Lockerung braucht die Bestätigung einer zweiten administrierenden Person. |
-| **Versiegeltes Archiv** | Die Freigabe friert die Fassung ein und versiegelt sie mit SHA-256, verkettet mit der vorherigen. «Prüfen» rechnet nach. Download als PDF/A (PDFsharp, Schrift DejaVu Sans eingebettet) oder HTML. |
-| **Release-Diff** | Was sich gegenüber der letzten Freigabe oder dem letzten Release des Kunden geändert hat. |
-| **Zielgruppen** | IT-Fassung, Fachfassung für die Bank und Management-Kurzfassung aus demselben Board, druckbar als PDF. |
-| **Import-Vorschau** | Word (.docx), Excel (.xlsx) und CSV werden auf dem Server ausgelesen. Jeder erkannte Eintrag erhält eine Ampel für die Sicherheit der Erkennung. |
-| **Kommentare** | Direkt am Eintrag, mit `@Benutzername`. |
-| **Mehrbenutzer** | Anmeldung wahlweise per Windows (Active Directory), SSO (Entra ID oder anderer OpenID-Connect-Anbieter) oder eigenen Benutzern. Rollen Leser, Autor, Prüfer, Freigeber, Administrator. Gleichzeitiges Bearbeiten ohne Überschreiben (Sperre und Revisionen). |
-| **Einstellungen** | Zahnrad oben rechts: Benutzer und Rollen, Anmeldung, Zertifikate, Heat-Anbindung, Import, Archiv, Datenbank und Sicherung. |
-| **Sicherung und Wiederherstellung** | Sicherung herunterladen oder jede Nacht automatisch in einen Ordner, wahlweise mit Passwort verschlüsselt (AES-256). Wiederherstellen mit Vorschau, Prüfung des Audit-Trails und automatischer Sicherheitskopie. Umzug auf einen neuen Server im Browser oder per Kommandozeile. |
-| **Anleitung** | Info-Knopf oben rechts. |
+| **Release-Cockpit** | Beantwortet die Frage «Dürfen wir live gehen?»: Bereitschaft in Prozent, Ablauf in sechs Phasen, offene Aufgaben mit Namen, Risiko nach betroffenem System. |
+| **Release-Gates** | Vor dem Go müssen erfüllt sein: alle Einträge vollständig, Rollback bei hohem Risiko getestet, alle Einträge von einer zweiten Person geprüft, Einführungsdatum ausserhalb jedes Freeze-Fensters, Texte für alle Zielgruppen. Das Gate «Heat-Changes vom CAB genehmigt» folgt mit der Heat-Anbindung. |
+| **Go und No-Go** | Das Go versiegelt die Fassung. Ein No-Go braucht eine Begründung, die im Audit-Trail steht. Wird das Einführungsdatum nach dem Go verschoben, ist das Release wieder offen und braucht ein neues Go. |
+| **Vier-Augen-Prinzip** | Wer mitgeschrieben hat, darf nicht freigeben, auch nicht als Administrator. Unter Einstellungen › Freigabe einstellbar: «Streng» (Standard), «Mit Begründung» oder «Aus». Jede Ausnahme steht im Audit-Trail und im Siegel; eine Lockerung bestätigt eine zweite administrierende Person. Für Bankkunden unter FINMA ist «Streng» meist Pflicht. |
+| **Risiko-Ampel** | Aus Auswirkung, Unterbrechung und Rollback: Niedrig, Mittel oder Hoch. |
+| **Vollständigkeits-Check** | Heat-Ticket, Testnachweis, verantwortliche Person und Rollback je Eintrag. |
+| **Change-Kalender** | Releases aller Kunden, Freeze-Fenster, Wartungstage und eigene Termine auf einer Fläche. Vor dem Verschieben prüft die App Freeze, Wartungstag und andere Releases desselben Kunden. |
+
+### Schreiben und zusammenarbeiten
+
+| | |
+|---|---|
+| **Board** | Spalten Entwurf, In Prüfung, Freigegeben. Jede Karte zeigt Risiko, Vollständigkeit, Kommentare und wer gerade daran arbeitet. Filter nach Zielgruppe und «Nur Änderungen seit Freigabe». |
+| **Detail-Panel** | Texte für IT-Betrieb, Fachbereich und Management nebeneinander, dazu Überblick und Kommentare, ohne die Seite zu verlassen. |
+| **Lokaler Assistent** | Schlägt Fach- und Management-Texte aus dem IT-Text vor. Er arbeitet nur mit einem Sprachmodell-Server in Ihrem Netz (OpenAI-kompatible Schnittstelle, z. B. Ollama oder vLLM). Ohne Einrichtung ist er ausgeblendet. |
+| **Import** | Word (.docx), Excel (.xlsx) und CSV werden auf dem Server gelesen. Jeder erkannte Eintrag erhält eine Ampel für die Sicherheit der Erkennung. |
+| **Kommentare und Präsenz** | Kommentare mit `@Benutzername`. Sperre während der Bearbeitung, Revisionen gegen Überschreiben, Anzeige, wer gerade aktiv ist. |
+| **Release-Diff und Zeitleiste** | Was sich seit der letzten Freigabe geändert hat; alle Releases eines Kunden in zeitlicher Folge. |
+| **Suchen mit Strg K** | Releases, Einträge und Seiten finden, auf dem Mac mit Cmd K. |
+
+### Verteilen und nachweisen
+
+| | |
+|---|---|
+| **Fassungen je Zielgruppe** | IT-Fassung mit technischen Details, Fachfassung für die Bank, Management-Kurzfassung mit den Einträgen ab mittlerem Risiko und allen Breaking Changes. |
+| **Kenntnisnahme** | Empfänger je Zielgruppe erfassen, nach dem Go verteilen. Jeder Link ist persönlich und wird nur als Prüfwert gespeichert. Erinnern erzeugt einen neuen Link, der alte wird ungültig. Eine neue Fassung wird neu verteilt; frühere Bestätigungen zählen dann nicht mehr. Versand über Ihren Mailserver oder einen Ablageordner, sonst zeigt die App die Links zum Kopieren. |
+| **Versiegeltes Archiv** | Jede Fassung wird mit SHA-256 versiegelt und mit der vorherigen verkettet. Download als PDF/A (geprüft mit veraPDF) oder HTML. |
+| **Audit-Trail** | Jede Änderung mit Person und Zeit, als Hash-Kette, die sich nur ergänzen lässt. |
+| **Prüfer-Modus** | Siegel und Kette prüfen, Nachweis-Paket als ZIP (versiegelter Stand, Fassungen je Zielgruppe, Audit-Trail, Freigaben, Kenntnisnahmen, Verlauf, `SHA256SUMS.txt`), Zeitreise zu jedem früheren Stand. |
+| **Zugang für externe Prüfer** | Administratoren erstellen einen Lese-Link für einen Kunden, gültig höchstens 90 Tage und jederzeit widerrufbar. Der Prüfer sieht nur die versiegelten Releases dieses Kunden; jeder Aufruf steht im Audit-Trail. |
+
+### Betreiben
+
+| | |
+|---|---|
+| **Anmeldung** | Windows (Active Directory), SSO über Entra ID oder einen anderen OpenID-Connect-Anbieter, oder eigene Benutzer. |
+| **Sicherung** | Herunterladen oder jede Nacht automatisch in einen Ordner, wahlweise mit AES-256 verschlüsselt. Wiederherstellen mit Vorschau, Umzug auf einen neuen Server. |
+| **Einstellungen** | Benutzer und Rollen, Freigabe, Anmeldung, Zertifikate, E-Mail, Kalender, Assistent, Heat-Anbindung, Import, Archiv, Datenbank und Sicherung. Jede Änderung steht im Audit-Trail. |
+| **Anleitung** | In der App unter «Anleitung», mit dem Ablauf in acht Schritten und häufigen Fragen. |
+
+## Rollen
+
+| Rolle | Darf |
+|---|---|
+| Leser | alles sehen und kommentieren |
+| Autor | Releases und Einträge erfassen, Empfänger pflegen und verteilen, Einführung verschieben |
+| Prüfer | Einträge auf dem Board als zweite Person freigeben |
+| Freigeber | Go oder No-Go für ein ganzes Release, archivieren |
+| Administrator | Einstellungen, Benutzer, Freeze-Fenster, Termine und Prüfer-Links |
+
+Eine Person kann mehrere Rollen haben. Sobald es zwei Administratoren gibt, wird eine neue Freigeber- oder
+Administratorrolle erst wirksam, wenn die andere Person sie bestätigt.
+
+## Compliance-Hinweise
+
+Die App liefert Nachweise; ob sie für Ihre Prüfung genügen, entscheidet Ihre Compliance-Stelle. Der
+Prüfer-Modus zeigt eine Zuordnung zu ISO/IEC 27001:2022 (Anhang A 8.32 Änderungssteuerung, A 5.37
+Dokumentierte Betriebsabläufe) und zum FINMA-Rundschreiben 2023/1 (IKT-Risiken). Diese Zuordnung ist ein
+Vorschlag und noch nicht von Compliance bestätigt.
+
+Was die App sicherstellt:
+
+- Freigaben nach dem Vier-Augen-Prinzip; Ausnahmen nur nach Einstellung, begründet und protokolliert.
+- Audit-Trail und Siegel als Hash-Ketten, die sich nachrechnen lassen.
+- Kenntnisnahme pro versiegelter Fassung, mit Zeitpunkt.
+- Daten nur auf Ihrem Server; auch Import und Assistent arbeiten im eigenen Netz.
+
+<details>
+<summary>Weitere Bilder</summary>
 
 <table>
-<tr><td><img src="docs/screenshots/eintrag.png" alt="Eintrag mit Risikobewertung, Vollständigkeit und Kommentaren"></td>
-<td><img src="docs/screenshots/vollstaendigkeit.png" alt="Vollständigkeits-Check vor der Freigabe"></td></tr>
-<tr><td><img src="docs/screenshots/diff.png" alt="Release-Diff"></td>
-<td><img src="docs/screenshots/zielgruppen.png" alt="Management-Kurzfassung"></td></tr>
-<tr><td><img src="docs/screenshots/import.png" alt="Import-Vorschau mit Ampel"></td>
-<td><img src="docs/screenshots/archiv.png" alt="Versiegeltes Archiv"></td></tr>
-<tr><td><img src="docs/screenshots/uebersicht.png" alt="Übersicht"></td>
-<td><img src="docs/screenshots/zeitleiste.png" alt="Zeitleiste pro Kunde"></td></tr>
-<tr><td><img src="docs/screenshots/benutzer.png" alt="Benutzer und Rollen"></td>
-<td><img src="docs/screenshots/einstellungen.png" alt="Anmeldeart wählen"></td></tr>
-<tr><td><img src="docs/screenshots/anleitung.png" alt="Anleitung"></td>
-<td><img src="docs/screenshots/ersteinrichtung.png" alt="Ersteinrichtung"></td></tr>
+<tr><td><img src="docs/screenshots/board.png" alt="Board"></td>
+<td><img src="docs/screenshots/eintrag.png" alt="Eintrag mit Risikobewertung, Vollständigkeit und Kommentaren"></td></tr>
+<tr><td><img src="docs/screenshots/vollstaendigkeit.png" alt="Vollständigkeits-Check vor der Freigabe"></td>
+<td><img src="docs/screenshots/diff.png" alt="Release-Diff"></td></tr>
+<tr><td><img src="docs/screenshots/zielgruppen.png" alt="Management-Kurzfassung"></td>
+<td><img src="docs/screenshots/import.png" alt="Import-Vorschau mit Ampel"></td></tr>
+<tr><td><img src="docs/screenshots/archiv.png" alt="Versiegeltes Archiv"></td>
+<td><img src="docs/screenshots/uebersicht.png" alt="Alle Releases"></td></tr>
+<tr><td><img src="docs/screenshots/zeitleiste.png" alt="Zeitleiste pro Kunde"></td>
+<td><img src="docs/screenshots/benutzer.png" alt="Benutzer und Rollen"></td></tr>
+<tr><td><img src="docs/screenshots/einstellungen.png" alt="Anmeldeart wählen"></td>
+<td><img src="docs/screenshots/freigaberegel.png" alt="Einstellung der Freigaberegel"></td></tr>
 <tr><td><img src="docs/screenshots/sicherung.png" alt="Automatische Sicherung"></td>
 <td><img src="docs/screenshots/wiederherstellen.png" alt="Wiederherstellen mit Vorschau"></td></tr>
-<tr><td><img src="docs/screenshots/freigaberegel.png" alt="Einstellung der Freigaberegel"></td><td></td></tr>
+<tr><td><img src="docs/screenshots/anleitung.png" alt="Anleitung"></td>
+<td><img src="docs/screenshots/ersteinrichtung.png" alt="Ersteinrichtung"></td></tr>
 </table>
+
+Die Bilder erzeugt der Bau auf GitHub bei jedem Stand von `main` neu aus der laufenden Anwendung
+(`tools/screenshots.js`, mit Beispieldaten).
+</details>
 
 ## Noch nicht enthalten
 
-- PDF-Import und der Abgleich mit Heat selbst (die Einstellungen sind da).
-- Zweiter Faktor für eigene Benutzer.
+- Abgleich mit Heat (Ivanti) und damit das Gate «Heat-Changes vom CAB genehmigt». Die Einstellungen sind schon da.
+- PDF als Importquelle.
+- Zweiter Faktor für eigene Benutzer. Bei SSO regelt ihn Ihr Anbieter.
 
 ## Installieren
 
@@ -123,6 +224,20 @@ Solange es nur einen Administrator gibt, gelten neue Rollen sofort. Sobald es ei
 eine neue Freigeber- oder Administratorrolle erst wirksam, wenn eine andere administrierende Person sie
 bestätigt.
 
+## E-Mail, Kalender und Assistent einrichten
+
+Unter Einstellungen (Administratoren):
+
+- **Allgemein › Adresse des Tools:** z. B. `https://release.firma.ch`. Sie steht in den Links für Empfänger
+  und Prüfer. Ohne Eintrag nimmt die App die Adresse, unter der sie gerade aufgerufen wird.
+- **E-Mail:** SMTP-Server, Port, Verschlüsselung (`ja`/`nein`) und Absender, ohne Anmeldung am Server (wie bei
+  internen Relays üblich). Alternativ ein Ablageordner, in den jede Mail als `.eml`-Datei geschrieben wird.
+  Diese Dateien enthalten die persönlichen Links; der Ordner gehört deshalb nur dem Dienst und dem Mailserver.
+  Ohne beides zeigt die App die Links zum Kopieren an.
+- **Kalender:** Wartungstage (Vorgabe `Sa`). Freeze-Fenster und Termine pflegen Administratoren direkt im Kalender.
+- **Assistent:** Adresse eines Sprachmodell-Servers mit OpenAI-kompatibler Schnittstelle in Ihrem Netz
+  (z. B. `http://llm.intern:11434/v1`) und Modellname. Leer bedeutet: Assistent aus.
+
 ## Anmeldung einstellen
 
 Die Anmeldeart steht in `Auth:Mode` (Konfigurationsdatei des Setups oder Umgebungsvariable `Auth__Mode`)
@@ -143,7 +258,9 @@ und lässt sich unter Einstellungen › Anmeldung ändern. Ein Wechsel gilt nach
   geändert wird, hat Vorrang vor der Datei.
 - Der Dienst nimmt nur Anfragen an die eingerichteten Namen an (`AllowedHosts`), im Einzelplatzbetrieb
   nur `localhost`, `127.0.0.1` und `[::1]`.
-- Alle Schnittstellen ausser `/api/health`, `/api/auth/*` und `/api/setup` verlangen eine Anmeldung.
+- Alle Schnittstellen ausser `/api/health`, `/api/auth/*` und `/api/setup` verlangen eine Anmeldung. Ausnahmen
+  sind die Seiten für Empfänger (`/empfang.html`) und Prüfer (`/pruefung.html`): Sie arbeiten nur mit einem
+  gültigen persönlichen Link, nur lesend (Empfänger dürfen bestätigen und fragen), und jeder Zugriff wird protokolliert.
 - Das Datenverzeichnis ist nur für den Dienst und Administratoren zugänglich. Es enthält die Datenbank,
   `config.json`, die Schlüssel für die Anmelde-Cookies (`keys`) und bis zur Ersteinrichtung
   `ersteinrichtung.txt`.
@@ -184,10 +301,13 @@ nicht im Programmordner. Gelöscht werden sie nur von Hand, auf dem Mac mit `uni
 ## Aufbau
 
 - `src/ReleaseMaster`: Dienst (.NET 8, ASP.NET Core, SQLite).
-  - `Auth/`: Anmeldung, Rollen, Passwörter. `Domain/`: Risiko, Vollständigkeit, Siegel, Diff, Import.
+  - `Auth/`: Anmeldung, Rollen, Passwörter. `Domain/`: Risiko, Vollständigkeit, Gates, Siegel, Diff, Import,
+    Nachweis-Paket, Mailversand, Assistent.
   - `Backup/`: Sicherungsdatei, Sichern und Wiederherstellen, automatische Sicherung, Kommandozeile.
-  - `Api/`: Schnittstellen nach Bereich. `wwwroot/`: Oberfläche (eine Seite, ohne eingebetteten Code).
-- `tests/ReleaseMaster.Tests`: automatische Tests für Schnittstelle, Rechte, Audit-Trail, Siegel und Import.
+  - `Api/`: Schnittstellen nach Bereich. `wwwroot/`: Oberfläche (eine Seite, ohne eingebetteten Code) sowie
+    die öffentlichen Seiten für Empfänger und Prüfer.
+- `tests/ReleaseMaster.Tests`: automatische Tests für Schnittstelle, Rechte, Gates, Verteilung, Prüfer-Zugang,
+  Audit-Trail, Siegel, Sicherung und Import.
 - `installer/Package.wxs`: Windows-MSI (WiX 5). `installer/macos`: macOS-Paket (launchd).
 - `tools/pdfa-beispiel.sh`: legt eine freigegebene Fassung an und lädt sie als PDF/A; der Bau prüft sie
   mit veraPDF.
