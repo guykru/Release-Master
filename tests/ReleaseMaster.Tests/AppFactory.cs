@@ -58,6 +58,15 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         return cmd.ExecuteNonQuery();
     }
 
+    public long ScalarLong(string sql)
+    {
+        using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = DbPath, Pooling = false }.ToString());
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        return Convert.ToInt64(cmd.ExecuteScalar());
+    }
+
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);

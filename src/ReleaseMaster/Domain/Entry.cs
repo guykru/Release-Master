@@ -10,16 +10,16 @@ public static class Statuses
 public sealed record Entry(
     long Id, long ReleaseId, string Status, string Category, string Title, string Description,
     string TextBusiness, string TextTech, string Impact, string Reference, string Owner, string TestEvidence,
-    string Rollback, string ImpactLevel, string Downtime, long Rev, string LockedBy, string LockedUntil)
+    string Rollback, string ImpactLevel, string Downtime, long Rev, string LockedBy, string LockedUntil, string TextMgmt = "")
 {
     public const string Columns =
         "id, release_id, status, category, title, description, text_business, text_tech, impact, reference, owner, " +
-        "test_evidence, rollback, impact_level, downtime, rev, locked_by, locked_until";
+        "test_evidence, rollback, impact_level, downtime, rev, locked_by, locked_until, text_mgmt";
 
     public static Entry Read(Microsoft.Data.Sqlite.SqliteDataReader r) => new(
         r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6),
         r.GetString(7), r.GetString(8), r.GetString(9), r.GetString(10), r.GetString(11), r.GetString(12),
-        r.GetString(13), r.GetString(14), r.GetInt64(15), r.GetString(16), r.GetString(17));
+        r.GetString(13), r.GetString(14), r.GetInt64(15), r.GetString(16), r.GetString(17), r.GetString(18));
 
     public string Risk => Domain.Risk.Level(ImpactLevel, Downtime, Rollback);
 

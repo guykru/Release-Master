@@ -1,0 +1,88 @@
+using System.Security.Claims;
+using ReleaseMaster.Auth;
+using ReleaseMaster.Domain;
+
+namespace ReleaseMaster.Api;
+
+public sealed record ReasonIn(string? Reason);
+
+/// <summary>Cockpit eines Release: Gates, Bereitschaft, Ablauf, nächste Schritte, Go und No-Go.</summary>
+public static class CockpitApi
+{
+    public static List<(string Start, string End, string Name)> Freezes(Db db) =>
+        db.Query("SELECT start_date, end_date, name FROM freeze_windows ORDER BY start_date", r => (r.GetString(0), r.GetString(1), r.GetString(2)));
+
+    public static Gate[] GatesFor(Db db, ReleaseRow r, List<Entry> entries) => Gates.Evaluate(r, entries, Freezes(db));
+
+    private sealed record Todo(string Who, string What, long? EntryId);
+
+    private static List<Todo> Todos(List<Entry> entries)
+    {
+        var list = new List<Todo>();
+        foreach (var e in entries)
+        {
+            var title = "«" + (e.Title.Length > 0 ? e.Title : "ohne Titel") + "»";
+            var who = e.Owner.Length > 0 ? e.Owner : "Ohne Verantwortliche Person";
+            if (Completeness.Gaps(e) is { Length: > 0 } g) list.Add(new(who, $"{title}: {string.Join(", ", g)} ergänzen", e.Id));
+            else if (e.Risk == "Hoch" && e.Rollback != "Getestet") list.Add(new(who, $"{title}: Rollback testen", e.Id));
+            if (string.IsNullOrWhiteSpace(e.TextBusiness) || (Gates.InManagementView(e) && string.IsNullOrWhiteSpace(e.TextMgmt)))
+                list.Add(new(who, $"{title}: Texte für Fachbereich und Management schreiben", e.Id));
+            if (e.Status == Statuses.Review && Completeness.Gaps(e).Length == 0) list.Add(new("Prüfer", $"{title} prüfen und freigeben", e.Id));
+            if (e.Status == Statuses.Draft && Completeness.Gaps(e).Length == 0) list.Add(new(who, $"{title} zur Prüfung geben", e.Id));
+        }
+        return list.Take(8).ToList();
+    }
+
+    private static object Systems(List<Entry> entries) => entries
+        .SelectMany(e => e.Impact.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(s => (System: s, e.Risk)))
+        .GroupBy(x => x.System, StringComparer.OrdinalIgnoreCase)
+        .Select(g => new { name = g.First().System, risk = Risk.Max(g.Select(x => x.Risk)), entries = g.Count() })
+        .OrderByDescending(x => Array.IndexOf(Risk.Levels, x.risk)).ThenByDescending(x => x.entries).Take(8).ToList();
+
+    public static void Map(WebApplication app)
+    {
+        app.MapGet("/api/releases/{id:long}/cockpit", (long id, Db db) =>
+        {
+            var r = ReleaseApi.Get(db, id);
+            if (r is null) return Results.NotFound();
+            var entries = ReleaseApi.Entries(db, id);
+            var gates = GatesFor(db, r, entries);
+            var (nogo, archived) = db.Query("SELECT nogo_reason, archived_at FROM releases WHERE id=$a", x => (x.GetString(0), x.GetString(1)), id).Single();
+            var (sent, acked) = db.Query("SELECT COUNT(*) FILTER (WHERE sent_at<>''), COUNT(*) FILTER (WHERE ack_at<>'') FROM recipients WHERE release_id=$a",
+                x => (x.GetInt32(0), x.GetInt32(1)), id).Single();
+            var stage = Lifecycle.Stage(entries.Count,
+                entries.All(e => e.Status != Statuses.Draft), entries.All(e => e.Status == Statuses.Approved),
+                r.Status == Statuses.Approved, sent, acked, archived.Length > 0);
+            return Results.Ok(new
+            {
+                release = r, nogo, archived, stage, stages = Lifecycle.Stages,
+                gates, readiness = Gates.Readiness(gates),
+                todos = Todos(entries), systems = Systems(entries),
+                risk = Risk.Max(entries.Select(e => e.Risk)), entries = entries.Count, sent, acked,
+            });
+        });
+
+        app.MapPost("/api/releases/{id:long}/nogo", (long id, ReasonIn input, ClaimsPrincipal u, Db db) =>
+        {
+            var reason = input.Reason?.Trim() ?? "";
+            if (reason.Length == 0) return Results.BadRequest("Bitte eine Begründung angeben.");
+            if (reason.Length > Limits.Text) return Results.BadRequest($"Begründung ist länger als {Limits.Text} Zeichen");
+            return db.Write(tx =>
+            {
+                if (tx.Exec("UPDATE releases SET nogo_reason=$a WHERE id=$b", reason, id) == 0) return Results.NotFound();
+                tx.Audit(u.Login(), "No-Go", $"Release #{id}: {reason}");
+                return Results.Ok();
+            });
+        }).RequireAuthorization(Roles.Approver);
+
+        app.MapPost("/api/releases/{id:long}/archive", (long id, ClaimsPrincipal u, Db db) => db.Write(tx =>
+        {
+            var r = ReleaseApi.Get(db, id);
+            if (r is null) return Results.NotFound();
+            if (r.Status != Statuses.Approved) return Http.Fail(409, "Archivieren geht erst nach dem Go.");
+            tx.Exec("UPDATE releases SET archived_at=$a WHERE id=$b", DateTime.UtcNow.ToString("o"), id);
+            tx.Audit(u.Login(), "Release archiviert", $"Release #{id}");
+            return Results.Ok();
+        })).RequireAuthorization(Roles.Approver);
+    }
+}

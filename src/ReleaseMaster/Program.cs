@@ -70,6 +70,7 @@ app.MapGet("/api/health", () => Results.Ok(new { status = "ok", version = typeof
 AuthApi.Map(app, dataDir);
 ReleaseApi.Map(app);
 EntryApi.Map(app);
+CockpitApi.Map(app);
 AdminApi.Map(app, dataDir);
 
 app.MapGet("/api/audit", (Db d) => d.Query(
@@ -98,6 +99,7 @@ public static class Limits
         if (e.TestEvidence?.Length > Text) return $"Testnachweis ist länger als {Text} Zeichen";
         if (e.TextBusiness?.Length > Text) return $"Fachtext ist länger als {Text} Zeichen";
         if (e.TextTech?.Length > Text) return $"Technischer Text ist länger als {Text} Zeichen";
+        if (e.TextMgmt?.Length > Text) return $"Management-Text ist länger als {Text} Zeichen";
         if (!string.IsNullOrEmpty(e.ImpactLevel) && !Risk.ImpactLevels.Contains(e.ImpactLevel)) return "Unbekannte Auswirkung";
         if (!string.IsNullOrEmpty(e.Downtime) && !Risk.Downtimes.Contains(e.Downtime)) return "Unbekannte Unterbrechung";
         if (!string.IsNullOrEmpty(e.Rollback) && !Risk.Rollbacks.Contains(e.Rollback)) return "Unbekannte Rollback-Angabe";
@@ -108,7 +110,7 @@ public static class Limits
 public record ReleaseIn(string? Name, string? Customer, string? Planned);
 public record EntryIn(string? Category, string? Title, string? Description, string? Impact, string? Reference,
     string? Owner = null, string? TestEvidence = null, string? Rollback = null, string? ImpactLevel = null, string? Downtime = null,
-    string? TextBusiness = null, string? TextTech = null, long? Rev = null);
+    string? TextBusiness = null, string? TextTech = null, long? Rev = null, string? TextMgmt = null);
 record AuditDto(long Id, string Ts, string User, string Action, string Detail, string Hash);
 
 /// <summary>Sichtbar für die Tests.</summary>

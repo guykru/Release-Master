@@ -101,6 +101,7 @@ public sealed class FeatureTests(AppFactory app) : IClassFixture<AppFactory>
     {
         category = "Sicherheit", title, description = "Alte Protokolle aus", reference = "CHG-10490", owner = "S. Brunner",
         testEvidence = "Protokoll Testumgebung", rollback = "Getestet", impactLevel = "Hoch", downtime = "Keine",
+        textBusiness = "Sicherere Verbindungen.", textMgmt = "Sicherheit auf aktuellem Stand.",
     };
 
     [Theory]
@@ -195,7 +196,7 @@ public sealed class FeatureTests(AppFactory app) : IClassFixture<AppFactory>
         var autor = app.As("ablauf-autor", "Autor");
         var pruefer = app.As("ablauf-pruefer", "Prüfer");
         var freigeber = app.As("ablauf-freigeber", "Freigeber");
-        var rid = await Id(await autor.PostAsJsonAsync("/api/releases", new { name = "Kernbank 2026.12", customer = "Musterbank AG" }));
+        var rid = await Id(await autor.PostAsJsonAsync("/api/releases", new { name = "Kernbank 2026.12", customer = "Musterbank AG", planned = "2026-12-19" }));
         var eid = await Id(await autor.PostAsJsonAsync($"/api/releases/{rid}/entries", new { category = "Neu", title = "Unvollständig" }));
 
         Assert.Equal(HttpStatusCode.OK, (await autor.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" })).StatusCode);
@@ -252,7 +253,7 @@ public sealed class FeatureTests(AppFactory app) : IClassFixture<AppFactory>
     {
         var autor = app.As("siegel-autor", "Autor");
         var pruefer = app.As("siegel-pruefer", "Prüfer", "Freigeber");
-        var rid = await Id(await autor.PostAsJsonAsync("/api/releases", new { name = "Siegel" }));
+        var rid = await Id(await autor.PostAsJsonAsync("/api/releases", new { name = "Siegel", planned = "2026-12-19" }));
         var eid = await Id(await autor.PostAsJsonAsync($"/api/releases/{rid}/entries", Complete()));
         await autor.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" });
         await pruefer.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" });

@@ -6,7 +6,8 @@ namespace ReleaseMaster.Domain;
 
 /// <summary>Inhalt einer versiegelten Fassung. Wird als JSON gespeichert und so auch geprüft.</summary>
 public sealed record SealedEntry(string Reference, string Category, string Title, string Description, string TextBusiness,
-    string TextTech, string Impact, string Owner, string TestEvidence, string Rollback, string ImpactLevel, string Downtime, string Risk);
+    string TextTech, string Impact, string Owner, string TestEvidence, string Rollback, string ImpactLevel, string Downtime, string Risk,
+    string? TextMgmt = null);
 
 public sealed record SealedRelease(long ReleaseId, string Name, string Customer, string Version, string Planned,
     string ApprovedBy, string[] Authors, string Ts, SealedEntry[] Entries);
@@ -16,7 +17,7 @@ public static class Seal
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     public static SealedEntry From(Entry e) => new(e.Reference, e.Category, e.Title, e.Description, e.TextBusiness, e.TextTech,
-        e.Impact, e.Owner, e.TestEvidence, e.Rollback, e.ImpactLevel, e.Downtime, e.Risk);
+        e.Impact, e.Owner, e.TestEvidence, e.Rollback, e.ImpactLevel, e.Downtime, e.Risk, e.TextMgmt);
 
     public static string Serialize(SealedRelease r) => JsonSerializer.Serialize(r, Json);
     public static SealedRelease Parse(string content) => JsonSerializer.Deserialize<SealedRelease>(content, Json)!;
@@ -59,6 +60,7 @@ public static class ReleaseDiff
         if (a.Description != b.Description) f.Add("Beschreibung");
         if (a.TextBusiness != b.TextBusiness) f.Add("Fachtext");
         if (a.TextTech != b.TextTech) f.Add("Technik");
+        if ((a.TextMgmt ?? "") != (b.TextMgmt ?? "")) f.Add("Management-Text");
         if (a.Impact != b.Impact) f.Add("Betroffene Systeme");
         if (a.Risk != b.Risk) f.Add($"Risiko {a.Risk} → {b.Risk}");
         return f.ToArray();
