@@ -160,20 +160,20 @@ public sealed class LoginThrottle
 {
     private readonly ConcurrentDictionary<string, (int Count, DateTime Until)> _fails = new(StringComparer.OrdinalIgnoreCase);
 
-    public bool Blocked(string login) => _fails.TryGetValue(login, out var f) && f.Count >= 5 && f.Until > DateTime.UtcNow;
+    /// <summary>Fehlversuche je Absender, über alle Namen hinweg. Grosszügig, weil ein ganzes Büro dieselbe Adresse haben kann.</summary>
+    public const int SenderLimit = 30;
+
+    public bool Blocked(string login, int limit = 5) => _fails.TryGetValue(login, out var f) && f.Count >= limit && f.Until > DateTime.UtcNow;
 
     public void Fail(string login)
     {
-        // Abgelaufene Einträge räumen, damit erfundene Benutzernamen den Speicher nicht füllen.
-        if (_fails.Count > 10_000)
-            foreach (var (k, f) in _fails)
-                if (f.Until < DateTime.UtcNow) _fails.TryRemove(k, out _);
-        if (_fails.Count > 50_000) _fails.Clear();
-        Add(login);
+        // Abgelaufene Einträge wegräumen, sonst wächst die Liste mit jedem je probierten Namen.
+        if (_fails.Count > 1000)
+            foreach (var (key, f) in _fails)
+                if (f.Until < DateTime.UtcNow) _fails.TryRemove(key, out _);
+        _fails.AddOrUpdate(login, _ => (1, DateTime.UtcNow.AddMinutes(5)),
+            (_, f) => (f.Until < DateTime.UtcNow ? 1 : f.Count + 1, DateTime.UtcNow.AddMinutes(5)));
     }
-
-    private void Add(string login) => _fails.AddOrUpdate(login, _ => (1, DateTime.UtcNow.AddMinutes(5)),
-        (_, f) => (f.Until < DateTime.UtcNow ? 1 : f.Count + 1, DateTime.UtcNow.AddMinutes(5)));
 
     public void Success(string login) => _fails.TryRemove(login, out _);
 }

@@ -8,6 +8,9 @@ public static class Passwords
     private const int Iterations = 210_000, SaltBytes = 16, HashBytes = 32;
     public const int MinLength = 12;
 
+    /// <summary>Hash eines zufälligen Passworts, gegen den Anmeldungen für unbekannte Konten geprüft werden.</summary>
+    public static readonly string Dummy = Hash(Convert.ToHexString(RandomNumberGenerator.GetBytes(16)));
+
     public static string Hash(string password)
     {
         var salt = RandomNumberGenerator.GetBytes(SaltBytes);

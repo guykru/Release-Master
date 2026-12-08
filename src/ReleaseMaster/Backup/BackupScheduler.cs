@@ -50,14 +50,22 @@ public sealed class BackupScheduler(Db db, IDataProtectionProvider dp, IConfigur
     /// <summary>Schreibt eine Sicherung, prüft sie, räumt alte Stände auf und protokolliert das Ergebnis.</summary>
     public static BackupRun RunNow(Db db, string dataDir, BackupSettings s, DateTime now, string user = "System")
     {
+        // Zeitplan und Knopf «Jetzt sichern» in derselben Minute dürfen sich nicht gegenseitig die Datei wegnehmen.
+        lock (RunLock) return Run(db, dataDir, s, now, user);
+    }
+
+    private static readonly object RunLock = new();
+
+    private static BackupRun Run(Db db, string dataDir, BackupSettings s, DateTime now, string user)
+    {
         var file = Path.Combine(s.Folder, $"{MachinePrefix}{now:yyyy-MM-dd_HHmm}.rmbackup");
-        var tmp = file + ".tmp";
+        var tmp = file + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
         BackupRun run;
         try
         {
             if (s.Encrypt && string.IsNullOrEmpty(s.Password))
                 throw new BackupException("Für die verschlüsselte Sicherung ist kein Passwort hinterlegt. Bitte unter Einstellungen neu eingeben.");
-            using (var f = File.Create(tmp)) Backups.Create(db, dataDir, f, s.Encrypt ? s.Password : null);
+            using (var f = Backups.CreatePrivate(tmp)) Backups.Create(db, dataDir, f, s.Encrypt ? s.Password : null);
             using (var f = File.OpenRead(tmp))
             {
                 var p = Backups.Check(f, s.Encrypt ? s.Password : null, Backups.WorkDir(dataDir));

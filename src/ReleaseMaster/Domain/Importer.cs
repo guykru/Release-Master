@@ -41,7 +41,7 @@ public static partial class Importer
                 _ => throw new ImportException("Dateityp wird nicht unterstützt. Möglich sind .docx, .xlsx und .csv."),
             };
         }
-        catch (Exception e) when (e is InvalidDataException or XmlException or IOException or KeyNotFoundException or ArgumentException)
+        catch (Exception e) when (e is InvalidDataException or XmlException or IOException or KeyNotFoundException)
         {
             throw new ImportException($"Die Datei {fileName} liess sich nicht lesen. Ist sie beschädigt oder ein anderes Format?");
         }
@@ -69,7 +69,7 @@ public static partial class Importer
     {
         using var zip = new ZipArchive(content, ZipArchiveMode.Read);
         var part = zip.GetEntry("word/document.xml") ?? throw new ImportException("Keine Word-Datei: word/document.xml fehlt.");
-        var doc = TableReader.LoadXml(part);
+        var doc = OfficeXml.Load(part);
         var paragraphs = doc.Descendants(W + "p").Select(p => (
             Level: HeadingLevel(p.Element(W + "pPr")?.Element(W + "pStyle")?.Attribute(W + "val")?.Value),
             Text: string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Trim()))
@@ -116,27 +116,24 @@ public static partial class Importer
         var shared = new List<string>();
         if (zip.GetEntry("xl/sharedStrings.xml") is { } ss)
         {
-            shared = TableReader.LoadXml(ss).Descendants(S + "si").Select(si => string.Concat(si.Descendants(S + "t").Select(t => t.Value))).ToList();
+            shared = OfficeXml.Load(ss).Descendants(S + "si").Select(si => string.Concat(si.Descendants(S + "t").Select(t => t.Value))).ToList();
         }
         var sheet = zip.Entries.Where(e => e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.Ordinal)).OrderBy(e => e.FullName).FirstOrDefault()
             ?? throw new ImportException("Keine Excel-Datei: kein Tabellenblatt gefunden.");
         var rows = new List<string[]>();
         long total = 0;
-        foreach (var row in TableReader.LoadXml(sheet).Descendants(S + "row"))
+        foreach (var row in OfficeXml.Load(sheet).Descendants(S + "row"))
         {
             var cells = new SortedDictionary<int, string>();
             foreach (var c in row.Elements(S + "c"))
             {
                 var col = ColumnIndex(c.Attribute("r")?.Value ?? "");
                 var v = c.Element(S + "v")?.Value ?? string.Concat(c.Descendants(S + "t").Select(t => t.Value));
-                if (c.Attribute("t")?.Value == "s" && int.TryParse(v, out var idx)) v = idx >= 0 && idx < shared.Count ? shared[idx] : "";
-                if (col < 0) col = cells.Count;
-                if (!TableReader.ColumnAllowed(col, v)) continue;
-                cells[col] = v;
+                if (c.Attribute("t")?.Value == "s" && int.TryParse(v, out var idx)) v = idx < shared.Count ? shared[idx] : "";
+                cells[col < 0 ? cells.Count : col] = v;
             }
             var arr = new string[cells.Count == 0 ? 0 : cells.Keys.Max() + 1];
-            if ((total += arr.Length) > TableReader.MaxCells)
-                throw new ImportException($"Die Tabelle ist zu gross (mehr als {TableReader.MaxCells} Zellen). Bitte die Liste aufteilen.");
+            if ((total += arr.Length) > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
             foreach (var (k, v) in cells) arr[k] = v;
             rows.Add(arr.Select(x => x ?? "").ToArray());
         }
@@ -146,7 +143,12 @@ public static partial class Importer
     internal static int ColumnIndex(string cellRef)
     {
         var n = 0; var any = false;
-        foreach (var ch in cellRef.TakeWhile(char.IsLetter)) { n = n * 26 + (char.ToUpperInvariant(ch) - 'A' + 1); any = true; }
+        foreach (var ch in cellRef.TakeWhile(char.IsAsciiLetter))
+        {
+            n = n * 26 + (char.ToUpperInvariant(ch) - 'A' + 1); any = true;
+            // Excel kennt höchstens die Spalte XFD. Alles darüber ist keine echte Zelle und würde den Speicher sprengen.
+            if (n > OfficeXml.MaxColumns) return -1;
+        }
         return any ? n - 1 : -1;
     }
 

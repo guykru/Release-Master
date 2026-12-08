@@ -16,11 +16,11 @@ public static class AuthApi
     {
         var state = app.Services.GetRequiredService<AuthState>();
 
-        app.MapGet("/api/auth/status", (Db db, IConfiguration cfg) => new
+        app.MapGet("/api/auth/status", (Db db, IConfiguration cfg) =>
         {
-            mode = state.Mode,
-            needsSetup = state.Mode == AuthModes.Local && !Users.Any(db),
-            initialAdmin = cfg["Auth:InitialAdmin"] ?? "",
+            var needsSetup = state.Mode == AuthModes.Local && !Users.Any(db);
+            // Der vorgegebene Benutzername wird nur für die Ersteinrichtung gebraucht; danach geht er Unangemeldete nichts an.
+            return new { mode = state.Mode, needsSetup, initialAdmin = needsSetup ? cfg["Auth:InitialAdmin"] ?? "" : "" };
         }).AllowAnonymous();
 
         // Ersteinrichtung: der erste Administrator. Von einem anderen Rechner aus braucht es den Code aus dem Datenverzeichnis.
@@ -55,13 +55,20 @@ public static class AuthApi
         {
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Die Anmeldung läuft über " + (state.Mode == AuthModes.Windows ? "Windows" : "das Firmenkonto") + ".");
             var login = input.Login?.Trim() ?? "";
-            // Kein echter Benutzername ist so lang; so landet auch kein beliebig langer Text im Audit-Trail.
+            // Überlange Namen gibt es nicht; sie sollen weder den Audit-Trail noch die Sperrliste füllen.
             if (login.Length > Limits.Name || (input.Password ?? "").Length > 1000) return Http.Fail(401, "Benutzername oder Passwort stimmt nicht.");
-            if (throttle.Blocked(login)) return Http.Fail(429, "Zu viele Fehlversuche. Bitte in 5 Minuten erneut versuchen.");
+            // Zusätzlich je Absender: Wer viele verschiedene Namen durchprobiert, füllt sonst unbegrenzt den Audit-Trail.
+            var sender = "ip:" + ctx.Connection.RemoteIpAddress;
+            if (throttle.Blocked(login) || throttle.Blocked(sender, LoginThrottle.SenderLimit))
+                return Http.Fail(429, "Zu viele Fehlversuche. Bitte in 5 Minuten erneut versuchen.");
             var user = Users.Find(db, login);
-            if (user is null || !user.Active || user.PasswordHash.Length == 0 || !Passwords.Verify(input.Password ?? "", user.PasswordHash))
+            var usable = user is { Active: true, PasswordHash.Length: > 0 };
+            // Auch für unbekannte Namen rechnen, damit die Antwortzeit nicht verrät, welche Konten es gibt.
+            var matches = Passwords.Verify(input.Password ?? "", usable ? user!.PasswordHash : Passwords.Dummy);
+            if (user is null || !usable || !matches)
             {
                 throttle.Fail(login);
+                throttle.Fail(sender);
                 db.Write(tx => { tx.Audit(login.Length > 0 ? login : "unbekannt", "Anmeldung fehlgeschlagen", ""); return 0; });
                 return Http.Fail(401, "Benutzername oder Passwort stimmt nicht.");
             }

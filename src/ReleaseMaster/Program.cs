@@ -90,14 +90,14 @@ app.Use(async (ctx, next) =>
     if (ctx.Request.Path.StartsWithSegments("/api")) h.CacheControl = "no-store";
     await next();
 });
-// Schutz gegen fremde Seiten, die im Namen eines angemeldeten Benutzers etwas auslösen (CSRF). Wichtig vor allem bei
-// Windows-Anmeldung: der Browser meldet dort von selbst an, auch wenn die Anfrage von einer anderen Seite kommt.
+// Schutz gegen fremde Webseiten, die im Browser eines angemeldeten Benutzers Aktionen auslösen (CSRF). Bei der
+// Windows-Anmeldung schickt der Browser die Anmeldung auch an fremde Seiten mit, das Cookie allein schützt dort nicht.
 app.Use(async (ctx, next) =>
 {
-    if (CrossSite.Blocks(ctx.Request))
+    if (ctx.Request.Path.StartsWithSegments("/api") && !SameSite.Allowed(ctx.Request))
     {
-        ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
-        await ctx.Response.WriteAsJsonAsync(new { error = "Die Anfrage kommt von einer anderen Seite und wurde abgelehnt." });
+        ctx.Response.StatusCode = 403;
+        await ctx.Response.WriteAsJsonAsync("Die Anfrage kommt von einer fremden Seite und wurde abgelehnt.");
         return;
     }
     await next();
@@ -135,29 +135,15 @@ app.MapGet("/api/audit/verify", (Db d) => d.VerifyAudit());
 app.Run();
 return 0;
 
-/// <summary>Erkennt ändernde Anfragen an /api, die der Browser im Auftrag einer fremden Seite schickt.</summary>
-public static class CrossSite
-{
-    public static bool Blocks(HttpRequest req)
-    {
-        if (HttpMethods.IsGet(req.Method) || HttpMethods.IsHead(req.Method) || HttpMethods.IsOptions(req.Method)) return false;
-        if (!req.Path.StartsWithSegments("/api")) return false;
-        // Aktuelle Browser sagen selbst, woher die Anfrage kommt. «none» heisst: vom Benutzer direkt ausgelöst.
-        var site = req.Headers["Sec-Fetch-Site"].ToString();
-        if (site.Length > 0) return site is not ("same-origin" or "none");
-        // Ältere Browser: Origin muss zur eigenen Adresse passen. Programme ohne Browser senden keines von beiden.
-        var origin = req.Headers.Origin.ToString();
-        if (origin.Length == 0) return false;
-        return !Uri.TryCreate(origin, UriKind.Absolute, out var o)
-            || !string.Equals(o.Authority, req.Host.Value, StringComparison.OrdinalIgnoreCase);
-    }
-}
-
 /// <summary>Grenzen für Eingaben. Die Kategorien müssen zur Auswahl in wwwroot/app.js passen.</summary>
 public static class Limits
 {
     public const int Name = 200, Title = 300, Text = 4000, Reference = 200;
     public static readonly string[] Categories = ["Neu", "Fehlerbehebung", "Sicherheit", "Breaking Change"];
+
+    /// <summary>Der Hash der importierten Datei kommt vom Browser. In den Audit-Trail gelangt nur, was wie ein SHA-256 aussieht.</summary>
+    public static string Sha256(string? hash) =>
+        hash is { Length: 64 } && hash.All(char.IsAsciiHexDigit) ? hash : "nicht angegeben";
 
     public static string? Check(EntryIn e)
     {
@@ -175,6 +161,21 @@ public static class Limits
         if (!string.IsNullOrEmpty(e.Downtime) && !Risk.Downtimes.Contains(e.Downtime)) return "Unbekannte Unterbrechung";
         if (!string.IsNullOrEmpty(e.Rollback) && !Risk.Rollbacks.Contains(e.Rollback)) return "Unbekannte Rollback-Angabe";
         return null;
+    }
+}
+
+/// <summary>Ändernde Anfragen nur von der eigenen Oberfläche. Programme ohne Browser senden keinen der beiden Köpfe.</summary>
+public static class SameSite
+{
+    public static bool Allowed(HttpRequest r)
+    {
+        if (HttpMethods.IsGet(r.Method) || HttpMethods.IsHead(r.Method) || HttpMethods.IsOptions(r.Method)) return true;
+        var site = r.Headers["Sec-Fetch-Site"].ToString();
+        if (site.Length > 0) return site is "same-origin" or "none";
+        var origin = r.Headers.Origin.ToString();
+        if (origin.Length == 0) return true;
+        return Uri.TryCreate(origin, UriKind.Absolute, out var o)
+            && string.Equals(o.Authority, r.Host.Value, StringComparison.OrdinalIgnoreCase);
     }
 }
 
