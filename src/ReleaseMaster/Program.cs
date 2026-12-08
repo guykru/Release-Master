@@ -37,6 +37,7 @@ DataDir.EnsureProtected(dataDir);
 var db = new Db(Path.Combine(dataDir, "releasemaster.db"));
 db.Init();
 builder.Services.AddSingleton(db);
+builder.Services.AddSingleton<ReleaseMaster.Domain.Mailer>();
 // Schlüssel für die Anmelde-Cookies im Datenverzeichnis, damit Anmeldungen einen Neustart überstehen.
 var keys = builder.Services.AddDataProtection().SetApplicationName("ReleaseMaster")
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")));
@@ -72,6 +73,7 @@ ReleaseApi.Map(app);
 EntryApi.Map(app);
 CockpitApi.Map(app);
 CalendarApi.Map(app);
+DistributionApi.Map(app);
 AdminApi.Map(app, dataDir);
 
 app.MapGet("/api/audit", (Db d) => d.Query(

@@ -1,0 +1,148 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using ReleaseMaster.Domain;
+
+namespace ReleaseMaster.Tests;
+
+public sealed class DistributionTests(AppFactory app) : IClassFixture<AppFactory>
+{
+    private static HttpClient Public(AppFactory app, string token)
+    {
+        var c = app.CreateClient();
+        c.DefaultRequestHeaders.Add("X-Access-Token", token);
+        return c;
+    }
+
+    private static string TokenFrom(string url) => url[(url.IndexOf('#') + 1)..];
+
+    private async Task<(long Rid, Dictionary<string, string> Links)> Sent(string name)
+    {
+        var (rid, _) = await Flow.SealedRelease(app, name);
+        var admin = app.Admin();
+        foreach (var (n, a) in new[] { ("IT Person", "it"), ("Fach Person", "fach"), ("Chefin", "mgmt") })
+            await Flow.Id(await admin.PostAsJsonAsync($"/api/releases/{rid}/recipients", new { name = n, email = n.Replace(" ", ".") + "@bank.example", audience = a }));
+        var r = await admin.PostAsync($"/api/releases/{rid}/send", null);
+        r.EnsureSuccessStatusCode();
+        var body = await r.Content.ReadFromJsonAsync<JsonElement>();
+        var links = body.GetProperty("links").EnumerateArray().ToDictionary(l => l.GetProperty("name").GetString()!, l => l.GetProperty("url").GetString()!);
+        return (rid, links);
+    }
+
+    [Fact]
+    public void Token_wird_nur_als_Hash_gespeichert()
+    {
+        var (token, hash) = Tokens.New();
+        Assert.True(token.Length >= 43);
+        Assert.Equal(64, hash.Length);
+        Assert.Equal(hash, Tokens.Hash(token));
+        Assert.NotEqual(Tokens.New().Token, token);
+    }
+
+    [Fact]
+    public async Task Senden_ohne_Siegel_gibt_409()
+    {
+        var admin = app.Admin();
+        var rid = await Flow.Release(admin, "Ohne Siegel");
+        await Flow.Id(await admin.PostAsJsonAsync($"/api/releases/{rid}/recipients", new { name = "A", email = "a@bank.example", audience = "it" }));
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync($"/api/releases/{rid}/send", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Empfaenger_mit_falschen_Angaben_wird_abgelehnt()
+    {
+        var admin = app.Admin();
+        var rid = await Flow.Release(admin, "Falsch");
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync($"/api/releases/{rid}/recipients", new { name = "A", email = "kein-mail", audience = "it" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync($"/api/releases/{rid}/recipients", new { name = "A", email = "a@b.ch", audience = "alle" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Empfaenger_sieht_nur_seine_Zielgruppe()
+    {
+        var (_, links) = await Sent("Zielgruppe");
+        Assert.StartsWith("http", links["Fach Person"]);
+        Assert.Contains("/empfang.html#", links["Fach Person"]);
+        var fach = await Public(app, TokenFrom(links["Fach Person"])).GetFromJsonAsync<JsonElement>("/api/public/recipient");
+        Assert.Equal("fach", fach.GetProperty("audience").GetString());
+        var item = fach.GetProperty("items")[0];
+        Assert.Equal("Sicherere Verbindungen.", item.GetProperty("text").GetString());
+        Assert.DoesNotContain("TLS 1.2 wird abgelehnt", fach.GetRawText());
+        var it = await Public(app, TokenFrom(links["IT Person"])).GetFromJsonAsync<JsonElement>("/api/public/recipient");
+        Assert.Contains("TLS 1.2 wird abgelehnt", it.GetRawText());
+        var mgmt = await Public(app, TokenFrom(links["Chefin"])).GetFromJsonAsync<JsonElement>("/api/public/recipient");
+        Assert.Equal("Sicherheit auf aktuellem Stand.", mgmt.GetProperty("items")[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task Bestaetigung_wird_gespeichert_und_auditiert()
+    {
+        var (rid, links) = await Sent("Bestätigung");
+        var c = Public(app, TokenFrom(links["Fach Person"]));
+        (await c.PostAsync("/api/public/recipient/ack", null)).EnsureSuccessStatusCode();
+        (await c.PostAsJsonAsync("/api/public/recipient/question", new { text = "Betrifft das SWIFT?" })).EnsureSuccessStatusCode();
+        var list = await app.Admin().GetFromJsonAsync<JsonElement[]>($"/api/releases/{rid}/recipients");
+        var p = list.Single(x => x.GetProperty("name").GetString() == "Fach Person");
+        Assert.NotEqual("", p.GetProperty("ackAt").GetString());
+        Assert.NotEqual("", p.GetProperty("openedAt").GetString());
+        Assert.Equal("Betrifft das SWIFT?", p.GetProperty("question").GetString());
+        Assert.Contains("Kenntnisnahme", await app.Admin().GetStringAsync("/api/audit"));
+        var cockpit = await app.Admin().GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/cockpit");
+        Assert.Equal("Kenntnisnahme", cockpit.GetProperty("stage").GetString());
+        Assert.Equal(1, cockpit.GetProperty("acked").GetInt32());
+    }
+
+    [Fact]
+    public async Task Alter_Link_nach_Erinnern_ungueltig()
+    {
+        var (rid, links) = await Sent("Erinnern");
+        var old = TokenFrom(links["IT Person"]);
+        var r = await app.Admin().PostAsync($"/api/releases/{rid}/remind", null);
+        var body = await r.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(3, body.GetProperty("links").GetArrayLength());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Public(app, old).GetAsync("/api/public/recipient")).StatusCode);
+        var fresh = body.GetProperty("links").EnumerateArray().Single(l => l.GetProperty("name").GetString() == "IT Person").GetProperty("url").GetString()!;
+        Assert.Equal(HttpStatusCode.OK, (await Public(app, TokenFrom(fresh)).GetAsync("/api/public/recipient")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Mail_wird_in_Ablageordner_geschrieben()
+    {
+        var dir = Path.Combine(app.DataDir, "mail-out");
+        Directory.CreateDirectory(dir);
+        var admin = app.Admin();
+        (await admin.PutAsJsonAsync("/api/settings", new Dictionary<string, string> { ["Mail:PickupDirectory"] = dir, ["Mail:From"] = "release@dienstleister.example" })).EnsureSuccessStatusCode();
+        try
+        {
+            var (rid, _) = await Flow.SealedRelease(app, "Mail");
+            await Flow.Id(await admin.PostAsJsonAsync($"/api/releases/{rid}/recipients", new { name = "Mail Person", email = "mail@bank.example", audience = "fach" }));
+            var body = await (await admin.PostAsync($"/api/releases/{rid}/send", null)).Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(1, body.GetProperty("mailed").GetInt32());
+            Assert.Equal(0, body.GetProperty("links").GetArrayLength());
+            var eml = File.ReadAllText(Directory.GetFiles(dir, "*.eml").Single());
+            Assert.Contains("mail@bank.example", eml);
+        }
+        finally
+        {
+            (await admin.PutAsJsonAsync("/api/settings", new Dictionary<string, string> { ["Mail:PickupDirectory"] = "" })).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("falsch")]
+    public async Task Oeffentliche_Route_ohne_gueltigen_Token_401(string token)
+    {
+        app.Admin();
+        var c = token.Length > 0 ? Public(app, token) : app.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await c.GetAsync("/api/public/recipient")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await c.PostAsync("/api/public/recipient/ack", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Leser_darf_nicht_verteilen()
+    {
+        var (rid, _) = await Flow.SealedRelease(app, "Leser verteilt");
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.As("vt-leser", "Leser").PostAsync($"/api/releases/{rid}/send", null)).StatusCode);
+    }
+}

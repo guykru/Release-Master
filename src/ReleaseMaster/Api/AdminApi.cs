@@ -18,7 +18,8 @@ public static class AdminApi
         ("Heat:Url", ""), ("Heat:Account", ""), ("Heat:IntervalMinutes", "15"),
         ("Import:Sure", "90"), ("Import:Check", "60"),
         ("Archive:Years", "10"), ("Archive:Format", "JSON und HTML, PDF/A folgt"),
-        ("Calendar:MaintenanceDays", "Sa"),
+        ("Calendar:MaintenanceDays", "Sa"), ("General:BaseUrl", ""),
+        ("Mail:Host", ""), ("Mail:Port", "25"), ("Mail:Ssl", "nein"), ("Mail:From", ""), ("Mail:PickupDirectory", ""),
     ];
 
     /// <summary>Aktueller Wert einer Einstellung: zuerst Datenbank, dann Konfiguration, dann Vorgabe.</summary>
@@ -68,7 +69,7 @@ public static class AdminApi
                 if (!Settings.Any(s => s.Key == k)) return Results.BadRequest($"Unbekannte Einstellung {k}");
                 if (v.Length > Limits.Reference) return Results.BadRequest($"Wert für {k} ist zu lang");
                 if (k == "Auth:Mode" && !AuthModes.All.Contains(v)) return Results.BadRequest("Unbekannte Anmeldeart");
-                if (k is "Import:Sure" or "Import:Check" or "Archive:Years" or "Heat:IntervalMinutes" && !int.TryParse(v, out _))
+                if (k is "Import:Sure" or "Import:Check" or "Archive:Years" or "Heat:IntervalMinutes" or "Mail:Port" && !int.TryParse(v, out _))
                     return Results.BadRequest($"{k} muss eine Zahl sein");
             }
             db.Write(tx =>
