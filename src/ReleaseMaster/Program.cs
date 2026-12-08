@@ -4,6 +4,11 @@ using ReleaseMaster.Domain;
 using ReleaseMaster;
 using ReleaseMaster.Api;
 using ReleaseMaster.Auth;
+using ReleaseMaster.Setup;
+
+// Vom Setup aufgerufen: schreibt die Startkonfiguration und beendet sich.
+if (args is ["configure", ..])
+    return ConfigureCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default);
 
 // Als Windows-Dienst ist das Arbeitsverzeichnis System32, deshalb den Inhalt neben der EXE suchen.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -13,9 +18,14 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 });
 builder.Host.UseWindowsService(o => o.ServiceName = "ReleaseMaster");
 
-// Standard: nur lokal erreichbar. Für den Serverbetrieb in appsettings.json ("Urls") anpassen.
-if (string.IsNullOrEmpty(builder.Configuration["Urls"]))
-    builder.WebHost.UseUrls("http://127.0.0.1:5080");
+var dataDir = builder.Configuration["DataDir"] ?? DataDir.Default;
+
+// Die vom Setup geschriebene config.json: über appsettings.json, unter Umgebungsvariablen und Befehlszeile.
+AppConfig.AddTo(builder.Configuration, AppConfig.PathIn(dataDir));
+
+// Einzelplatz: nur http://127.0.0.1:5080. Server: HTTPS, im Netz erst, wenn die Anmeldung erzwungen wird.
+var listen = ListenPlan.Resolve(builder.Configuration, AuthSupport.Available,
+    t => OperatingSystem.IsWindows() ? ConfigureCommand.FindInStore(t) : null);
 
 // Schutz gegen DNS-Rebinding: Eine fremde Webseite könnte ihren Namen auf 127.0.0.1 zeigen lassen und so
 // im Browser des Benutzers auf den Dienst zugreifen. Deshalb nur Anfragen an bekannte Namen annehmen.
@@ -27,12 +37,12 @@ builder.WebHost.ConfigureKestrel(o =>
 {
     o.AddServerHeader = false;
     o.Limits.MaxRequestBodySize = 1024 * 1024;
+    // Ausdrücklich gesetzte Urls haben Vorrang, ausser ein Server ohne Anmeldung würde damit im Netz erreichbar.
+    if (!string.IsNullOrEmpty(builder.Configuration["Urls"]) && !listen.UrlsIgnored) return;
+    var address = listen.AnyIp ? System.Net.IPAddress.Any : System.Net.IPAddress.Loopback;
+    o.Listen(address, listen.Port, l => { if (listen.Certificate is { } cert) l.UseHttps(cert); });
 });
 
-var dataDir = builder.Configuration["DataDir"]
-    ?? (OperatingSystem.IsMacOS()
-        ? "/Library/Application Support/ReleaseMaster"
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReleaseMaster"));
 DataDir.EnsureProtected(dataDir);
 var db = new Db(Path.Combine(dataDir, "releasemaster.db"));
 db.Init();
@@ -46,6 +56,9 @@ if (AuthSetup.Mode(builder.Configuration, db) == AuthModes.Local && !Users.Any(d
     Console.WriteLine($"Ersteinrichtung offen. Code für die Einrichtung von einem anderen Rechner aus: {AuthSetup.EnsureSetupCode(dataDir)}");
 
 var app = builder.Build();
+if (listen.Warning is not null) app.Logger.LogWarning("{Warning}", listen.Warning);
+if (listen.UrlsIgnored && !string.IsNullOrEmpty(app.Configuration["Urls"]))
+    app.Logger.LogWarning("Die Einstellung Urls wird im Servermodus ohne Anmeldung ignoriert.");
 
 app.Use(async (ctx, next) =>
 {
@@ -80,6 +93,7 @@ app.MapGet("/api/audit", (Db d) => d.Query(
 app.MapGet("/api/audit/verify", (Db d) => d.VerifyAudit());
 
 app.Run();
+return 0;
 
 /// <summary>Grenzen für Eingaben. Die Kategorien müssen zur Auswahl in wwwroot/app.js passen.</summary>
 public static class Limits

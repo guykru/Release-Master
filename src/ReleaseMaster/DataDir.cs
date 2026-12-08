@@ -7,6 +7,10 @@ namespace ReleaseMaster;
 /// <summary>Das Datenverzeichnis enthält Kundendaten und den Audit-Trail und ist deshalb nur für den Dienst zugänglich.</summary>
 public static class DataDir
 {
+    public static string Default => OperatingSystem.IsMacOS()
+        ? "/Library/Application Support/ReleaseMaster"
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReleaseMaster");
+
     public static void EnsureProtected(string dir)
     {
         Directory.CreateDirectory(dir);
