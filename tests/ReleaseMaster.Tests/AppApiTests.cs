@@ -1,0 +1,109 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using static ReleaseMaster.Tests.Flow;
+
+namespace ReleaseMaster.Tests;
+
+public sealed class AppApiTests : IDisposable
+{
+    private readonly AppFactory _app = new();
+    public void Dispose() => _app.Dispose();
+
+    private static object App(string name, string customer = "Musterbank AG", string criticality = "hoch") => new
+    {
+        name, customer, version = "1.0", owner = "R. Meier", criticality, vendor = "intern",
+        extra = new Dictionary<string, string> { ["Betriebszeit Wochenende"] = "Sa 06-12" },
+    };
+
+    [Fact]
+    public async Task Erfassen_Bearbeiten_und_Doppelte_ablehnen()
+    {
+        var a = _app.Admin();
+        var id = await Id(await a.PostAsJsonAsync("/api/apps", App("CRM")));
+        Assert.Equal(HttpStatusCode.Conflict, (await a.PostAsJsonAsync("/api/apps", App("crm", "MUSTERBANK AG"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PostAsJsonAsync("/api/apps", App("X", criticality: "extrem"))).StatusCode);
+        (await a.PutAsJsonAsync($"/api/apps/{id}", App("CRM", criticality: "sehr hoch"))).EnsureSuccessStatusCode();
+        var app = await a.GetFromJsonAsync<JsonElement>($"/api/apps/{id}");
+        Assert.Equal("sehr hoch", app.GetProperty("criticality").GetString());
+        Assert.Equal("Sa 06-12", app.GetProperty("extra")[0].GetProperty("value").GetString());
+        var audit = await a.GetFromJsonAsync<JsonElement>("/api/audit");
+        Assert.Contains(audit.EnumerateArray(), x => x.GetProperty("action").GetString() == "Applikation geändert"
+            && x.GetProperty("detail").GetString()!.Contains("Kritikalität: hoch → sehr hoch"));
+    }
+
+    [Fact]
+    public async Task Rollen_Leser_liest_Autor_importiert_nur_Admin_loescht()
+    {
+        var a = _app.Admin();
+        var id = await Id(await a.PostAsJsonAsync("/api/apps", App("CRM")));
+        var leser = _app.As("leser", "Leser");
+        Assert.Single((await leser.GetFromJsonAsync<JsonElement>("/api/apps")).EnumerateArray());
+        Assert.Equal(HttpStatusCode.Forbidden, (await leser.PostAsJsonAsync("/api/apps", App("Neu"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await leser.PostAsync("/api/apps/import/read?name=a.csv", new StringContent("Name\nX"))).StatusCode);
+        var autor = _app.As("autor", "Autor");
+        Assert.Equal(HttpStatusCode.Forbidden, (await autor.DeleteAsync($"/api/apps/{id}")).StatusCode);
+        (await a.DeleteAsync($"/api/apps/{id}")).EnsureSuccessStatusCode();
+        Assert.Empty((await a.GetFromJsonAsync<JsonElement>("/api/apps")).EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Import_aus_Excel_ueber_alle_Schritte_und_Vorlage_beim_zweiten_Mal()
+    {
+        var a = _app.Admin();
+        var file = TableReaderTests.Xlsx(("Apps", [["Applikation", "Version", "Mandant", "Kritikalität", "Notiz"], ["Kernbanken", "2026.12", "Musterbank AG", "Stufe 1", "x"], ["Portal", "8.2", "", "3", ""]], []));
+        var read = await (await a.PostAsync("/api/apps/import/read?name=Liste.xlsx", new ByteArrayContent(file))).Content.ReadFromJsonAsync<JsonElement>();
+        var table = read.GetProperty("tables")[0];
+        Assert.Equal("Blatt «Apps»", table.GetProperty("name").GetString());
+        Assert.False(table.GetProperty("template").GetBoolean());
+        var mapping = table.GetProperty("mapping").EnumerateArray().Select(m => m.GetProperty("field").GetString()!).ToArray();
+        Assert.Equal(["Name", "Version", "Kunde", "Kritikalität", "Weitere Angaben"], mapping);
+        mapping[4] = "Nicht übernehmen";
+
+        var body = new
+        {
+            file = "Liste.xlsx", table = "Blatt «Apps»", header = table.GetProperty("header"), rows = table.GetProperty("rows"), lines = table.GetProperty("lines"),
+            mapping, defaultCustomer = "Musterbank AG", retireMissing = false, fileHash = read.GetProperty("hash").GetString(), saveTemplate = true,
+        };
+        var preview = await (await a.PostAsJsonAsync("/api/apps/import/preview", body)).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, preview.GetProperty("new").GetInt32());
+        Assert.Empty((await a.GetFromJsonAsync<JsonElement>("/api/apps")).EnumerateArray());
+
+        var saved = await a.PostAsJsonAsync("/api/apps/import/commit", body);
+        saved.EnsureSuccessStatusCode();
+        var apps = await a.GetFromJsonAsync<JsonElement>("/api/apps");
+        Assert.Equal(2, apps.GetArrayLength());
+        Assert.Contains(apps.EnumerateArray(), x => x.GetProperty("name").GetString() == "Portal" && x.GetProperty("criticality").GetString() == "mittel");
+
+        var again = await (await a.PostAsync("/api/apps/import/read?name=Liste.xlsx", new ByteArrayContent(file))).Content.ReadFromJsonAsync<JsonElement>();
+        var t2 = again.GetProperty("tables")[0];
+        Assert.True(t2.GetProperty("template").GetBoolean());
+        Assert.Equal("Nicht übernehmen", t2.GetProperty("mapping")[4].GetProperty("field").GetString());
+    }
+
+    [Fact]
+    public async Task Import_meldet_Datei_ohne_Tabelle_verstaendlich()
+    {
+        var r = await _app.Admin().PostAsync("/api/apps/import/read?name=text.docx", new ByteArrayContent(TableReaderTests.DocxTables(("p", "Nur Text"))));
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Contains("keine Tabelle", await r.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Release_verknuepft_Applikationen_und_Detail_zeigt_das_Release()
+    {
+        var a = _app.Admin();
+        var rid = await Release(a, "Kernbankenplattform 2026.12", "2099-12-19");
+        var crm = await Id(await a.PostAsJsonAsync("/api/apps", App("CRM")));
+        var sic = await Id(await a.PostAsJsonAsync("/api/apps", App("SIC")));
+        (await a.PutAsJsonAsync($"/api/releases/{rid}/apps", new { appIds = new[] { crm, sic } })).EnsureSuccessStatusCode();
+        (await a.PutAsJsonAsync($"/api/releases/{rid}/apps", new { appIds = new[] { crm } })).EnsureSuccessStatusCode();
+        var linked = await a.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/apps");
+        Assert.Equal("CRM", Assert.Single(linked.EnumerateArray()).GetProperty("name").GetString());
+        var detail = await a.GetFromJsonAsync<JsonElement>($"/api/apps/{crm}");
+        Assert.Equal("Kernbankenplattform 2026.12", detail.GetProperty("releases")[0].GetProperty("name").GetString());
+        Assert.Equal("2099-12-19", detail.GetProperty("nextRelease").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PutAsJsonAsync($"/api/releases/{rid}/apps", new { appIds = new[] { 9999L } })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _app.As("leser2", "Leser").PutAsJsonAsync($"/api/releases/{rid}/apps", new { appIds = new long[0] })).StatusCode);
+    }
+}

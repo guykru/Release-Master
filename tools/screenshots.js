@@ -60,8 +60,8 @@ const PW = 'beispiel-passwort-1234';
   const full = { owner: 'S. Brunner', testEvidence: 'Testprotokoll Integration 05.12.2026', rollback: 'Getestet' };
 
   const old = await rel('Kernbankenplattform 2026.11', 'Musterbank AG', '2026-11-14');
-  const o1 = await add(admin, old, { category: 'Sicherheit', title: 'TLS 1.3 für alle Schnittstellen', description: 'TLS 1.0 und 1.1 werden abgeschaltet.', reference: 'CHG-10490', impactLevel: 'Mittel', downtime: 'Keine', ...full });
-  const o2 = await add(admin, old, { category: 'Neu', title: 'Neues Layout Kontoübersicht', description: 'Die Kontoübersicht erhält ein neues Layout.', reference: 'CHG-10477', impactLevel: 'Gering', downtime: 'Keine', ...full });
+  const o1 = await add(admin, old, { category: 'Sicherheit', title: 'TLS 1.3 für alle Schnittstellen', description: 'TLS 1.0 und 1.1 werden abgeschaltet.', reference: 'CHG-10490', impactLevel: 'Mittel', downtime: 'Keine', textBusiness: 'Veraltete Verbindungen werden nicht mehr angenommen.', textMgmt: 'Sicherheitsstandard auf aktuellem Stand.', ...full });
+  const o2 = await add(admin, old, { category: 'Neu', title: 'Neues Layout Kontoübersicht', description: 'Die Kontoübersicht erhält ein neues Layout.', reference: 'CHG-10477', impactLevel: 'Gering', downtime: 'Keine', textBusiness: 'Die Kontoübersicht ist übersichtlicher.', ...full });
   for (const id of [o1, o2]) { await move(admin, id, 'In Prüfung'); await move(brunner, id, 'Freigegeben'); }
   // R. Meier hat mitgeschrieben, deshalb gibt L. Frei frei.
   await call(frei, 'POST', `/api/releases/${old}/approve`);
@@ -117,6 +117,47 @@ const PW = 'beispiel-passwort-1234';
   await admin.locator('input[type=file]').setInputFiles({ name: 'ReleaseMaster_2026-12-08_0200.rmbackup', mimeType: 'application/octet-stream', buffer: file });
   await admin.getByLabel('Passwort der Sicherung', { exact: false }).fill(PW);
   await admin.getByRole('button', { name: 'Datei prüfen' }).click(); await admin.locator('.fact').first().waitFor(); await shot(admin, 'wiederherstellen');
+
+  // Neues Design: Cockpit, Board mit Panel, Kalender, Verteilen, Empfang, Prüfer-Modus, Befehlspalette.
+  await call(admin, 'POST', '/api/freezes', { name: 'Jahresabschluss', start: '2026-12-21', end: '2027-01-04' });
+  await call(admin, 'POST', '/api/events', { date: '2026-12-15', title: 'Change Advisory Board' });
+  const rcp = [['IT-Betrieb Musterbank', 'it-betrieb@musterbank.example', 'it'], ['A. Steiner, Zahlungsverkehr', 'a.steiner@musterbank.example', 'fach'],
+    ['C. Rossi, Geschäftsleitung', 'c.rossi@musterbank.example', 'mgmt'], ['Servicedesk', 'servicedesk@musterbank.example', 'fach']];
+  for (const [name, email, audience] of rcp) await call(admin, 'POST', `/api/releases/${old}/recipients`, { name, email, audience });
+  const sent = await call(admin, 'POST', `/api/releases/${old}/send`);
+  const pub = async (url, method, data) => { const r = await admin.request.fetch(BASE + url, { method, data, headers: { 'Content-Type': 'application/json', 'X-Access-Token': sent.links[0].url.split('#')[1] } }); return r; };
+  await pub('/api/public/recipient/ack', 'POST');
+  const recvCtx = await ctx(); const recv = await recvCtx.newPage(); recv.on('pageerror', e => errors.push(e.message));
+  await recv.goto(sent.links[1].url.replace(/^https?:\/\/[^/]+/, BASE)); await recv.locator('.pubcard').first().waitFor(); await shot(recv, 'empfang');
+
+  // Applikationsliste: Excel über die Oberfläche, Word über die Schnittstelle, dann mit dem aktuellen Release verknüpfen.
+  const sample = (f) => require('path').join(__dirname, 'beispiele', f);
+  await call(admin, 'POST', '/api/apps', { name: 'Kernbanken-System', customer: 'Musterbank AG', version: '2026.09', owner: 'R. Meier', criticality: 'sehr hoch', vendor: 'intern', operatingHours: '24/7', dataClass: 'streng vertraulich' });
+  await call(admin, 'POST', '/api/apps', { name: 'E-Banking Portal', customer: 'Musterbank AG', version: '8.2', owner: 'T. Frei', criticality: 'hoch', vendor: 'Partner X', operatingHours: '24/7', dataClass: 'vertraulich' });
+  await admin.goto(BASE + '/#/applikationen/import');
+  await admin.setInputFiles('input[type=file]', sample('Applikationsliste_2026.xlsx'));
+  await admin.getByText('Welches Tabellenblatt?').waitFor(); await shot(admin, 'app-import-datei');
+  await admin.getByRole('button', { name: 'Weiter zu den Spalten' }).click(); await admin.locator('.valrow').first().waitFor();
+  await admin.getByLabel('Feld für Bemerkung intern').selectOption('Nicht übernehmen'); await shot(admin, 'app-import-spalten');
+  await admin.getByRole('button', { name: 'Vorschau anzeigen' }).click(); await admin.getByRole('button', { name: /Import speichern/ }).waitFor(); await shot(admin, 'app-import-vorschau');
+  await admin.getByRole('button', { name: /Import speichern/ }).click(); await admin.getByText('Import gespeichert').waitFor();
+  const word = await admin.request.post(BASE + '/api/apps/import/read?name=Systemuebersicht_KSN.docx', { data: require('fs').readFileSync(sample('Systemuebersicht_KSN.docx')), headers: { 'Content-Type': 'application/octet-stream' } });
+  const wr = await word.json(); const wt = wr.tables[1];
+  await call(admin, 'POST', '/api/apps/import/commit', { file: wr.file, table: wt.name, header: wt.header, rows: wt.rows, lines: wt.lines, mapping: wt.mapping.map(m => m.field),
+    defaultCustomer: 'Kantonsspital Nord', retireMissing: false, fileHash: wr.hash, saveTemplate: true });
+  const apps = await call(admin, 'GET', '/api/apps');
+  const appId = (n) => apps.find(a => a.name === n).id;
+  await call(admin, 'PUT', `/api/releases/${cur}/apps`, { appIds: [appId('Kernbanken-System'), appId('Zahlungsverkehr SIC/euroSIC'), appId('Instant Payments Gateway')] });
+  await call(admin, 'PUT', `/api/releases/${old}/apps`, { appIds: [appId('Kernbanken-System')] });
+  await admin.goto(BASE + `/#/applikationen/${appId('Kernbanken-System')}`); await admin.locator('.panel .relline').first().waitFor(); await shot(admin, 'applikationen');
+
+  await admin.goto(BASE + `/#/release/${cur}`); await admin.locator('.applist li').first().waitFor(); await shot(admin, 'cockpit');
+  await admin.goto(BASE + `/#/board/${cur}/${e2}`); await admin.locator('.panel').first().waitFor(); await shot(admin, 'board-panel');
+  await admin.goto(BASE + '/#/kalender/2026-12'); await admin.locator('.cal .day').first().waitFor(); await shot(admin, 'kalender');
+  await admin.goto(BASE + `/#/verteilen/${old}`); await admin.locator('tbody tr').first().waitFor(); await shot(admin, 'verteilen');
+  await admin.goto(BASE + `/#/pruefer/${old}`); await admin.getByRole('button', { name: 'Siegel und Kette prüfen' }).click(); await admin.locator('.msg').first().waitFor(); await shot(admin, 'pruefer');
+  await admin.goto(BASE + `/#/release/${cur}`); await admin.locator('.gates li').first().waitFor();
+  await admin.keyboard.press('Control+k'); await admin.locator('.pal input').fill('tls'); await admin.waitForTimeout(500); await admin.screenshot({ path: `${OUT}/befehlspalette.png` });
 
   await browser.close();
   if (errors.length) { console.error('Fehler im Browser:\n' + errors.join('\n')); process.exit(1); }

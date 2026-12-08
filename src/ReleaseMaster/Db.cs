@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 2;
+    public const int SchemaVersion = 4;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -30,6 +30,8 @@ public sealed class Db(string path, bool pooling = true)
         {
             if (version < 1) CreateV1(tx);
             if (version < 2) MigrateV2(tx);
+            if (version < 3) MigrateV3(tx);
+            if (version < 4) MigrateV4(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -102,6 +104,54 @@ public sealed class Db(string path, bool pooling = true)
             CREATE TRIGGER seals_no_delete BEFORE DELETE ON seals
               BEGIN SELECT RAISE(ABORT, 'Versiegelte Fassungen sind unveränderlich'); END;
             CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            """);
+    }
+
+    /// <summary>Schema 3: Management-Text, Go/No-Go, Kalender, Verteilung, Prüfer-Links und Verlauf für die Zeitreise.</summary>
+    private static void MigrateV3(Tx tx)
+    {
+        tx.Exec("""
+            ALTER TABLE entries ADD COLUMN text_mgmt TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN nogo_reason TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN archived_at TEXT NOT NULL DEFAULT '';
+            CREATE TABLE freeze_windows(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL);
+            CREATE TABLE calendar_events(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, title TEXT NOT NULL);
+            CREATE TABLE recipients(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, release_id INTEGER NOT NULL REFERENCES releases(id),
+              name TEXT NOT NULL, email TEXT NOT NULL, audience TEXT NOT NULL, token_hash TEXT NOT NULL DEFAULT '',
+              sent_at TEXT NOT NULL DEFAULT '', opened_at TEXT NOT NULL DEFAULT '', ack_at TEXT NOT NULL DEFAULT '',
+              question TEXT NOT NULL DEFAULT '', question_at TEXT NOT NULL DEFAULT '', seal_id INTEGER NOT NULL DEFAULT 0);
+            CREATE INDEX recipients_release ON recipients(release_id);
+            CREATE INDEX recipients_token ON recipients(token_hash);
+            CREATE TABLE auditor_links(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, expires TEXT NOT NULL,
+              created_by TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT NOT NULL DEFAULT '', customer TEXT NOT NULL DEFAULT '');
+            CREATE TABLE entry_history(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id INTEGER NOT NULL, release_id INTEGER NOT NULL, ts TEXT NOT NULL,
+              user TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, content TEXT NOT NULL);
+            CREATE INDEX entry_history_release ON entry_history(release_id, ts);
+            """);
+    }
+
+    /// <summary>Schema 4: Applikationsliste, Verknüpfung zu Releases und Vorlagen für den Import.</summary>
+    private static void MigrateV4(Tx tx)
+    {
+        tx.Exec("""
+            CREATE TABLE applications(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE, customer TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
+              version TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', criticality TEXT NOT NULL DEFAULT '',
+              status TEXT NOT NULL DEFAULT 'Aktiv', vendor TEXT NOT NULL DEFAULT '', data_class TEXT NOT NULL DEFAULT '',
+              operating_hours TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', extra TEXT NOT NULL DEFAULT '{}',
+              origin TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '',
+              UNIQUE(name, customer));
+            CREATE TABLE release_apps(
+              release_id INTEGER NOT NULL REFERENCES releases(id), app_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+              PRIMARY KEY(release_id, app_id));
+            CREATE INDEX release_apps_app ON release_apps(app_id);
+            CREATE TABLE import_templates(
+              signature TEXT PRIMARY KEY, name TEXT NOT NULL, mapping TEXT NOT NULL, updated_at TEXT NOT NULL);
             """);
     }
 
@@ -243,6 +293,15 @@ public sealed class Db(string path, bool pooling = true)
         {
             using var cmd = Command(sql, args);
             return cmd.ExecuteScalar();
+        }
+
+        public List<T> Read<T>(string sql, Func<SqliteDataReader, T> map, params object[] args)
+        {
+            using var cmd = Command(sql, args);
+            using var r = cmd.ExecuteReader();
+            var list = new List<T>();
+            while (r.Read()) list.Add(map(r));
+            return list;
         }
 
         public long Insert(string sql, params object[] args) =>
