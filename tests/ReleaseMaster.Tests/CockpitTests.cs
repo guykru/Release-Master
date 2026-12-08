@@ -175,7 +175,7 @@ public sealed class MigrationTests
             // Stand von Schema 2 herstellen: alles von Schema 3 entfernen.
             tx.Exec("""
                 ALTER TABLE entries DROP COLUMN text_mgmt; ALTER TABLE releases DROP COLUMN nogo_reason; ALTER TABLE releases DROP COLUMN archived_at;
-                DROP TABLE freeze_windows; DROP TABLE calendar_events; DROP TABLE recipients; DROP TABLE auditor_links; DROP TABLE entry_history; DROP TABLE release_apps; DROP TABLE applications; DROP TABLE import_templates;
+                DROP TABLE freeze_windows; DROP TABLE calendar_events; DROP TABLE recipients; DROP TABLE auditor_links; DROP TABLE entry_history; DROP TABLE release_apps; DROP TABLE applications; DROP TABLE import_templates; DROP TABLE list_rows; DROP TABLE lists;
                 PRAGMA user_version = 2;
                 """);
             return 0;

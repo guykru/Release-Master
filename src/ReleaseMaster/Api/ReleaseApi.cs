@@ -8,6 +8,8 @@ namespace ReleaseMaster.Api;
 
 public sealed record ReleaseRow(long Id, string Name, string Customer, string Version, string Status, string Planned);
 
+public sealed record DeleteReleaseIn(string? Confirm);
+
 public static class ReleaseApi
 {
     public static ReleaseRow? Get(Db db, long id) => db.Query(
@@ -54,6 +56,27 @@ public static class ReleaseApi
             });
             return Results.Ok(new { id });
         }).RequireAuthorization(Roles.Author);
+
+        // Löschen nur für Entwürfe, die nie versiegelt wurden. Versiegeltes bleibt als Nachweis erhalten (archivieren statt löschen).
+        app.MapDelete("/api/releases/{id:long}", (long id, [Microsoft.AspNetCore.Mvc.FromBody] DeleteReleaseIn? input, ClaimsPrincipal u, Db d) =>
+        {
+            if (!u.IsInRole(Roles.Author) && !u.IsInRole(Roles.Admin)) return Results.Forbid();
+            return d.Write(tx =>
+            {
+                var r = Get(d, id);
+                if (r is null) return Results.NotFound();
+                if (r.Status == Statuses.Approved || (long)tx.Scalar("SELECT COUNT(*) FROM seals WHERE release_id=$a", id)! > 0)
+                    return Http.Fail(409, "Dieses Release hat eine versiegelte Fassung und bleibt als Nachweis erhalten. Archivieren Sie es im Cockpit.");
+                if ((input?.Confirm ?? "") != r.Name) return Results.BadRequest("Zur Bestätigung den Namen des Release genau eingeben.");
+                var entries = (long)tx.Scalar("SELECT COUNT(*) FROM entries WHERE release_id=$a", id)!;
+                tx.Exec("DELETE FROM comments WHERE entry_id IN (SELECT id FROM entries WHERE release_id=$a)", id);
+                foreach (var table in new[] { "authors", "recipients", "release_apps", "entry_history", "entries" })
+                    tx.Exec($"DELETE FROM {table} WHERE release_id=$a", id);
+                tx.Exec("DELETE FROM releases WHERE id=$a", id);
+                tx.Audit(u.Login(), "Release gelöscht", $"Release #{id} «{r.Name}», Kunde {(r.Customer.Length > 0 ? r.Customer : "ohne")}, {entries} Einträge");
+                return Results.Ok();
+            });
+        }).RequireAuthorization();
 
         app.MapGet("/api/releases/{id:long}", (long id, Db db) =>
         {

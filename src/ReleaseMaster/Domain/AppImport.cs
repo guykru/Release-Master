@@ -61,6 +61,19 @@ public static class AppImport
         }).ToArray();
     }
 
+    /// <summary>
+    /// Vorschlag, wohin eine Tabelle gehört: «app», wenn sie wie eine Applikationsliste aussieht (Name und mindestens
+    /// zwei weitere Felder erkannt), «form» bei nur einer Zeile, sonst «list».
+    /// </summary>
+    public static string Guess(SourceTable t)
+    {
+        if (t.Rows.Count == 0) return "form";
+        var s = Suggest(t.Header);
+        // Nur sichere Treffer zählen: eine Serverliste mit «Hostname» und «Applikation» ist keine Applikationsliste.
+        var sure = s.Where(x => x.Sure && x.Field is not Extra and not Skip).Select(x => x.Field).ToList();
+        return sure.Contains("Name") && sure.Count >= 3 && s.Count(x => x.Field == "Name") == 1 ? "app" : "list";
+    }
+
     private static readonly (string Value, string[] Words)[] CriticalityWords =
     [
         ("sehr hoch", ["1", "stufe 1", "a", "sehr hoch", "kritisch", "hochkritisch", "critical", "very high", "tier 1", "p1"]),
@@ -109,7 +122,7 @@ public static class AppImport
         {
             var row = r.Rows[i];
             var line = i < r.Lines.Length ? r.Lines[i] : i + 2;
-            string Cell(int c) => c < row.Length ? (row[c] ?? "").Trim() : "";
+            string Cell(int c) => c < row.Length ? TableReader.OneLine(row[c] ?? "") : "";
             var f = new Dictionary<string, string>();
             var extra = new Dictionary<string, string>();
             for (var c = 0; c < r.Mapping.Length; c++)
@@ -194,7 +207,10 @@ public static class AppImport
     public static ImportPreview Preview(Db db, ImportRequest r) => Compute(Apps.All(db), r).Preview;
 
     /// <summary>Speichert alles in einer Transaktion mit einem Audit-Eintrag. Fehlerhafte Zeilen werden übersprungen.</summary>
-    public static ImportPreview Commit(Db db, ImportRequest r, string user) => db.Write(tx =>
+    public static ImportPreview Commit(Db db, ImportRequest r, string user) => db.Write(tx => Commit(tx, r, user));
+
+    /// <summary>Wie <see cref="Commit(Db, ImportRequest, string)"/>, innerhalb einer laufenden Änderung (mehrere Blätter in einem Schritt).</summary>
+    public static ImportPreview Commit(Db.Tx tx, ImportRequest r, string user)
     {
         var (plan, preview, missing) = Compute(Apps.All(tx), r);
         foreach (var p in plan)
@@ -216,7 +232,7 @@ public static class AppImport
         tx.Audit(user, "Applikationen importiert",
             $"{r.File}, {r.Table}: {preview.New} neu, {preview.Changed} geändert, {preview.Errors} übersprungen, {retired} ausser Betrieb. SHA-256 {r.FileHash}");
         return preview with { Retired = retired };
-    });
+    }
 
     private static string Signature(string[] header) => string.Join("\u0001", header.Select(Norm));
 

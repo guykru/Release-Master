@@ -30,7 +30,7 @@ public sealed class TableReaderTests
         return ms.ToArray();
     }
 
-    /// <summary>Word-Datei aus Teilen: ("h", Text) Überschrift, ("p", Text) Absatz, ("t", Tabelle) mit Zellen; "^" in einer Zelle = vMerge fortsetzen.</summary>
+    /// <summary>Word-Datei aus Teilen: ("h", Text) Überschrift, ("p", Text) Absatz, ("t", Tabelle) mit Zellen; "^" in einer Zelle = vMerge fortsetzen, "\n" = neuer Absatz.</summary>
     public static byte[] DocxTables(params (string Kind, object Content)[] parts)
     {
         var body = new StringBuilder();
@@ -44,7 +44,7 @@ public sealed class TableReaderTests
                     body.Append("<w:tr>");
                     foreach (var cell in row)
                         body.Append(cell == "^" ? "<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>"
-                            : $"<w:tc><w:tcPr><w:vMerge w:val=\"restart\"/></w:tcPr><w:p><w:r><w:t>{SecurityElement.Escape(cell)}</w:t></w:r></w:p></w:tc>");
+                            : $"<w:tc><w:tcPr><w:vMerge w:val=\"restart\"/></w:tcPr>{string.Concat(cell.Split('\n').Select(l => $"<w:p><w:r><w:t>{SecurityElement.Escape(l)}</w:t></w:r></w:p>"))}</w:tc>");
                     body.Append("</w:tr>");
                 }
                 body.Append("</w:tbl>");

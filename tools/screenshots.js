@@ -136,15 +136,28 @@ const PW = 'beispiel-passwort-1234';
   await call(admin, 'POST', '/api/apps', { name: 'E-Banking Portal', customer: 'Musterbank AG', version: '8.2', owner: 'T. Frei', criticality: 'hoch', vendor: 'Partner X', operatingHours: '24/7', dataClass: 'vertraulich' });
   await admin.goto(BASE + '/#/applikationen/import');
   await admin.setInputFiles('input[type=file]', sample('Applikationsliste_2026.xlsx'));
-  await admin.getByText('Welches Tabellenblatt?').waitFor(); await shot(admin, 'app-import-datei');
-  await admin.getByRole('button', { name: 'Weiter zu den Spalten' }).click(); await admin.locator('.valrow').first().waitFor();
+  await admin.getByText('Was soll mit jedem Blatt geschehen?').waitFor();
+  await admin.getByLabel('Ziel für Blatt «Legende»').selectOption('skip'); await shot(admin, 'app-import-datei');
+  await admin.getByRole('button', { name: 'Weiter zur Zuordnung' }).click(); await admin.locator('.valrow').first().waitFor();
   await admin.getByLabel('Feld für Bemerkung intern').selectOption('Nicht übernehmen'); await shot(admin, 'app-import-spalten');
-  await admin.getByRole('button', { name: 'Vorschau anzeigen' }).click(); await admin.getByRole('button', { name: /Import speichern/ }).waitFor(); await shot(admin, 'app-import-vorschau');
-  await admin.getByRole('button', { name: /Import speichern/ }).click(); await admin.getByText('Import gespeichert').waitFor();
-  const word = await admin.request.post(BASE + '/api/apps/import/read?name=Systemuebersicht_KSN.docx', { data: require('fs').readFileSync(sample('Systemuebersicht_KSN.docx')), headers: { 'Content-Type': 'application/octet-stream' } });
-  const wr = await word.json(); const wt = wr.tables[1];
-  await call(admin, 'POST', '/api/apps/import/commit', { file: wr.file, table: wt.name, header: wt.header, rows: wt.rows, lines: wt.lines, mapping: wt.mapping.map(m => m.field),
-    defaultCustomer: 'Kantonsspital Nord', retireMissing: false, fileHash: wr.hash, saveTemplate: true });
+  await admin.getByRole('tab', { name: /Server/ }).click(); await admin.getByLabel('Schlüsselspalte').waitFor(); await shot(admin, 'import-liste');
+  await admin.getByRole('button', { name: 'Vorschau anzeigen' }).click(); await admin.getByRole('button', { name: /Alles speichern/ }).waitFor(); await shot(admin, 'app-import-vorschau');
+  await admin.getByRole('button', { name: /Alles speichern/ }).click(); await admin.getByText('Import gespeichert').waitFor();
+  // Word über die Oberfläche: Tabelle mit Applikationen, Unterzeichnung als Formular.
+  await admin.getByRole('button', { name: 'Weitere Datei importieren' }).click();
+  await admin.setInputFiles('input[type=file]', sample('Systemuebersicht_KSN.docx'));
+  await admin.getByText('Was soll mit jeder Tabelle geschehen?').waitFor(); await shot(admin, 'import-word');
+  await admin.getByRole('button', { name: 'Weiter zur Zuordnung' }).click();
+  for (const tab of await admin.getByRole('tab').all()) {
+    await tab.click(); await admin.waitForTimeout(300);
+    const cust = admin.getByLabel('Kunde für Zeilen ohne Kunden-Spalte');
+    if (await cust.count()) await cust.fill('Kantonsspital Nord');
+  }
+  await admin.getByRole('button', { name: 'Vorschau anzeigen' }).click(); await admin.getByRole('button', { name: /Alles speichern/ }).click();
+  await admin.getByText('Import gespeichert').waitFor();
+  await admin.goto(BASE + '/#/listen'); await admin.locator('tbody tr').first().waitFor(); await shot(admin, 'listen');
+  const lists = await call(admin, 'GET', '/api/lists');
+  await admin.goto(BASE + '/#/listen/' + lists.find(l => l.kind === 'Formular').id); await admin.locator('.facts dt').first().waitFor(); await shot(admin, 'formular');
   const apps = await call(admin, 'GET', '/api/apps');
   const appId = (n) => apps.find(a => a.name === n).id;
   await call(admin, 'PUT', `/api/releases/${cur}/apps`, { appIds: [appId('Kernbanken-System'), appId('Zahlungsverkehr SIC/euroSIC'), appId('Instant Payments Gateway')] });
@@ -158,6 +171,19 @@ const PW = 'beispiel-passwort-1234';
   await admin.goto(BASE + `/#/pruefer/${old}`); await admin.getByRole('button', { name: 'Siegel und Kette prüfen' }).click(); await admin.locator('.msg').first().waitFor(); await shot(admin, 'pruefer');
   await admin.goto(BASE + `/#/release/${cur}`); await admin.locator('.gates li').first().waitFor();
   await admin.keyboard.press('Control+k'); await admin.locator('.pal input').fill('tls'); await admin.waitForTimeout(500); await admin.screenshot({ path: `${OUT}/befehlspalette.png` });
+
+  // Updates: Der Bilder-Lauf hat kein Setup (Linux). Damit das Bild zeigt, was ein Server unter Windows sieht,
+  // kommt der Status hier als Beispiel; die Oberfläche selbst ist die echte.
+  await admin.route('**/api/update/status', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({
+    installed: '0.1.142', os: 'windows', arch: 'x64', supported: true, keysConfigured: true, available: true,
+    message: 'Version 0.2.0 ist verfügbar.', checkedUtc: '2026-12-08T05:00:00Z', pending: null,
+    latest: { version: '0.2.0', name: 'Version 0.2.0', notes: '- Update-Knopf: neue Versionen direkt aus der App installieren\n- Sicherung und Wiederherstellung, auch automatisch jede Nacht\n- Vier-Augen-Regel einstellbar',
+      url: 'https://github.com/guykru/Release-Master/releases', publishedUtc: '2026-12-08T09:00:00Z', assetName: 'ReleaseMaster-0.2.0.msi', size: 84000000 },
+    runs: [{ ts: '2026-12-01T02:00:00Z', from: '0.1.131', to: '0.1.142', user: 'System (automatisches Update)', ok: true, message: '0.1.131 → 0.1.142' },
+      { ts: '2026-11-24T16:12:00Z', from: '0.1.120', to: '0.1.131', user: 'rmeier', ok: true, message: '0.1.120 → 0.1.131' }],
+    settings: { check: true, autoInstall: false, time: '03:00', repository: 'guykru/Release-Master', proxy: '' } }) }));
+  await admin.goto(BASE + '/#/einstellungen'); await admin.getByRole('button', { name: 'Updates' }).click(); await admin.getByRole('button', { name: 'Jetzt aktualisieren' }).waitFor(); await shot(admin, 'updates');
+  await admin.unroute('**/api/update/status');
 
   await browser.close();
   if (errors.length) { console.error('Fehler im Browser:\n' + errors.join('\n')); process.exit(1); }

@@ -11,6 +11,9 @@ if (args is ["configure", ..])
     return ConfigureCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default);
 
 // Sichern und Wiederherstellen von der Kommandozeile (Umzug, Skripte).
+if (args is ["sign-update", ..])
+    return ReleaseMaster.Update.SignUpdateCommand.Run(args, Environment.GetEnvironmentVariable(ReleaseMaster.Update.SignUpdateCommand.KeyVariable), Console.Out);
+
 if (args is ["backup" or "restore", ..])
     return ReleaseMaster.Backup.BackupCommand.Run(args, Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.In, Console.Out);
 
@@ -59,6 +62,15 @@ var keys = builder.Services.AddDataProtection().SetApplicationName("ReleaseMaste
 if (OperatingSystem.IsWindows()) keys.ProtectKeysWithDpapi(protectToLocalMachine: true);
 AuthSetup.Add(builder, db);
 builder.Services.AddHostedService<ReleaseMaster.Backup.BackupScheduler>();
+builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, dataDir, ReleaseMaster.Update.UpdateHttp.Create,
+    OperatingSystem.IsWindows() ? new ReleaseMaster.Update.WindowsUpdateLauncher()
+    : OperatingSystem.IsMacOS() ? new ReleaseMaster.Update.MacUpdateLauncher() : new ReleaseMaster.Update.UnsupportedUpdateLauncher(),
+    new ReleaseMaster.Update.UpdateEnvironment(ReleaseMaster.Update.UpdatePlatform.CurrentOs, ReleaseMaster.Update.UpdatePlatform.CurrentArch,
+        typeof(Db).Assembly.GetName().Version?.ToString() ?? "0.0.0",
+        ReleaseMaster.Update.UpdateKeys.Trusted(builder.Configuration),
+        builder.Configuration["Update:Repository"] is { Length: > 0 } repo ? repo : "guykru/Release-Master")));
+// Die Suche läuft nur dort, wo es Setups gibt (nicht in den Tests unter Linux).
+if (ReleaseMaster.Update.UpdatePlatform.Supported) builder.Services.AddHostedService<ReleaseMaster.Update.UpdateScheduler>();
 if (AuthSetup.Mode(builder.Configuration, db) == AuthModes.Local && !Users.Any(db))
     Console.WriteLine($"Ersteinrichtung offen. Code für die Einrichtung von einem anderen Rechner aus: {AuthSetup.EnsureSetupCode(dataDir)}");
 
@@ -95,9 +107,11 @@ CalendarApi.Map(app);
 DistributionApi.Map(app);
 AuditorApi.Map(app);
 AppApi.Map(app);
+ListApi.Map(app);
 AssistantApi.Map(app);
 AdminApi.Map(app, dataDir);
 BackupApi.Map(app, dataDir);
+UpdateApi.Map(app);
 
 app.MapGet("/api/audit", (Db d) => d.Query(
     "SELECT id, ts, user, action, detail, hash FROM audit ORDER BY id DESC LIMIT 200",

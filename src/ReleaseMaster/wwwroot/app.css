@@ -91,6 +91,8 @@ details{border-top:1px solid var(--soft);padding:10px 0}summary{cursor:pointer;f
 .stepper{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
 .stepper li{padding:6px 14px;border-radius:999px;font-size:13px;font-weight:600;background:var(--soft);color:var(--muted)}
 .stepper li.on{background:var(--blue);color:#fff}.stepper li.done{background:#D9F2E1;color:#14532D}
+.stepper.vertical{flex-direction:column}.stepper.vertical li{border-radius:10px;font-weight:500}.stepper.vertical li strong{font-weight:700}.stepper li.on .muted{color:#DBE4FF}
+ul.notes{margin:0;padding-left:20px}ul.notes li{margin:2px 0}
 .fact{border:1px solid var(--line);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
 .checkline{display:flex;gap:10px;align-items:center;font-weight:600;font-size:14px;min-height:44px}.checkline input{width:20px;height:20px}
 .btn.danger{background:#C8321E;color:#fff;border-color:#C8321E}
@@ -233,3 +235,15 @@ tr.retired td{color:var(--muted)}
 .valrow{display:grid;grid-template-columns:minmax(70px,auto) 16px minmax(0,1fr) 32px;gap:8px;align-items:center}
 .crit{white-space:nowrap}
 .withpanel .opt{display:none}
+/* Kacheln mit Kennzahlen (Sicherung, Updates); .facts allein ist die Definitionsliste. */
+.tiles.facts{grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;font-size:inherit}
+.fact .pill{align-self:flex-start}
+.row.end{align-items:flex-end}
+/* Import ganzer Dateien und eigene Listen */
+.nowrap{white-space:nowrap}
+.pre{white-space:pre-line}
+.facts.pre dd{white-space:pre-line}
+.pill.tgt{background:#E3EAF8;color:#1E3A8A}
+.tabs .pill{margin-left:6px}
+table.sheets select{min-width:180px}
+table.cells td{vertical-align:top;min-width:120px}
