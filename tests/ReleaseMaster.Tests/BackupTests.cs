@@ -256,3 +256,48 @@ public sealed class BackupSchedulerTests : IDisposable
         Assert.Equal(["Anderes.rmbackup", "ReleaseMaster_2026-12-04_0200.rmbackup", "ReleaseMaster_2026-12-05_0200.rmbackup", "fremd.txt"], left);
     }
 }
+
+public sealed class BackupCommandTests : IDisposable
+{
+    private readonly TempData _a = new(), _b = new();
+    public void Dispose() { _a.Dispose(); _b.Dispose(); }
+
+    private static int Run(string dataDir, string input, params string[] args) =>
+        BackupCommand.Run(args, dataDir, new StringReader(input), TextWriter.Null);
+
+    [Fact]
+    public void Sichern_und_wiederherstellen_ueber_die_Kommandozeile()
+    {
+        _a.AddRelease("Alt");
+        var pwFile = Path.Combine(_a.Dir, "pw.txt");
+        File.WriteAllText(pwFile, "kommandozeilen-passwort\n");
+        var file = Path.Combine(_a.Dir, "umzug.rmbackup");
+        Assert.Equal(0, Run(_a.Dir, "", "backup", file, "--password-file", pwFile));
+        using (var f = File.OpenRead(file)) Assert.True(BackupFile.IsEncrypted(f));
+
+        _b.AddRelease("Neu");
+        Assert.Equal(0, Run(_b.Dir, "", "restore", file, "--password-file", pwFile, "--yes"));
+        Assert.Equal(["Alt"], _b.Releases());
+    }
+
+    [Fact]
+    public void Ohne_Bestaetigung_wird_nichts_ersetzt()
+    {
+        _a.AddRelease("Alt");
+        var file = Path.Combine(_a.Dir, "x.rmbackup");
+        Assert.Equal(0, Run(_a.Dir, "", "backup", file, "--no-password"));
+        _b.AddRelease("Neu");
+        Assert.Equal(1, Run(_b.Dir, "nein\n", "restore", file));
+        Assert.Equal(["Neu"], _b.Releases());
+        Assert.Equal(0, Run(_b.Dir, "WIEDERHERSTELLEN\n", "restore", file));
+        Assert.Equal(["Alt"], _b.Releases());
+    }
+
+    [Fact]
+    public void Fehler_geben_Rueckgabewert_ungleich_null()
+    {
+        Assert.Equal(1, Run(_b.Dir, "", "restore", Path.Combine(_b.Dir, "fehlt.rmbackup"), "--yes"));
+        Assert.Equal(1, Run(_b.Dir, "", "backup", Path.Combine(_b.Dir, "y.rmbackup")));
+        Assert.Equal(2, Run(_b.Dir, "", "backup"));
+    }
+}

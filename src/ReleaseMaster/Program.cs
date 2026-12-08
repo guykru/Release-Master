@@ -10,6 +10,10 @@ using ReleaseMaster.Setup;
 if (args is ["configure", ..])
     return ConfigureCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default);
 
+// Sichern und Wiederherstellen von der Kommandozeile (Umzug, Skripte).
+if (args is ["backup" or "restore", ..])
+    return ReleaseMaster.Backup.BackupCommand.Run(args, Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.In, Console.Out);
+
 // Als Windows-Dienst ist das Arbeitsverzeichnis System32, deshalb den Inhalt neben der EXE suchen.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
