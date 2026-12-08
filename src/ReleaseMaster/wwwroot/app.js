@@ -77,12 +77,17 @@ const main = () => document.getElementById('main');
 
 function setPage(...nodes) { main().replaceChildren(...nodes); window.scrollTo(0, 0); }
 
+/** Logo und Name in der Kopfzeile. */
+function brand() {
+  return h('div', { class: 'brand' }, h('img', { src: 'logo-negativ.svg', alt: '', width: 30, height: 30 }), 'Release Master');
+}
+
 function renderTop(active) {
   const top = document.getElementById('top');
-  if (!me) { top.replaceChildren(h('div', { class: 'in' }, h('div', { class: 'brand', text: 'Release Master' }))); return; }
+  if (!me) { top.replaceChildren(h('div', { class: 'in' }, brand())); return; }
   const nav = [['#/', 'Übersicht'], ['#/zeitleiste', 'Zeitleiste'], ['#/import', 'Import'], ['#/archiv', 'Archiv'], ['#/audit', 'Audit-Trail']];
   top.replaceChildren(h('div', { class: 'in' },
-    h('div', { class: 'brand', text: 'Release Master' }),
+    brand(),
     h('nav', { class: 'main', 'aria-label': 'Hauptnavigation' }, ...nav.map(([href, t]) => h('a', { href, text: t, class: active === href ? 'on' : '' }))),
     h('div', { class: 'tools' },
       h('a', { class: 'icon' + (active === '#/hilfe' ? ' on' : ''), href: '#/hilfe', 'aria-label': 'Anleitung', title: 'Anleitung' }, svg(ICON_INFO)),
