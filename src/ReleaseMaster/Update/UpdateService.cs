@@ -203,7 +203,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
         var safety = Path.Combine(safetyDir, $"{SafetyPrefix}{DateTime.Now:yyyy-MM-dd_HHmmss}.rmbackup");
         try
         {
-            using (var f = File.Create(safety)) Backups.Create(db, dataDir, f, null);
+            using (var f = Backups.CreatePrivate(safety)) Backups.Create(db, dataDir, f, null);
             Backups.Prune(safetyDir, SafetyPrefix, 5);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or BackupException)

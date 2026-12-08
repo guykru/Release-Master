@@ -90,6 +90,18 @@ app.Use(async (ctx, next) =>
     if (ctx.Request.Path.StartsWithSegments("/api")) h.CacheControl = "no-store";
     await next();
 });
+// Schutz gegen fremde Webseiten, die im Browser eines angemeldeten Benutzers Aktionen auslösen (CSRF). Bei der
+// Windows-Anmeldung schickt der Browser die Anmeldung auch an fremde Seiten mit, das Cookie allein schützt dort nicht.
+app.Use(async (ctx, next) =>
+{
+    if (ctx.Request.Path.StartsWithSegments("/api") && !SameSite.Allowed(ctx.Request))
+    {
+        ctx.Response.StatusCode = 403;
+        await ctx.Response.WriteAsJsonAsync("Die Anfrage kommt von einer fremden Seite und wurde abgelehnt.");
+        return;
+    }
+    await next();
+});
 app.UseDefaultFiles();
 // Der Browser fragt bei jedem Aufruf nach, ob sich die Oberfläche geändert hat (wichtig nach einem Update).
 app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "no-cache" });
@@ -129,6 +141,10 @@ public static class Limits
     public const int Name = 200, Title = 300, Text = 4000, Reference = 200;
     public static readonly string[] Categories = ["Neu", "Fehlerbehebung", "Sicherheit", "Breaking Change"];
 
+    /// <summary>Der Hash der importierten Datei kommt vom Browser. In den Audit-Trail gelangt nur, was wie ein SHA-256 aussieht.</summary>
+    public static string Sha256(string? hash) =>
+        hash is { Length: 64 } && hash.All(char.IsAsciiHexDigit) ? hash : "nicht angegeben";
+
     public static string? Check(EntryIn e)
     {
         if (e.Category is not null && !Categories.Contains(e.Category)) return "Unbekannte Kategorie";
@@ -145,6 +161,21 @@ public static class Limits
         if (!string.IsNullOrEmpty(e.Downtime) && !Risk.Downtimes.Contains(e.Downtime)) return "Unbekannte Unterbrechung";
         if (!string.IsNullOrEmpty(e.Rollback) && !Risk.Rollbacks.Contains(e.Rollback)) return "Unbekannte Rollback-Angabe";
         return null;
+    }
+}
+
+/// <summary>Ändernde Anfragen nur von der eigenen Oberfläche. Programme ohne Browser senden keinen der beiden Köpfe.</summary>
+public static class SameSite
+{
+    public static bool Allowed(HttpRequest r)
+    {
+        if (HttpMethods.IsGet(r.Method) || HttpMethods.IsHead(r.Method) || HttpMethods.IsOptions(r.Method)) return true;
+        var site = r.Headers["Sec-Fetch-Site"].ToString();
+        if (site.Length > 0) return site is "same-origin" or "none";
+        var origin = r.Headers.Origin.ToString();
+        if (origin.Length == 0) return true;
+        return Uri.TryCreate(origin, UriKind.Absolute, out var o)
+            && string.Equals(o.Authority, r.Host.Value, StringComparison.OrdinalIgnoreCase);
     }
 }
 

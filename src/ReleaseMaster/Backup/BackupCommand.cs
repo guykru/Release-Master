@@ -21,7 +21,7 @@ public static class BackupCommand
         try
         {
             var password = Password(options);
-            Directory.CreateDirectory(dataDir);
+            DataDir.EnsureProtected(dataDir);
             var db = new Db(Path.Combine(dataDir, "releasemaster.db"), pooling: false);
             db.Init();
             if (args[0] == "backup")
@@ -29,7 +29,7 @@ public static class BackupCommand
                 if (password is null && !options.Contains("--no-password"))
                     throw new BackupException($"Bitte ein Passwort angeben (--password-file oder {PasswordVariable}) oder ausdrücklich --no-password.");
                 var tmp = file + ".tmp";
-                try { using (var f = File.Create(tmp)) Backups.Create(db, dataDir, f, password); File.Move(tmp, file, overwrite: true); }
+                try { using (var f = Backups.CreatePrivate(tmp)) Backups.Create(db, dataDir, f, password); File.Move(tmp, file, overwrite: true); }
                 catch { Backups.TryDelete(tmp); throw; }
                 db.Write(tx => { tx.Audit(Environment.UserName, "Sicherung erstellt", $"{file} über die Kommandozeile, {(password is null ? "unverschlüsselt" : "verschlüsselt")}"); return 0; });
                 output.WriteLine($"Sicherung geschrieben: {file}");

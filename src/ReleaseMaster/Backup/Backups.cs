@@ -15,7 +15,7 @@ public sealed record BackupPreview(DateTime CreatedUtc, string Machine, string A
 /// Sichern, prüfen und wiederherstellen. Eine Sicherung enthält einen Schnappschuss der Datenbank und aus config.json
 /// die Anmeldung (Auth) und Allgemeines (General). Netzwerk, Zertifikat und Schlüssel gehören zum Server und bleiben dort.
 /// </summary>
-public static class Backups
+public static partial class Backups
 {
     public const int Format = 1;
     public const string SafetyPrefix = "Vor-Wiederherstellung_";
@@ -79,6 +79,8 @@ public static class Backups
                 if ((int?)manifest["format"] is not { } format) throw Invalid();
                 if (format > Format) throw new BackupException("Diese Sicherung stammt aus einer neueren Version von Release Master. Bitte zuerst aktualisieren.");
                 settings = zip.GetEntry(SettingsEntry) is null ? "{}" : ReadEntry(zip, SettingsEntry);
+                // Schon hier prüfen: Ein Fehler erst beim Wiederherstellen käme nach dem Austausch der Datenbank.
+                if (JsonNode.Parse(settings) is not JsonObject) throw Invalid();
                 ExtractLimited(zip.GetEntry(DbEntry) ?? throw Invalid(), dbFile);
             }
             if (!string.Equals(Sha256(dbFile), (string?)manifest["dbSha256"], StringComparison.OrdinalIgnoreCase))
@@ -103,6 +105,7 @@ public static class Backups
         {
             TryDelete(dbFile);
             throw e is InvalidDataException or JsonException or SqliteException or KeyNotFoundException or IOException
+                or FormatException or InvalidOperationException or InvalidCastException
                 ? Invalid() : e;
         }
         catch
@@ -123,17 +126,18 @@ public static class Backups
         var dir = SafetyDir(dataDir);
         Directory.CreateDirectory(dir);
         var safety = Path.Combine(dir, $"{SafetyPrefix}{DateTime.Now:yyyy-MM-dd_HHmmss}.rmbackup");
-        using (var f = File.Create(safety)) Create(db, dataDir, f, null);
+        using (var f = CreatePrivate(safety)) Create(db, dataDir, f, null);
         Prune(dir, SafetyPrefix, 5);
 
         db.ReplaceFrom(p.DbPath);
-        ApplySettings(dataDir, p.SettingsJson);
+        // Zuerst der Eintrag im Audit-Trail: Er darf nicht fehlen, falls danach das Schreiben der Einstellungen scheitert.
         db.Write(tx =>
         {
             tx.Audit(user, "Sicherung wiederhergestellt",
                 $"Stand vom {p.CreatedUtc:yyyy-MM-dd HH:mm} UTC, Server {p.Machine}, Version {p.AppVersion}. Vorheriger Stand: {Path.GetFileName(safety)}");
             return 0;
         });
+        ApplySettings(dataDir, p.SettingsJson);
         TryDelete(p.DbPath);
         return safety;
     }
@@ -141,8 +145,22 @@ public static class Backups
     /// <summary>Behält in <paramref name="folder"/> die <paramref name="keep"/> neuesten Dateien mit dem Präfix; andere Dateien bleiben.</summary>
     public static void Prune(string folder, string prefix, int keep)
     {
-        var mine = Directory.GetFiles(folder, prefix + "*.rmbackup").OrderByDescending(Path.GetFileName, StringComparer.Ordinal).Skip(keep);
+        // Nach dem Präfix muss direkt der Zeitstempel stehen. Sonst träfe «ReleaseMaster_SRV_» auch die Dateien von «SRV_2».
+        var mine = Directory.GetFiles(folder, prefix + "*.rmbackup")
+            .Where(f => Path.GetFileName(f) is { } n && n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && Stamp().IsMatch(n[prefix.Length..]))
+            .OrderByDescending(Path.GetFileName, StringComparer.Ordinal).Skip(keep);
         foreach (var f in mine) File.Delete(f);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\d{4}-\d{2}-\d{2}_\d{4}(\d{2})?\.rmbackup$")]
+    private static partial System.Text.RegularExpressions.Regex Stamp();
+
+    /// <summary>Legt eine Sicherungsdatei an, die unter macOS und Linux nur der Dienst lesen kann. Unter Windows gilt der Ordner.</summary>
+    public static FileStream CreatePrivate(string path)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.ReadWrite, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return new FileStream(path, options);
     }
 
     private static JsonObject CarriedSettings(string dataDir)

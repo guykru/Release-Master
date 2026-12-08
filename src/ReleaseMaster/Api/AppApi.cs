@@ -138,13 +138,13 @@ public static class AppApi
         {
             try { return Results.Ok(AppImport.Preview(db, Clean(r))); }
             catch (ImportException e) { return Results.BadRequest(e.Message); }
-        }).RequireAuthorization(Roles.Author);
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(AdminApi.ImportMaxBytes)).RequireAuthorization(Roles.Author);
 
         app.MapPost("/api/apps/import/commit", (ImportRequest r, ClaimsPrincipal u, Db db) =>
         {
             try { return Results.Ok(AppImport.Commit(db, Clean(r), u.Login())); }
             catch (ImportException e) { return Results.BadRequest(e.Message); }
-        }).RequireAuthorization(Roles.Author);
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(AdminApi.ImportMaxBytes)).RequireAuthorization(Roles.Author);
 
         app.MapGet("/api/releases/{id:long}/apps", (long id, Db db) =>
         {
@@ -182,6 +182,6 @@ public static class AppApi
     internal static ImportRequest Clean(ImportRequest r) => r with
     {
         File = Cut(Path.GetFileName(r.File ?? "")), Table = Cut(r.Table ?? ""), Header = r.Header ?? [], Rows = r.Rows ?? [], Lines = r.Lines ?? [],
-        Mapping = r.Mapping ?? [], DefaultCustomer = r.DefaultCustomer ?? "", FileHash = r.FileHash ?? "",
+        Mapping = r.Mapping ?? [], DefaultCustomer = r.DefaultCustomer ?? "", FileHash = Limits.Sha256(r.FileHash),
     };
 }

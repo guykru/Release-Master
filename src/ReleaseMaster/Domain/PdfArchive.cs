@@ -110,8 +110,13 @@ public static class PdfArchive
                 var w = word;
                 while (g.MeasureString(w, font).Width > width && w.Length > 1)
                 {
-                    var cut = w.Length - 1;
-                    while (cut > 1 && g.MeasureString(w[..cut], font).Width > width) cut--;
+                    // Längstes Stück, das in die Zeile passt. Halbieren statt Zeichen für Zeichen: sehr lange Wörter kosten sonst Minuten.
+                    int cut = 1, hi = w.Length - 1;
+                    while (cut < hi)
+                    {
+                        var mid = (cut + hi + 1) / 2;
+                        if (g.MeasureString(w[..mid], font).Width > width) hi = mid - 1; else cut = mid;
+                    }
                     if (line.Length > 0) { result.Add(line); line = ""; }
                     result.Add(w[..cut]);
                     w = w[cut..];

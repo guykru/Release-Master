@@ -15,7 +15,7 @@ public static class ListApi
     private static ListImportRequest Clean(ListImportRequest r) => r with
     {
         File = Cut(Path.GetFileName(r.File ?? "")), Table = Cut(r.Table ?? ""), Name = r.Name ?? "", Kind = r.Kind ?? "",
-        Header = r.Header ?? [], Rows = r.Rows ?? [], Lines = r.Lines ?? [], Key = r.Key ?? "", FileHash = r.FileHash ?? "",
+        Header = r.Header ?? [], Rows = r.Rows ?? [], Lines = r.Lines ?? [], Key = r.Key ?? "", FileHash = Limits.Sha256(r.FileHash),
     };
 
     private sealed record Head(long Id, string Name, string Kind, string Columns, string Key, string Origin, string UpdatedAt, string UpdatedBy, long Count);
@@ -60,7 +60,7 @@ public static class ListApi
         {
             try { return Results.Ok(Lists.Preview(db, Clean(r))); }
             catch (ImportException e) { return Results.BadRequest(e.Message); }
-        }).RequireAuthorization(Roles.Author);
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(AdminApi.ImportMaxBytes)).RequireAuthorization(Roles.Author);
 
         // Speichert alle gewählten Blätter einer Datei in einer einzigen Änderung: geht eines schief, bleibt alles wie vorher.
         app.MapPost("/api/import/commit-all", (CommitAllIn input, ClaimsPrincipal u, Db db) =>
@@ -80,6 +80,6 @@ public static class ListApi
                 }));
             }
             catch (ImportException e) { return Results.BadRequest(e.Message); }
-        }).RequireAuthorization(Roles.Author);
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(AdminApi.ImportMaxBytes)).RequireAuthorization(Roles.Author);
     }
 }
