@@ -259,7 +259,12 @@ jobs:
           foreach ($i in 1..90) { try { $r = Invoke-RestMethod http://127.0.0.1:5080/api/health; if ($r.version.StartsWith('99.0.')) { break } } catch { }; Start-Sleep -Seconds 2 }
           if ($null -eq $r -or -not $r.version.StartsWith('99.0.')) { "Neue Version läuft nicht: $($r.version)"; Get-ChildItem "$env:ProgramData\ReleaseMaster\updates" -Filter *.log | ForEach-Object { Get-Content $_.FullName -Tail 60 }; exit 1 }
           # Genau eine Version installiert, und zwar die neue; Einrichtung und Daten unverändert.
-          $installed = @(Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -eq 'Release Master')
+          # Der Dienst startet, bevor msiexec das Produkt fertig registriert hat: auf das Ende der Installation warten.
+          foreach ($i in 1..60) {
+            $installed = @(Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -eq 'Release Master')
+            if ($installed.Count -eq 1 -and $installed[0].DisplayVersion.StartsWith('99.0.') -and -not (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\InProgress")) { break }
+            Start-Sleep -Seconds 2
+          }
           if ($installed.Count -ne 1 -or -not $installed[0].DisplayVersion.StartsWith('99.0.')) { "Update nicht sauber"; $installed | Format-List DisplayName, DisplayVersion; exit 1 }
           if ((Get-FileHash $cfg).Hash -ne $hash) { "config.json beim Update verändert"; exit 1 }
           if (-not (Get-ChildItem "$env:ProgramData\ReleaseMaster\backups\Vor-Update_*.rmbackup")) { "Sicherung vor dem Update fehlt"; exit 1 }
