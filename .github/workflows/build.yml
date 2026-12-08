@@ -109,6 +109,7 @@ jobs:
           $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn REINSTALL=ALL REINSTALLMODE=vomus MODE=Server PORT=8444 ADMIN_GROUP=RM-Admins /l*v busy.log" -Wait -PassThru
           $blocker.Stop()
           if ($p.ExitCode -eq 0) { "Installation trotz belegtem Port erfolgreich"; exit 1 }
+          if (-not (Select-String -Path "$env:ProgramData\ReleaseMaster\setup.log" -Pattern 'Port 8444 ist bereits' -Quiet)) { "setup.log ohne Grund für belegten Port"; exit 1 }
           if ((Get-FileHash $cfg).Hash -ne $before) { "config.json nicht zurückgesetzt"; Get-Content $cfg; exit 1 }
           if (Get-NetFirewallRule -DisplayName 'Release Master' -ErrorAction SilentlyContinue) { "Firewallregel nach Abbruch noch da"; exit 1 }
           foreach ($i in 1..30) { try { Invoke-RestMethod http://127.0.0.1:5080/api/health | Out-Null; break } catch { Start-Sleep -Seconds 2 } }

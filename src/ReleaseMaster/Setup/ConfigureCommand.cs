@@ -48,7 +48,7 @@ public static class ConfigureCommand
             }
             DataDir.EnsureProtected(dataDir);
             // Die Firewallregel nur anfassen, wenn sich etwas geändert hat; so bleiben Anpassungen des Betriebs erhalten.
-            if (Apply(SetupOptions.Parse(args), dataDir, ThumbprintExists, MachineFqdn())) ApplyFirewall(dataDir);
+            if (Apply(SetupOptions.Parse(args), dataDir, ThumbprintExists, MachineFqdn(), PortFree)) ApplyFirewall(dataDir);
             Log(dataDir, $"Konfiguration gespeichert: {AppConfig.PathIn(dataDir)}");
             return 0;
         }
@@ -59,6 +59,22 @@ public static class ConfigureCommand
             Log(dataDir, "Einrichtung fehlgeschlagen: " + reason, error: true);
             return 1;
         }
+    }
+
+    /// <summary>Prüft, ob sich der Port exklusiv belegen lässt, so wie es der Dienst später tut.</summary>
+    public static bool PortFree(int port)
+    {
+        foreach (var address in new[] { IPAddress.Any, IPAddress.Loopback })
+        {
+            try
+            {
+                using var l = new System.Net.Sockets.TcpListener(address, port) { ExclusiveAddressUse = OperatingSystem.IsWindows() };
+                l.Start();
+                l.Stop();
+            }
+            catch (System.Net.Sockets.SocketException) { return false; }
+        }
+        return true;
     }
 
     private static void ApplyFirewall(string dataDir)
@@ -85,7 +101,8 @@ public static class ConfigureCommand
     }
 
     /// <summary>Schreibt config.json. Gibt zurück, ob die Datei geändert wurde.</summary>
-    public static bool Apply(SetupOptions o, string dataDir, Func<string, bool> thumbprintExists, string machineFqdn)
+    public static bool Apply(SetupOptions o, string dataDir, Func<string, bool> thumbprintExists, string machineFqdn,
+        Func<int, bool>? portFree = null)
     {
         var path = AppConfig.PathIn(dataDir);
         // Sicherung eines früheren, erfolgreichen Laufs ist überholt.
@@ -99,12 +116,17 @@ public static class ConfigureCommand
         var https = Section(root, "Https");
         var auth = Section(root, "Auth");
 
+        var oldPort = exists ? (int?)server["Port"] : null;
         var modeChanged = o.Mode is not null && o.Mode != (string?)server["Mode"];
         if (o.Mode is not null) server["Mode"] = o.Mode;
         var isServer = (string?)server["Mode"] == "Server";
         if (o.Port is not null) server["Port"] = o.Port;
         else if (modeChanged) server["Port"] = isServer ? ServerPort : DesktopPort;
         if (o.HostName is not null) server["HostName"] = o.HostName;
+        var newPort = (int)server["Port"]!;
+        // Ein belegter Port (z. B. durch IIS) liesse den Dienst später ohne klaren Grund scheitern.
+        if (newPort != oldPort && portFree is not null && !portFree(newPort))
+            throw new SetupException($"Port {newPort} ist bereits von einem anderen Programm belegt. Bitte einen freien Port angeben.");
 
         if (o.AuthMode is not null) auth["Mode"] = o.AuthMode;
         if (o.AdminGroup is not null) auth["AdminGroup"] = o.AdminGroup;

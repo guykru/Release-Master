@@ -244,6 +244,33 @@ public sealed class ConfigureTests : IDisposable
         Assert.Equal("Desktop", c["Server:Mode"]);
     }
 
+    [Fact]
+    public void Configure_PortInUse_FailsWithClearMessageAndKeepsFile()
+    {
+        Apply("--mode", "Server", "--port", "8443", "--admin-group", "RM-Admins");
+        var before = File.ReadAllBytes(ConfigPath);
+        var e = Assert.Throws<SetupException>(() => ConfigureCommand.Apply(SetupOptions.Parse(["--port", "9443"]), _dir, _ => false, Fqdn, port => port != 9443));
+        Assert.Contains("9443", e.Message);
+        Assert.Equal(before, File.ReadAllBytes(ConfigPath));
+    }
+
+    [Fact]
+    public void Configure_UnchangedPort_IsNotChecked()
+    {
+        Apply("--mode", "Server", "--port", "8443", "--admin-group", "RM-Admins");
+        ConfigureCommand.Apply(SetupOptions.Parse(["--admin-group", "Andere"]), _dir, _ => false, Fqdn, _ => false);
+        Assert.Equal("Andere", (string?)Config()["Auth"]!["AdminGroup"]);
+    }
+
+    [Fact]
+    public void PortCheck_DetectsListener()
+    {
+        using var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        l.Start();
+        var port = ((System.Net.IPEndPoint)l.LocalEndpoint).Port;
+        Assert.False(ConfigureCommand.PortFree(port));
+    }
+
     private static IEnumerable<string> SanNames(X509Certificate2 c) =>
         c.Extensions.OfType<X509SubjectAlternativeNameExtension>().SelectMany(e => e.EnumerateDnsNames());
 }
