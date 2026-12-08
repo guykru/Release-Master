@@ -16,9 +16,21 @@ public static class EntryApi
         return new
         {
             e.Id, e.ReleaseId, e.Status, e.Category, e.Title, e.Description, e.TextBusiness, e.TextTech, e.Impact, e.Reference,
-            e.Owner, e.TestEvidence, e.Rollback, e.ImpactLevel, e.Downtime, e.Rev, e.Risk,
+            e.Owner, e.TestEvidence, e.Rollback, e.ImpactLevel, e.Downtime, e.Rev, e.Risk, e.TextMgmt,
             gaps = Completeness.Gaps(e), comments, lockedBy = locked,
         };
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions HistoryJson = new() { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
+
+    /// <summary>Momentaufnahme für die Zeitreise. Liest den Stand innerhalb der laufenden Änderung.</summary>
+    public static void Snapshot(Db.Tx tx, long entryId, string user, bool deleted = false)
+    {
+        var e = tx.Read($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, entryId).FirstOrDefault();
+        if (e is null) return;
+        tx.Exec("INSERT INTO entry_history(entry_id, release_id, ts, user, deleted, content) VALUES($a,$b,$c,$d,$e,$f)",
+            entryId, e.ReleaseId, DateTime.UtcNow.ToString("o"), user, deleted ? 1 : 0,
+            System.Text.Json.JsonSerializer.Serialize(new { status = e.Status, entry = Seal.From(e) }, HistoryJson));
     }
 
     private static Entry? Get(Db db, long id) => db.Query($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
@@ -27,7 +39,7 @@ public static class EntryApi
         tx.Exec("INSERT OR IGNORE INTO authors(release_id, entry_id, user) VALUES($a,$b,$c)", releaseId, entryId, user);
 
     /// <summary>Nach einer Änderung an einem freigegebenen Release braucht es eine neue Freigabe.</summary>
-    private static void Reopen(Db.Tx tx, long releaseId, string user)
+    internal static void Reopen(Db.Tx tx, long releaseId, string user)
     {
         if (tx.Exec("UPDATE releases SET status=$a WHERE id=$b AND status=$c", Statuses.Draft, releaseId, Statuses.Approved) > 0)
             tx.Audit(user, "Release wieder geöffnet", $"Release #{releaseId}, die Änderung braucht eine neue Freigabe");
@@ -47,11 +59,12 @@ public static class EntryApi
                 if (tx.Scalar("SELECT 1 FROM releases WHERE id=$a", id) is null) return (long?)null;
                 var eid = tx.Insert("""
                     INSERT INTO entries(release_id, category, title, description, impact, reference, owner, test_evidence, rollback,
-                      impact_level, downtime, text_business, text_tech)
-                    VALUES($a,$b,$c,$d,$e,$f,$g,$h,$i,$j,$k,$l,$m)
+                      impact_level, downtime, text_business, text_tech, text_mgmt)
+                    VALUES($a,$b,$c,$d,$e,$f,$g,$h,$i,$j,$k,$l,$m,$n)
                     """, id, e.Category ?? Limits.Categories[0], e.Title ?? "", e.Description ?? "", e.Impact ?? "", e.Reference ?? "",
-                    e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "");
+                    e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "", e.TextMgmt ?? "");
                 Author(tx, id, eid, user);
+                Snapshot(tx, eid, user);
                 Reopen(tx, id, user);
                 tx.Audit(user, "Eintrag hinzugefügt", $"Release #{id}, Eintrag #{eid}");
                 return eid;
@@ -73,10 +86,12 @@ public static class EntryApi
                 if (cur.Rev != e.Rev) return Results.Json(new { message = "Jemand hat den Eintrag inzwischen geändert.", current = Dto(cur) }, statusCode: 409);
                 tx.Exec("""
                     UPDATE entries SET category=$a, title=$b, description=$c, impact=$d, reference=$e, owner=$f, test_evidence=$g,
-                      rollback=$h, impact_level=$i, downtime=$j, text_business=$k, text_tech=$l, rev=rev+1 WHERE id=$m
+                      rollback=$h, impact_level=$i, downtime=$j, text_business=$k, text_tech=$l, text_mgmt=$m, rev=rev+1 WHERE id=$n
                     """, e.Category ?? Limits.Categories[0], e.Title ?? "", e.Description ?? "", e.Impact ?? "", e.Reference ?? "",
-                    e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "", id);
+                    e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "",
+                    e.TextMgmt ?? cur.TextMgmt, id);
                 Author(tx, cur.ReleaseId, id, user);
+                Snapshot(tx, id, user);
                 Reopen(tx, cur.ReleaseId, user);
                 tx.Audit(user, "Eintrag geändert", $"Eintrag #{id}, Revision {cur.Rev + 1}");
                 return Results.Ok(new { rev = cur.Rev + 1 });
@@ -91,6 +106,7 @@ public static class EntryApi
                 var cur = Get(d, id);
                 if (cur is null) return Results.NotFound();
                 if (cur.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
+                Snapshot(tx, id, user, deleted: true);
                 tx.Exec("DELETE FROM entries WHERE id=$a", id);
                 Author(tx, cur.ReleaseId, id, user);
                 Reopen(tx, cur.ReleaseId, user);
@@ -126,6 +142,7 @@ public static class EntryApi
                 }
                 else if (!u.IsInRole(Roles.Author) && !reviewer) return Http.Fail(403, "Dafür braucht es die Rolle Autor oder Prüfer.");
                 tx.Exec("UPDATE entries SET status=$a, rev=rev+1 WHERE id=$b", target, id);
+                Snapshot(tx, id, user);
                 if (target != Statuses.Approved) Reopen(tx, cur.ReleaseId, user);
                 tx.Audit(user, "Eintrag verschoben", $"Eintrag #{id}: {cur.Status} → {target}");
                 return Results.Ok();

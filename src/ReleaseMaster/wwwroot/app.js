@@ -25,6 +25,10 @@ async function api(url, method, body, raw) {
   return data;
 }
 
+// replaceChildren und append überspringen null, undefined und false, damit bedingte Teile (x ? h(...) : null) nicht als Text erscheinen.
+for (const P of [Element.prototype, DocumentFragment.prototype]) for (const m of ['replaceChildren', 'append']) {
+  const orig = P[m]; P[m] = function (...n) { return orig.apply(this, n.filter(x => x !== null && x !== undefined && x !== false)); };
+}
 function h(tag, attrs, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -75,7 +79,22 @@ function toast(msg, kind) {
 let me = null, authStatus = null, cleanup = [];
 const main = () => document.getElementById('main');
 
-function setPage(...nodes) { main().replaceChildren(...nodes); window.scrollTo(0, 0); }
+function setPage(...nodes) { main().replaceChildren(...nodes.flat().filter(n => n !== null && n !== undefined && n !== false)); window.scrollTo(0, 0); }
+
+// Icons als Pfade (24er-Raster), gezeichnet mit svg().
+const ICONS = {
+  cockpit: ['M12 13l4-4', 'M3.3 17a9 9 0 1 1 17.4 0'], board: ['M3 4h5v16H3z', 'M10 4h5v11h-5z', 'M17 4h4v7h-4z'],
+  calendar: ['M3 5h18v16H3z', 'M3 10h18', 'M8 3v4', 'M16 3v4'], send: ['M22 3 11 14', 'M22 3l-7 18-4-7-7-4z'],
+  shield: ['M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z', 'M9 12l2 2 4-4'], list: ['M8 6h13', 'M8 12h13', 'M8 18h13', 'M3 6h.01', 'M3 12h.01', 'M3 18h.01'],
+  upload: ['M12 15V3', 'M7 8l5-5 5 5', 'M4 15v5h16v-5'], time: ['c:12,12,9', 'M12 7v5l3 2'], archive: ['M3 4h18v5H3z', 'M5 9v11h14V9', 'M10 13h4'],
+  audit: ['M9 3h6l1 3h4v15H4V6h4z', 'M9 13l2 2 4-4'], search: ['c:11,11,7', 'M20 20l-3.5-3.5'],
+};
+let currentRelease = Number(localStorage.getItem('rm-release')) || null;
+let currentReleaseInfo = null;
+function setCurrentRelease(r) {
+  if (!r) return;
+  currentRelease = r.id; currentReleaseInfo = r; localStorage.setItem('rm-release', String(r.id));
+}
 
 /** Logo und Name in der Kopfzeile. */
 function brand() {
@@ -84,26 +103,47 @@ function brand() {
 
 function renderTop(active) {
   const top = document.getElementById('top');
-  if (!me) { top.replaceChildren(h('div', { class: 'in' }, brand())); return; }
-  const nav = [['#/', 'Übersicht'], ['#/zeitleiste', 'Zeitleiste'], ['#/import', 'Import'], ['#/archiv', 'Archiv'], ['#/audit', 'Audit-Trail']];
-  top.replaceChildren(h('div', { class: 'in' },
-    brand(),
-    h('nav', { class: 'main', 'aria-label': 'Hauptnavigation' }, ...nav.map(([href, t]) => h('a', { href, text: t, class: active === href ? 'on' : '' }))),
-    h('div', { class: 'tools' },
-      h('a', { class: 'icon' + (active === '#/hilfe' ? ' on' : ''), href: '#/hilfe', 'aria-label': 'Anleitung', title: 'Anleitung' }, svg(ICON_INFO)),
-      can('Administrator') ? h('a', { class: 'icon' + (active === '#/einstellungen' ? ' on' : ''), href: '#/einstellungen', 'aria-label': 'Einstellungen', title: 'Einstellungen' }, svg(ICON_GEAR)) : null,
-      h('div', { class: 'who' }, h('strong', { text: me.display }), h('br'), me.roles.join(', ') || 'keine Rolle', ' · ',
-        me.canChangePassword ? h('a', { href: '#/konto', class: 'linkbtn', text: 'Konto' }) : null, me.canChangePassword ? ' · ' : null,
-        h('button', { class: 'linkbtn', type: 'button', text: 'Abmelden', onclick: async () => { await api('/api/auth/logout', 'POST'); me = null; location.hash = '#/'; route(); } })))));
+  if (!me) { top.replaceChildren(h('div', { class: 'brand' }, logoImg(), h('span', { text: 'Release Master' }))); return; }
+  const rid = currentRelease;
+  const item = (href, text, icon, key) => h('a', { class: 'nv' + (active === key ? ' on' : ''), href, 'aria-current': active === key ? 'page' : null }, svg(ICONS[icon]), h('span', { text }));
+  const relItem = (path, text, icon, key) => rid ? item('#/' + path + '/' + rid, text, icon, key)
+    : h('span', { class: 'nv off', title: 'Zuerst ein Release wählen' }, svg(ICONS[icon]), h('span', { text }));
+  const r = currentReleaseInfo;
+  top.replaceChildren(
+    h('a', { class: 'brand', href: '#/' }, logoImg(), h('span', { text: 'Release Master' })),
+    r ? h('a', { class: 'relcard', href: '#/release/' + r.id }, h('span', { class: 'k', text: r.customer || 'Ohne Kunde' }), h('strong', { text: r.name }),
+      h('span', { class: 'k', text: r.planned ? 'Einführung ' + dateCh(r.planned) : 'Einführung offen' }))
+      : h('a', { class: 'relcard', href: '#/' }, h('span', { class: 'k', text: 'Kein Release gewählt' }), h('strong', { text: 'Release wählen' })),
+    h('button', { type: 'button', class: 'searchbtn', onclick: openPalette }, svg(ICONS.search), h('span', { text: 'Suchen' }), h('kbd', { text: 'Strg K' })),
+    h('nav', { class: 'nvgroup', 'aria-label': 'Release' },
+      relItem('release', 'Cockpit', 'cockpit', 'cockpit'), relItem('board', 'Board', 'board', 'board'),
+      item('#/kalender', 'Kalender', 'calendar', 'kalender'), relItem('verteilen', 'Verteilen', 'send', 'verteilen'), relItem('pruefer', 'Prüfer-Modus', 'shield', 'pruefer')),
+    h('div', { class: 'nvsep' }),
+    h('nav', { class: 'nvgroup', 'aria-label': 'Allgemein' },
+      item('#/', 'Alle Releases', 'list', '#/'), item('#/zeitleiste', 'Zeitleiste', 'time', '#/zeitleiste'), item('#/import', 'Import', 'upload', '#/import'),
+      item('#/archiv', 'Archiv', 'archive', '#/archiv'), item('#/audit', 'Audit-Trail', 'audit', '#/audit')),
+    h('div', { class: 'grow' }),
+    h('div', { class: 'nvgroup' },
+      h('a', { class: 'nv' + (active === '#/hilfe' ? ' on' : ''), href: '#/hilfe' }, svg(ICON_INFO), h('span', { text: 'Anleitung' })),
+      can('Administrator') ? h('a', { class: 'nv' + (active === '#/einstellungen' ? ' on' : ''), href: '#/einstellungen' }, svg(ICON_GEAR), h('span', { text: 'Einstellungen' })) : null),
+    h('div', { class: 'who' }, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(me.display) }),
+      h('div', null, h('strong', { text: me.display }), h('div', { class: 'k', text: me.roles.join(', ') || 'keine Rolle' }),
+        h('div', { class: 'row tight' }, me.canChangePassword ? h('a', { href: '#/konto', text: 'Konto' }) : null,
+          h('button', { class: 'linkbtn', type: 'button', text: 'Abmelden', onclick: async () => { await api('/api/auth/logout', 'POST'); me = null; location.hash = '#/'; route(); } })))));
 }
+const logoImg = () => { const i = h('img', { src: 'logo-negativ.svg', alt: '', width: '34', height: '34' }); i.addEventListener('error', () => i.remove()); return i; };
 
 const routes = [
   [/^#?\/?$/, '#/', overview],
-  [/^#\/board\/(\d+)$/, '#/', board],
-  [/^#\/eintrag\/(\d+)$/, '#/', entryPage],
-  [/^#\/pruefung\/(\d+)$/, '#/', checkPage],
-  [/^#\/diff\/(\d+)$/, '#/', diffPage],
-  [/^#\/zielgruppen\/(\d+)$/, '#/', audiencePage],
+  [/^#\/release\/(\d+)$/, 'cockpit', cockpitPage],
+  [/^#\/board\/(\d+)(?:\/(\d+))?$/, 'board', board],
+  [/^#\/eintrag\/(\d+)$/, 'board', entryPage],
+  [/^#\/pruefung\/(\d+)$/, 'cockpit', checkPage],
+  [/^#\/diff\/(\d+)$/, 'board', diffPage],
+  [/^#\/zielgruppen\/(\d+)$/, 'verteilen', audiencePage],
+  [/^#\/kalender(?:\/(\d{4})-(\d{2}))?$/, 'kalender', calendarPage],
+  [/^#\/verteilen\/(\d+)$/, 'verteilen', distributePage],
+  [/^#\/pruefer\/(\d+)$/, 'pruefer', auditorPage],
   [/^#\/zeitleiste$/, '#/zeitleiste', timelinePage],
   [/^#\/import$/, '#/import', importPage],
   [/^#\/archiv$/, '#/archiv', archivePage],
@@ -115,6 +155,7 @@ const routes = [
 
 async function route() {
   cleanup.forEach(f => { try { f(); } catch { /* egal */ } }); cleanup = [];
+  closePalette();
   if (!me) {
     try { me = await api('/api/auth/me'); } catch { me = null; }
     if (!me) { authStatus = await api('/api/auth/status'); renderTop(); return loginPage(); }
@@ -122,7 +163,15 @@ async function route() {
   const hash = location.hash || '#/';
   for (const [re, active, page] of routes) {
     const m = hash.match(re);
-    if (m) { renderTop(active); try { await page(...m.slice(1).map(Number)); } catch (e) { fail(e); } return; }
+    if (m) {
+      const args = m.slice(1).map(x => x === undefined ? undefined : Number(x));
+      const rid = ['cockpit', 'board', 'verteilen', 'pruefer'].includes(active) && !/eintrag/.test(hash) ? args[0] : null;
+      if (rid && rid !== (currentReleaseInfo && currentReleaseInfo.id)) { try { setCurrentRelease((await api('/api/releases/' + rid)).release); } catch { /* still */ } }
+      else if (!currentReleaseInfo && currentRelease) { try { setCurrentRelease((await api('/api/releases/' + currentRelease)).release); } catch { currentRelease = null; localStorage.removeItem('rm-release'); } }
+      renderTop(active);
+      try { await page(...args); } catch (e) { fail(e); }
+      return;
+    }
   }
   renderTop(); setPage(note('Diese Seite gibt es nicht.'));
 }
@@ -192,7 +241,7 @@ async function overview() {
   const body = h('tbody');
   const draw = () => {
     body.replaceChildren(...rels.filter(r => overviewFilter === 'Alle' || r.status === overviewFilter).map(r => h('tr', null,
-      h('td', null, h('a', { href: '#/board/' + r.id, text: r.name })), h('td', { text: r.customer }), h('td', { text: r.version }),
+      h('td', null, h('a', { href: '#/release/' + r.id, text: r.name })), h('td', { text: r.customer }), h('td', { text: r.version }),
       h('td', null, statusPill(r.status)), h('td', null, r.entries ? riskPill(r.risk) : '–'), h('td', { text: r.entries }),
       h('td', { text: r.gaps ? r.gaps + ' offen' : (r.entries ? 'vollständig' : '–') }), h('td', { text: dateCh(r.planned) }))));
     if (!body.children.length) body.append(h('tr', null, h('td', { colspan: '8', class: 'muted', text: rels.length ? 'Keine Releases mit diesem Status.' : 'Noch keine Releases. Legen Sie oben das erste an.' })));
@@ -212,29 +261,38 @@ async function overview() {
   draw();
 }
 
-// ---------- Board ----------
-async function board(rid) {
+// ---------- Board mit Detail-Panel ----------
+let boardAudience = 'alle', boardOnlyChanged = false;
+let assistantOn = null;
+async function board(rid, openId) {
   const data = await api('/api/releases/' + rid);
+  if (assistantOn === null) { try { assistantOn = (await api('/api/assistant')).configured; } catch { assistantOn = false; } }
   const r = data.release, entries = data.entries;
+  let changed = new Set();
+  if (boardOnlyChanged) { try { const d = await api('/api/releases/' + rid + '/diff?base=sealed');
+    changed = new Set(d.rows.filter(x => x.kind !== 'Unverändert').map(x => (x.reference || '') + '|' + x.title)); } catch { /* still */ } }
   const high = entries.filter(e => e.risk === 'Hoch').length, complete = entries.filter(e => !e.gaps.length).length;
   const pres = h('div', { class: 'row muted', role: 'status' });
   const move = async (e, status) => {
-    try { await api('/api/entries/' + e.id + '/move', 'POST', { status }); board(rid); }
+    try { await api('/api/entries/' + e.id + '/move', 'POST', { status }); board(rid, openId); }
     catch (x) {
       if (x.status === 403 && data.authorRule === 'Mit Begründung' && status === 'Freigegeben') {
         const reason = prompt('Sie haben an diesem Eintrag mitgeschrieben. Warum geben Sie trotzdem selbst frei? (mindestens 10 Zeichen, steht im Audit-Trail)');
         if (!reason) return;
-        try { await api('/api/entries/' + e.id + '/move', 'POST', { status, reason }); board(rid); } catch (y) { fail(y); }
+        try { await api('/api/entries/' + e.id + '/move', 'POST', { status, reason }); board(rid, openId); } catch (y) { fail(y); }
       } else fail(x);
     }
   };
+  const inAudience = (e) => boardAudience === 'alle' || (boardAudience === 'mgmt' ? (e.risk === 'Mittel' || e.risk === 'Hoch' || e.category === 'Breaking Change') : true);
   const card = (e) => {
     const i = STATUSES.indexOf(e.status);
-    return h('article', { class: 'kcard' },
+    const dim = !inAudience(e) || (boardOnlyChanged && !changed.has((e.reference || '') + '|' + e.title));
+    return h('article', { class: 'kcard' + (e.id === openId ? ' sel' : '') + (dim ? ' dim' : '') },
       h('div', { class: 'row' }, catPill(e.category), e.reference ? h('span', { class: 'muted', text: 'Heat ' + e.reference }) : null),
-      h('a', { class: 't', href: '#/eintrag/' + e.id, text: e.title || '(ohne Titel)' }),
+      h('a', { class: 't', href: '#/board/' + rid + '/' + e.id, text: e.title || '(ohne Titel)' }),
       h('div', { class: 'meta' }, h('span', { class: 'row' }, h('span', { class: 'dot d-' + e.risk, 'aria-hidden': 'true' }), 'Risiko ' + e.risk),
-        h('span', { text: 'Vollständig ' + (4 - e.gaps.length) + '/4' }), h('span', { text: e.comments + ' Kommentare' })),
+        h('span', { class: 'bar', title: 'Vollständig ' + (4 - e.gaps.length) + ' von 4' }, h('span', { style: null, class: 'fill w' + (4 - e.gaps.length) })),
+        h('span', { text: (4 - e.gaps.length) + '/4' }), e.comments ? h('span', { text: e.comments + ' Kommentare' }) : null),
       e.gaps.length ? h('div', { class: 'gap', text: 'Fehlt: ' + e.gaps.join(', ') }) : null,
       e.lockedBy ? h('div', { class: 'lockinfo', text: e.lockedBy + ' bearbeitet diesen Eintrag gerade.' }) : null,
       h('div', { class: 'row' },
@@ -242,18 +300,82 @@ async function board(rid) {
         i < 2 ? h('button', { type: 'button', class: 'btn s', text: i === 0 ? 'Zur Prüfung' : 'Freigeben', disabled: i === 1 && e.gaps.length > 0,
           title: i === 1 && e.gaps.length ? 'Erst vollständig, dann freigeben' : '', onclick: () => move(e, STATUSES[i + 1]) }) : null));
   };
-  const add = async () => { try { const x = await api('/api/releases/' + rid + '/entries', 'POST', { category: 'Neu', title: 'Neuer Eintrag' }); location.hash = '#/eintrag/' + x.id; } catch (e) { fail(e); } };
-  setPage(head(r.customer + ' · ' + r.version + ' · ' + r.status, r.name, 'Einträge per Knopf weiterschieben. Ampel, Vollständigkeit und Kommentare stehen auf jeder Karte.',
-      link('#/diff/' + rid, 'Änderungen'), link('#/zielgruppen/' + rid, 'Zielgruppen'), link('#/pruefung/' + rid, 'Vollständigkeit und Freigabe'),
-      can('Autor') ? h('button', { type: 'button', class: 'btn p', text: 'Eintrag hinzufügen', onclick: add }) : null),
+  const add = async () => { try { const x = await api('/api/releases/' + rid + '/entries', 'POST', { category: 'Neu', title: 'Neuer Eintrag' }); location.hash = '#/board/' + rid + '/' + x.id; } catch (e) { fail(e); } };
+  const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Ansicht für' }, h('span', { class: 'muted', text: 'Ansicht für' }),
+    ...[['alle', 'Alle'], ['it', 'IT-Betrieb'], ['fach', 'Fachbereich'], ['mgmt', 'Management']].map(([k, t]) =>
+      h('button', { type: 'button', class: 'chip' + (k === boardAudience ? ' on' : ''), 'aria-pressed': String(k === boardAudience), text: t, onclick: () => { boardAudience = k; board(rid, openId); } })),
+    h('button', { type: 'button', class: 'chip' + (boardOnlyChanged ? ' on' : ''), 'aria-pressed': String(boardOnlyChanged), text: 'Nur Änderungen seit Freigabe',
+      onclick: () => { boardOnlyChanged = !boardOnlyChanged; board(rid, openId); } }));
+  const open = entries.find(e => e.id === openId);
+  setPage(head(r.customer + ' · ' + r.version + ' · ' + r.status, r.name, 'Karte anklicken öffnet die Details rechts. Ampel, Vollständigkeit und Kommentare stehen auf jeder Karte.',
+      link('#/release/' + rid, 'Cockpit'), link('#/diff/' + rid, 'Änderungen'), can('Autor') ? h('button', { type: 'button', class: 'btn p', text: 'Eintrag hinzufügen', onclick: add }) : null),
     h('div', { class: 'card row' }, h('span', { class: 'kicker', text: 'Release-Risiko' }), riskPill(data.risk),
       h('span', { text: high + ' Einträge mit hohem Risiko, ' + entries.length + ' insgesamt' }), h('span', { class: 'grow' }),
       h('span', { text: complete + ' von ' + entries.length + ' Einträgen vollständig' })),
-    pres,
-    h('div', { class: 'board' }, ...STATUSES.map(s => { const list = entries.filter(e => e.status === s);
-      return h('section', { class: 'col', 'aria-label': s }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: s }), pill(String(list.length))), ...list.map(card)); })),
+    h('div', { class: 'row' }, chips, h('span', { class: 'grow' }), pres),
+    h('div', { class: 'boardwrap' + (open ? ' withpanel' : '') },
+      h('div', { class: 'board' }, ...STATUSES.map(s => { const list = entries.filter(e => e.status === s);
+        return h('section', { class: 'col', 'aria-label': s }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: s }), pill(String(list.length))), ...list.map(card)); })),
+      open ? entryPanel(open, rid) : null),
     h('p', { class: 'muted', text: 'Ein Eintrag mit Lücken kann nicht freigegeben werden. Wer an einem Eintrag mitgeschrieben hat, kann ihn nicht selbst freigeben. Jede Verschiebung steht im Audit-Trail.' }));
   pollPresence('Board ' + r.name, pres);
+}
+
+let panelTab = 'texte', panelAudience = 'fach';
+function entryPanel(e, rid) {
+  const body = h('div', { class: 'stack' });
+  const tabs = [['texte', 'Texte je Zielgruppe'], ['ueberblick', 'Überblick'], ['kommentare', 'Kommentare']];
+  const tabBar = h('div', { class: 'tabs', role: 'tablist' });
+  const drawTabs = () => tabBar.replaceChildren(...tabs.map(([k, t]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === panelTab), class: 'tab' + (k === panelTab ? ' on' : ''), text: t,
+    onclick: () => { panelTab = k; drawTabs(); draw(); } })));
+  const draw = async () => {
+    if (panelTab === 'ueberblick') {
+      body.replaceChildren(h('dl', { class: 'facts' },
+        ...[['Status', e.status], ['Risiko', e.risk], ['Vollständig', (4 - e.gaps.length) + ' von 4' + (e.gaps.length ? ' · fehlt: ' + e.gaps.join(', ') : '')],
+          ['Verantwortlich', e.owner || '–'], ['Betroffene Systeme', e.impact || '–'], ['Testnachweis', e.testEvidence || '–'], ['Rollback', e.rollback || '–']]
+          .flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])),
+        h('p', { text: e.description || '(keine Beschreibung)' }), h('div', null, link('#/eintrag/' + e.id, 'Ganz bearbeiten')));
+    } else if (panelTab === 'kommentare') {
+      const list = await api('/api/entries/' + e.id + '/comments');
+      const draft = h('textarea', { rows: '2', placeholder: '@Benutzername erwähnt eine Person', 'aria-label': 'Neuer Kommentar' });
+      body.replaceChildren(...(list.length ? list.map(c => h('div', { class: 'comment' }, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(c.display) }),
+        h('div', { class: 'grow' }, h('div', { class: 'muted' }, h('strong', { text: c.display }), ' · ' + dt(c.ts)), h('p', null, ...mentions(c.text))))) : [h('p', { class: 'muted', text: 'Noch keine Kommentare.' })]),
+        h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); if (!draft.value.trim()) return;
+          try { await api('/api/entries/' + e.id + '/comments', 'POST', { text: draft.value }); draw(); } catch (x) { fail(x); } } }, draft, h('div', null, h('button', { class: 'btn s', text: 'Kommentar speichern' }))));
+    } else {
+      const key = panelAudience === 'fach' ? 'textBusiness' : panelAudience === 'mgmt' ? 'textMgmt' : 'textTech';
+      const ta = h('textarea', { rows: '5', value: e[key] || '', disabled: !can('Autor'), 'aria-label': 'Text' });
+      const sug = h('div');
+      const save = async (value) => {
+        const full = await api('/api/entries/' + e.id);
+        const bodyIn = Object.fromEntries(['category', 'title', 'description', 'textBusiness', 'textTech', 'textMgmt', 'impact', 'reference', 'owner', 'testEvidence', 'impactLevel', 'downtime', 'rollback'].map(k => [k, full[k] || '']));
+        bodyIn[key] = value; bodyIn.rev = full.rev;
+        try { await api('/api/entries/' + e.id, 'PUT', bodyIn); e[key] = value; toast('Gespeichert.'); } catch (x) { fail(x); }
+      };
+      const ask = async () => {
+        sug.replaceChildren(note('Der Assistent formuliert …', 'ok'));
+        try {
+          const r = await api('/api/entries/' + e.id + '/suggest', 'POST', { audience: panelAudience });
+          sug.replaceChildren(h('div', { class: 'suggest stack' }, h('div', { class: 'kicker', text: 'Vorschlag des Assistenten' }), h('p', { text: r.text }),
+            h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s p', text: 'Übernehmen', onclick: async () => { ta.value = r.text; await save(r.text); sug.replaceChildren(); } }),
+              h('button', { type: 'button', class: 'btn s', text: 'Verwerfen', onclick: () => sug.replaceChildren() }))));
+        } catch (x) { sug.replaceChildren(note(x.message, x.status === 503 ? 'warn' : 'bad')); }
+      };
+      body.replaceChildren(
+        h('div', { class: 'chips' }, ...[['it', 'IT-Betrieb'], ['fach', 'Fachbereich'], ['mgmt', 'Management']].map(([k, t]) =>
+          h('button', { type: 'button', class: 'chip' + (k === panelAudience ? ' on' : ''), 'aria-pressed': String(k === panelAudience), text: t, onclick: () => { panelAudience = k; draw(); } }))),
+        panelAudience === 'it' ? h('p', { class: 'muted', text: 'Technische Details für die IT. Die Beschreibung bearbeiten Sie unter «Ganz bearbeiten».' }) : null,
+        ta, sug,
+        can('Autor') ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s p', text: 'Speichern', onclick: () => save(ta.value) }),
+          panelAudience !== 'it' && assistantOn ? h('button', { type: 'button', class: 'btn s', onclick: ask }, '✦ Aus IT-Text formulieren') : null,
+          panelAudience !== 'it' && assistantOn ? h('span', { class: 'muted', text: 'Sprachmodell im eigenen Netz, nichts verlässt das Haus.' }) : null) : null);
+    }
+  };
+  drawTabs(); draw();
+  return h('aside', { class: 'panel card stack', 'aria-label': 'Details' },
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'muted', text: (e.reference ? 'Heat ' + e.reference + ' · ' : '') + e.status }), h('h2', { text: e.title || '(ohne Titel)' })),
+      h('a', { class: 'btn s', href: '#/board/' + rid, 'aria-label': 'Details schliessen', text: '×' })),
+    tabBar, body);
 }
 
 // ---------- Eintrag ----------
@@ -272,6 +394,7 @@ async function entryPage(eid) {
     category: select(CATS, e.category), title: h('input', { value: e.title }), description: h('textarea', { rows: '3', value: e.description }),
     textBusiness: h('textarea', { rows: '3', value: e.textBusiness, placeholder: 'Leer lassen: dann gilt die Beschreibung' }),
     textTech: h('textarea', { rows: '2', value: e.textTech, placeholder: 'Komponenten, Konfiguration, Migrationen' }),
+    textMgmt: h('textarea', { rows: '2', value: e.textMgmt, placeholder: 'Nutzen und Risiko in ein bis zwei Sätzen' }),
     impact: h('input', { value: e.impact, placeholder: 'z. B. E-Banking, Zahlungsverkehr' }), reference: h('input', { value: e.reference, placeholder: 'z. B. CHG-10490' }),
     owner: h('input', { value: e.owner }), testEvidence: h('input', { value: e.testEvidence, placeholder: 'z. B. Testprotokoll vom 05.12.2026' }),
     impactLevel: select(IMPACT, e.impactLevel), downtime: select(DOWNTIME, e.downtime), rollback: select(ROLLBACK, e.rollback),
@@ -312,13 +435,13 @@ async function entryPage(eid) {
   const draft = h('textarea', { rows: '2', placeholder: '@Benutzername erwähnt eine Person' });
   await loadComments();
 
-  setPage(head('Heat ' + (e.reference || '–') + ' · ' + e.status, e.title || '(ohne Titel)', 'Eintrag im Release ' + rel.name + '.', link('#/board/' + e.releaseId, 'Zurück zum Board')),
+  setPage(head('Heat ' + (e.reference || '–') + ' · ' + e.status, e.title || '(ohne Titel)', 'Eintrag im Release ' + rel.name + '.', link('#/board/' + e.releaseId + '/' + e.id, 'Zurück zum Board')),
     lockMsg,
     h('div', { class: 'two' },
       h('form', { class: 'stack', onsubmit: save },
         h('div', { class: 'card stack' }, h('h2', { text: 'Inhalt' }), h('div', { class: 'grid2' }, field('Kategorie', inp.category), field('Heat-Ticket', inp.reference)),
           field('Titel', inp.title), field('Beschreibung für den Kunden', inp.description), field('Fachtext für die Bank', inp.textBusiness),
-          field('Technische Details für die IT', inp.textTech), field('Betroffene Systeme', inp.impact)),
+          field('Technische Details für die IT', inp.textTech), field('Management-Kurzfassung', inp.textMgmt), field('Betroffene Systeme', inp.impact)),
         h('div', { class: 'card stack' }, h('h2', { text: 'Risikobewertung' }),
           h('div', { class: 'grid2' }, field('Auswirkung auf den Betrieb', inp.impactLevel), field('Erwartete Unterbrechung', inp.downtime), field('Rollback', inp.rollback)), riskBox,
           h('p', { class: 'muted', text: 'Die Stufe erscheint auf dem Board und in der Management-Fassung für das Change Advisory Board.' })),
@@ -333,6 +456,300 @@ async function entryPage(eid) {
   refresh();
 }
 const mentions = (text) => text.split(/(@[\w.\-äöüÄÖÜ]+)/).map(p => p.startsWith('@') ? h('span', { class: 'mention', text: p }) : p);
+
+// ---------- Cockpit ----------
+function ring(percent, ok) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (t, a) => { const x = document.createElementNS(NS, t); for (const [k, v] of Object.entries(a)) x.setAttribute(k, v); return x; };
+  const s = el('svg', { viewBox: '0 0 120 120', width: '168', height: '168', role: 'img', 'aria-label': 'Bereitschaft ' + percent + ' Prozent' });
+  s.append(el('circle', { cx: 60, cy: 60, r: 52, fill: 'none', stroke: '#E3E8EF', 'stroke-width': 10 }),
+    el('circle', { cx: 60, cy: 60, r: 52, fill: 'none', stroke: ok ? '#15803D' : '#1D4ED8', 'stroke-width': 10, 'stroke-linecap': 'round',
+      'stroke-dasharray': (percent * 3.267).toFixed(1) + ' 400', transform: 'rotate(-90 60 60)' }));
+  const t = el('text', { x: 60, y: 66, 'text-anchor': 'middle', 'font-size': 28, 'font-weight': 700, fill: '#17212F' }); t.textContent = percent + '%';
+  const b = el('text', { x: 60, y: 84, 'text-anchor': 'middle', 'font-size': 9, fill: '#566273' }); b.textContent = 'bereit';
+  s.append(t, b);
+  return s;
+}
+const OK_ICON = () => svg(['c:12,12,10', 'M7.5 12.2l3 3 6-6.2']);
+const OPEN_ICON = () => svg(['c:12,12,9', 'M12 7v6', 'M12 16.5v.01']);
+
+async function cockpitPage(rid) {
+  const c = await api('/api/releases/' + rid + '/cockpit');
+  const detail = await api('/api/releases/' + rid);
+  const r = c.release;
+  const stageIdx = c.stages.indexOf(c.stage);
+  const isAuthor = detail.authors.some(a => a.toLowerCase() === me.login.toLowerCase());
+  const openGates = c.gates.filter(g => g.active && !g.ok);
+  let why = '';
+  if (r.status === 'Freigegeben') why = 'Go ist erteilt und die Fassung versiegelt.';
+  else if (!can('Freigeber')) why = 'Go erteilen dürfen Personen mit der Rolle Freigeber.';
+  else if (isAuthor && detail.authorRule === 'Streng') why = 'Sie haben an diesem Release mitgeschrieben. Das Go muss eine andere Person erteilen.';
+  else if (openGates.length) why = 'Noch ' + openGates.length + (openGates.length === 1 ? ' offenes Gate.' : ' offene Gates.');
+  const days = r.planned ? Math.round((new Date(r.planned + 'T00:00:00') - new Date(new Date().toDateString())) / 86400000) : null;
+  const msg = h('div');
+  const authorReason = isAuthor && detail.authorRule !== 'Streng' && r.status !== 'Freigegeben'
+    ? h('textarea', { rows: '2', 'aria-label': 'Begründung als Mitautor', placeholder: detail.authorRule === 'Aus' ? 'Begründung (freiwillig): Sie haben mitgeschrieben.' : 'Sie haben mitgeschrieben. Warum erteilen Sie das Go selbst? Mindestens 10 Zeichen, steht im Audit-Trail.' }) : null;
+  const go = async () => { try { const s = await api('/api/releases/' + rid + '/approve', 'POST', { reason: authorReason ? authorReason.value : '' }); toast('Go erteilt. Fassung ' + s.version + ' versiegelt, Prüfwert ' + s.hash.slice(0, 12) + '…'); cockpitPage(rid); } catch (e) { fail(e); } };
+  const reason = h('textarea', { rows: '2', 'aria-label': 'Begründung für das No-Go', placeholder: 'Warum nicht? Die Begründung steht im Audit-Trail.' });
+  const nogoForm = h('form', { class: 'stack', hidden: true, onsubmit: async ev => { ev.preventDefault();
+    try { await api('/api/releases/' + rid + '/nogo', 'POST', { reason: reason.value }); toast('No-Go festgehalten.', 'warn'); cockpitPage(rid); } catch (e) { fail(e); } } },
+    reason, h('div', null, h('button', { class: 'btn', text: 'No-Go festhalten' })));
+  const archive = async () => { try { await api('/api/releases/' + rid + '/archive', 'POST'); toast('Archiviert.'); cockpitPage(rid); } catch (e) { fail(e); } };
+  const maxRisk = (x) => ({ Hoch: 'w4', Mittel: 'w2', Niedrig: 'w1' })[x] || 'w0';
+  setPage(
+    head('Release-Cockpit · ' + (r.customer || 'Ohne Kunde') + ' · ' + r.version, r.name, 'Eine Frage zählt: Dürfen wir live gehen? Die Gates unten beantworten sie.',
+      link('#/board/' + rid, 'Board'), link('#/verteilen/' + rid, 'Verteilen', r.status === 'Freigegeben')),
+    h('ol', { class: 'phases', 'aria-label': 'Ablauf des Release' }, ...c.stages.map((s, i) => h('li', { class: i < stageIdx ? 'done' : i === stageIdx ? 'now' : '', 'aria-current': i === stageIdx ? 'step' : null },
+      h('span', { class: 'n', text: String(i + 1).padStart(2, '0') }), s))),
+    c.nogo ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'No-Go: ' }), c.nogo) : null,
+    r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
+      c.sent ? c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Nächster Schritt: verteilen.') : null,
+    msg,
+    h('div', { class: 'cockpit' },
+      h('section', { class: 'card stack center' }, h('h2', { text: 'Bereitschaft' }), ring(c.readiness, !openGates.length),
+        h('strong', { text: openGates.length ? 'Noch ' + openGates.length + ' offene Gates' : 'Alle Gates erfüllt' }),
+        h('div', { class: 'tiles mini' },
+          h('div', { class: 'tile' }, h('div', { class: 'n', text: days === null ? '–' : days }), h('div', { class: 'muted', text: days === null ? 'Einführung offen' : days < 0 ? 'Tage seit Einführung' : 'Tage bis Einführung' })),
+          h('div', { class: 'tile' }, h('div', { class: 'n', text: c.entries }), h('div', { class: 'muted', text: 'Einträge' })))),
+      h('section', { class: 'card stack wide' },
+        h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Release-Gates' }), h('span', { class: 'muted', text: 'Regeln, die vor dem Go erfüllt sein müssen' })),
+        h('ul', { class: 'gates' }, ...c.gates.map(g => h('li', { class: g.active ? (g.ok ? 'ok' : 'open') : 'inactive' },
+          h('span', { class: 'gi' }, g.ok ? OK_ICON() : OPEN_ICON()),
+          h('div', { class: 'grow' }, h('strong', { text: g.title }), h('div', { class: 'muted', text: g.detail })),
+          g.active ? null : pill('nicht aktiv')))),
+        authorReason,
+        h('div', { class: 'row' },
+          r.status !== 'Freigegeben' ? h('button', { type: 'button', class: 'btn go', text: 'Go erteilen und versiegeln', disabled: !!why, onclick: go }) : null,
+          r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go', onclick: () => { nogoForm.hidden = !nogoForm.hidden; reason.focus(); } }) : null,
+          r.status === 'Freigegeben' && !c.archived && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'Archivieren', onclick: archive }) : null,
+          link('#/pruefung/' + rid, 'Vollständigkeit im Detail'),
+          h('span', { class: 'muted grow', text: why })),
+        nogoForm)),
+    h('div', { class: 'cockpit three' },
+      h('section', { class: 'card stack' }, h('h2', { text: 'Was jetzt zu tun ist' }),
+        c.todos.length ? h('ul', { class: 'todos' }, ...c.todos.slice(0, 6).map(t => h('li', null, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(t.who) }),
+          h('div', { class: 'grow' }, h('strong', { text: t.who }), h('div', { text: t.what })),
+          t.entryId ? h('a', { class: 'btn s', href: '#/board/' + rid + '/' + t.entryId, text: 'Öffnen' }) : null)))
+          : h('p', { class: 'muted', text: 'Nichts offen.' }),
+        c.todos.length > 6 ? link('#/pruefung/' + rid, 'Alle ' + c.todos.length + ' Aufgaben ansehen') : null),
+      h('section', { class: 'card stack' }, h('h2', { text: 'Risiko nach System' }),
+        c.systems.length ? h('div', { class: 'stack' }, ...c.systems.map(s => h('div', { class: 'sysrow' },
+          h('div', { class: 'row' }, h('strong', { class: 'grow', text: s.name }), h('span', { class: 'muted', text: s.risk + ' · ' + s.entries + (s.entries === 1 ? ' Eintrag' : ' Einträge') })),
+          h('span', { class: 'bar big' }, h('span', { class: 'fill ' + maxRisk(s.risk) + ' r' + s.risk })))))
+          : h('p', { class: 'muted', text: 'Noch keine betroffenen Systeme erfasst.' }),
+        h('p', { class: 'muted', text: 'Quelle: Feld «Betroffene Systeme» und Risiko-Ampel der Einträge.' })),
+      h('section', { class: 'card stack' }, h('h2', { text: 'Gerade aktiv' }), h('div', { id: 'pres', class: 'muted' }),
+        h('div', { class: 'stack' }, link('#/kalender', 'Kalender und Freeze-Fenster'), link('#/pruefer/' + rid, 'Prüfer-Modus und Nachweis-Paket')))));
+  pollPresence('Cockpit ' + r.name, document.getElementById('pres'));
+}
+
+// ---------- Kalender ----------
+const todayKey = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+async function calendarPage(year, month) {
+  const now = new Date();
+  const y = year || now.getFullYear(), m = month || now.getMonth() + 1;
+  const key = y + '-' + String(m).padStart(2, '0');
+  const [cal, freezes, rels] = await Promise.all([api('/api/calendar?month=' + key), api('/api/freezes'), api('/api/releases')]);
+  const prev = m === 1 ? (y - 1) + '-12' : y + '-' + String(m - 1).padStart(2, '0');
+  const next = m === 12 ? (y + 1) + '-01' : y + '-' + String(m + 1).padStart(2, '0');
+  const lead = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].indexOf(cal.days[0].weekday);
+  const grid = h('div', { class: 'cal' }, ...['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(d => h('div', { class: 'wd', text: d })),
+    ...Array.from({ length: lead }, () => h('div', { class: 'day out', 'aria-hidden': 'true' })),
+    ...cal.days.map(d => h('div', { class: 'day' + (d.freeze ? ' fz' : '') + (d.date === todayKey() ? ' today' : ''), title: d.freeze ? 'Freeze: ' + d.freeze : null },
+      h('div', { class: 'row tight' }, h('strong', { text: String(+d.date.slice(8)) }), d.maintenance ? h('span', { class: 'mt', text: 'Wartung' }) : null),
+      ...d.events.map(e => e.kind === 'Release'
+        ? h('a', { class: 'ev rel' + (e.id === currentRelease ? ' mine' : ''), href: '#/release/' + e.id, text: e.title + (e.customer ? ' · ' + e.customer : '') })
+        : h('span', { class: 'ev term', text: e.title })))));
+  const relSel = h('select', { 'aria-label': 'Release' }, ...rels.map(r => h('option', { value: r.id, text: r.name + (r.customer ? ' · ' + r.customer : ''), selected: r.id === currentRelease })));
+  const date = h('input', { type: 'date', 'aria-label': 'Neues Einführungsdatum' });
+  const checks = h('div', { class: 'stack' });
+  const check = async () => {
+    if (!date.value || !relSel.value) { checks.replaceChildren(h('p', { class: 'muted', text: 'Release und Datum wählen.' })); return; }
+    const list = await api('/api/releases/' + relSel.value + '/conflicts?date=' + date.value);
+    checks.replaceChildren(...list.map(x => h('div', { class: 'row chk ' + (x.ok ? 'ok' : 'open') }, h('span', { class: 'gi' }, x.ok ? OK_ICON() : OPEN_ICON()), h('span', { text: x.text }))),
+      (rels.find(x => String(x.id) === relSel.value) || {}).status === 'Freigegeben' ? note('Dieses Release hat schon ein Go. Ein neues Datum öffnet es wieder; danach braucht es ein neues Go und eine neue Verteilung.', 'warn') : null,
+      can('Autor') ? h('div', null, h('button', { type: 'button', class: 'btn p s', text: 'Einführung auf ' + dateCh(date.value) + ' setzen', onclick: async () => {
+        try { await api('/api/releases/' + relSel.value + '/planned', 'PUT', { planned: date.value }); toast('Einführung verschoben.'); calendarPage(+date.value.slice(0, 4), +date.value.slice(5, 7)); } catch (e) { fail(e); } } })) : null);
+  };
+  const syncDate = () => { const r = rels.find(x => String(x.id) === relSel.value); date.value = r && r.planned || ''; check(); };
+  relSel.addEventListener('change', syncDate); date.addEventListener('change', check);
+  const admin = can('Administrator');
+  const fzName = h('input', { 'aria-label': 'Name', placeholder: 'z. B. Jahresende' }), fzStart = h('input', { type: 'date', 'aria-label': 'Beginn' }), fzEnd = h('input', { type: 'date', 'aria-label': 'Ende' });
+  const evTitle = h('input', { 'aria-label': 'Termin', placeholder: 'z. B. CAB-Sitzung' }), evDate = h('input', { type: 'date', 'aria-label': 'Datum' });
+  setPage(head('Change-Kalender', 'Wann darf das Release live?', 'Freeze-Fenster, Releases aller Kunden und eigene Termine auf einer Fläche. Konflikte meldet die App, bevor jemand sie bemerkt.',
+      link('#/kalender/' + prev, '‹ Vormonat'), h('strong', { class: 'month', text: new Date(y, m - 1, 1).toLocaleDateString('de-CH', { month: 'long', year: 'numeric' }) }), link('#/kalender/' + next, 'Nächster Monat ›')),
+    h('div', { class: 'two' },
+      h('div', { class: 'scroll' }, grid),
+      h('aside', { class: 'stack' },
+        h('section', { class: 'card stack' }, h('h2', { text: 'Einführung prüfen oder verschieben' }), field('Release', relSel), field('Datum', date), checks),
+        h('section', { class: 'card stack' }, h('h2', { text: 'Freeze-Fenster' }),
+          freezes.length ? h('ul', { class: 'plain' }, ...freezes.map(f => h('li', { class: 'row' }, h('span', { class: 'grow', text: f.name + ': ' + dateCh(f.start) + ' bis ' + dateCh(f.end) }),
+            admin ? h('button', { type: 'button', class: 'btn s', text: 'Entfernen', onclick: async () => { try { await api('/api/freezes/' + f.id, 'DELETE'); calendarPage(y, m); } catch (e) { fail(e); } } }) : null)))
+            : h('p', { class: 'muted', text: 'Keine Freeze-Fenster erfasst.' }),
+          admin ? h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
+            try { await api('/api/freezes', 'POST', { name: fzName.value, start: fzStart.value, end: fzEnd.value }); calendarPage(y, m); } catch (e) { fail(e); } } },
+            field('Name', fzName), h('div', { class: 'grid2' }, field('Beginn', fzStart), field('Ende', fzEnd)), h('div', null, h('button', { class: 'btn s', text: 'Freeze-Fenster anlegen' }))) : null),
+        admin ? h('section', { class: 'card stack' }, h('h2', { text: 'Termin eintragen' }),
+          h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
+            try { await api('/api/events', 'POST', { date: evDate.value, title: evTitle.value }); calendarPage(y, m); } catch (e) { fail(e); } } },
+            field('Termin', evTitle), field('Datum', evDate), h('div', null, h('button', { class: 'btn s', text: 'Termin anlegen' }))),
+          h('p', { class: 'muted', text: 'Wartungstage stellen Sie unter Einstellungen › Kalender ein (jetzt: ' + (cal.maintenanceDays.join(', ') || 'keine') + ').' })) : null)));
+  syncDate();
+}
+
+// ---------- Verteilen ----------
+let previewAudience = 'fach';
+async function distributePage(rid) {
+  const [detail, list, cockpit] = await Promise.all([api('/api/releases/' + rid), api('/api/releases/' + rid + '/recipients'), api('/api/releases/' + rid + '/cockpit')]);
+  const r = detail.release, sealed = r.status === 'Freigegeben';
+  const out = h('div', { class: 'stack' });
+  const showLinks = (res, what) => {
+    out.replaceChildren(note(what + ': ' + res.sent + '. ' + (res.mailed ? res.mailed + ' per E-Mail verschickt.' : ''), 'ok'),
+      res.links.length ? h('div', { class: 'card stack' }, h('h2', { text: 'Persönliche Links zum Weitergeben' }),
+        h('p', { class: 'muted', text: 'Es ist kein Mailserver eingerichtet. Diese Links sehen Sie nur jetzt. Jeder Link gilt nur für die genannte Person.' }),
+        ...res.links.map(l => h('div', { class: 'row' }, h('strong', { text: l.name }), h('span', { class: 'muted', text: l.email }),
+          h('input', { value: l.url, readonly: true, class: 'grow mono', 'aria-label': 'Link für ' + l.name, onfocus: ev => ev.target.select() }),
+          h('button', { type: 'button', class: 'btn s', text: 'Kopieren', onclick: () => navigator.clipboard && navigator.clipboard.writeText(l.url).then(() => toast('Kopiert.')) })))) : null);
+  };
+  const send = async () => { try { const res = await api('/api/releases/' + rid + '/send', 'POST'); await distributePage(rid); showLinks(res, 'Verteilt'); } catch (e) { fail(e); } };
+  const remind = async () => { try { const res = await api('/api/releases/' + rid + '/remind', 'POST'); await distributePage(rid); showLinks(res, 'Erinnert'); } catch (e) { fail(e); } };
+  const A = { it: 'IT-Betrieb', fach: 'Fachbereich', mgmt: 'Management' };
+  const name = h('input', { required: true, 'aria-label': 'Name' }), email = h('input', { type: 'email', required: true, 'aria-label': 'E-Mail' });
+  const aud = h('select', { 'aria-label': 'Zielgruppe' }, ...Object.entries(A).map(([k, t]) => h('option', { value: k, text: t })));
+  const preview = h('div', { class: 'stack' });
+  const drawPreview = async () => {
+    const tabs = h('div', { class: 'chips' }, ...Object.entries(A).map(([k, t]) => h('button', { type: 'button', class: 'chip' + (k === previewAudience ? ' on' : ''), text: t, onclick: () => { previewAudience = k; drawPreview(); } })));
+    if (!sealed && !detail.seals.length) { preview.replaceChildren(tabs, note('Die Vorschau zeigt die versiegelte Fassung. Erst nach dem Go verfügbar.')); return; }
+    try {
+      const p = await api('/api/releases/' + rid + '/preview?audience=' + previewAudience);
+      preview.replaceChildren(tabs, h('article', { class: 'card stack pubcard' }, h('div', { class: 'muted', text: (p.release.customer || '') + ' · Release-Info für ' + A[previewAudience] }),
+        h('h2', { text: p.release.name }), h('p', { class: 'muted', text: 'Einführung ' + (dateCh(p.release.planned) || 'offen') + ' · Fassung ' + p.release.version }),
+        ...p.items.map(i => h('section', { class: 'item' }, h('strong', { text: i.title }), h('p', { text: i.text }), i.tech ? h('p', { class: 'mono muted', text: i.tech }) : null)),
+        p.items.length ? null : h('p', { class: 'muted', text: 'Keine Einträge für diese Zielgruppe.' }),
+        h('div', { class: 'row' }, h('span', { class: 'btn p fake', text: 'Gelesen und verstanden' }), h('span', { class: 'btn fake', text: 'Frage stellen' }))));
+    } catch (e) { preview.replaceChildren(tabs, note(e.message)); }
+  };
+  const groups = Object.entries(A).map(([k, t]) => { const g = list.filter(x => x.audience === k); return [t, g.filter(x => x.ackAt).length, g.length, g.filter(x => x.question).length]; });
+  setPage(head('Verteilen · ' + r.name, 'Wer hat es gelesen?', 'Statt PDF im Anhang: Jede Person sieht nur ihre Fassung und bestätigt mit einem Klick. Die Bestätigung ist der Nachweis.',
+      can('Autor') ? h('button', { type: 'button', class: 'btn p', text: 'Jetzt verteilen', disabled: !sealed || !list.some(x => !x.sentAt), title: sealed ? '' : 'Erst nach dem Go', onclick: send }) : null,
+      can('Autor') ? h('button', { type: 'button', class: 'btn', text: 'Offene erinnern', disabled: !list.some(x => x.sentAt && !x.ackAt), onclick: remind }) : null),
+    sealed ? null : note('Verteilen geht erst nach dem Go im Cockpit. Empfänger können Sie schon jetzt erfassen.'),
+    out,
+    h('div', { class: 'tiles' }, ...groups.map(([t, a, n, q]) => h('div', { class: 'card tile' }, h('div', { class: 'kicker', text: t }), h('div', { class: 'n' }, String(a), h('small', { text: ' / ' + n })),
+      h('span', { class: 'bar big' }, h('span', { class: 'fill ' + (n ? 'w' + Math.round(a / n * 4) : 'w0') })), h('div', { class: 'muted', text: q ? q + ' Fragen offen' : 'Keine Fragen' })))),
+    h('div', { class: 'two' },
+      h('section', { class: 'card stack' }, h('h2', { text: 'Empfänger' }),
+        h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Name', 'Zielgruppe', 'Verteilt', 'Geöffnet', 'Bestätigt', 'Frage', ''].map(t => h('th', { text: t })))),
+          h('tbody', null, ...list.map(x => h('tr', null, h('td', null, h('strong', { text: x.name }), h('div', { class: 'muted', text: x.email })), h('td', { text: x.audienceLabel }),
+            h('td', { text: dt(x.sentAt) || '–' }), h('td', { text: dt(x.openedAt) || '–' }), h('td', null, x.ackAt ? pill(dt(x.ackAt), 'ok') : pill('offen')),
+            h('td', { text: x.question || '–' }),
+            h('td', null, can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Entfernen', onclick: async () => { try { await api('/api/recipients/' + x.id, 'DELETE'); distributePage(rid); } catch (e) { fail(e); } } }) : null)))),
+          ...(list.length ? [] : [h('tbody', null, h('tr', null, h('td', { colspan: '7', class: 'muted', text: 'Noch keine Empfänger.' })))]))),
+        can('Autor') ? h('form', { class: 'row', onsubmit: async ev => { ev.preventDefault();
+          try { await api('/api/releases/' + rid + '/recipients', 'POST', { name: name.value, email: email.value, audience: aud.value }); distributePage(rid); } catch (e) { fail(e); } } },
+          h('div', { class: 'grow' }, field('Name', name)), h('div', { class: 'grow' }, field('E-Mail', email)), field('Zielgruppe', aud), h('button', { class: 'btn', text: 'Hinzufügen' })) : null),
+      h('aside', { class: 'stack' }, h('h2', { text: 'Vorschau für Empfänger' }), preview)));
+  drawPreview();
+  void cockpit;
+}
+
+// ---------- Prüfer-Modus ----------
+async function auditorPage(rid) {
+  const detail = await api('/api/releases/' + rid);
+  const r = detail.release;
+  const res = h('div');
+  const verify = async () => {
+    const v = await api('/api/verify');
+    const bad = v.seals.filter(s => !s.ok);
+    res.replaceChildren(note((v.audit.ok ? 'Audit-Trail intakt: ' + v.audit.count + ' Einträge. ' : 'Audit-Trail gebrochen bei Eintrag ' + v.audit.brokenAt + '. ') +
+      (bad.length ? 'Verändert: Fassung ' + bad.map(s => '#' + s.id).join(', ') : 'Alle ' + v.seals.length + ' versiegelten Fassungen stimmen.'), v.audit.ok && !bad.length ? 'ok' : 'bad'));
+  };
+  const links = h('div', { class: 'stack' });
+  const drawLinks = async () => {
+    if (!can('Administrator')) { links.replaceChildren(h('p', { class: 'muted', text: 'Prüfer-Links erstellen Administratoren.' })); return; }
+    const list = await api('/api/auditor-links');
+    const name = h('input', { required: true, 'aria-label': 'Name des Prüfers', placeholder: 'z. B. K. Schmid, Revision' });
+    const days = h('input', { type: 'number', min: '1', max: '90', value: '30', 'aria-label': 'Laufzeit in Tagen' });
+    const customers = [...new Set((await api('/api/releases')).map(x => x.customer).filter(Boolean))].sort();
+    const cust = h('select', { 'aria-label': 'Kunde' }, ...customers.map(c => h('option', { value: c, text: c, selected: c === r.customer })));
+    const fresh = h('div');
+    links.replaceChildren(
+      list.length ? h('ul', { class: 'plain' }, ...list.map(l => h('li', { class: 'row' }, h('strong', { text: l.name }), h('span', { text: l.customer }),
+        h('span', { class: 'muted grow', text: l.active ? 'gültig bis ' + dt(l.expires) : l.revokedAt ? 'widerrufen ' + dt(l.revokedAt) : 'abgelaufen' }),
+        l.active ? h('button', { type: 'button', class: 'btn s', text: 'Widerrufen', onclick: async () => { try { await api('/api/auditor-links/' + l.id, 'DELETE'); drawLinks(); } catch (e) { fail(e); } } }) : null)))
+        : h('p', { class: 'muted', text: 'Noch keine Prüfer-Links.' }),
+      h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
+        try { const x = await api('/api/auditor-links', 'POST', { name: name.value, days: Number(days.value), customer: cust.value }); await drawLinks();
+          links.append(h('div', { class: 'card stack' }, h('strong', { text: 'Link für ' + name.value + ' (nur jetzt sichtbar)' }),
+            h('input', { value: x.url, readonly: true, class: 'mono', 'aria-label': 'Prüfer-Link', onfocus: e => e.target.select() }))); } catch (e) { fail(e); } } },
+        field('Prüfer', name), field('Kunde (der Prüfer sieht nur dessen Releases)', cust), field('Tage gültig (höchstens 90)', days), h('div', null, h('button', { class: 'btn', text: 'Link erstellen' }))), fresh);
+  };
+  setPage(head('Prüfer-Modus · ' + r.name, 'Alles, was die Revision sehen will', 'Siegel prüfen, Nachweis-Paket herunterladen, frühere Stände ansehen. Externe Prüfer erhalten einen zeitlich begrenzten Lese-Link.',
+      h('button', { type: 'button', class: 'btn p', text: 'Siegel und Kette prüfen', onclick: verify }),
+      detail.seals.length ? h('a', { class: 'btn', href: '/api/releases/' + rid + '/evidence', text: 'Nachweis-Paket (ZIP)' }) : h('span', { class: 'btn fake', title: 'Erst nach dem Go', text: 'Nachweis-Paket (nach dem Go)' })),
+    res,
+    h('div', { class: 'two' },
+      timeTravel(h, (ts) => api('/api/releases/' + rid + '/at?ts=' + encodeURIComponent(ts)), dt),
+      h('aside', { class: 'stack' },
+        h('section', { class: 'card stack' }, h('h2', { text: 'Inhalt des Nachweis-Pakets' }), h('ul', { class: 'plain dots' },
+          ...['Versiegelter Stand als JSON, eingefroren beim Go', 'Release Notes je Zielgruppe (HTML)', 'Audit-Trail als CSV mit Prüfwert pro Zeile', 'Freigaben mit Namen, Zeit und Prüfwert',
+            'Kenntnisnahmen der Empfänger', 'Verlauf jeder Änderung an den Einträgen', 'SHA256SUMS.txt zum unabhängigen Nachrechnen'].map(t => h('li', { text: t })))),
+        h('section', { class: 'card stack' }, h('h2', { text: 'Zugang für Prüfer' }), links))),
+    h('section', { class: 'card stack' }, h('h2', null, 'Zuordnung zu Anforderungen ', h('span', { class: 'muted', text: '· Vorschlag, von Compliance zu bestätigen' })),
+      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'Anforderung' }), h('th', { text: 'Was im Tool den Nachweis liefert' }))),
+        h('tbody', null, ...[['ISO/IEC 27001:2022, Anhang A 8.32 Änderungssteuerung', 'Gates, Vier-Augen-Freigabe, Audit-Trail, Heat-Verknüpfung'],
+          ['ISO/IEC 27001:2022, Anhang A 5.37 Dokumentierte Betriebsabläufe', 'Versionierte Release Notes je Zielgruppe, versiegeltes Archiv'],
+          ['FINMA-Rundschreiben 2023/1, IKT-Risiken (Änderungen an IKT-Systemen)', 'Risiko-Ampel, getesteter Rollback als Gate, Kenntnisnahme der Bank']]
+          .map(([a, b]) => h('tr', null, h('td', { text: a }), h('td', { text: b }))))))));
+  drawLinks();
+}
+
+// ---------- Befehlspalette (Strg K) ----------
+let paletteItems = [], paletteSel = 0;
+async function openPalette() {
+  if (!me) return;
+  const box = document.getElementById('palette');
+  const input = h('input', { 'aria-label': 'Suchen oder Befehl', placeholder: 'Release, Eintrag oder Befehl suchen …', autocomplete: 'off' });
+  const list = h('ul', { class: 'pallist', role: 'listbox' });
+  const base = [
+    ['Seite', 'Alle Releases', '#/'], ['Seite', 'Kalender und Freeze-Fenster', '#/kalender'], ['Seite', 'Import', '#/import'], ['Seite', 'Archiv', '#/archiv'],
+    ['Seite', 'Audit-Trail', '#/audit'], ['Seite', 'Anleitung', '#/hilfe']].concat(can('Administrator') ? [['Seite', 'Einstellungen', '#/einstellungen']] : []);
+  if (currentRelease) base.unshift(['Aktion', 'Cockpit öffnen', '#/release/' + currentRelease], ['Aktion', 'Board öffnen', '#/board/' + currentRelease],
+    ['Aktion', 'Verteilen und Kenntnisnahme', '#/verteilen/' + currentRelease], ['Aktion', 'Prüfer-Modus und Nachweis-Paket', '#/pruefer/' + currentRelease],
+    ['Aktion', 'Änderungen seit der letzten Freigabe', '#/diff/' + currentRelease]);
+  paletteItems = base.map(([k, t, href]) => ({ kind: k, text: t, href }));
+  const draw = () => {
+    const q = input.value.toLowerCase().trim();
+    const found = paletteItems.filter(i => !q || i.text.toLowerCase().includes(q) || i.kind.toLowerCase().includes(q)).slice(0, 12);
+    paletteSel = Math.min(paletteSel, Math.max(0, found.length - 1));
+    list.replaceChildren(...found.map((i, n) => h('li', { role: 'option', 'aria-selected': String(n === paletteSel) },
+      h('a', { href: i.href, class: 'palitem' + (n === paletteSel ? ' on' : '') }, h('span', { class: 'k', text: i.kind }), h('span', { text: i.text })))));
+    if (!found.length) list.append(h('li', { class: 'muted pad', text: 'Nichts gefunden.' }));
+    return found;
+  };
+  input.addEventListener('input', () => { paletteSel = 0; draw(); });
+  input.addEventListener('keydown', ev => {
+    const found = draw();
+    if (ev.key === 'ArrowDown') { paletteSel = Math.min(found.length - 1, paletteSel + 1); draw(); ev.preventDefault(); }
+    else if (ev.key === 'ArrowUp') { paletteSel = Math.max(0, paletteSel - 1); draw(); ev.preventDefault(); }
+    else if (ev.key === 'Enter' && found[paletteSel]) { location.hash = found[paletteSel].href; closePalette(); ev.preventDefault(); }
+  });
+  box.replaceChildren(h('div', { class: 'palbg', onclick: closePalette }),
+    h('div', { class: 'pal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Befehlspalette' }, h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'btn s', text: 'Esc', onclick: closePalette })), list));
+  box.hidden = false; draw(); input.focus();
+  try {
+    const rels = await api('/api/releases');
+    paletteItems = paletteItems.concat(rels.map(r => ({ kind: 'Release', text: r.name + (r.customer ? ' · ' + r.customer : ''), href: '#/release/' + r.id })));
+    if (currentRelease) { const d = await api('/api/releases/' + currentRelease);
+      paletteItems = paletteItems.concat(d.entries.map(e => ({ kind: 'Eintrag', text: e.title || '(ohne Titel)', href: '#/board/' + currentRelease + '/' + e.id }))); }
+    if (!box.hidden) draw();
+  } catch { /* Palette funktioniert auch ohne */ }
+}
+function closePalette() { const b = document.getElementById('palette'); if (b) { b.hidden = true; b.replaceChildren(); } }
+document.addEventListener('keydown', ev => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); document.getElementById('palette').hidden ? openPalette() : closePalette(); }
+  else if (ev.key === 'Escape' && !document.getElementById('palette').hidden) closePalette();
+});
 
 // ---------- Vollständigkeit und Freigabe ----------
 async function checkPage(rid) {
@@ -350,7 +767,7 @@ async function checkPage(rid) {
   const exception = isAuthor && data.authorRule !== 'Streng';
   const reasonBox = exception ? h('textarea', { rows: 2, placeholder: 'Warum geben Sie als Mitautor selbst frei? Mindestens 10 Zeichen.' }) : null;
   const approve = async () => { try { const s = await api('/api/releases/' + rid + '/approve', 'POST', { reason: reasonBox ? reasonBox.value : '' }); toast('Freigegeben und versiegelt als ' + s.version + '. Prüfwert ' + s.hash.slice(0, 16) + '…'); checkPage(rid); } catch (e) { fail(e); } };
-  setPage(head('Freigabe · ' + r.name, 'Vollständigkeit und Freigabe', 'Erst wenn nichts mehr fehlt, kann eine zweite Person im Vier-Augen-Prinzip freigeben.', link('#/board/' + rid, 'Zurück zum Board')),
+  setPage(head('Freigabe · ' + r.name, 'Vollständigkeit und Freigabe', 'Erst wenn nichts mehr fehlt, kann eine zweite Person im Vier-Augen-Prinzip freigeben.', link('#/release/' + rid, 'Zurück zum Cockpit')),
     h('div', { class: 'tiles' }, ...[['Einträge', es.length], ['Vollständig', es.filter(e => !e.gaps.length).length], ['Offene Punkte', open], ['Hohes Risiko', es.filter(e => e.risk === 'Hoch').length]]
       .map(([l, n]) => h('div', { class: 'card tile' }, h('div', { class: 'kicker', text: l }), h('div', { class: 'n', text: n })))),
     h('div', { class: 'card stack' }, h('div', { class: 'scroll' }, h('table', null,
@@ -679,12 +1096,21 @@ function backupMove() {
 }
 
 // ---------- Einstellungen ----------
-const SECTIONS = ['Allgemein', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung'];
+const SECTIONS = ['Allgemein', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung'];
 const SECTION_KEYS = {
-  'Allgemein': [['General:Company', 'Firmenname'], ['General:Language', 'Sprache'], ['General:TimeZone', 'Zeitzone']],
+  'Allgemein': [['General:Company', 'Firmenname'], ['General:Language', 'Sprache'], ['General:TimeZone', 'Zeitzone'], ['General:BaseUrl', 'Adresse des Tools für Links in E-Mails']],
+  'E-Mail': [['Mail:Host', 'SMTP-Server'], ['Mail:Port', 'Port'], ['Mail:Ssl', 'Verschlüsselt (ja/nein)'], ['Mail:From', 'Absender'], ['Mail:PickupDirectory', 'Oder: Ablageordner statt SMTP']],
+  'Kalender': [['Calendar:MaintenanceDays', 'Wartungstage (z. B. Sa, So)']],
+  'Assistent': [['Assistant:Url', 'Adresse des Sprachmodell-Servers'], ['Assistant:Model', 'Modellname']],
   'Heat-Anbindung': [['Heat:Url', 'Adresse des Heat-Servers'], ['Heat:Account', 'Dienstkonto'], ['Heat:IntervalMinutes', 'Abgleich alle … Minuten']],
   'Import': [['Import:Sure', 'Ampel grün ab (%)'], ['Import:Check', 'Ampel gelb ab (%)']],
   'Archiv': [['Archive:Years', 'Aufbewahrung in Jahren'], ['Archive:Format', 'Format']],
+};
+const SECTION_HINTS = {
+  'Allgemein': 'Die Adresse brauchen E-Mails an Empfänger und Prüfer-Links, z. B. https://release.firma.ch. Leer: die Adresse, unter der Sie gerade arbeiten.',
+  'E-Mail': 'Ohne SMTP-Server zeigt das Tool die persönlichen Links zum Kopieren an. Ein Ablageordner legt jede Mail als Datei ab, die Ihr Mailserver abholt.',
+  'Kalender': 'An diesen Wochentagen schlägt der Kalender Einführungen vor. Freeze-Fenster und Termine pflegen Sie direkt im Kalender.',
+  'Assistent': 'Der Assistent schlägt Texte für Fachbereich und Management vor. Er braucht einen eigenen Server mit OpenAI-kompatibler Schnittstelle im Firmennetz (z. B. Ollama oder vLLM, Adresse wie http://llm.intern:11434/v1). Es gehen keine Daten ins Internet. Leer: Assistent aus.',
 };
 let settingsSection = 'Allgemein';
 async function settingsPage() {
@@ -709,6 +1135,7 @@ async function keySection(name) {
     try { await api('/api/settings', 'PUT', Object.fromEntries(inputs.filter(([k]) => k !== 'Archive:Format').map(([k, , i]) => [k, i.value]))); toast('Gespeichert.'); } catch (e) { fail(e); } } },
     h('h2', { text: name }), ...inputs.map(([k, l, i]) => field(l + ' (' + all[k].source + ')', i)),
     name === 'Heat-Anbindung' ? h('p', { class: 'muted', text: 'Der Abgleich mit Heat selbst folgt in einer späteren Version. Die Angaben hier sind schon gespeichert.' }) : null,
+    SECTION_HINTS[name] ? h('p', { class: 'muted', text: SECTION_HINTS[name] }) : null,
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
 }
 
@@ -813,24 +1240,27 @@ async function usersSection() {
 
 // ---------- Anleitung ----------
 function helpPage() {
-  const steps = [['Release anlegen', 'In der Übersicht ein Release für einen Kunden erfassen. Es startet als Entwurf.'],
+  const steps = [['Release anlegen', 'In «Alle Releases» ein Release für einen Kunden erfassen. Es startet als Entwurf und wird zum aktuellen Release in der Seitenleiste.'],
     ['Einträge sammeln', 'Einträge auf dem Board von Hand erfassen oder unter «Import» bestehende Word-, Excel- und CSV-Dateien einspielen. Die Import-Vorschau zeigt mit einer Ampel, wie sicher jeder Eintrag erkannt wurde.'],
-    ['Auf dem Board bearbeiten', 'Jeder Eintrag ist eine Karte. Risiko, Vollständigkeit und Kommentare stehen direkt darauf. Mit @Benutzername holen Sie Kolleginnen und Kollegen dazu.'],
-    ['Risiko bewerten', 'Pro Eintrag Auswirkung, Unterbrechung und Rollback angeben. Daraus entsteht die Ampel Niedrig, Mittel oder Hoch für das Change Advisory Board.'],
-    ['Prüfen und freigeben', 'Einträge wandern von Entwurf über In Prüfung nach Freigegeben. Der Vollständigkeits-Check sperrt die Freigabe, solange Heat-Ticket, Testnachweis, Verantwortliche oder Rollback fehlen. Das Release gibt eine zweite Person frei. Ob ein Mitautor ausnahmsweise selbst freigeben darf, legt ein Administrator unter Einstellungen > Freigabe fest.'],
-    ['Fassungen verteilen', 'Unter «Zielgruppen» entstehen aus einem Board die IT-Fassung, die Fachfassung für die Bank und die Management-Kurzfassung. Mit «Drucken» als PDF speichern.'],
-    ['Archivieren und nachweisen', 'Die Freigabe versiegelt die Fassung mit einem Prüfwert. Im Archiv prüfen Sie jederzeit, dass eine Fassung unverändert ist. «Änderungen» zeigt, was seit der letzten Freigabe neu ist.']];
-  const faq = [['Warum kann ich nicht freigeben?', 'Entweder fehlt noch etwas im Vollständigkeits-Check, oder Sie haben selbst an diesem Release geschrieben. Dann muss eine andere Person freigeben.'],
+    ['Auf dem Board bearbeiten', 'Ein Klick auf eine Karte öffnet rechts das Detail-Panel mit den Texten für IT, Fachbereich und Management, dem Überblick und den Kommentaren. Mit @Benutzername holen Sie Kolleginnen und Kollegen dazu. Ist ein Assistent eingerichtet, schlägt er die Texte für Fachbereich und Management vor.'],
+    ['Einführung planen', 'Im Kalender sehen Sie Freeze-Fenster, Wartungstage und andere Releases. Wählen Sie ein Datum, prüft das Tool Konflikte, bevor Sie das Release verschieben.'],
+    ['Gates erfüllen', 'Das Cockpit zeigt, was vor dem Go erfüllt sein muss: vollständige Einträge, getesteter Rollback bei hohem Risiko, geprüfte Einträge, kein Freeze am Einführungstag und Texte für alle Zielgruppen. «Was jetzt zu tun ist» nennt, wer was erledigen muss.'],
+    ['Go oder No-Go', 'Sind alle Gates grün, erteilt eine Person mit der Rolle Freigeber das Go. Das versiegelt die Fassung mit einem Prüfwert. Wer mitgeschrieben hat, darf je nach Einstellung unter «Freigabe» nicht oder nur mit Begründung freigeben. Ein No-Go braucht eine Begründung.'],
+    ['Verteilen und Kenntnisnahme', 'Unter «Verteilen» erfassen Sie Empfänger je Zielgruppe. Jede Person erhält einen eigenen Link, liest ihre Fassung ohne Anmeldung, bestätigt «gelesen und verstanden» oder stellt eine Frage. Das Cockpit zählt die Bestätigungen.'],
+    ['Nachweisen', 'Im Prüfer-Modus prüfen Sie Siegel und Audit-Kette, laden das Nachweis-Paket als ZIP und sehen mit der Zeitreise jeden früheren Stand. Externe Prüfer erhalten einen befristeten Lese-Link.']];
+  const faq = [['Warum ist «Go erteilen» gesperrt?', 'Neben dem Knopf steht der Grund: offene Gates, fehlende Rolle Freigeber oder Sie haben selbst an diesem Release geschrieben.'],
+    ['Wie finde ich schnell etwas?', 'Strg K (auf dem Mac Cmd K) öffnet die Suche. Sie findet Releases, Einträge des aktuellen Release und alle Seiten. Pfeiltasten und Enter genügen.'],
     ['Jemand anderes bearbeitet denselben Eintrag.', 'Der Eintrag ist während der Bearbeitung für zwei Minuten gesperrt. Sie sehen, wer daran arbeitet, und können kommentieren. Speichert jemand eine veraltete Fassung, zeigt die App den aktuellen Stand statt ihn zu überschreiben.'],
-    ['Kann ich eine freigegebene Fassung korrigieren?', 'Die versiegelte Fassung bleibt unverändert im Archiv. Eine Korrektur öffnet das Release wieder und braucht eine neue Freigabe. «Änderungen» zeigt den Unterschied.'],
-    ['Verlassen Daten unser Netz?', 'Nein. Die App läuft auf Ihrem Server mit eigener Datenbank. Auch der Import liest Dokumente nur auf diesem Server.'],
-    ['Wo stelle ich Anmeldung, Zertifikate oder Heat ein?', 'Über das Zahnrad oben rechts. Es ist nur für Administratoren sichtbar.']];
-  setPage(head('', 'So funktioniert Release Master', 'Vom ersten Eintrag bis zur versiegelten Fassung in sieben Schritten.'),
+    ['Kann ich eine freigegebene Fassung korrigieren?', 'Die versiegelte Fassung bleibt unverändert im Archiv. Eine Korrektur öffnet das Release wieder und braucht ein neues Go. «Änderungen seit Freigabe» zeigt den Unterschied.'],
+    ['Was geht per E-Mail hinaus?', 'Nur der persönliche Link für die Empfänger, wenn ein SMTP-Server eingerichtet ist. Ohne Mailserver zeigt das Tool die Links zum Kopieren.'],
+    ['Verlassen Daten unser Netz?', 'Nein. Die App läuft auf Ihrem Server mit eigener Datenbank. Import und Assistent arbeiten nur mit Servern in Ihrem Netz.'],
+    ['Wo stelle ich Anmeldung, E-Mail oder den Assistenten ein?', 'Unter «Einstellungen» unten in der Seitenleiste. Sie sind nur für Administratoren sichtbar.']];
+  setPage(head('', 'So funktioniert Release Master', 'Vom ersten Eintrag bis zum Nachweis für die Revision in acht Schritten.'),
     h('div', { class: 'two' },
       h('ol', { class: 'steps' }, ...steps.map(([t, d], i) => h('li', { class: 'card' }, h('span', { class: 'num', 'aria-hidden': 'true', text: i + 1 }), h('div', null, h('h2', { text: t }), h('p', { text: d }))))),
       h('aside', { class: 'stack' },
         h('div', { class: 'card' }, h('h2', { text: 'Häufige Fragen' }), ...faq.map(([q, a], i) => h('details', { open: i === 0 }, h('summary', { text: q }), h('p', { text: a })))),
-        h('div', { class: 'card' }, h('h2', { text: 'Rollen' }), h('p', { text: 'Leser sehen alles und kommentieren. Autoren erfassen Einträge. Prüfer geben Einträge auf dem Board frei. Freigeber geben das ganze Release als zweite Person frei. Administratoren verwalten Einstellungen und Benutzer. Eine Person kann mehrere Rollen haben.' })),
+        h('div', { class: 'card' }, h('h2', { text: 'Rollen' }), h('p', { text: 'Leser sehen alles und kommentieren. Autoren erfassen Einträge. Prüfer geben Einträge auf dem Board frei. Freigeber erteilen das Go für das ganze Release als zweite Person. Administratoren verwalten Einstellungen und Benutzer. Eine Person kann mehrere Rollen haben.' })),
         h('p', { class: 'muted', text: 'Sie sind angemeldet als ' + me.display + ' mit den Rollen ' + (me.roles.join(', ') || 'keine') + '.' }))));
 }
 

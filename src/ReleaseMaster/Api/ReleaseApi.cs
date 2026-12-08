@@ -98,6 +98,8 @@ public static class ReleaseApi
                 if (open.Length > 0) return Http.Fail(409, $"Noch nicht freigegebene Einträge: {string.Join(", ", open)}");
                 var gaps = entries.Where(e => Completeness.Gaps(e).Length > 0).Select(e => e.Title).ToArray();
                 if (gaps.Length > 0) return Http.Fail(409, $"Unvollständige Einträge: {string.Join(", ", gaps)}");
+                var failed = CockpitApi.GatesFor(db, r, entries).Where(g => g.Active && !g.Ok).ToArray();
+                if (failed.Length > 0) return Http.Fail(409, "Offene Gates: " + string.Join("; ", failed.Select(g => $"{g.Title} ({g.Detail})")));
 
                 var count = (long)tx.Scalar("SELECT COUNT(*) FROM seals WHERE release_id=$a", id)!;
                 var version = $"v{count + 1}.0";
@@ -108,7 +110,7 @@ public static class ReleaseApi
                 var hash = Seal.Hash(prev, content);
                 var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
                     id, version, ts, user, content, hash, prev);
-                tx.Exec("UPDATE releases SET status=$a, version=$b WHERE id=$c", Statuses.Approved, version, id);
+                tx.Exec("UPDATE releases SET status=$a, version=$b, nogo_reason='' WHERE id=$c", Statuses.Approved, version, id);
                 if (exception is not null) tx.Audit(user, "Vier-Augen-Ausnahme", $"Release #{id} {version}: {exception}");
                 tx.Audit(user, "Release freigegeben und versiegelt", $"Release #{id} {version}, Fassung #{sid}, Prüfwert {hash}");
                 return Results.Ok(new { id = sid, version, hash });
