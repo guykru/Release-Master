@@ -39,7 +39,6 @@ public static class UpdateApi
             if (sig.Length == 0) return Http.Fail(400, "Bitte auch die Signaturdatei (.sig) auswählen.");
             try { return Results.Accepted(value: await svc.InstallUploadAsync(ctx.Request.Body, sig, ctx.User.Login(), ct)); }
             catch (UpdateException e) { return Http.Fail(400, e.Message); }
-            catch (BadHttpRequestException) { return Http.Fail(400, "Die Datei ist grösser als 1 GB."); }
         }).RequireAuthorization(Roles.Admin);
 
         app.MapPut("/api/update/settings", (UpdateSettingsIn input, UpdateService svc, ClaimsPrincipal u, Db db) =>

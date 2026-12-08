@@ -231,4 +231,43 @@ public sealed class UpdateServiceTests : IDisposable
         await Assert.ThrowsAsync<UpdateException>(() => Service().InstallUploadAsync(f, sig, "admin", default));
         Assert.False(File.Exists(Path.Combine(_d.Dir, "..", "evil.msi")));
     }
+
+    [Fact]
+    public async Task Pfad_in_der_Version_der_Signatur_wird_abgelehnt()
+    {
+        var src = Path.Combine(_d.Dir, "ReleaseMaster-0.1.150.msi");
+        File.WriteAllText(src, "msi");
+        var evilVersion = "a/../../../victim";
+        var sig = UpdateSignature.Sign(src, "0.1.150", _key)
+            .Replace("ReleaseMaster-0.1.150.msi", $"ReleaseMaster-{evilVersion}.msi").Replace("\"0.1.150\"", $"\"{evilVersion}\"");
+        var victim = Path.GetFullPath(Path.Combine(_d.Dir, "updates", "ReleaseMaster-a", "..", "..", "..", "victim.msi"));
+        await using var f = File.OpenRead(src);
+        await Assert.ThrowsAsync<UpdateException>(() => Service().InstallUploadAsync(f, sig, "admin", default));
+        Assert.False(File.Exists(victim));
+        Assert.Empty(_launcher.Started);
+    }
+
+    [Fact]
+    public async Task Abgebrochenes_Setup_wird_sofort_als_Fehler_gemeldet()
+    {
+        Publish("0.1.150", "ReleaseMaster-0.1.150.msi");
+        var svc = Service();
+        await svc.CheckAsync(default);
+        var p = await svc.InstallLatestAsync("admin", default);
+        File.WriteAllText(UpdateService.ExitFile(p.Log), "1603");
+        svc.CompletePending(DateTime.UtcNow.AddMinutes(1));
+        Assert.Null(svc.Pending());
+        var run = Assert.Single(Runs());
+        Assert.False(run.Ok);
+        Assert.Contains("1603", run.Message);
+    }
+
+    [Fact]
+    public async Task Tag_mit_nur_zwei_Stellen_wird_nicht_angeboten()
+    {
+        Publish("0.2", "ReleaseMaster-0.2.msi");
+        var s = await Service().CheckAsync(default);
+        Assert.False(s.Available);
+        Assert.Contains("fehlgeschlagen", s.Message);
+    }
 }

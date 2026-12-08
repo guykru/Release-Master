@@ -12,11 +12,14 @@ public static class UpdatePlatform
 
     private static Version? Parse(string v)
     {
-        if (!Version.TryParse(v.Trim().TrimStart('v', 'V'), out var p)) return null;
+        v = v.Trim().TrimStart('v', 'V');
+        if (!System.Text.RegularExpressions.Regex.IsMatch(v, @"^\d{1,9}\.\d{1,9}\.\d{1,9}(\.\d{1,9})?$")) return null;
+        if (!Version.TryParse(v, out var p)) return null;
         return new Version(p.Major, p.Minor, Math.Max(p.Build, 0), Math.Max(p.Revision, 0));
     }
 
-    public static bool IsValidVersion(string v) => Parse(v) is not null;
+    /// <summary>Genau drei Zahlen (wie in Tags und Dateinamen), z. B. 1.2.3.</summary>
+    public static bool IsValidVersion(string v) => System.Text.RegularExpressions.Regex.IsMatch(v, @"^\d{1,9}\.\d{1,9}\.\d{1,9}$");
 
     /// <summary>Version mit drei Stellen für die Anzeige, z. B. 0.1.142.</summary>
     public static string Display(string v) => Parse(v) is { } p ? $"{p.Major}.{p.Minor}.{p.Build}" : v;
@@ -36,5 +39,7 @@ public static class UpdatePlatform
     };
 
     public static bool Matches(string os, string arch, string fileName, string version) =>
-        os is "windows" or "macos" && string.Equals(fileName, AssetName(os, arch, version), StringComparison.Ordinal);
+        os is "windows" or "macos" && IsValidVersion(version)
+        && string.Equals(fileName, Path.GetFileName(fileName), StringComparison.Ordinal)
+        && string.Equals(fileName, AssetName(os, arch, version), StringComparison.Ordinal);
 }

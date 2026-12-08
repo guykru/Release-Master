@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http;
 using ReleaseMaster.Backup;
 
 namespace ReleaseMaster.Update;
@@ -61,7 +62,10 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
             req.Headers.Accept.ParseAdd("application/vnd.github+json");
             using var res = await client.SendAsync(req, ct);
             if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
                 message = "Im Repository gibt es noch keine veröffentlichte Version.";
+                db.Write(tx => tx.Exec("DELETE FROM meta WHERE key=$a", LatestKey));
+            }
             else
             {
                 res.EnsureSuccessStatusCode();
@@ -138,7 +142,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
                 sig = await DownloadText(client, r.SigUrl, ct);
                 await Download(client, r.AssetUrl, setup, ct);
             }
-            catch (Exception e) when (e is HttpRequestException or IOException or UpdateException or TaskCanceledException && !ct.IsCancellationRequested)
+            catch (Exception e) when (e is HttpRequestException or IOException or UpdateException or UnauthorizedAccessException or TaskCanceledException && !ct.IsCancellationRequested)
             {
                 Backups.TryDelete(setup);
                 throw Reject(user, r.Version, $"Download fehlgeschlagen: {e.Message}");
@@ -162,9 +166,15 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
             if (!UpdatePlatform.Matches(env.Os, env.Arch, info.File, info.Version))
                 throw Reject(user, info.Version, $"Die Datei «{info.File}» passt nicht zu diesem System. Erwartet wird {UpdatePlatform.AssetName(env.Os, env.Arch, info.Version)}.");
             PrepareDir();
-            var setup = Path.Combine(UpdatesDir, info.File);
+            var setup = Path.GetFullPath(Path.Combine(UpdatesDir, info.File));
+            if (!setup.StartsWith(Path.GetFullPath(UpdatesDir) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                throw Reject(user, info.Version, "Ungültiger Dateiname in der Signaturdatei.");
             try { await using var f = File.Create(setup); await CopyLimited(setupFile, f, ct); }
-            catch (UpdateException e) { Backups.TryDelete(setup); throw Reject(user, info.Version, e.Message); }
+            catch (Exception e) when (e is UpdateException or IOException or UnauthorizedAccessException or BadHttpRequestException)
+            {
+                Backups.TryDelete(setup);
+                throw Reject(user, info.Version, e is BadHttpRequestException ? "Die Datei ist grösser als 1 GB." : e is UpdateException ? e.Message : $"Die Datei konnte nicht gespeichert werden: {e.Message}");
+            }
             return Start(setup, sigJson, user);
         }
         finally { Gate.Release(); }
@@ -204,6 +214,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
         }
 
         var log = Path.Combine(UpdatesDir, $"update-{info.Version}.log");
+        Backups.TryDelete(ExitFile(log));
         var pending = new UpdatePending(Installed, info.Version, user, DateTime.UtcNow, log);
         db.Write(tx =>
         {
@@ -224,7 +235,10 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
     public void CompletePending(DateTime nowUtc)
     {
         if (Pending() is not { } p) return;
-        if (!UpdatePlatform.IsNewer(env.Installed, p.To))
+        var exit = ExitCode(p.Log);
+        if (UpdatePlatform.IsNewer(env.Installed, p.To) && exit is { } code && code != 0 && code != 3010)
+            Finish(p, false, $"Das Setup hat mit Fehler {code} abgebrochen, Version {Installed} läuft weiter. Protokoll: {p.Log}", "Update fehlgeschlagen");
+        else if (!UpdatePlatform.IsNewer(env.Installed, p.To))
         {
             Finish(p, true, $"{p.From} → {Installed}", "Update abgeschlossen");
             foreach (var f in Directory.Exists(UpdatesDir) ? Directory.GetFiles(UpdatesDir, "ReleaseMaster-*") : [])
@@ -242,6 +256,15 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
         tx.Audit("System", action, message);
         return 0;
     });
+
+    /// <summary>Rückgabewert des Setups, sobald es fertig ist: der Starter schreibt ihn in «Protokoll.exit».</summary>
+    public static string ExitFile(string log) => log + ".exit";
+
+    private static int? ExitCode(string log)
+    {
+        try { return File.Exists(ExitFile(log)) && int.TryParse(File.ReadAllText(ExitFile(log)).Trim(), out var c) ? c : null; }
+        catch (IOException) { return null; }
+    }
 
     public UpdatePending? Pending()
     {
@@ -292,6 +315,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
     {
         Directory.CreateDirectory(UpdatesDir);
         foreach (var f in Directory.GetFiles(UpdatesDir, "ReleaseMaster-*")) Backups.TryDelete(f);
+        foreach (var f in Directory.GetFiles(UpdatesDir, "*.exit")) Backups.TryDelete(f);
     }
 
     private static async Task<string> DownloadText(HttpClient client, string url, CancellationToken ct)

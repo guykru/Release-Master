@@ -10,7 +10,14 @@ public sealed class WindowsUpdateLauncher : IUpdateLauncher
     {
         var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe")) { UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in new[] { "/i", setupPath, "/qn", "/norestart", "/l*v", logPath }) psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi) ?? throw new UpdateException("msiexec konnte nicht gestartet werden.");
+        var p = Process.Start(psi) ?? throw new UpdateException("msiexec konnte nicht gestartet werden.");
+        // Schlägt das Setup fehl, läuft dieser Dienst weiter und meldet den Fehler sofort statt nach der Wartezeit.
+        _ = Task.Run(async () =>
+        {
+            using (p) await p.WaitForExitAsync();
+            try { File.WriteAllText(UpdateService.ExitFile(logPath), p.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+            catch (IOException) { }
+        });
     }
 }
 
@@ -31,7 +38,9 @@ public sealed class MacUpdateLauncher : IUpdateLauncher
             # Von Release Master angelegt: installiert das geprüfte Update und entfernt diesen Auftrag danach.
             echo "$(date) Installation von $1" >> "$2"
             /usr/sbin/installer -pkg "$1" -target / >> "$2" 2>&1
-            echo "$(date) Ende, Rückgabewert $?" >> "$2"
+            rc=$?
+            echo "$(date) Ende, Rückgabewert $rc" >> "$2"
+            echo "$rc" > "$2.exit"
             /bin/launchctl bootout system/{{Label}} 2>/dev/null
             """.Replace("\r\n", "\n"));
         var plist = Path.Combine(dir, Label + ".plist");
