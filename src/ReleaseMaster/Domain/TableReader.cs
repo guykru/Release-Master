@@ -5,8 +5,10 @@ using System.Xml.Linq;
 
 namespace ReleaseMaster.Domain;
 
-/// <summary>Eine Tabelle aus einer Datei. <c>Lines</c> nennt zu jeder Zeile ihre Zeilennummer in der Quelle (ab 1).</summary>
-public sealed record SourceTable(string Name, string[] Header, List<string[]> Rows, int[] Lines);
+/// <summary>Eine Tabelle aus einer Datei. <c>Lines</c> nennt zu jeder Zeile ihre Zeilennummer in der Quelle (ab 1).
+/// <c>HeaderCells</c> ist die Kopfzeile wie gelesen (leere Zellen leer), für Formulare, deren einzige Zeile Daten trägt.
+/// Zellen aus Word behalten Absätze als Zeilenumbruch.</summary>
+public sealed record SourceTable(string Name, string[] Header, List<string[]> Rows, int[] Lines, string[] HeaderCells);
 
 /// <summary>
 /// Liest Tabellen aus Excel (jedes Blatt), Word (jede Tabelle) und CSV. Für Listen wie die Applikationsliste;
@@ -55,11 +57,15 @@ public static class TableReader
         if (rows.Count - 1 > MaxRows)
             throw new ImportException($"«{name}» hat mehr als {MaxRows} Zeilen. Bitte die Liste aufteilen.");
         var width = rows.Max(r => r.Cells.Length);
-        var header = Enumerable.Range(0, width).Select(i => i < rows[0].Cells.Length && rows[0].Cells[i].Length > 0 ? rows[0].Cells[i] : $"Spalte {i + 1}").ToArray();
+        var headerCells = Enumerable.Range(0, width).Select(i => i < rows[0].Cells.Length ? rows[0].Cells[i] : "").ToArray();
+        var header = headerCells.Select((h, i) => h.Length > 0 ? OneLine(h) : $"Spalte {i + 1}").ToArray();
         var data = rows.Skip(1).ToList();
         return new SourceTable(name, header, data.Select(r => r.Cells.Concat(Enumerable.Repeat("", width - r.Cells.Length)).ToArray()).ToList(),
-            data.Select(r => r.Line).ToArray());
+            data.Select(r => r.Line).ToArray(), headerCells);
     }
+
+    /// <summary>Zeilenumbrüche und doppelte Leerzeichen zu einem Leerzeichen.</summary>
+    public static string OneLine(string s) => string.Join(' ', s.Split((char[])['\n', '\r', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries));
 
     // ---------- Excel ----------
     private static List<SourceTable> Xlsx(Stream content)
@@ -169,7 +175,7 @@ public static class TableReader
                     var col = cells.Count;
                     var text = vm is not null && (string?)vm.Attribute(W + "val") != "restart"
                         ? above.GetValueOrDefault(col, "")
-                        : string.Join(' ', tc.Elements(W + "p").Select(Text).Where(t => t.Length > 0));
+                        : string.Join('\n', tc.Elements(W + "p").Select(Text).Where(t => t.Length > 0));
                     for (var i = 0; i < span; i++) { cells.Add(text); above[col + i] = text; }
                 }
                 raw.Add((line, cells.ToArray()));
