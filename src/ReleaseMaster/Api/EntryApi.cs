@@ -4,7 +4,8 @@ using ReleaseMaster.Domain;
 
 namespace ReleaseMaster.Api;
 
-public sealed record MoveIn(string? Status);
+public sealed record MoveIn(string? Status, string? Reason = null);
+public sealed record ApproveIn(string? Reason);
 public sealed record CommentIn(string? Text);
 
 public static class EntryApi
@@ -116,7 +117,12 @@ public static class EntryApi
                     if (cur.Status != Statuses.Review) return Http.Fail(409, "Ein Eintrag wird zuerst geprüft.");
                     if (Completeness.Gaps(cur) is { Length: > 0 } g) return Http.Fail(409, "Es fehlt noch: " + string.Join(", ", g));
                     if (tx.Scalar("SELECT 1 FROM authors WHERE entry_id=$a AND user=$b", id, user) is not null)
-                        return Http.Fail(403, "Sie haben an diesem Eintrag mitgeschrieben. Freigeben muss eine andere Person.");
+                    {
+                        if ((input.Reason?.Length ?? 0) > Limits.Text) return Results.BadRequest("Die Begründung ist zu lang.");
+                        var (error, ex) = AuthorRule.Check(AuthorRule.Current(d), input.Reason, "diesem Eintrag");
+                        if (error is not null) return Http.Fail(403, error);
+                        tx.Audit(user, "Vier-Augen-Ausnahme", $"Eintrag #{id}: {ex}");
+                    }
                 }
                 else if (!u.IsInRole(Roles.Author) && !reviewer) return Http.Fail(403, "Dafür braucht es die Rolle Autor oder Prüfer.");
                 tx.Exec("UPDATE entries SET status=$a, rev=rev+1 WHERE id=$b", target, id);

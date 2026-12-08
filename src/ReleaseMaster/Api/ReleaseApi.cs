@@ -67,6 +67,7 @@ public static class ReleaseApi
                 release = r,
                 risk = Risk.Max(entries.Select(e => e.Risk)),
                 authors = Authors(db, id),
+                authorRule = AuthorRule.Current(db),
                 seals = db.Query("SELECT id, version, ts, approved_by, hash FROM seals WHERE release_id=$a ORDER BY id",
                     x => new { id = x.GetInt64(0), version = x.GetString(1), ts = x.GetString(2), approvedBy = x.GetString(3), hash = x.GetString(4) }, id),
                 entries = entries.Select(e => EntryApi.Dto(e, comments.GetValueOrDefault(e.Id))),
@@ -74,9 +75,11 @@ public static class ReleaseApi
         });
 
         // Freigabe im Vier-Augen-Prinzip: Wer mitgeschrieben hat, darf nicht freigeben, auch nicht als Administrator.
-        app.MapPost("/api/releases/{id:long}/approve", (long id, ClaimsPrincipal u, Db db) =>
+        // Ausnahmen regelt die Einstellung «Freigabe» (AuthorRule); sie werden im Siegel und im Audit vermerkt.
+        app.MapPost("/api/releases/{id:long}/approve", (long id, ApproveIn? input, ClaimsPrincipal u, Db db) =>
         {
             var user = u.Login();
+            if ((input?.Reason?.Length ?? 0) > Limits.Text) return Results.BadRequest("Die Begründung ist zu lang.");
             return db.Write(tx =>
             {
                 var r = Get(db, id);
@@ -84,8 +87,13 @@ public static class ReleaseApi
                 var entries = Entries(db, id);
                 if (entries.Count == 0) return Http.Fail(409, "Ein Release ohne Einträge kann nicht freigegeben werden.");
                 var authors = Authors(db, id);
+                string? exception = null;
                 if (authors.Contains(user, StringComparer.OrdinalIgnoreCase))
-                    return Http.Fail(403, "Sie haben an diesem Release mitgeschrieben. Freigeben muss eine andere Person.");
+                {
+                    var (error, ex) = AuthorRule.Check(AuthorRule.Current(db), input?.Reason, "diesem Release");
+                    if (error is not null) return Http.Fail(403, error);
+                    exception = ex;
+                }
                 var open = entries.Where(e => e.Status != Statuses.Approved).Select(e => e.Title).ToArray();
                 if (open.Length > 0) return Http.Fail(409, $"Noch nicht freigegebene Einträge: {string.Join(", ", open)}");
                 var gaps = entries.Where(e => Completeness.Gaps(e).Length > 0).Select(e => e.Title).ToArray();
@@ -95,12 +103,13 @@ public static class ReleaseApi
                 var version = $"v{count + 1}.0";
                 var ts = DateTime.UtcNow.ToString("o");
                 var content = Seal.Serialize(new SealedRelease(id, r.Name, r.Customer, version, r.Planned, user, authors, ts,
-                    entries.Select(Seal.From).ToArray()));
+                    entries.Select(Seal.From).ToArray(), exception));
                 var prev = tx.Scalar("SELECT hash FROM seals ORDER BY id DESC LIMIT 1") as string ?? "";
                 var hash = Seal.Hash(prev, content);
                 var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
                     id, version, ts, user, content, hash, prev);
                 tx.Exec("UPDATE releases SET status=$a, version=$b WHERE id=$c", Statuses.Approved, version, id);
+                if (exception is not null) tx.Audit(user, "Vier-Augen-Ausnahme", $"Release #{id} {version}: {exception}");
                 tx.Audit(user, "Release freigegeben und versiegelt", $"Release #{id} {version}, Fassung #{sid}, Prüfwert {hash}");
                 return Results.Ok(new { id = sid, version, hash });
             });
@@ -157,6 +166,7 @@ public static class ReleaseApi
             h.Append($"<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\"><title>{E(r.Name)} {E(r.Version)}</title></head><body>");
             h.Append($"<h1>Release Notes {E(r.Name)} {E(r.Version)}</h1><p>Kunde: {E(r.Customer)} · Einführung: {E(r.Planned)}</p>");
             h.Append($"<p>Freigegeben von {E(r.ApprovedBy)} am {E(r.Ts)} · Autoren: {E(string.Join(", ", r.Authors))}</p>");
+            if (!string.IsNullOrEmpty(r.AuthorException)) h.Append($"<p><strong>Ausnahme vom Vier-Augen-Prinzip:</strong> {E(r.AuthorException)}</p>");
             foreach (var e in r.Entries)
                 h.Append($"<h2>{E(e.Category)}: {E(e.Title)}</h2><p>{E(e.Description)}</p><p>Heat: {E(e.Reference)} · Risiko: {E(e.Risk)} · Verantwortlich: {E(e.Owner)} · Betroffen: {E(e.Impact)}</p>");
             h.Append($"<hr><p>Prüfwert (SHA-256): {E(s.Hash)}</p></body></html>");

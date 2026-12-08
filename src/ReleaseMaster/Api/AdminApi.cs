@@ -6,6 +6,7 @@ using ReleaseMaster.Domain;
 
 namespace ReleaseMaster.Api;
 
+public sealed record RuleIn(string? Value);
 public sealed record UserIn(string? Login, string? Display, string[]? Roles, string? Password, bool? Active);
 
 public static class AdminApi
@@ -19,6 +20,9 @@ public static class AdminApi
         ("Import:Sure", "90"), ("Import:Check", "60"),
         ("Archive:Years", "10"), ("Archive:Format", "PDF/A mit eingebetteter Schrift, zusätzlich JSON und HTML"),
     ];
+
+    private static void SetValue(Db.Tx tx, string key, string value) =>
+        tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value);
 
     public const int ImportMaxBytes = 20 * 1024 * 1024;
 
@@ -75,6 +79,58 @@ public static class AdminApi
                 return 0;
             });
             return Results.Ok(new { restartNeeded = values.ContainsKey("Auth:Mode") });
+        }).RequireAuthorization(Roles.Admin);
+
+        // ---------- Freigabe: Regel für Mitautoren ----------
+        app.MapGet("/api/settings/author-rule", (Db db) => new
+        {
+            value = AuthorRule.Current(db),
+            pending = AuthorRule.Get(db, AuthorRule.PendingKey) ?? "",
+            pendingBy = AuthorRule.Get(db, AuthorRule.PendingByKey) ?? "",
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPut("/api/settings/author-rule", (RuleIn input, ClaimsPrincipal u, Db db) =>
+        {
+            var value = input.Value ?? "";
+            if (!AuthorRule.All.Contains(value)) return Results.BadRequest("Unbekannte Regel. Erlaubt: " + string.Join(", ", AuthorRule.All));
+            var me = u.Login();
+            var cur = AuthorRule.Current(db);
+            var pending = AuthorRule.Level(value) < AuthorRule.Level(cur) && OtherAdminExists(db, me);
+            db.Write(tx =>
+            {
+                tx.Exec("DELETE FROM settings WHERE key IN ($a,$b)", AuthorRule.PendingKey, AuthorRule.PendingByKey);
+                if (pending)
+                {
+                    SetValue(tx, AuthorRule.PendingKey, value);
+                    SetValue(tx, AuthorRule.PendingByKey, me);
+                    tx.Audit(me, "Freigaberegel Änderung beantragt", $"{cur} → {value}, wartet auf eine zweite administrierende Person");
+                }
+                else
+                {
+                    SetValue(tx, AuthorRule.Key, value);
+                    tx.Audit(me, "Freigaberegel geändert", $"{cur} → {value}");
+                }
+                return 0;
+            });
+            return Results.Ok(new { pending, value = pending ? cur : value });
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPost("/api/settings/author-rule/confirm", (ClaimsPrincipal u, Db db) =>
+        {
+            var me = u.Login();
+            var value = AuthorRule.Get(db, AuthorRule.PendingKey);
+            var by = AuthorRule.Get(db, AuthorRule.PendingByKey) ?? "";
+            if (string.IsNullOrEmpty(value)) return Http.Fail(409, "Es wartet keine Änderung auf Bestätigung.");
+            if (by.Equals(me, StringComparison.OrdinalIgnoreCase)) return Http.Fail(403, "Bestätigen muss eine andere administrierende Person.");
+            var cur = AuthorRule.Current(db);
+            db.Write(tx =>
+            {
+                SetValue(tx, AuthorRule.Key, value);
+                tx.Exec("DELETE FROM settings WHERE key IN ($a,$b)", AuthorRule.PendingKey, AuthorRule.PendingByKey);
+                tx.Audit(me, "Freigaberegel geändert", $"{cur} → {value}, beantragt von {by}, bestätigt von {me}");
+                return 0;
+            });
+            return Results.Ok(new { value });
         }).RequireAuthorization(Roles.Admin);
 
         app.MapGet("/api/settings/certificates", (IConfiguration cfg) =>

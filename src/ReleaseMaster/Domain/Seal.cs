@@ -9,7 +9,7 @@ public sealed record SealedEntry(string Reference, string Category, string Title
     string TextTech, string Impact, string Owner, string TestEvidence, string Rollback, string ImpactLevel, string Downtime, string Risk);
 
 public sealed record SealedRelease(long ReleaseId, string Name, string Customer, string Version, string Planned,
-    string ApprovedBy, string[] Authors, string Ts, SealedEntry[] Entries);
+    string ApprovedBy, string[] Authors, string Ts, SealedEntry[] Entries, string? AuthorException = null);
 
 public static class Seal
 {

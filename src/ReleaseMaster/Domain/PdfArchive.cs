@@ -69,6 +69,8 @@ public static class PdfArchive
         Block(PdfBlockLevelElementTag.Heading1, $"Release Notes {r.Name} {r.Version}", title, 6);
         Block(PdfBlockLevelElementTag.Paragraph, $"Kunde: {Or(r.Customer)} · Einführung: {Or(DateCh(r.Planned))}", body, 2);
         Block(PdfBlockLevelElementTag.Paragraph, $"Freigegeben von {r.ApprovedBy} am {TimeCh(r.Ts)} · Autoren: {string.Join(", ", r.Authors)}", body, 14);
+        if (!string.IsNullOrEmpty(r.AuthorException))
+            Block(PdfBlockLevelElementTag.Paragraph, $"Ausnahme vom Vier-Augen-Prinzip: {r.AuthorException}", h2, 14);
         foreach (var e in r.Entries)
         {
             if (y + 60 > Bottom) NewPage();
