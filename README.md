@@ -95,8 +95,15 @@ Sitzung; ohne lesbares Zertifikat fällt der Dienst auf `http://127.0.0.1:5080` 
 ins Ereignisprotokoll.
 
 **macOS:** Paket für den eigenen Prozessor wählen (`osx-arm64` für Apple Silicon, `osx-x64` für Intel),
-installieren, dann http://localhost:5080 öffnen. Daten liegen in
-`/Library/Application Support/ReleaseMaster`.
+installieren. Der Dienst läuft danach im Hintergrund. In «Programme» liegen zwei Programme:
+
+- **Release Master** öffnet die Oberfläche im Browser (http://localhost:5080).
+- **Release Master deinstallieren** entfernt Dienst und Programme. Die Daten bleiben erhalten, ausser man
+  wählt «Alles löschen». Ein Ziehen in den Papierkorb genügt nicht, weil macOS dabei den Hintergrunddienst
+  nicht beendet.
+
+Im Terminal geht das Deinstallieren mit `sudo /usr/local/lib/releasemaster/uninstall.sh` (mit `--purge`
+werden auch die Daten gelöscht). Daten liegen in `/Library/Application Support/ReleaseMaster`.
 
 Solange keine Zertifikate hinterlegt sind, sind die Installer unsigniert und beide Systeme warnen beim
 Öffnen. Was zu hinterlegen ist, steht in [docs/SIGNIERUNG.md](docs/SIGNIERUNG.md).
