@@ -15,6 +15,9 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="8.0.34" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="8.0.34" />
     <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <!-- Nur wegen Sicherheitsmeldungen fest angegeben: sonst kämen ältere Stände über Microsoft.Data.Sqlite und PDFsharp mit. -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="8.0.2" />
   </ItemGroup>
   <ItemGroup>
     <!-- Schrift für PDF/A, wird ins Programm eingebettet. Lizenz: Fonts/LICENSE-DejaVu.txt -->

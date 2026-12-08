@@ -30,7 +30,8 @@ public static class AuthApi
             if (Users.Any(db)) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
             var remote = ctx.Connection.RemoteIpAddress;
             var local = remote is not null && IPAddress.IsLoopback(remote);
-            if (!local && input.Code?.Trim().ToUpperInvariant() != AuthSetup.EnsureSetupCode(dataDir))
+            if (!local && !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                    System.Text.Encoding.UTF8.GetBytes(input.Code?.Trim().ToUpperInvariant() ?? ""), System.Text.Encoding.UTF8.GetBytes(AuthSetup.EnsureSetupCode(dataDir))))
                 return Http.Fail(403, "Der Code für die Ersteinrichtung stimmt nicht. Er steht in der Datei ersteinrichtung.txt im Datenverzeichnis.");
             var login = input.Login?.Trim() ?? "";
             if (cfg["Auth:InitialAdmin"] is { Length: > 0 } initial) login = initial;

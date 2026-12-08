@@ -11,10 +11,16 @@ public sealed class UpdateScheduler(UpdateService svc, Db db, ILogger<UpdateSche
     public static bool CheckDue(UpdateSettings s, DateTime nowUtc, DateTime? checkedUtc) =>
         s.Check && (checkedUtc is null || nowUtc - checkedUtc.Value >= TimeSpan.FromHours(24));
 
-    /// <summary>Höchstens ein Versuch pro Tag, ab der eingestellten Uhrzeit.</summary>
+    /// <summary>Wie lange nach der eingestellten Uhrzeit noch installiert wird. Danach wartet das Update bis zum nächsten Tag.</summary>
+    public static readonly TimeSpan InstallWindow = TimeSpan.FromHours(2);
+
+    /// <summary>
+    /// Höchstens ein Versuch pro Tag, und nur im Zeitfenster ab der eingestellten Uhrzeit. Ohne das Fenster würde eine
+    /// tagsüber gefundene Version sofort installiert und der Dienst mitten in der Arbeitszeit neu gestartet.
+    /// </summary>
     public static bool InstallDue(UpdateSettings s, DateTime nowLocal, DateTime? lastAttemptLocal, bool available, bool pending) =>
         s.AutoInstall && available && !pending
-        && TimeOnly.FromDateTime(nowLocal) >= s.Time
+        && TimeOnly.FromDateTime(nowLocal).IsBetween(s.Time, s.Time.Add(InstallWindow))
         && (lastAttemptLocal is null || lastAttemptLocal.Value.Date < nowLocal.Date);
 
     protected override async Task ExecuteAsync(CancellationToken stop)
