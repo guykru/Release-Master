@@ -227,7 +227,8 @@ jobs:
   macos:
     # Mac-Minuten zählen bei privaten Repositorys zehnfach: nur auf main, bei Versionen (Tag v…) und von Hand.
     if: github.event_name != 'pull_request'
-    runs-on: macos-latest
+    # Vorübergehend: Apple-Silicon-Runner sind ausgelastet; Intel-Runner baut beide Pakete (osx-arm64 per Cross-Build).
+    runs-on: macos-15-intel
     strategy:
       matrix:
         rid: [osx-arm64, osx-x64]
@@ -305,8 +306,8 @@ jobs:
           fi
 
       - name: Installieren und Dienst prüfen
-        # Die Runner sind arm64; das x64-Paket wird nur gebaut, nicht gestartet.
-        if: matrix.rid == 'osx-arm64'
+        # Auf dem Intel-Runner lässt sich nur das x64-Paket starten.
+        if: matrix.rid == 'osx-x64'
         run: |
           sudo installer -pkg out/*.pkg -target /
           sleep 8
