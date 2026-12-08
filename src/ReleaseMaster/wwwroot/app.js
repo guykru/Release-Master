@@ -96,6 +96,11 @@ function setCurrentRelease(r) {
   currentRelease = r.id; currentReleaseInfo = r; localStorage.setItem('rm-release', String(r.id));
 }
 
+/** Logo und Name in der Kopfzeile. */
+function brand() {
+  return h('div', { class: 'brand' }, h('img', { src: 'logo-negativ.svg', alt: '', width: 30, height: 30 }), 'Release Master');
+}
+
 function renderTop(active) {
   const top = document.getElementById('top');
   if (!me) { top.replaceChildren(h('div', { class: 'brand' }, logoImg(), h('span', { text: 'Release Master' }))); return; }
@@ -268,7 +273,16 @@ async function board(rid, openId) {
     changed = new Set(d.rows.filter(x => x.kind !== 'Unverändert').map(x => (x.reference || '') + '|' + x.title)); } catch { /* still */ } }
   const high = entries.filter(e => e.risk === 'Hoch').length, complete = entries.filter(e => !e.gaps.length).length;
   const pres = h('div', { class: 'row muted', role: 'status' });
-  const move = async (e, status) => { try { await api('/api/entries/' + e.id + '/move', 'POST', { status }); board(rid, openId); } catch (x) { fail(x); } };
+  const move = async (e, status) => {
+    try { await api('/api/entries/' + e.id + '/move', 'POST', { status }); board(rid, openId); }
+    catch (x) {
+      if (x.status === 403 && data.authorRule === 'Mit Begründung' && status === 'Freigegeben') {
+        const reason = prompt('Sie haben an diesem Eintrag mitgeschrieben. Warum geben Sie trotzdem selbst frei? (mindestens 10 Zeichen, steht im Audit-Trail)');
+        if (!reason) return;
+        try { await api('/api/entries/' + e.id + '/move', 'POST', { status, reason }); board(rid, openId); } catch (y) { fail(y); }
+      } else fail(x);
+    }
+  };
   const inAudience = (e) => boardAudience === 'alle' || (boardAudience === 'mgmt' ? (e.risk === 'Mittel' || e.risk === 'Hoch' || e.category === 'Breaking Change') : true);
   const card = (e) => {
     const i = STATUSES.indexOf(e.status);
@@ -469,11 +483,13 @@ async function cockpitPage(rid) {
   let why = '';
   if (r.status === 'Freigegeben') why = 'Go ist erteilt und die Fassung versiegelt.';
   else if (!can('Freigeber')) why = 'Go erteilen dürfen Personen mit der Rolle Freigeber.';
-  else if (isAuthor) why = 'Sie haben an diesem Release mitgeschrieben. Das Go muss eine andere Person erteilen.';
+  else if (isAuthor && detail.authorRule === 'Streng') why = 'Sie haben an diesem Release mitgeschrieben. Das Go muss eine andere Person erteilen.';
   else if (openGates.length) why = 'Noch ' + openGates.length + (openGates.length === 1 ? ' offenes Gate.' : ' offene Gates.');
   const days = r.planned ? Math.round((new Date(r.planned + 'T00:00:00') - new Date(new Date().toDateString())) / 86400000) : null;
   const msg = h('div');
-  const go = async () => { try { const s = await api('/api/releases/' + rid + '/approve', 'POST'); toast('Go erteilt. Fassung ' + s.version + ' versiegelt, Prüfwert ' + s.hash.slice(0, 12) + '…'); cockpitPage(rid); } catch (e) { fail(e); } };
+  const authorReason = isAuthor && detail.authorRule !== 'Streng' && r.status !== 'Freigegeben'
+    ? h('textarea', { rows: '2', 'aria-label': 'Begründung als Mitautor', placeholder: detail.authorRule === 'Aus' ? 'Begründung (freiwillig): Sie haben mitgeschrieben.' : 'Sie haben mitgeschrieben. Warum erteilen Sie das Go selbst? Mindestens 10 Zeichen, steht im Audit-Trail.' }) : null;
+  const go = async () => { try { const s = await api('/api/releases/' + rid + '/approve', 'POST', { reason: authorReason ? authorReason.value : '' }); toast('Go erteilt. Fassung ' + s.version + ' versiegelt, Prüfwert ' + s.hash.slice(0, 12) + '…'); cockpitPage(rid); } catch (e) { fail(e); } };
   const reason = h('textarea', { rows: '2', 'aria-label': 'Begründung für das No-Go', placeholder: 'Warum nicht? Die Begründung steht im Audit-Trail.' });
   const nogoForm = h('form', { class: 'stack', hidden: true, onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/releases/' + rid + '/nogo', 'POST', { reason: reason.value }); toast('No-Go festgehalten.', 'warn'); cockpitPage(rid); } catch (e) { fail(e); } } },
@@ -501,6 +517,7 @@ async function cockpitPage(rid) {
           h('span', { class: 'gi' }, g.ok ? OK_ICON() : OPEN_ICON()),
           h('div', { class: 'grow' }, h('strong', { text: g.title }), h('div', { class: 'muted', text: g.detail })),
           g.active ? null : pill('nicht aktiv')))),
+        authorReason,
         h('div', { class: 'row' },
           r.status !== 'Freigegeben' ? h('button', { type: 'button', class: 'btn go', text: 'Go erteilen und versiegeln', disabled: !!why, onclick: go }) : null,
           r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go', onclick: () => { nogoForm.hidden = !nogoForm.hidden; reason.focus(); } }) : null,
@@ -740,12 +757,14 @@ async function checkPage(rid) {
   const isAuthor = data.authors.some(a => a.toLowerCase() === me.login.toLowerCase());
   let why = '';
   if (!can('Freigeber')) why = 'Freigeben dürfen nur Personen mit der Rolle Freigeber.';
-  else if (isAuthor) why = 'Sie haben an diesem Release mitgeschrieben. Freigeben muss eine andere Person.';
+  else if (isAuthor && data.authorRule === 'Streng') why = 'Sie haben an diesem Release mitgeschrieben. Freigeben muss eine andere Person.';
   else if (!es.length) why = 'Das Release hat noch keine Einträge.';
   else if (open) why = 'Noch ' + open + ' offene Punkte.';
   else if (notApproved) why = 'Noch ' + notApproved + ' Einträge nicht auf dem Board freigegeben.';
   const cell = (ok, t) => h('td', null, pill(ok ? t : 'Fehlt', ok ? 'ok' : 'bad'));
-  const approve = async () => { try { const s = await api('/api/releases/' + rid + '/approve', 'POST'); toast('Freigegeben und versiegelt als ' + s.version + '. Prüfwert ' + s.hash.slice(0, 16) + '…'); checkPage(rid); } catch (e) { fail(e); } };
+  const exception = isAuthor && data.authorRule !== 'Streng';
+  const reasonBox = exception ? h('textarea', { rows: 2, placeholder: 'Warum geben Sie als Mitautor selbst frei? Mindestens 10 Zeichen.' }) : null;
+  const approve = async () => { try { const s = await api('/api/releases/' + rid + '/approve', 'POST', { reason: reasonBox ? reasonBox.value : '' }); toast('Freigegeben und versiegelt als ' + s.version + '. Prüfwert ' + s.hash.slice(0, 16) + '…'); checkPage(rid); } catch (e) { fail(e); } };
   setPage(head('Freigabe · ' + r.name, 'Vollständigkeit und Freigabe', 'Erst wenn nichts mehr fehlt, kann eine zweite Person im Vier-Augen-Prinzip freigeben.', link('#/release/' + rid, 'Zurück zum Cockpit')),
     h('div', { class: 'tiles' }, ...[['Einträge', es.length], ['Vollständig', es.filter(e => !e.gaps.length).length], ['Offene Punkte', open], ['Hohes Risiko', es.filter(e => e.risk === 'Hoch').length]]
       .map(([l, n]) => h('div', { class: 'card tile' }, h('div', { class: 'kicker', text: l }), h('div', { class: 'n', text: n })))),
@@ -753,6 +772,10 @@ async function checkPage(rid) {
       h('thead', null, h('tr', null, ...['Eintrag', 'Status', 'Heat-Ticket', 'Testnachweis', 'Verantwortlich', 'Rollback', 'Risiko'].map(t => h('th', { text: t })))),
       h('tbody', null, ...es.map(e => h('tr', null, h('td', null, h('a', { href: '#/eintrag/' + e.id, text: e.title || '(ohne Titel)' })), h('td', null, statusPill(e.status)),
         cell(e.reference, e.reference), cell(e.testEvidence, 'Vorhanden'), cell(e.owner, e.owner), cell(e.rollback, e.rollback), h('td', null, riskPill(e.risk)))))))),
+    exception && !why ? h('div', { class: 'card stack' }, h('p', null, pill('Ausnahme vom Vier-Augen-Prinzip', 'warn'), ' ',
+      h('span', { text: data.authorRule === 'Aus' ? 'Sie haben mitgeschrieben. Die Regel ist ausgeschaltet; die Ausnahme wird im Siegel und im Audit-Trail vermerkt.'
+        : 'Sie haben mitgeschrieben. Eine Freigabe ist nur mit Begründung möglich; sie steht im Siegel und im Audit-Trail.' })),
+      data.authorRule === 'Aus' ? field('Begründung (freiwillig)', reasonBox) : field('Begründung', reasonBox)) : null,
     h('div', { class: 'card row' }, h('button', { type: 'button', class: 'btn p', text: 'Freigeben und versiegeln', disabled: !!why, onclick: approve }),
       h('span', { text: why || 'Alles bereit. Die Freigabe friert diese Fassung ein und versiegelt sie mit einem SHA-256-Prüfwert.' })),
     data.seals.length ? h('div', { class: 'card stack' }, h('h2', { text: 'Bisherige Freigaben' }), ...data.seals.map(s => h('div', { class: 'row' }, pill(s.version, 's-Freigegeben'),
@@ -1071,7 +1094,7 @@ function backupMove() {
 }
 
 // ---------- Einstellungen ----------
-const SECTIONS = ['Allgemein', 'Benutzer und Rollen', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung'];
+const SECTIONS = ['Allgemein', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung'];
 const SECTION_KEYS = {
   'Allgemein': [['General:Company', 'Firmenname'], ['General:Language', 'Sprache'], ['General:TimeZone', 'Zeitzone'], ['General:BaseUrl', 'Adresse des Tools für Links in E-Mails']],
   'E-Mail': [['Mail:Host', 'SMTP-Server'], ['Mail:Port', 'Port'], ['Mail:Ssl', 'Verschlüsselt (ja/nein)'], ['Mail:From', 'Absender'], ['Mail:PickupDirectory', 'Oder: Ablageordner statt SMTP']],
@@ -1094,7 +1117,7 @@ async function settingsPage() {
   const show = async (s) => {
     settingsSection = s;
     side.replaceChildren(...SECTIONS.map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
-    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : keySection(s))); }
+    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : keySection(s))); }
     catch (e) { fail(e); }
   };
   setPage(head('', 'Einstellungen', 'Alles, was ein Administrator einrichtet, an einem Ort. Jede Änderung steht im Audit-Trail.'), h('div', { class: 'settings' }, side, content));
@@ -1137,6 +1160,34 @@ async function authSection() {
       toast(mode === me.mode ? 'Gespeichert.' : 'Gespeichert. Die neue Anmeldeart gilt nach einem Neustart des Dienstes. Prüfen Sie vorher, dass Sie sich damit anmelden können.', mode === me.mode ? 'ok' : 'warn'); } catch (e) { fail(e); } } },
     h('h2', { text: 'Anmeldung' }), h('p', { class: 'muted', text: 'Aktiv ist jetzt: ' + M.find(m => m[0] === me.mode)[1] + '.' }),
     h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Wie melden sich Benutzer an?' }), box), extra,
+    h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
+}
+
+async function ruleSection() {
+  const r = await api('/api/settings/author-rule');
+  let pick = r.value;
+  const R = [['Streng', 'Streng (empfohlen)', 'Wer an einem Release oder Eintrag mitgeschrieben hat, darf ihn nicht freigeben, auch nicht als Administrator. Freigeben muss eine zweite Person.'],
+    ['Mit Begründung', 'Mit Begründung', 'Ein Mitautor darf ausnahmsweise selbst freigeben, muss aber einen Grund angeben (mindestens 10 Zeichen). Der Grund steht im Audit-Trail und im versiegelten Dokument.'],
+    ['Aus', 'Aus', 'Mitautoren dürfen ohne Begründung freigeben. Jede solche Freigabe wird trotzdem im Audit-Trail und im versiegelten Dokument als Ausnahme vermerkt.']];
+  const box = h('div', { class: 'stack' });
+  const draw = () => box.replaceChildren(...R.map(([k, t, d]) => h('label', { class: 'choice' + (k === pick ? ' on' : '') },
+    h('input', { type: 'radio', name: 'rule', value: k, checked: k === pick, onchange: () => { pick = k; draw(); } }), h('span', null, h('strong', { text: t }), h('br'), h('span', { class: 'muted', text: d })))));
+  draw();
+  const pending = r.pending ? h('div', { class: 'card row' }, pill('Wartet auf Bestätigung', 'warn'),
+    h('span', { text: 'Änderung auf «' + r.pending + '», beantragt von ' + r.pendingBy + '.' }),
+    r.pendingBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'Bestätigen muss eine andere administrierende Person.' })
+      : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/settings/author-rule/confirm', 'POST'); toast('Bestätigt. Die Regel gilt ab sofort.'); settingsPage(); } catch (e) { fail(e); } } })) : null;
+  return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
+    try { const x = await api('/api/settings/author-rule', 'PUT', { value: pick });
+      toast(x.pending ? 'Beantragt. Die Lockerung gilt, sobald eine zweite administrierende Person bestätigt.' : 'Gespeichert. Die Regel gilt ab sofort.', x.pending ? 'warn' : 'ok'); settingsPage(); } catch (e) { fail(e); } } },
+    h('h2', { text: 'Freigabe im Vier-Augen-Prinzip' }),
+    h('p', { text: 'Diese Regel legt fest, ob jemand, der an einem Release oder Eintrag mitgeschrieben hat, ihn selbst freigeben darf. Nur Administratoren können sie ändern.' }),
+    h('div', { class: 'msg warn' }, h('strong', { text: 'Hinweis für regulierte Kunden: ' }),
+      'Für Banken unter FINMA-Aufsicht und für ISO-27001-Betriebe ist das Vier-Augen-Prinzip bei Freigaben meist Pflicht. Lassen Sie die Regel auf «Streng», ausser Ihre Weisungen erlauben Ausnahmen. ',
+      'Jede Änderung dieser Regel steht im Audit-Trail. Eine Lockerung wird erst wirksam, wenn eine zweite administrierende Person sie bestätigt (gibt es nur einen Administrator, gilt sie sofort). Eine Verschärfung gilt sofort.'),
+    pending,
+    h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Darf ein Mitautor freigeben?' }), box),
+    h('p', { class: 'muted', text: 'Aktiv ist jetzt: ' + r.value + '.' }),
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
 }
 
@@ -1192,7 +1243,7 @@ function helpPage() {
     ['Auf dem Board bearbeiten', 'Ein Klick auf eine Karte öffnet rechts das Detail-Panel mit den Texten für IT, Fachbereich und Management, dem Überblick und den Kommentaren. Mit @Benutzername holen Sie Kolleginnen und Kollegen dazu. Ist ein Assistent eingerichtet, schlägt er die Texte für Fachbereich und Management vor.'],
     ['Einführung planen', 'Im Kalender sehen Sie Freeze-Fenster, Wartungstage und andere Releases. Wählen Sie ein Datum, prüft das Tool Konflikte, bevor Sie das Release verschieben.'],
     ['Gates erfüllen', 'Das Cockpit zeigt, was vor dem Go erfüllt sein muss: vollständige Einträge, getesteter Rollback bei hohem Risiko, geprüfte Einträge, kein Freeze am Einführungstag und Texte für alle Zielgruppen. «Was jetzt zu tun ist» nennt, wer was erledigen muss.'],
-    ['Go oder No-Go', 'Sind alle Gates grün, erteilt eine Person mit der Rolle Freigeber das Go. Das versiegelt die Fassung mit einem Prüfwert. Wer mitgeschrieben hat, darf nicht freigeben. Ein No-Go braucht eine Begründung.'],
+    ['Go oder No-Go', 'Sind alle Gates grün, erteilt eine Person mit der Rolle Freigeber das Go. Das versiegelt die Fassung mit einem Prüfwert. Wer mitgeschrieben hat, darf je nach Einstellung unter «Freigabe» nicht oder nur mit Begründung freigeben. Ein No-Go braucht eine Begründung.'],
     ['Verteilen und Kenntnisnahme', 'Unter «Verteilen» erfassen Sie Empfänger je Zielgruppe. Jede Person erhält einen eigenen Link, liest ihre Fassung ohne Anmeldung, bestätigt «gelesen und verstanden» oder stellt eine Frage. Das Cockpit zählt die Bestätigungen.'],
     ['Nachweisen', 'Im Prüfer-Modus prüfen Sie Siegel und Audit-Kette, laden das Nachweis-Paket als ZIP und sehen mit der Zeitreise jeden früheren Stand. Externe Prüfer erhalten einen befristeten Lese-Link.']];
   const faq = [['Warum ist «Go erteilen» gesperrt?', 'Neben dem Knopf steht der Grund: offene Gates, fehlende Rolle Freigeber oder Sie haben selbst an diesem Release geschrieben.'],

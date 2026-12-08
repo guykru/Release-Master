@@ -104,6 +104,7 @@ const PW = 'beispiel-passwort-1234';
   await admin.locator('.preview').first().waitFor(); await shot(admin, 'import');
   await admin.goto(BASE + '/#/einstellungen'); await admin.getByRole('button', { name: 'Benutzer und Rollen' }).click(); await admin.locator('tbody tr').first().waitFor(); await shot(admin, 'benutzer');
   await admin.getByRole('button', { name: 'Anmeldung' }).click(); await admin.locator('.choice').first().waitFor(); await shot(admin, 'einstellungen');
+  await admin.getByRole('button', { name: 'Freigabe', exact: true }).click(); await admin.getByText('Darf ein Mitautor freigeben?').waitFor(); await shot(admin, 'freigaberegel');
 
   // Sicherung: automatische Sicherung in einen Ordner, ein Lauf, dann die Vorschau einer Wiederherstellung.
   const folder = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'rm-sicherung-'));

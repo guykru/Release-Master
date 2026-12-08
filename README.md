@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" width="72" alt="Logo von Release Master: Schild mit Zeitleiste">
+
 # Release Master
 
 Web-Tool für Release Notes, das autonom beim Kunden läuft: ein Dienst mit lokaler Datenbank, bedient im
@@ -17,7 +19,7 @@ Die Bilder erzeugt der Bau auf GitHub bei jedem Stand neu aus der laufenden Anwe
 | **Board** | Einträge wandern von Entwurf über In Prüfung nach Freigegeben. Jede Karte zeigt Risiko, Vollständigkeit, Kommentare und wer gerade daran arbeitet. |
 | **Risiko-Ampel** | Aus Auswirkung, Unterbrechung und Rollback berechnet: Niedrig, Mittel oder Hoch. |
 | **Vollständigkeits-Check** | Heat-Ticket, Testnachweis, verantwortliche Person und Rollback. Fehlt etwas, ist die Freigabe gesperrt. |
-| **Vier-Augen-Freigabe** | Wer an einem Release mitgeschrieben hat, kann es nicht freigeben, auch nicht als Administrator. |
+| **Vier-Augen-Freigabe** | Wer an einem Release mitgeschrieben hat, kann es nicht freigeben, auch nicht als Administrator. Ein Administrator kann unter Einstellungen > Freigabe Ausnahmen zulassen: «Streng» (Standard), «Mit Begründung» oder «Aus». Jede Ausnahme steht im Audit-Trail und im versiegelten Dokument; eine Lockerung braucht die Bestätigung einer zweiten administrierenden Person. |
 | **Versiegeltes Archiv** | Die Freigabe friert die Fassung ein und versiegelt sie mit SHA-256, verkettet mit der vorherigen. «Prüfen» rechnet nach. Download als PDF/A (PDFsharp, Schrift DejaVu Sans eingebettet) oder HTML. |
 | **Release-Diff** | Was sich gegenüber der letzten Freigabe oder dem letzten Release des Kunden geändert hat. |
 | **Zielgruppen** | IT-Fassung, Fachfassung für die Bank und Management-Kurzfassung aus demselben Board, druckbar als PDF. |
@@ -43,6 +45,7 @@ Die Bilder erzeugt der Bau auf GitHub bei jedem Stand neu aus der laufenden Anwe
 <td><img src="docs/screenshots/ersteinrichtung.png" alt="Ersteinrichtung"></td></tr>
 <tr><td><img src="docs/screenshots/sicherung.png" alt="Automatische Sicherung"></td>
 <td><img src="docs/screenshots/wiederherstellen.png" alt="Wiederherstellen mit Vorschau"></td></tr>
+<tr><td><img src="docs/screenshots/freigaberegel.png" alt="Einstellung der Freigaberegel"></td><td></td></tr>
 </table>
 
 ## Noch nicht enthalten
@@ -198,3 +201,11 @@ nicht im Programmordner. Gelöscht werden sie nur von Hand, auf dem Mac mit `uni
 dotnet run --project src/ReleaseMaster
 dotnet test tests/ReleaseMaster.Tests
 ```
+
+## Logo
+
+Das Zeichen ist ein Schild mit einer Zeitleiste: frühere Versionen und die aktuelle, freigegebene Fassung.
+Alle Logo-Dateien (SVG für App und README, Favicon, Windows-Symbol `installer/icons/ReleaseMaster.ico`
+für Programm und Setup, macOS-Symbol `installer/icons/ReleaseMaster.icns`) entstehen aus
+`tools/logo/logo.py`. Nach einer Änderung dort `python3 tools/logo/logo.py` ausführen (braucht Pillow und
+Node mit Playwright) und alle erzeugten Dateien einchecken.
