@@ -96,6 +96,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           wix build installer/Package.wxs installer/SetupDialogs.wxs -arch x64 -culture de-DE -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "PublishDir=$PWD\publish" -d "Version=$env:VERSION" -d "Manufacturer=$env:MANUFACTURER" -o "out\ReleaseMaster-$env:VERSION.msi"
+          # Nur für den Test: dieselbe Anwendung als höhere Version, um ein Update zu prüfen (wird nicht veröffentlicht).
+          wix build installer/Package.wxs installer/SetupDialogs.wxs -arch x64 -culture de-DE -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "PublishDir=$PWD\publish" -d "Version=0.99.${{ github.run_number }}" -d "Manufacturer=$env:MANUFACTURER" -o "$env:RUNNER_TEMP\update.msi"
 
       - name: MSI signieren
         if: env.AZURE_CLIENT_ID != ''
@@ -219,18 +221,46 @@ jobs:
           Invoke-RestMethod http://127.0.0.1:5080/api/backup/run -Method Post -WebSession $s | Out-Null
           if (-not (Get-ChildItem C:\rm-sicherung\ReleaseMaster_*.rmbackup)) { "Automatische Sicherung fehlt"; exit 1 }
 
+      - name: Update auf höhere Version prüfen
+        run: |
+          $cfg = "$env:ProgramData\ReleaseMaster\config.json"
+          $hash = (Get-FileHash $cfg).Hash
+          $p = Start-Process msiexec -ArgumentList "/i `"$env:RUNNER_TEMP\update.msi`" /qn /l*v update.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content update.log -Tail 60; exit 1 }
+          $r = $null
+          foreach ($i in 1..30) { try { $r = Invoke-RestMethod http://127.0.0.1:5080/api/health; break } catch { Start-Sleep -Seconds 2 } }
+          if ($null -eq $r -or $r.status -ne 'ok') { "Dienst läuft nach Update nicht"; exit 1 }
+          # Genau eine Version installiert, und zwar die neue; Einrichtung und Daten unverändert.
+          $installed = @(Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -eq 'Release Master')
+          if ($installed.Count -ne 1 -or -not $installed[0].DisplayVersion.StartsWith('0.99.')) { "Update nicht sauber"; $installed | Format-List DisplayName, DisplayVersion; exit 1 }
+          if ((Get-FileHash $cfg).Hash -ne $hash) { "config.json beim Update verändert"; exit 1 }
+          Invoke-RestMethod http://127.0.0.1:5080/api/auth/login -Method Post -ContentType 'application/json' -Body '{"login":"ci","password":"ci-passwort-lang-genug"}' -SessionVariable s | Out-Null
+          if ((Invoke-RestMethod http://127.0.0.1:5080/api/releases -WebSession $s).Count -ne 1) { "Daten nach Update nicht da"; exit 1 }
+          if (-not (Invoke-RestMethod http://127.0.0.1:5080/api/audit/verify -WebSession $s).ok) { "Audit-Kette nach Update gebrochen"; exit 1 }
+          # Zum Schluss deinstallieren: Daten bleiben.
+          $p = Start-Process msiexec -ArgumentList "/x `"$env:RUNNER_TEMP\update.msi`" /qn /l*v remove2.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content remove2.log -Tail 60; exit 1 }
+          if (Get-Service ReleaseMaster -ErrorAction SilentlyContinue) { "Dienst nach Deinstallation noch da"; exit 1 }
+          if (-not (Test-Path "$env:ProgramData\ReleaseMaster\releasemaster.db")) { "Datenbank wurde gelöscht"; exit 1 }
+
       - uses: actions/upload-artifact@v4
         with:
           name: ReleaseMaster-${{ env.VERSION }}
           path: out/*.msi
 
   macos:
-    # Mac-Minuten zählen bei privaten Repositorys zehnfach: nur auf main, bei Versionen (Tag v…) und von Hand.
-    if: github.event_name != 'pull_request'
-    runs-on: macos-latest
+    # Beide Pakete werden auf passender Hardware installiert und geprüft: Apple Silicon und Intel.
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        rid: [osx-arm64, osx-x64]
+        include:
+          - rid: osx-arm64
+            os: macos-latest
+            arch: arm64
+          - rid: osx-x64
+            os: macos-15-intel
+            arch: x86_64
     env:
       VERSION: 0.1.${{ github.run_number }}
       # Signierung und Notarisierung laufen nur, wenn diese Angaben hinterlegt sind (siehe docs/SIGNIERUNG.md).
@@ -304,24 +334,62 @@ jobs:
             mv out/unsigned.pkg "$PKG"
           fi
 
-      - name: Installieren und Dienst prüfen
-        # Die Runner sind arm64; das x64-Paket wird nur gebaut, nicht gestartet.
-        if: matrix.rid == 'osx-arm64'
+      - name: Installieren, Update und Deinstallation prüfen
         run: |
-          sudo installer -pkg out/*.pkg -target /
-          sleep 8
-          curl -fsS http://127.0.0.1:5080/api/health || { sudo cat /Library/Logs/ReleaseMaster.log; exit 1; }
+          set -e
+          PKG=$(ls out/*.pkg)
+          BASE=http://127.0.0.1:5080
+          DATA="/Library/Application Support/ReleaseMaster"
+          wait_up() { for i in $(seq 1 30); do curl -fsS $BASE/api/health && return 0; sleep 2; done; sudo cat /Library/Logs/ReleaseMaster.log; return 1; }
+          login() { rm -f jar; curl -fsS -c jar -H 'Content-Type: application/json' -d '{"login":"ci","password":"ci-passwort-lang-genug"}' $BASE/api/auth/login >/dev/null; }
+          releases() { curl -fsS -b jar $BASE/api/releases | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'; }
+
+          # Installieren: Dienst läuft, Programm hat die richtige Architektur, beide Mac-Programme sind da.
+          sudo installer -pkg "$PKG" -target /
+          wait_up
+          file /usr/local/lib/releasemaster/ReleaseMaster | grep -q "${{ matrix.arch }}" || { file /usr/local/lib/releasemaster/ReleaseMaster; exit 1; }
           test -d "/Applications/Release Master.app" || { echo "Programm fehlt"; exit 1; }
           test -d "/Applications/Release Master deinstallieren.app" || { echo "Deinstallationsprogramm fehlt"; exit 1; }
+          test -f "/Applications/Release Master.app/Contents/Resources/applet.icns" || { echo "Logo fehlt"; exit 1; }
+
+          # Ersteinrichtung und Daten anlegen.
+          curl -fsS -c jar -H 'Content-Type: application/json' -d '{"login":"ci","password":"ci-passwort-lang-genug"}' $BASE/api/setup >/dev/null
+          curl -fsS -b jar -H 'Content-Type: application/json' -d '{"name":"Mac-Test"}' $BASE/api/releases >/dev/null
+          [ "$(releases)" = 1 ] || { echo "Release nicht angelegt"; exit 1; }
+
+          # Update auf eine höhere Version (nur für den Test gebaut): Dienst läuft weiter, Daten bleiben.
+          pkgbuild --root pkgroot --component-plist components.plist --scripts installer/macos/scripts --identifier ch.releasemaster.app --version "0.99.${{ github.run_number }}" --install-location / "$RUNNER_TEMP/update.pkg"
+          sudo installer -pkg "$RUNNER_TEMP/update.pkg" -target /
+          wait_up
+          pkgutil --pkg-info ch.releasemaster.app | grep -q "version: 0.99." || { pkgutil --pkg-info ch.releasemaster.app; exit 1; }
+          login
+          [ "$(releases)" = 1 ] || { echo "Daten nach Update nicht da"; exit 1; }
+          curl -fsS -b jar $BASE/api/audit/verify | grep -q '"ok":true' || { echo "Audit-Kette gebrochen"; exit 1; }
+
+          # Sicherung auf der Kommandozeile.
+          sudo /usr/local/lib/releasemaster/ReleaseMaster backup "$RUNNER_TEMP/mac.rmbackup" --no-password
+          test -s "$RUNNER_TEMP/mac.rmbackup" || { echo "Sicherung fehlt"; exit 1; }
+
           # Deinstallieren ohne --purge: Dienst und Programme weg, Daten bleiben.
           sudo /usr/local/lib/releasemaster/uninstall.sh
           sleep 2
-          ! curl -fsS -m 3 http://127.0.0.1:5080/api/health || { echo "Dienst läuft noch"; exit 1; }
+          ! curl -fsS -m 3 $BASE/api/health || { echo "Dienst läuft noch"; exit 1; }
           test ! -e /Library/LaunchDaemons/ch.releasemaster.service.plist || { echo "LaunchDaemon noch da"; exit 1; }
           test ! -e "/Applications/Release Master.app" || { echo "Programm noch da"; exit 1; }
+          test ! -e "/Applications/Release Master deinstallieren.app" || { echo "Deinstallationsprogramm noch da"; exit 1; }
           test ! -e /usr/local/lib/releasemaster || { echo "Programmverzeichnis noch da"; exit 1; }
           ! pkgutil --pkgs | grep -q ch.releasemaster.app || { echo "Paket noch registriert"; exit 1; }
-          sudo test -f "/Library/Application Support/ReleaseMaster/releasemaster.db" || { echo "Daten gelöscht"; exit 1; }
+          sudo test -f "$DATA/releasemaster.db" || { echo "Daten gelöscht"; exit 1; }
+
+          # Neu installieren: die Daten von vorher sind wieder da.
+          sudo installer -pkg "$PKG" -target /
+          wait_up
+          login
+          [ "$(releases)" = 1 ] || { echo "Daten nach Neuinstallation nicht da"; exit 1; }
+
+          # Deinstallieren mit --purge: auch die Daten sind weg.
+          sudo /usr/local/lib/releasemaster/uninstall.sh --purge
+          sudo test ! -e "$DATA" || { echo "Daten trotz --purge noch da"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:

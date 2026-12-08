@@ -55,7 +55,10 @@ Die Bilder erzeugt der Bau auf GitHub bei jedem Stand neu aus der laufenden Anwe
 
 ## Installieren
 
-Die Installer liegen auf GitHub unter Actions im letzten Lauf «Build Installer» auf `main` als Artefakte (das macOS-Paket wird nur dort und bei Versionen gebaut, nicht bei Pull Requests).
+Die Installer liegen auf GitHub unter Actions im letzten Lauf «Build Installer» auf `main` als Artefakte.
+Jeder Lauf installiert alle Pakete testweise: das Windows-MSI als Einzelplatz und als Server, die beiden
+macOS-Pakete auf Apple Silicon und auf Intel. Geprüft werden jeweils Dienst, Anmeldung, Update auf eine höhere
+Version mit Datenerhalt, Sicherung, Deinstallation (Daten bleiben) und Neuinstallation (Daten wieder da).
 
 **Windows:** MSI ausführen (Administratorrechte nötig). Das Setup bringt alles mit: .NET-Laufzeit,
 Webserver und Datenbank. IIS, SQL Server oder eine eigene .NET-Installation braucht es nicht. Im Setup
