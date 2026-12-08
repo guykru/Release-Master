@@ -65,7 +65,7 @@
         </Control>
         <Control Id="AdminGroupLabel" Type="Text" X="20" Y="174" Width="110" Height="24" Text="AD-Gruppe der Admins (Pflicht bei Windows):" />
         <Control Id="AdminGroupEdit" Type="Edit" X="135" Y="174" Width="215" Height="15" Property="ADMIN_GROUP" />
-        <Control Id="InitialAdminLabel" Type="Text" X="20" Y="202" Width="110" Height="24" Text="Erster Admin (optional, sonst im Browser):" />
+        <Control Id="InitialAdminLabel" Type="Text" X="20" Y="202" Width="110" Height="24" Text="Erster Admin (Pflicht bei SSO, sonst optional):" />
         <Control Id="InitialAdminEdit" Type="Edit" X="135" Y="202" Width="215" Height="15" Property="INITIAL_ADMIN" />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
@@ -77,7 +77,7 @@
       </Dialog>
 
       <Dialog Id="ServerMissingDlg" Width="260" Height="85" Title="Release Master einrichten">
-        <Control Id="Text" Type="Text" X="15" Y="12" Width="230" Height="40" NoPrefix="yes" Text="Bitte bei Windows-Anmeldung die AD-Gruppe der Administratoren angeben." />
+        <Control Id="Text" Type="Text" X="15" Y="12" Width="230" Height="40" NoPrefix="yes" Text="Bitte bei Windows-Anmeldung die AD-Gruppe der Administratoren angeben, bei SSO den ersten Administrator." />
         <Control Id="OK" Type="PushButton" X="102" Y="58" Width="56" Height="17" Default="yes" Cancel="yes" Text="OK">
           <Publish Event="EndDialog" Value="Return" />
         </Control>
@@ -97,8 +97,8 @@
       <Publish Dialog="ServerDlg" Control="Next" Property="AUTH" Value="[AUTH_UI]" Order="1" />
       <Publish Dialog="ServerDlg" Control="Next" Property="WixShellExecTarget" Value="https://localhost:[PORT]" Order="1" Condition="PORT" />
       <Publish Dialog="ServerDlg" Control="Next" Property="WixShellExecTarget" Value="https://localhost" Order="1" Condition="NOT PORT" />
-      <Publish Dialog="ServerDlg" Control="Next" Event="SpawnDialog" Value="ServerMissingDlg" Order="2" Condition="AUTH_UI = &quot;Windows&quot; AND NOT ADMIN_GROUP" />
-      <Publish Dialog="ServerDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="NOT (AUTH_UI = &quot;Windows&quot; AND NOT ADMIN_GROUP)" />
+      <Publish Dialog="ServerDlg" Control="Next" Event="SpawnDialog" Value="ServerMissingDlg" Order="2" Condition="(AUTH_UI = &quot;Windows&quot; AND NOT ADMIN_GROUP) OR (AUTH_UI = &quot;Oidc&quot; AND NOT INITIAL_ADMIN)" />
+      <Publish Dialog="ServerDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="NOT ((AUTH_UI = &quot;Windows&quot; AND NOT ADMIN_GROUP) OR (AUTH_UI = &quot;Oidc&quot; AND NOT INITIAL_ADMIN))" />
 
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ServerDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND MODE_UI = &quot;Server&quot;" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ModeDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND MODE_UI &lt;&gt; &quot;Server&quot;" />

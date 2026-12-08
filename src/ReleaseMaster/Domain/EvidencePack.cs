@@ -70,8 +70,9 @@ public static class EvidencePack
                 db.Query("SELECT name, email, audience, sent_at, opened_at, ack_at, question FROM recipients WHERE release_id=$a ORDER BY audience, name",
                     r => new[] { r.GetString(0), r.GetString(1), DistributionApi.Audiences[r.GetString(2)], r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6) }, releaseId))))),
             ("verlauf.csv", Encoding.UTF8.GetBytes(Csv(new[] { new[] { "zeit", "benutzer", "eintrag", "entfernt", "stand" } }.Concat(
-                db.Query("SELECT ts, user, entry_id, deleted, content FROM entry_history WHERE release_id=$a ORDER BY id",
-                    r => new[] { r.GetString(0), r.GetString(1), r.GetInt64(2).ToString(CultureInfo.InvariantCulture), r.GetInt64(3) == 1 ? "ja" : "nein", r.GetString(4) }, releaseId))))),
+                db.Query("SELECT ts, user, entry_id, deleted, content FROM entry_history WHERE release_id=$a AND ts<=$b ORDER BY id",
+                    r => new[] { r.GetString(0), r.GetString(1), r.GetInt64(2).ToString(CultureInfo.InvariantCulture), r.GetInt64(3) == 1 ? "ja" : "nein", r.GetString(4) },
+                    releaseId, scoped ? s.Ts : "9999"))))),
             ("LIESMICH.txt", Encoding.UTF8.GetBytes(
                 $"Nachweis-Paket Release Master\r\nRelease: {s.Name} {s.Version} · Kunde: {s.Customer}\r\nErstellt: {DateTime.UtcNow:o}\r\n\r\n" +
                 "Inhalt\r\n- release.json: versiegelter Stand, so wie er beim Go eingefroren wurde.\r\n" +
@@ -83,7 +84,7 @@ public static class EvidencePack
                 "  Die Werte stehen unverändert darin, damit sie nachrechenbar bleiben. In Excel nur als Text importieren.\r\n" +
                 "- freigaben.csv: versiegelte Fassungen. Prüfwert = SHA-256(vorheriger Prüfwert + Zeilenumbruch + Inhalt von release.json).\r\n" +
                 "- Übrige CSV-Dateien: Werte, die mit = + - @ beginnen, tragen ein Hochkomma vorne (Schutz vor Formeln in Excel).\r\n" +
-                "- kenntnisnahmen.csv: Empfänger und ihre Bestätigungen.\r\n- verlauf.csv: jede Änderung an Einträgen dieses Release.\r\n\r\n" +
+                "- kenntnisnahmen.csv: Empfänger und ihre Bestätigungen.\r\n- verlauf.csv: " + (scoped ? "jede Änderung an Einträgen dieses Release bis zur versiegelten Fassung" : "jede Änderung an Einträgen dieses Release") + ".\r\n\r\n" +
                 "Prüfen: sha256sum -c SHA256SUMS.txt (Linux, macOS) oder Get-FileHash in PowerShell.\r\n")),
         };
         var sums = string.Join("\n", files.Select(f => Convert.ToHexString(SHA256.HashData(f.Data)).ToLowerInvariant() + "  " + f.Name)) + "\n";
@@ -113,9 +114,11 @@ public static class EvidencePack
     }
 
     /// <summary>Stand eines Release zu einem Zeitpunkt, aus dem Verlauf der Einträge.</summary>
-    public static object At(Db db, long releaseId, DateTime when)
+    /// <param name="until">Für externe Prüfer: nichts nach diesem Zeitpunkt zeigen (die letzte versiegelte Fassung).</param>
+    public static object At(Db db, long releaseId, DateTime when, string? until = null)
     {
         var ts = when.ToUniversalTime().ToString("o");
+        if (until is not null && string.CompareOrdinal(ts, until) > 0) ts = until;
         var rows = db.Query("""
             SELECT h.entry_id, h.deleted, h.content, h.ts, h.user FROM entry_history h
             WHERE h.release_id=$a AND h.ts<=$b AND h.id = (SELECT MAX(id) FROM entry_history x WHERE x.entry_id=h.entry_id AND x.release_id=$a AND x.ts<=$b)
@@ -133,7 +136,8 @@ public static class EvidencePack
         }).ToList();
         var seals = db.Query("SELECT version, ts, approved_by FROM seals WHERE release_id=$a AND ts<=$b ORDER BY id", r => new { version = r.GetString(0), ts = r.GetString(1), approvedBy = r.GetString(2) }, releaseId, ts);
         var acks = db.Query("SELECT COUNT(*) FROM recipients WHERE release_id=$a AND ack_at<>'' AND ack_at<=$b", r => r.GetInt32(0), releaseId, ts).Single();
-        var marks = db.Query("SELECT ts FROM entry_history WHERE release_id=$a UNION SELECT ts FROM seals WHERE release_id=$a ORDER BY 1", r => r.GetString(0), releaseId);
+        var marks = db.Query("SELECT ts FROM entry_history WHERE release_id=$a UNION SELECT ts FROM seals WHERE release_id=$a ORDER BY 1", r => r.GetString(0), releaseId)
+            .Where(m => until is null || string.CompareOrdinal(m, until) <= 0).ToList();
         return new
         {
             ts, entries, seals, acks, marks,

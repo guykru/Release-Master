@@ -184,8 +184,7 @@ public static class BackupApi
         if (ctx.User.HasClaim(c => c.Type == AuthSetup.ActiveClaim) && ctx.User.IsInRole(Roles.Admin)) return null;
         var setup = state.Mode == AuthModes.Local && !Users.Any(db);
         if (!setup) return ctx.User.Identity?.IsAuthenticated == true ? Http.Fail(403, "Nur für Administratoren.") : Results.Unauthorized();
-        var remote = ctx.Connection.RemoteIpAddress;
-        if (remote is not null && IPAddress.IsLoopback(remote)) return null;
+        if (AuthSetup.TrustedLocal(ctx, ctx.RequestServices.GetRequiredService<IConfiguration>())) return null;
         var code = ctx.Request.Headers[SetupCodeHeader].ToString().Trim().ToUpperInvariant();
         var expected = AuthSetup.EnsureSetupCode(dataDir);
         return code.Length > 0 && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(

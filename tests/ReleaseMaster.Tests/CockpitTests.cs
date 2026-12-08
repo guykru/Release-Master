@@ -176,6 +176,7 @@ public sealed class MigrationTests
             tx.Exec("""
                 ALTER TABLE entries DROP COLUMN text_mgmt; ALTER TABLE releases DROP COLUMN nogo_reason; ALTER TABLE releases DROP COLUMN archived_at;
                 DROP TABLE freeze_windows; DROP TABLE calendar_events; DROP TABLE recipients; DROP TABLE auditor_links; DROP TABLE entry_history; DROP TABLE release_apps; DROP TABLE applications; DROP TABLE import_templates; DROP TABLE list_rows; DROP TABLE lists;
+                ALTER TABLE users DROP COLUMN session_stamp; ALTER TABLE users DROP COLUMN pending_change; ALTER TABLE users DROP COLUMN pending_change_by; ALTER TABLE users DROP COLUMN pending_hash;
                 PRAGMA user_version = 2;
                 """);
             return 0;

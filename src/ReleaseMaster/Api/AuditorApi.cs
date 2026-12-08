@@ -41,12 +41,14 @@ public static class AuditorApi
 
     private static string SafeName(string s) => new(s.Select(c => char.IsLetterOrDigit(c) || c is '-' or '.' ? c : '_').ToArray());
 
-    private static IResult At(Db db, long id, string? ts)
+    /// <param name="sealedOnly">Externe Prüfer sehen nur, was versiegelt ist: keine Entwürfe und Änderungen nach der letzten Fassung.</param>
+    private static IResult At(Db db, long id, string? ts, bool sealedOnly = false)
     {
         if (ReleaseApi.Get(db, id) is null) return Results.NotFound();
         if (!DateTime.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var when))
             return Results.BadRequest("Zeitpunkt im Format JJJJ-MM-TTThh:mm:ssZ angeben");
-        return Results.Ok(EvidencePack.At(db, id, when));
+        var until = sealedOnly ? db.Query("SELECT ts FROM seals WHERE release_id=$a ORDER BY id DESC LIMIT 1", r => r.GetString(0), id).FirstOrDefault() ?? "" : null;
+        return Results.Ok(EvidencePack.At(db, id, when, until));
     }
 
     private static object Verify(Db db, string? customer = null)
@@ -121,6 +123,6 @@ public static class AuditorApi
 
         app.MapGet("/api/public/audit/releases/{id:long}/at", (long id, string? ts, HttpContext ctx, Db db) =>
             Auditor(db, ctx, $"Zeitreise Release #{id} {ts}") is not { } link ? Results.Unauthorized()
-            : !Visible(db, link, id) ? Results.NotFound() : At(db, id, ts)).AllowAnonymous();
+            : !Visible(db, link, id) ? Results.NotFound() : At(db, id, ts, sealedOnly: true)).AllowAnonymous();
     }
 }

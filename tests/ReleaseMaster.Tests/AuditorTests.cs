@@ -166,4 +166,21 @@ public sealed class AuditorTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.True(now.GetProperty("marks").GetArrayLength() >= 2);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync($"/api/releases/{rid}/at?ts=gestern")).StatusCode);
     }
+
+    [Fact]
+    public async Task Pruefer_sieht_keine_Entwuerfe_nach_der_letzten_versiegelten_Fassung()
+    {
+        var (rid, _) = await Flow.SealedRelease(app, "Nach dem Siegel geändert");
+        var admin = app.Admin();
+        await Flow.Entry(admin, rid, Flow.Complete("Geheimer Entwurf nach dem Siegel"));
+        var (_, token) = await NewLink();
+        var c = Auditor(token);
+        var seen = await c.GetStringAsync($"/api/public/audit/releases/{rid}/at?ts=2099-01-01T00:00:00Z");
+        Assert.DoesNotContain("Geheimer Entwurf", seen);
+        // Intern bleibt der ganze Verlauf sichtbar.
+        Assert.Contains("Geheimer Entwurf", await admin.GetStringAsync($"/api/releases/{rid}/at?ts=2099-01-01T00:00:00Z"));
+        using var zip = new System.IO.Compression.ZipArchive(await c.GetStreamAsync($"/api/public/audit/releases/{rid}/evidence"));
+        using var verlauf = new StreamReader(zip.GetEntry("verlauf.csv")!.Open());
+        Assert.DoesNotContain("Geheimer Entwurf", verlauf.ReadToEnd());
+    }
 }
