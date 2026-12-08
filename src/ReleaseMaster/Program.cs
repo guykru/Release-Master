@@ -1,5 +1,10 @@
 using Microsoft.AspNetCore.HostFiltering;
 using ReleaseMaster;
+using ReleaseMaster.Setup;
+
+// Vom Setup aufgerufen: schreibt die Startkonfiguration und beendet sich.
+if (args is ["configure", ..])
+    return ConfigureCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default);
 
 // Als Windows-Dienst ist das Arbeitsverzeichnis System32, deshalb den Inhalt neben der EXE suchen.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -25,10 +30,7 @@ builder.WebHost.ConfigureKestrel(o =>
     o.Limits.MaxRequestBodySize = 1024 * 1024;
 });
 
-var dataDir = builder.Configuration["DataDir"]
-    ?? (OperatingSystem.IsMacOS()
-        ? "/Library/Application Support/ReleaseMaster"
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReleaseMaster"));
+var dataDir = builder.Configuration["DataDir"] ?? DataDir.Default;
 DataDir.EnsureProtected(dataDir);
 var db = new Db(Path.Combine(dataDir, "releasemaster.db"));
 db.Init();
@@ -135,6 +137,7 @@ app.MapGet("/api/audit", (Db d) => d.Query(
 app.MapGet("/api/audit/verify", (Db d) => d.VerifyAudit());
 
 app.Run();
+return 0;
 
 /// <summary>Grenzen für Eingaben. Die Kategorien müssen zur Auswahl in wwwroot/app.js passen.</summary>
 static class Limits
