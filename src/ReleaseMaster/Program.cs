@@ -14,7 +14,9 @@ if (string.IsNullOrEmpty(builder.Configuration["Urls"]))
     builder.WebHost.UseUrls("http://127.0.0.1:5080");
 
 var dataDir = builder.Configuration["DataDir"]
-    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReleaseMaster");
+    ?? (OperatingSystem.IsMacOS()
+        ? "/Library/Application Support/ReleaseMaster"
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReleaseMaster"));
 Directory.CreateDirectory(dataDir);
 var db = new Db(Path.Combine(dataDir, "releasemaster.db"));
 db.Init();

@@ -1,0 +1,7 @@
+#!/bin/sh
+mkdir -p "/Library/Application Support/ReleaseMaster"
+chown root:wheel /Library/LaunchDaemons/ch.releasemaster.service.plist
+chmod 644 /Library/LaunchDaemons/ch.releasemaster.service.plist
+chmod 755 /usr/local/lib/releasemaster/ReleaseMaster
+launchctl bootstrap system /Library/LaunchDaemons/ch.releasemaster.service.plist
+exit 0

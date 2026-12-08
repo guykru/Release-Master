@@ -1,0 +1,4 @@
+#!/bin/sh
+# Laufenden Dienst vor dem Update anhalten.
+launchctl bootout system/ch.releasemaster.service 2>/dev/null || true
+exit 0
