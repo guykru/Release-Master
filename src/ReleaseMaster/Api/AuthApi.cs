@@ -100,7 +100,7 @@ public static class AuthApi
 
         app.MapGet("/api/presence", (string? where, ClaimsPrincipal u) =>
         {
-            Presence.Touch(u.Login(), u.Display(), where);
+            Presence.Touch(u.Login(), u.Display(), where is { Length: > 100 } ? where[..100] : where);
             return Presence.Active();
         });
     }

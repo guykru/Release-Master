@@ -1,20 +1,53 @@
 # Release Master
 
 Web-Tool für Release Notes, das autonom beim Kunden läuft: ein Dienst mit lokaler Datenbank, bedient im
-Browser. Für Windows und macOS.
+Browser von mehreren Personen gleichzeitig. Für Windows und macOS. Gedacht für IT-Dienstleister mit
+ISO 27001 und Bankkunden unter FINMA: Audit-Trail, Vier-Augen-Freigabe und versiegelte Fassungen.
 
-![Übersicht mit Releases und Audit-Trail](docs/screenshots/uebersicht.png)
+![Board mit Risiko-Ampel, Vollständigkeit und Kommentaren](docs/screenshots/board.png)
 
-![Einträge eines Release bearbeiten](docs/screenshots/release.png)
+Die Bilder erzeugt der Bau auf GitHub bei jedem Stand neu aus der laufenden Anwendung
+(`tools/screenshots.js`).
 
-Die Bilder erzeugt der Bau auf GitHub bei jedem Stand neu aus der laufenden Anwendung.
+## Was die App kann
 
-## Stand
+| | |
+|---|---|
+| **Übersicht und Zeitleiste** | Alle Releases mit Status, Risiko und Vollständigkeit; pro Kunde in zeitlicher Folge. |
+| **Board** | Einträge wandern von Entwurf über In Prüfung nach Freigegeben. Jede Karte zeigt Risiko, Vollständigkeit, Kommentare und wer gerade daran arbeitet. |
+| **Risiko-Ampel** | Aus Auswirkung, Unterbrechung und Rollback berechnet: Niedrig, Mittel oder Hoch. |
+| **Vollständigkeits-Check** | Heat-Ticket, Testnachweis, verantwortliche Person und Rollback. Fehlt etwas, ist die Freigabe gesperrt. |
+| **Vier-Augen-Freigabe** | Wer an einem Release mitgeschrieben hat, kann es nicht freigeben, auch nicht als Administrator. |
+| **Versiegeltes Archiv** | Die Freigabe friert die Fassung ein und versiegelt sie mit SHA-256, verkettet mit der vorherigen. «Prüfen» rechnet nach. |
+| **Release-Diff** | Was sich gegenüber der letzten Freigabe oder dem letzten Release des Kunden geändert hat. |
+| **Zielgruppen** | IT-Fassung, Fachfassung für die Bank und Management-Kurzfassung aus demselben Board, druckbar als PDF. |
+| **Import-Vorschau** | Word (.docx), Excel (.xlsx) und CSV werden auf dem Server ausgelesen. Jeder erkannte Eintrag erhält eine Ampel für die Sicherheit der Erkennung. |
+| **Kommentare** | Direkt am Eintrag, mit `@Benutzername`. |
+| **Mehrbenutzer** | Anmeldung wahlweise per Windows (Active Directory), SSO (Entra ID oder anderer OpenID-Connect-Anbieter) oder eigenen Benutzern. Rollen Leser, Autor, Prüfer, Freigeber, Administrator. Gleichzeitiges Bearbeiten ohne Überschreiben (Sperre und Revisionen). |
+| **Einstellungen** | Zahnrad oben rechts: Benutzer und Rollen, Anmeldung, Zertifikate, Heat-Anbindung, Import, Archiv. |
+| **Anleitung** | Info-Knopf oben rechts. |
 
-Grundgerüst. Vorhanden sind Releases anlegen, Einträge bearbeiten und ein verketteter Audit-Trail.
+<table>
+<tr><td><img src="docs/screenshots/eintrag.png" alt="Eintrag mit Risikobewertung, Vollständigkeit und Kommentaren"></td>
+<td><img src="docs/screenshots/vollstaendigkeit.png" alt="Vollständigkeits-Check vor der Freigabe"></td></tr>
+<tr><td><img src="docs/screenshots/diff.png" alt="Release-Diff"></td>
+<td><img src="docs/screenshots/zielgruppen.png" alt="Management-Kurzfassung"></td></tr>
+<tr><td><img src="docs/screenshots/import.png" alt="Import-Vorschau mit Ampel"></td>
+<td><img src="docs/screenshots/archiv.png" alt="Versiegeltes Archiv"></td></tr>
+<tr><td><img src="docs/screenshots/uebersicht.png" alt="Übersicht"></td>
+<td><img src="docs/screenshots/zeitleiste.png" alt="Zeitleiste pro Kunde"></td></tr>
+<tr><td><img src="docs/screenshots/benutzer.png" alt="Benutzer und Rollen"></td>
+<td><img src="docs/screenshots/einstellungen.png" alt="Anmeldeart wählen"></td></tr>
+<tr><td><img src="docs/screenshots/anleitung.png" alt="Anleitung"></td>
+<td><img src="docs/screenshots/ersteinrichtung.png" alt="Ersteinrichtung"></td></tr>
+</table>
 
-Noch nicht vorhanden: Anmeldung und Rollen, Freigabe im 4-Augen-Prinzip, Dokumenten-Import (Word, PDF,
-Excel), Heat-Anbindung, PDF-Export. Ohne Anmeldung ist der Dienst bewusst nur lokal erreichbar.
+## Noch nicht enthalten
+
+- PDF/A-Archiv: Die versiegelte Fassung liegt als JSON in der Datenbank und lässt sich als HTML
+  herunterladen und drucken. Für echtes PDF/A braucht es eine Bibliothek; der Entscheid steht aus.
+- PDF-Import (ebenfalls eine Bibliothek) und der Abgleich mit Heat selbst (die Einstellungen sind da).
+- Zweiter Faktor für eigene Benutzer.
 
 ## Installieren
 
@@ -30,24 +63,48 @@ installieren, dann http://localhost:5080 öffnen. Daten liegen in
 Solange keine Zertifikate hinterlegt sind, sind die Installer unsigniert und beide Systeme warnen beim
 Öffnen. Was zu hinterlegen ist, steht in [docs/SIGNIERUNG.md](docs/SIGNIERUNG.md).
 
+## Erster Start
+
+Mit eigenen Benutzern (Vorgabe) führt die App beim ersten Aufruf durch die **Ersteinrichtung** und legt
+den ersten Administrator an. Auf dem Server selbst geht das direkt; von einem anderen Rechner aus braucht
+es den Code aus der Datei `ersteinrichtung.txt` im Datenverzeichnis (er steht auch im Protokoll des
+Dienstes). Danach unter Einstellungen weitere Benutzer anlegen.
+
+Solange es nur einen Administrator gibt, gelten neue Rollen sofort. Sobald es einen zweiten gibt, wird
+eine neue Freigeber- oder Administratorrolle erst wirksam, wenn eine andere administrierende Person sie
+bestätigt.
+
+## Anmeldung einstellen
+
+Die Anmeldeart steht in `Auth:Mode` (Konfigurationsdatei des Setups oder Umgebungsvariable `Auth__Mode`)
+und lässt sich unter Einstellungen › Anmeldung ändern. Ein Wechsel gilt nach einem Neustart des Dienstes.
+
+| `Auth:Mode` | Weitere Schlüssel |
+|---|---|
+| `Local` (Vorgabe) | `Auth:InitialAdmin`: Benutzername des ersten Administrators (optional) |
+| `Windows` | `Auth:AdminGroup`: AD-Gruppe, deren Mitglieder Administrator sind. Alle anderen werden bei der ersten Anmeldung als Leser angelegt. |
+| `Oidc` | `Auth:Oidc:Authority`, `Auth:Oidc:ClientId`, `Auth:Oidc:ClientSecret`; Rückruf-Adresse `/signin-oidc`. `Auth:InitialAdmin` wird Administrator. |
+
 ## Betrieb
 
 - Der Dienst nimmt nur Anfragen an `localhost`, `127.0.0.1` und `[::1]` an. Für den Serverbetrieb müssen
-  `Urls` und `AllowedHosts` (Namen mit `;` getrennt) gesetzt werden, zum Beispiel als Umgebungsvariablen
-  des Dienstes. Solange es keine Anmeldung gibt, ist davon abzuraten.
-- Das Datenverzeichnis ist nur für den Dienst und Administratoren zugänglich.
-- Der Audit-Trail lässt sich nur ergänzen. `GET /api/audit/verify` rechnet die Kette nach und meldet den
-  ersten Eintrag, der nicht mehr stimmt. Abgeschnittene letzte Einträge erkennt die Prüfung nicht.
+  `Urls` und `AllowedHosts` (Namen mit `;` getrennt) gesetzt werden; das übernimmt das Setup.
+- Alle Schnittstellen ausser `/api/health`, `/api/auth/*` und `/api/setup` verlangen eine Anmeldung.
+- Das Datenverzeichnis ist nur für den Dienst und Administratoren zugänglich. Es enthält die Datenbank,
+  die Schlüssel für die Anmelde-Cookies (`keys`) und bis zur Ersteinrichtung `ersteinrichtung.txt`.
+- Der Audit-Trail und die versiegelten Fassungen lassen sich nur ergänzen. `GET /api/audit/verify` und
+  «Prüfen» im Archiv rechnen die Ketten nach.
 
 ## Aufbau
 
-- `src/ReleaseMaster`: Dienst (.NET 8, ASP.NET Core, SQLite) und Oberfläche (`wwwroot`).
-- `tests/ReleaseMaster.Tests`: automatische Tests für Schnittstelle, Audit-Trail und Datenbank.
-- `installer/Package.wxs`: Windows-MSI (WiX 5), installiert und startet den Dienst.
-- `installer/macos`: macOS-Paket mit Hintergrunddienst (launchd).
+- `src/ReleaseMaster`: Dienst (.NET 8, ASP.NET Core, SQLite).
+  - `Auth/`: Anmeldung, Rollen, Passwörter. `Domain/`: Risiko, Vollständigkeit, Siegel, Diff, Import.
+  - `Api/`: Schnittstellen nach Bereich. `wwwroot/`: Oberfläche (eine Seite, ohne eingebetteten Code).
+- `tests/ReleaseMaster.Tests`: automatische Tests für Schnittstelle, Rechte, Audit-Trail, Siegel und Import.
+- `installer/Package.wxs`: Windows-MSI (WiX 5). `installer/macos`: macOS-Paket (launchd).
 - `.github/workflows/build.yml`: testet, baut beide Installer, signiert (falls eingerichtet), installiert
-  testweise, prüft den Dienst und aktualisiert die Bilder oben.
-- `tools/screenshots.js`: erzeugt die Bilder.
+  testweise, prüft den Dienst und aktualisiert die Bilder.
+- `docs/superpowers/`: Spezifikation und Umsetzungsplan.
 
 ## Lokal starten und testen
 
