@@ -12,6 +12,11 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="8.0.34" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="8.0.34" />
+    <PackageReference Include="PDFsharp" Version="6.2.4" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Schrift für PDF/A, wird ins Programm eingebettet. Lizenz: Fonts/LICENSE-DejaVu.txt -->
+    <EmbeddedResource Include="Fonts\*.ttf" LogicalName="ReleaseMaster.Fonts.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <!-- Die Oberfläche liegt neben dem Programm (ContentRootPath), also auch bei "dotnet run" und in den Tests. -->
