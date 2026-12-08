@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
 using ReleaseMaster.Setup;
@@ -159,6 +160,88 @@ public sealed class ConfigureTests : IDisposable
         var before = File.ReadAllBytes(ConfigPath);
         Assert.Equal(1, ConfigureCommand.Run(["--port", "abc"], _dir));
         Assert.Equal(before, File.ReadAllBytes(ConfigPath));
+    }
+
+    [Theory]
+    [InlineData("*")]
+    [InlineData("a;b")]
+    [InlineData("https://rm.bank.local")]
+    [InlineData("rm bank")]
+    public void ParseArgs_RejectsInvalidHostName(string host) =>
+        Assert.Throws<SetupException>(() => SetupOptions.Parse(["--host", host]));
+
+    [Fact]
+    public void ParseArgs_AcceptsDnsName() =>
+        Assert.Equal("rm-01.bank.local", SetupOptions.Parse(["--host", "rm-01.bank.local"]).HostName);
+
+    [Fact]
+    public void Configure_ToleratesCommentsInExistingFile()
+    {
+        Apply("--mode", "Server", "--admin-group", "RM-Admins");
+        File.WriteAllText(ConfigPath, File.ReadAllText(ConfigPath).Replace("{\n  \"Server\"", "{\n  // vom Admin\n  \"Server\"") .TrimEnd().TrimEnd('}') + ",}");
+        Apply("--port", "9443");
+        Assert.Equal(9443, (int)Config()["Server"]!["Port"]!);
+    }
+
+    [Fact]
+    public void Configure_ReturnsWhetherSomethingChanged()
+    {
+        Assert.True(ConfigureCommand.Apply(SetupOptions.Parse([]), _dir, _ => false, Fqdn));
+        Assert.False(ConfigureCommand.Apply(SetupOptions.Parse([]), _dir, _ => false, Fqdn));
+        Assert.True(ConfigureCommand.Apply(SetupOptions.Parse(["--port", "6000"]), _dir, _ => false, Fqdn));
+    }
+
+    [Fact]
+    public void Rollback_RestoresPreviousFile()
+    {
+        Apply("--mode", "Server", "--port", "8443", "--admin-group", "RM-Admins");
+        var before = File.ReadAllBytes(ConfigPath);
+        Apply("--port", "9443");
+        ConfigureCommand.Rollback(_dir);
+        Assert.Equal(before, File.ReadAllBytes(ConfigPath));
+    }
+
+    [Fact]
+    public void Rollback_AfterFirstWrite_RemovesFile()
+    {
+        Apply("--mode", "Server", "--admin-group", "RM-Admins");
+        ConfigureCommand.Rollback(_dir);
+        Assert.False(File.Exists(ConfigPath));
+    }
+
+    [Fact]
+    public void Rollback_WithoutChange_KeepsFile()
+    {
+        Apply("--mode", "Server", "--admin-group", "RM-Admins");
+        File.Delete(ConfigPath + ".bak");
+        File.Delete(ConfigPath + ".new");
+        var before = File.ReadAllBytes(ConfigPath);
+        Apply();
+        ConfigureCommand.Rollback(_dir);
+        Assert.Equal(before, File.ReadAllBytes(ConfigPath));
+    }
+
+    [Fact]
+    public void Run_LogsUnexpectedErrors()
+    {
+        File.WriteAllText(ConfigPath, "{ kaputt");
+        Assert.Equal(1, ConfigureCommand.Run(["--port", "9443"], _dir));
+        Assert.Contains("fehlgeschlagen", File.ReadAllText(Path.Combine(_dir, "setup.log")));
+    }
+
+    [Fact]
+    public void ConfigSource_SitsAboveAppsettingsBelowUnprefixedEnv()
+    {
+        var b = new Microsoft.Extensions.Configuration.ConfigurationBuilder();
+        b.AddEnvironmentVariables("ASPNETCORE_");
+        b.AddInMemoryCollection(new Dictionary<string, string?> { ["Server:Port"] = "1111" }); // steht für appsettings.json
+        b.AddEnvironmentVariables();
+        b.AddInMemoryCollection(new Dictionary<string, string?> { ["Server:Mode"] = "Desktop" }); // Befehlszeile
+        Apply("--mode", "Server", "--port", "8443", "--admin-group", "RM-Admins");
+        AppConfig.AddTo(b, ConfigPath);
+        var c = b.Build();
+        Assert.Equal("8443", c["Server:Port"]);
+        Assert.Equal("Desktop", c["Server:Mode"]);
     }
 
     private static IEnumerable<string> SanNames(X509Certificate2 c) =>

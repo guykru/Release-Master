@@ -46,14 +46,16 @@ msiexec /i ReleaseMaster.msi /qn MODE=Server PORT=443 HOSTNAME=releases.bank.loc
 | `PORT` | Standard 5080 (Einzelplatz) bzw. 443 (Server) |
 | `HOSTNAME` | DNS-Name, unter dem der Server erreichbar ist |
 | `CERT_THUMBPRINT` | Zertifikat aus «Lokaler Computer\Eigene Zertifikate» mit privatem Schlüssel |
-| `CERT_PATH`, `CERT_PASSWORD` | alternativ eine PFX-Datei |
 | `AUTH` | `Windows`, `Oidc` oder `Local` |
 | `ADMIN_GROUP` | AD-Gruppe der Administratoren (Pflicht bei `Windows` auf einem Server) |
 | `INITIAL_ADMIN` | erster Administrator (Pflicht bei `Local`) |
 
-Ohne Zertifikat erzeugt das Setup ein selbstsigniertes; Browser warnen dann, bis ein echtes hinterlegt ist.
-Ein Update oder eine Reparatur ohne Angaben ändert die Einrichtung nicht. Bricht das Setup ab, steht der
-Grund in `C:\ProgramData\ReleaseMaster\setup.log`.
+Eine PFX-Datei statt eines Zertifikats aus dem Speicher wird nach der Installation mit
+`ReleaseMaster.exe configure --cert-path <Datei> --cert-password <Passwort>` hinterlegt, damit das Passwort
+nicht in Installationsprotokollen landet. Ohne Zertifikat erzeugt das Setup ein selbstsigniertes; Browser warnen dann, bis ein echtes hinterlegt ist.
+Ein Update oder eine Reparatur ohne Angaben ändert die Einrichtung nicht, auch nicht die Firewallregel.
+Scheitert die Installation, etwa weil der Port belegt ist, wird die vorherige Einrichtung wiederhergestellt.
+Bricht das Setup ab, steht der Grund in `C:\ProgramData\ReleaseMaster\setup.log`.
 
 **Wichtig:** Solange die Anmeldung noch nicht eingebaut ist, lauscht auch ein Server nur auf
 `https://127.0.0.1:<Port>`. Im Netz erreichbar wird er automatisch mit der Version, welche die Anmeldung

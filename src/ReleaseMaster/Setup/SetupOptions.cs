@@ -27,7 +27,7 @@ public sealed record SetupOptions(
             {
                 "--mode" => o with { Mode = OneOf(value, Modes, "Modus") },
                 "--port" => o with { Port = ParsePort(value) },
-                "--host" => o with { HostName = value },
+                "--host" => o with { HostName = ParseHostName(value) },
                 "--cert-thumbprint" => o with { CertThumbprint = NormalizeThumbprint(value) },
                 "--cert-path" => o with { CertPath = value },
                 "--cert-password" => o with { CertPassword = value },
@@ -43,6 +43,12 @@ public sealed record SetupOptions(
     private static string OneOf(string value, string[] allowed, string what) =>
         allowed.FirstOrDefault(a => a.Equals(value, StringComparison.OrdinalIgnoreCase))
         ?? throw new SetupException($"{what} «{value}» ist ungültig. Erlaubt: {string.Join(", ", allowed)}.");
+
+    // DNS-Name: Labels aus Buchstaben, Ziffern und Bindestrich, durch Punkte getrennt. Kein «*», kein «;», keine URL.
+    private static readonly Regex DnsName = new(@"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$");
+
+    private static string ParseHostName(string value) =>
+        DnsName.IsMatch(value) ? value : throw new SetupException($"Adresse «{value}» ist kein gültiger DNS-Name, z. B. releases.bank.local (ohne https:// und Port).");
 
     private static int ParsePort(string value) =>
         int.TryParse(value, out var p) && p is >= 1 and <= 65535

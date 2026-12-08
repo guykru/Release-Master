@@ -102,6 +102,17 @@ jobs:
         run: |
           $msi = (Get-ChildItem out\*.msi).FullName
           $cfg = "$env:ProgramData\ReleaseMaster\config.json"
+          # Scheitert der Dienststart (Port belegt), wird die Einrichtung zurückgesetzt: config.json wie vorher, keine Firewallregel.
+          $before = (Get-FileHash $cfg).Hash
+          $blocker = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 8444)
+          $blocker.Start()
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn REINSTALL=ALL REINSTALLMODE=vomus MODE=Server PORT=8444 ADMIN_GROUP=RM-Admins /l*v busy.log" -Wait -PassThru
+          $blocker.Stop()
+          if ($p.ExitCode -eq 0) { "Installation trotz belegtem Port erfolgreich"; exit 1 }
+          if ((Get-FileHash $cfg).Hash -ne $before) { "config.json nicht zurückgesetzt"; Get-Content $cfg; exit 1 }
+          if (Get-NetFirewallRule -DisplayName 'Release Master' -ErrorAction SilentlyContinue) { "Firewallregel nach Abbruch noch da"; exit 1 }
+          foreach ($i in 1..30) { try { Invoke-RestMethod http://127.0.0.1:5080/api/health | Out-Null; break } catch { Start-Sleep -Seconds 2 } }
+
           # Fehlerhafte Angaben müssen die Installation abbrechen und den Grund in setup.log hinterlassen.
           $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn MODE=Server PORT=abc ADMIN_GROUP=RM-Admins /l*v bad.log" -Wait -PassThru
           if ($p.ExitCode -eq 0) { "Ungültiger Port wurde angenommen"; exit 1 }

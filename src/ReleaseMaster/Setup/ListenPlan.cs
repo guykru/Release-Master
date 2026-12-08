@@ -13,6 +13,9 @@ public static class AuthSupport
 /// <summary>Wo und wie Kestrel lauscht, abgeleitet aus der Konfiguration.</summary>
 public sealed record ListenPlan(bool AnyIp, int Port, X509Certificate2? Certificate, string? Warning)
 {
+    /// <summary>Im Servermodus ohne Anmeldung darf auch eine von Hand gesetzte «Urls» den Dienst nicht ins Netz bringen.</summary>
+    public bool UrlsIgnored { get; init; }
+
     public static ListenPlan Resolve(IConfiguration c, bool authAvailable, Func<string, X509Certificate2?> loadByThumbprint)
     {
         var isServer = string.Equals(c["Server:Mode"], "Server", StringComparison.OrdinalIgnoreCase);
@@ -20,6 +23,12 @@ public sealed record ListenPlan(bool AnyIp, int Port, X509Certificate2? Certific
             ? p
             : isServer ? ConfigureCommand.ServerPort : ConfigureCommand.DesktopPort;
         if (!isServer) return new(false, port, null, null);
+        if (!authAvailable) return ResolveServer(c, port, false, loadByThumbprint) with { UrlsIgnored = true };
+        return ResolveServer(c, port, true, loadByThumbprint);
+    }
+
+    private static ListenPlan ResolveServer(IConfiguration c, int port, bool authAvailable, Func<string, X509Certificate2?> loadByThumbprint)
+    {
 
         var (cert, error) = LoadCertificate(c, loadByThumbprint);
         if (cert is null)
@@ -28,7 +37,10 @@ public sealed record ListenPlan(bool AnyIp, int Port, X509Certificate2? Certific
         if (!authAvailable)
             return new(false, port, cert,
                 $"Servermodus: Die Anmeldung ist in dieser Version noch nicht verfügbar. Der Dienst ist deshalb nur lokal über https://127.0.0.1:{port} erreichbar.");
-        return new(true, port, cert, null);
+        var expiry = cert.NotAfter < DateTime.Now.AddDays(30)
+            ? $"Das HTTPS-Zertifikat läuft am {cert.NotAfter:dd.MM.yyyy} ab. Bitte rechtzeitig ersetzen."
+            : null;
+        return new(true, port, cert, expiry);
     }
 
     private static (X509Certificate2? Cert, string? Error) LoadCertificate(IConfiguration c, Func<string, X509Certificate2?> loadByThumbprint)

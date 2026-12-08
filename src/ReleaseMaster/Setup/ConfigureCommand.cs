@@ -10,6 +10,21 @@ public static class AppConfig
 {
     public const string FileName = "config.json";
     public static string PathIn(string dataDir) => Path.Combine(dataDir, FileName);
+
+    /// <summary>
+    /// Lädt config.json über appsettings.json, aber unter den Umgebungsvariablen ohne Präfix und der Befehlszeile:
+    /// Die Datei ist der vom Setup geschriebene Startwert, ein Betreiber kann einzelne Werte gezielt übersteuern.
+    /// </summary>
+    public static void AddTo(IConfigurationBuilder builder, string path)
+    {
+        var source = new Microsoft.Extensions.Configuration.Json.JsonConfigurationSource { Path = path, Optional = true };
+        source.ResolveFileProvider();
+        var index = builder.Sources.ToList().FindIndex(s =>
+            s is Microsoft.Extensions.Configuration.EnvironmentVariables.EnvironmentVariablesConfigurationSource { Prefix: null or "" });
+        builder.Sources.Insert(index < 0 ? builder.Sources.Count : index, source);
+    }
+
+    internal static readonly JsonDocumentOptions ReadOptions = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 }
 
 /// <summary>
@@ -25,28 +40,61 @@ public static class ConfigureCommand
     {
         try
         {
+            if (args is ["--rollback"])
+            {
+                if (Rollback(dataDir)) ApplyFirewall(dataDir);
+                Log(dataDir, "Einrichtung nach abgebrochener Installation zurückgesetzt.");
+                return 0;
+            }
             DataDir.EnsureProtected(dataDir);
-            Apply(SetupOptions.Parse(args), dataDir, ThumbprintExists, MachineFqdn());
-            var cfg = JsonNode.Parse(File.ReadAllText(AppConfig.PathIn(dataDir)))!;
-            Firewall.Apply((string?)cfg["Server"]?["Mode"] == "Server", (int?)cfg["Server"]?["Port"] ?? ServerPort);
+            // Die Firewallregel nur anfassen, wenn sich etwas geändert hat; so bleiben Anpassungen des Betriebs erhalten.
+            if (Apply(SetupOptions.Parse(args), dataDir, ThumbprintExists, MachineFqdn())) ApplyFirewall(dataDir);
             Log(dataDir, $"Konfiguration gespeichert: {AppConfig.PathIn(dataDir)}");
             return 0;
         }
-        catch (SetupException e)
+        catch (Exception e)
         {
             // Das Setup zeigt nur einen allgemeinen Fehler; der Grund steht in setup.log im Datenverzeichnis.
-            Log(dataDir, "Einrichtung fehlgeschlagen: " + e.Message, error: true);
+            var reason = e is SetupException ? e.Message : $"{e.GetType().Name}: {e.Message}";
+            Log(dataDir, "Einrichtung fehlgeschlagen: " + reason, error: true);
             return 1;
         }
     }
 
-    public static void Apply(SetupOptions o, string dataDir, Func<string, bool> thumbprintExists, string machineFqdn)
+    private static void ApplyFirewall(string dataDir)
     {
         var path = AppConfig.PathIn(dataDir);
-        var exists = File.Exists(path);
-        if (exists && o == new SetupOptions()) return;
+        if (!File.Exists(path)) { Firewall.Apply(false, 0); return; }
+        var server = JsonNode.Parse(File.ReadAllText(path), documentOptions: AppConfig.ReadOptions)?["Server"];
+        var port = int.TryParse(server?["Port"]?.ToString(), out var p) ? p : ServerPort;
+        Firewall.Apply(server?["Mode"]?.ToString() == "Server", port);
+    }
 
-        var root = exists ? JsonNode.Parse(File.ReadAllText(path))!.AsObject() : Defaults();
+    /// <summary>
+    /// Stellt den Stand vor dem letzten Schreiben wieder her. Das Setup ruft das auf, wenn die Installation
+    /// nach der Einrichtung scheitert (z. B. weil der Port belegt ist). Gibt zurück, ob etwas zurückgesetzt wurde.
+    /// </summary>
+    public static bool Rollback(string dataDir)
+    {
+        var path = AppConfig.PathIn(dataDir);
+        var restored = false;
+        if (File.Exists(path + ".bak")) { File.Move(path + ".bak", path, overwrite: true); restored = true; }
+        else if (File.Exists(path + ".new")) { File.Delete(path); restored = true; }
+        File.Delete(path + ".new");
+        return restored;
+    }
+
+    /// <summary>Schreibt config.json. Gibt zurück, ob die Datei geändert wurde.</summary>
+    public static bool Apply(SetupOptions o, string dataDir, Func<string, bool> thumbprintExists, string machineFqdn)
+    {
+        var path = AppConfig.PathIn(dataDir);
+        // Sicherung eines früheren, erfolgreichen Laufs ist überholt.
+        File.Delete(path + ".bak");
+        File.Delete(path + ".new");
+        var exists = File.Exists(path);
+        if (exists && o == new SetupOptions()) return false;
+
+        var root = exists ? JsonNode.Parse(File.ReadAllText(path), documentOptions: AppConfig.ReadOptions)!.AsObject() : Defaults();
         var server = Section(root, "Server");
         var https = Section(root, "Https");
         var auth = Section(root, "Auth");
@@ -99,9 +147,12 @@ public static class ConfigureCommand
             https["CertificatePassword"] = password;
         }
 
+        if (exists) File.Copy(path, path + ".bak", overwrite: true);
+        else File.WriteAllText(path + ".new", "");
         var tmp = path + ".tmp";
         File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         File.Move(tmp, path, overwrite: true);
+        return true;
     }
 
     private static void Log(string dataDir, string message, bool error = false)

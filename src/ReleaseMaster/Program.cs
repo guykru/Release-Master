@@ -16,15 +16,8 @@ builder.Host.UseWindowsService(o => o.ServiceName = "ReleaseMaster");
 
 var dataDir = builder.Configuration["DataDir"] ?? DataDir.Default;
 
-// Die vom Setup geschriebene config.json gilt als Startwert; Umgebungsvariablen und Befehlszeile gehen vor.
-var envIndex = builder.Configuration.Sources.ToList().FindIndex(src => src is Microsoft.Extensions.Configuration.EnvironmentVariables.EnvironmentVariablesConfigurationSource);
-var jsonSource = new Microsoft.Extensions.Configuration.Json.JsonConfigurationSource
-{
-    Path = AppConfig.PathIn(dataDir), Optional = true, ReloadOnChange = false,
-    FileProvider = null,
-};
-jsonSource.ResolveFileProvider();
-builder.Configuration.Sources.Insert(envIndex < 0 ? builder.Configuration.Sources.Count : envIndex, jsonSource);
+// Die vom Setup geschriebene config.json: über appsettings.json, unter Umgebungsvariablen und Befehlszeile.
+AppConfig.AddTo(builder.Configuration, AppConfig.PathIn(dataDir));
 
 // Einzelplatz: nur http://127.0.0.1:5080. Server: HTTPS, im Netz erst, wenn die Anmeldung erzwungen wird.
 var listen = ListenPlan.Resolve(builder.Configuration, AuthSupport.Available,
@@ -40,8 +33,8 @@ builder.WebHost.ConfigureKestrel(o =>
 {
     o.AddServerHeader = false;
     o.Limits.MaxRequestBodySize = 1024 * 1024;
-    // Ausdrücklich gesetzte Urls (z. B. ASPNETCORE_URLS) haben Vorrang vor dem Plan.
-    if (!string.IsNullOrEmpty(builder.Configuration["Urls"])) return;
+    // Ausdrücklich gesetzte Urls haben Vorrang, ausser ein Server ohne Anmeldung würde damit im Netz erreichbar.
+    if (!string.IsNullOrEmpty(builder.Configuration["Urls"]) && !listen.UrlsIgnored) return;
     var address = listen.AnyIp ? System.Net.IPAddress.Any : System.Net.IPAddress.Loopback;
     o.Listen(address, listen.Port, l => { if (listen.Certificate is { } cert) l.UseHttps(cert); });
 });
@@ -53,6 +46,8 @@ builder.Services.AddSingleton(db);
 
 var app = builder.Build();
 if (listen.Warning is not null) app.Logger.LogWarning("{Warning}", listen.Warning);
+if (listen.UrlsIgnored && !string.IsNullOrEmpty(app.Configuration["Urls"]))
+    app.Logger.LogWarning("Die Einstellung Urls wird im Servermodus ohne Anmeldung ignoriert.");
 
 app.Use(async (ctx, next) =>
 {

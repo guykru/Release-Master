@@ -74,6 +74,7 @@
 
 - [ ] Deferred, nicht impersonierte Custom Action `RunConfigure` nach `InstallFiles`, vor `StartServices`; Argumente nur für nicht leere Eigenschaften (Bedingungen je Argument über Hilfseigenschaft `CONFIGURE_ARGS`, gebaut mit `SetProperty`-Kette). Fehler (Exitcode ≠ 0) bricht Installation ab.
 - [ ] Firewall: `WixToolset.Firewall.wixext`, `FirewallException` Port `[PORT]`, Profile Domain+Private, Bedingung `MODE="Server"`.
+  *Abweichung bei der Umsetzung:* Die Regel setzt `configure` per netsh, weil der Port aus einer bestehenden config.json stammen kann, die das MSI nicht lesen kann. Das MSI entfernt sie beim Deinstallieren. `CERT_PATH`/`CERT_PASSWORD` sind aus dem MSI entfernt (Passwort sonst auf der Befehlszeile sichtbar); PFX nur über `configure`.
 - [ ] UI: `WixToolset.UI.wixext`, Ablauf Willkommen → Modus (Radio Einzelplatz/Server) → Server-Angaben (nur bei Server) → Bereit → Fertig mit Kontrollkästchen «Release Master öffnen» (WixShellExec auf `http://localhost:5080` bzw. `https://localhost:[PORT]`).
 - [ ] Workflow: WiX-Erweiterungen installieren (`wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Firewall.wixext/5.0.2`), `-ext` beim Build.
 - [ ] Commit.

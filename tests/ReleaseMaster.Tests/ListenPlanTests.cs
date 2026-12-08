@@ -49,6 +49,7 @@ public sealed class ListenPlanTests : IDisposable
         Assert.Equal(8443, p.Port);
         Assert.NotNull(p.Certificate);
         Assert.Contains("Anmeldung", p.Warning);
+        Assert.True(p.UrlsIgnored);
     }
 
     [Fact]
@@ -61,6 +62,7 @@ public sealed class ListenPlanTests : IDisposable
         Assert.Equal(443, p.Port);
         Assert.True(p.Certificate!.HasPrivateKey);
         Assert.Null(p.Warning);
+        Assert.False(p.UrlsIgnored);
     }
 
     [Fact]

@@ -7,9 +7,6 @@
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Release Master im Browser öffnen" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
     <CustomAction Id="LaunchBrowser" BinaryRef="Wix4UtilCA_X64" DllEntry="WixShellExec" Impersonate="yes" Return="ignore" />
-    <SetProperty Id="WixShellExecTarget" Value="http://localhost:5080" Sequence="ui" After="CostFinalize" Condition="MODE &lt;&gt; &quot;Server&quot;" />
-    <SetProperty Action="SetShellTargetServer" Id="WixShellExecTarget" Value="https://localhost:[PORT]" Sequence="ui" After="SetWixShellExecTarget" Condition="MODE = &quot;Server&quot; AND PORT" />
-    <SetProperty Action="SetShellTargetServerDefault" Id="WixShellExecTarget" Value="https://localhost" Sequence="ui" After="SetShellTargetServer" Condition="MODE = &quot;Server&quot; AND NOT PORT" />
 
     <UI Id="ReleaseMasterUI">
       <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9" />
@@ -29,7 +26,7 @@
       <Dialog Id="ModeDlg" Width="370" Height="270" Title="Release Master einrichten">
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Wo läuft Release Master?" />
-        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Die Wahl lässt sich später mit einer neuen Installation ändern." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Später ändern: msiexec mit MODE=… oder ReleaseMaster.exe configure." />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="ModeGroup" Type="RadioButtonGroup" X="25" Y="60" Width="320" Height="110" Property="MODE_UI">
           <RadioButtonGroup Property="MODE_UI">
@@ -66,9 +63,9 @@
             <RadioButton Value="Local" X="0" Y="30" Width="215" Height="13" Text="Eigene Benutzer im Tool" />
           </RadioButtonGroup>
         </Control>
-        <Control Id="AdminGroupLabel" Type="Text" X="20" Y="174" Width="110" Height="24" Text="AD-Gruppe der Administratoren (bei Windows):" />
+        <Control Id="AdminGroupLabel" Type="Text" X="20" Y="174" Width="110" Height="24" Text="AD-Gruppe der Admins (Pflicht bei Windows):" />
         <Control Id="AdminGroupEdit" Type="Edit" X="135" Y="174" Width="215" Height="15" Property="ADMIN_GROUP" />
-        <Control Id="InitialAdminLabel" Type="Text" X="20" Y="202" Width="110" Height="24" Text="Erster Administrator (bei eigenen Benutzern):" />
+        <Control Id="InitialAdminLabel" Type="Text" X="20" Y="202" Width="110" Height="24" Text="Erster Admin (Pflicht bei eigenen Benutzern):" />
         <Control Id="InitialAdminEdit" Type="Edit" X="135" Y="202" Width="215" Height="15" Property="INITIAL_ADMIN" />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
@@ -79,18 +76,29 @@
         </Control>
       </Dialog>
 
+      <Dialog Id="ServerMissingDlg" Width="260" Height="85" Title="Release Master einrichten">
+        <Control Id="Text" Type="Text" X="15" Y="12" Width="230" Height="40" NoPrefix="yes" Text="Bitte bei Windows-Anmeldung die AD-Gruppe der Administratoren angeben, bei eigenen Benutzern den ersten Administrator." />
+        <Control Id="OK" Type="PushButton" X="102" Y="58" Width="56" Height="17" Default="yes" Cancel="yes" Text="OK">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+
       <!-- Bei einem Update wird nicht erneut gefragt: Die bestehende Einrichtung bleibt. -->
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="ModeDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="Installed OR WIX_UPGRADE_DETECTED" />
 
       <Publish Dialog="ModeDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" />
       <Publish Dialog="ModeDlg" Control="Next" Property="MODE" Value="[MODE_UI]" Order="1" />
+      <Publish Dialog="ModeDlg" Control="Next" Property="WixShellExecTarget" Value="http://localhost:5080" Order="1" />
       <Publish Dialog="ModeDlg" Control="Next" Event="NewDialog" Value="ServerDlg" Order="2" Condition="MODE_UI = &quot;Server&quot;" />
       <Publish Dialog="ModeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="2" Condition="MODE_UI &lt;&gt; &quot;Server&quot;" />
 
       <Publish Dialog="ServerDlg" Control="Back" Event="NewDialog" Value="ModeDlg" />
       <Publish Dialog="ServerDlg" Control="Next" Property="AUTH" Value="[AUTH_UI]" Order="1" />
-      <Publish Dialog="ServerDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="2" />
+      <Publish Dialog="ServerDlg" Control="Next" Property="WixShellExecTarget" Value="https://localhost:[PORT]" Order="1" Condition="PORT" />
+      <Publish Dialog="ServerDlg" Control="Next" Property="WixShellExecTarget" Value="https://localhost" Order="1" Condition="NOT PORT" />
+      <Publish Dialog="ServerDlg" Control="Next" Event="SpawnDialog" Value="ServerMissingDlg" Order="2" Condition="(AUTH_UI = &quot;Windows&quot; AND NOT ADMIN_GROUP) OR (AUTH_UI = &quot;Local&quot; AND NOT INITIAL_ADMIN)" />
+      <Publish Dialog="ServerDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="NOT ((AUTH_UI = &quot;Windows&quot; AND NOT ADMIN_GROUP) OR (AUTH_UI = &quot;Local&quot; AND NOT INITIAL_ADMIN))" />
 
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ServerDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND MODE_UI = &quot;Server&quot;" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ModeDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND MODE_UI &lt;&gt; &quot;Server&quot;" />
@@ -102,7 +110,7 @@
       <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
       <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
 
-      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchBrowser" Order="1" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchBrowser" Order="1" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed AND NOT WIX_UPGRADE_DETECTED AND WixShellExecTarget" />
       <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
     </UI>
 
