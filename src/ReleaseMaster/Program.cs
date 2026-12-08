@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HostFiltering;
 using ReleaseMaster.Domain;
 using ReleaseMaster;
@@ -36,6 +37,10 @@ DataDir.EnsureProtected(dataDir);
 var db = new Db(Path.Combine(dataDir, "releasemaster.db"));
 db.Init();
 builder.Services.AddSingleton(db);
+// Schlüssel für die Anmelde-Cookies im Datenverzeichnis, damit Anmeldungen einen Neustart überstehen.
+var keys = builder.Services.AddDataProtection().SetApplicationName("ReleaseMaster")
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")));
+if (OperatingSystem.IsWindows()) keys.ProtectKeysWithDpapi(protectToLocalMachine: true);
 AuthSetup.Add(builder, db);
 if (AuthSetup.Mode(builder.Configuration, db) == AuthModes.Local && !Users.Any(db))
     Console.WriteLine($"Ersteinrichtung offen. Code für die Einrichtung von einem anderen Rechner aus: {AuthSetup.EnsureSetupCode(dataDir)}");

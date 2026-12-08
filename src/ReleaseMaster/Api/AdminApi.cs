@@ -125,13 +125,16 @@ public static class AdminApi
             var pw = input.Password ?? "";
             if (state.Mode == AuthModes.Local && pw.Length < Passwords.MinLength)
                 return Results.BadRequest($"Das Startpasswort braucht mindestens {Passwords.MinLength} Zeichen.");
-            var direct = wanted.Except(Roles.Privileged).DefaultIfEmpty(Roles.Reader);
-            var pending = wanted.Intersect(Roles.Privileged).ToArray();
+            // Solange es keine zweite administrierende Person gibt, die bestätigen könnte, gilt die Rolle sofort.
+            var alone = !OtherAdminExists(db, me.Login());
+            var direct = (alone ? wanted : wanted.Except(Roles.Privileged)).DefaultIfEmpty(Roles.Reader).ToArray();
+            var pending = alone ? [] : wanted.Intersect(Roles.Privileged).ToArray();
             var id = db.Write(tx =>
             {
                 var id = tx.Insert("INSERT INTO users(login, display, roles, pending_roles, pending_by, password_hash) VALUES($a,$b,$c,$d,$e,$f)",
                     login, display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", pw.Length > 0 ? Passwords.Hash(pw) : "");
-                tx.Audit(me.Login(), "Benutzer angelegt", $"{login}, Rollen: {Roles.Join(direct)}" + (pending.Length > 0 ? $", wartet auf Bestätigung: {Roles.Join(pending)}" : ""));
+                tx.Audit(me.Login(), "Benutzer angelegt", $"{login}, Rollen: {Roles.Join(direct)}" + (pending.Length > 0 ? $", wartet auf Bestätigung: {Roles.Join(pending)}" : "")
+                    + (alone && wanted.Intersect(Roles.Privileged).Any() ? ", ohne zweite Bestätigung, da kein weiterer Administrator" : ""));
                 return id;
             });
             return Results.Ok(new { id, pending });
@@ -148,8 +151,9 @@ public static class AdminApi
             var display = string.IsNullOrWhiteSpace(input.Display) ? u.Display : input.Display.Trim();
             if (display.Length > Limits.Name) return Results.BadRequest("Name ist zu lang");
             // Gewährte privilegierte Rollen bleiben, neue warten auf Bestätigung.
-            var direct = wanted.Where(r => !Roles.Privileged.Contains(r) || current.Contains(r)).ToArray();
-            var pending = wanted.Where(r => Roles.Privileged.Contains(r) && !current.Contains(r)).ToArray();
+            var alone = !OtherAdminExists(db, me.Login());
+            var direct = wanted.Where(r => alone || !Roles.Privileged.Contains(r) || current.Contains(r)).ToArray();
+            var pending = wanted.Where(r => !alone && Roles.Privileged.Contains(r) && !current.Contains(r)).ToArray();
             var losesAdmin = current.Contains(Roles.Admin) && (!direct.Contains(Roles.Admin) || !active);
             if (losesAdmin && AdminCount(db) <= 1) return Http.Fail(409, "Der letzte Administrator kann nicht entfernt oder gesperrt werden.");
             db.Write(tx =>
@@ -190,6 +194,9 @@ public static class AdminApi
             return Results.Ok();
         }).RequireAuthorization(Roles.Admin);
     }
+
+    private static bool OtherAdminExists(Db db, string me) => db.Query("SELECT login, roles, active FROM users", r => (r.GetString(0), r.GetString(1), r.GetInt64(2)))
+        .Any(x => x.Item3 == 1 && !x.Item1.Equals(me, StringComparison.OrdinalIgnoreCase) && Roles.Parse(x.Item2).Contains(Roles.Admin));
 
     private static int AdminCount(Db db) => db.Query("SELECT roles, active FROM users", r => (r.GetString(0), r.GetInt64(1)))
         .Count(x => x.Item2 == 1 && Roles.Parse(x.Item1).Contains(Roles.Admin));

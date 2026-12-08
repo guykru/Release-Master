@@ -292,9 +292,20 @@ public sealed class FeatureTests(AppFactory app) : IClassFixture<AppFactory>
     }
 
     [Fact]
+    public async Task Ohne_zweiten_Administrator_gilt_die_Rolle_sofort()
+    {
+        using var solo = new AppFactory();
+        var admin = solo.Admin();
+        await Id(await admin.PostAsJsonAsync("/api/users", new { login = "zweite", roles = new[] { "Administrator" }, password = AppFactory.Password }));
+        var u = (await admin.GetFromJsonAsync<JsonElement>("/api/users")).EnumerateArray().Single(x => x.GetProperty("login").GetString() == "zweite");
+        Assert.Contains("Administrator", u.GetProperty("roles").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
     public async Task Neue_Administratorrolle_braucht_eine_zweite_Person()
     {
         var admin = app.Admin();
+        app.As("weiterer-admin", "Administrator");
         var uid = await Id(await admin.PostAsJsonAsync("/api/users", new { login = "neu-admin", roles = new[] { "Autor", "Administrator" }, password = AppFactory.Password }));
         var users = await admin.GetFromJsonAsync<JsonElement>("/api/users");
         var u = users.EnumerateArray().Single(x => x.GetProperty("login").GetString() == "neu-admin");
