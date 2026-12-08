@@ -95,5 +95,17 @@ details{border-top:1px solid var(--soft);padding:10px 0}summary{cursor:pointer;f
 .sr{position:absolute;left:-9999px}
 .checks label{display:flex;gap:8px;align-items:center;font-size:14px;min-height:36px}
 .checks input{width:18px;height:18px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--line)}
+.tabs button{min-height:44px;padding:0 16px;border:0;border-bottom:3px solid transparent;background:transparent;font-weight:600;font-size:14px;color:var(--muted);cursor:pointer}
+.tabs button.on{border-bottom-color:var(--blue);color:#1E3A8A}
+.stepper{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.stepper li{padding:6px 14px;border-radius:999px;font-size:13px;font-weight:600;background:var(--soft);color:var(--muted)}
+.stepper li.on{background:var(--blue);color:#fff}.stepper li.done{background:#D9F2E1;color:#14532D}
+.fact{border:1px solid var(--line);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.checkline{display:flex;gap:10px;align-items:center;font-weight:600;font-size:14px;min-height:44px}.checkline input{width:20px;height:20px}
+.btn.danger{background:#C8321E;color:#fff;border-color:#C8321E}
+.cmd{display:inline-block;background:var(--navy);color:#E6ECF5;padding:8px 12px;border-radius:6px;font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.login.wide{max-width:760px}
+input[type=time],input[type=number],input[type=file]{min-height:44px;padding:8px 12px;border:1px solid #B8C1CE;border-radius:8px;background:#fff;width:100%}
 @media(max-width:900px){.two,.settings,.preview{grid-template-columns:1fr}.timeline li{grid-template-columns:80px 24px minmax(0,1fr)}}
 @media print{header.top,.noprint{display:none}body{background:#fff}.card{border:0}}

@@ -159,6 +159,35 @@ jobs:
           if (-not (Test-Path "$env:ProgramData\ReleaseMaster\releasemaster.db")) { "Datenbank wurde gelöscht"; exit 1 }
           if (-not (Test-Path $cfg)) { "config.json wurde gelöscht"; exit 1 }
 
+      - name: Sicherung, Neuinstallation und Wiederherstellung prüfen
+        run: |
+          $msi = (Get-ChildItem out\*.msi).FullName
+          $exe = "$env:ProgramFiles\Release Master\ReleaseMaster.exe"
+          # Neu installieren (Einzelplatz): die Daten von vorher sind noch da.
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn MODE=Desktop /l*v reinstall.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content reinstall.log -Tail 60; exit 1 }
+          foreach ($i in 1..30) { try { Invoke-RestMethod http://127.0.0.1:5080/api/health | Out-Null; break } catch { Start-Sleep -Seconds 2 } }
+          Invoke-RestMethod http://127.0.0.1:5080/api/auth/login -Method Post -ContentType 'application/json' -Body '{"login":"ci","password":"ci-passwort-lang-genug"}' -SessionVariable s | Out-Null
+          if ((Invoke-RestMethod http://127.0.0.1:5080/api/releases -WebSession $s).Count -ne 1) { "Daten nach Neuinstallation nicht da"; exit 1 }
+          # Verschlüsselte Sicherung über die Schnittstelle, dann ein weiteres Release, dann über die Kommandozeile zurück.
+          Invoke-WebRequest http://127.0.0.1:5080/api/backup/download -Method Post -ContentType 'application/json' -Body '{"password":"ci-sicherung-passwort"}' -WebSession $s -OutFile ci.rmbackup
+          Invoke-RestMethod http://127.0.0.1:5080/api/releases -Method Post -ContentType 'application/json' -Body '{"name":"Nach der Sicherung"}' -WebSession $s | Out-Null
+          Set-Content pw.txt 'ci-sicherung-passwort'
+          Stop-Service ReleaseMaster
+          & $exe restore "$PWD\ci.rmbackup" --password-file "$PWD\pw.txt" --yes
+          if ($LASTEXITCODE -ne 0) { "restore fehlgeschlagen"; exit 1 }
+          Start-Service ReleaseMaster
+          foreach ($i in 1..30) { try { Invoke-RestMethod http://127.0.0.1:5080/api/health | Out-Null; break } catch { Start-Sleep -Seconds 2 } }
+          Invoke-RestMethod http://127.0.0.1:5080/api/auth/login -Method Post -ContentType 'application/json' -Body '{"login":"ci","password":"ci-passwort-lang-genug"}' -SessionVariable s | Out-Null
+          if ((Invoke-RestMethod http://127.0.0.1:5080/api/releases -WebSession $s).Count -ne 1) { "Wiederherstellung hat nicht gegriffen"; exit 1 }
+          if (-not (Invoke-RestMethod http://127.0.0.1:5080/api/audit/verify -WebSession $s).ok) { "Audit-Kette nach Wiederherstellung gebrochen"; exit 1 }
+          if (-not (Get-ChildItem "$env:ProgramData\ReleaseMaster\backups\Vor-Wiederherstellung_*.rmbackup")) { "Sicherheitskopie fehlt"; exit 1 }
+          # Automatische Sicherung in einen Ordner, sofort ausgelöst.
+          New-Item -ItemType Directory -Force C:\rm-sicherung | Out-Null
+          Invoke-RestMethod http://127.0.0.1:5080/api/backup/settings -Method Put -ContentType 'application/json' -Body '{"enabled":true,"folder":"C:\\rm-sicherung","time":"02:00","keep":3,"encrypt":true,"password":"ci-sicherung-passwort"}' -WebSession $s | Out-Null
+          Invoke-RestMethod http://127.0.0.1:5080/api/backup/run -Method Post -WebSession $s | Out-Null
+          if (-not (Get-ChildItem C:\rm-sicherung\ReleaseMaster_*.rmbackup)) { "Automatische Sicherung fehlt"; exit 1 }
+
       - uses: actions/upload-artifact@v4
         with:
           name: ReleaseMaster-${{ env.VERSION }}
