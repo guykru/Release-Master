@@ -8,6 +8,21 @@
     <Icon Id="AppIcon" SourceFile="$(sys.SOURCEFILEDIR)icons\ReleaseMaster.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
 
+    <!--
+      Angaben zur Einrichtung. Leer heisst «nicht angegeben»: Dann bleibt die bestehende config.json unverändert.
+      Stille Installation, Beispiel:
+        msiexec /i ReleaseMaster.msi /qn MODE=Server PORT=443 HOSTNAME=releases.bank.local AUTH=Windows ADMIN_GROUP=RM-Admins
+    -->
+    <Property Id="MODE" Secure="yes" />
+    <Property Id="PORT" Secure="yes" />
+    <Property Id="HOSTNAME" Secure="yes" />
+    <Property Id="CERT_THUMBPRINT" Secure="yes" />
+    <Property Id="AUTH" Secure="yes" />
+    <Property Id="ADMIN_GROUP" Secure="yes" />
+    <Property Id="INITIAL_ADMIN" Secure="yes" />
+    <!-- Ändern heisst neu installieren mit Angaben; die Schaltfläche «Ändern» wäre irreführend. -->
+    <Property Id="ARPNOMODIFY" Value="1" />
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Release Master">
         <Component Id="ServiceComponent">
@@ -26,9 +41,28 @@
       </Files>
     </ComponentGroup>
 
+    <!-- Scheitert die Installation nach der Einrichtung (z. B. Port belegt), stellt das die vorherige config.json und Firewallregel wieder her. -->
+    <CustomAction Id="RollbackConfigure" FileRef="ServiceExe" Execute="rollback" Impersonate="no" Return="ignore" ExeCommand="configure --rollback" />
+
+    <!-- Schreibt config.json und die Firewallregel, bevor der Dienst startet. Fehler brechen die Installation ab; Grund in C:\ProgramData\ReleaseMaster\setup.log. -->
+    <CustomAction Id="RunConfigure" FileRef="ServiceExe" Execute="deferred" Impersonate="no" Return="check" 
+                  ExeCommand="configure --mode &quot;[MODE]&quot; --port &quot;[PORT]&quot; --host &quot;[HOSTNAME]&quot; --cert-thumbprint &quot;[CERT_THUMBPRINT]&quot; --auth &quot;[AUTH]&quot; --admin-group &quot;[ADMIN_GROUP]&quot; --initial-admin &quot;[INITIAL_ADMIN]&quot;" />
+
+    <!-- Daten und Konfiguration bleiben beim Deinstallieren erhalten; nur die Firewallregel wird entfernt. -->
+    <CustomAction Id="RemoveFirewallRule" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall delete rule name=&quot;Release Master&quot;" />
+
+    <InstallExecuteSequence>
+      <Custom Action="RollbackConfigure" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RunConfigure" After="RollbackConfigure" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RemoveFirewallRule" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
     <Feature Id="Main" Title="Release Master">
       <ComponentRef Id="ServiceComponent" />
       <ComponentGroupRef Id="AppFiles" />
     </Feature>
+
+    <UIRef Id="ReleaseMasterUI" />
   </Package>
 </Wix>
