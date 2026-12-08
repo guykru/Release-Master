@@ -14,9 +14,21 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 });
 builder.Host.UseWindowsService(o => o.ServiceName = "ReleaseMaster");
 
-// Standard: nur lokal erreichbar. Für den Serverbetrieb in appsettings.json ("Urls") anpassen.
-if (string.IsNullOrEmpty(builder.Configuration["Urls"]))
-    builder.WebHost.UseUrls("http://127.0.0.1:5080");
+var dataDir = builder.Configuration["DataDir"] ?? DataDir.Default;
+
+// Die vom Setup geschriebene config.json gilt als Startwert; Umgebungsvariablen und Befehlszeile gehen vor.
+var envIndex = builder.Configuration.Sources.ToList().FindIndex(src => src is Microsoft.Extensions.Configuration.EnvironmentVariables.EnvironmentVariablesConfigurationSource);
+var jsonSource = new Microsoft.Extensions.Configuration.Json.JsonConfigurationSource
+{
+    Path = AppConfig.PathIn(dataDir), Optional = true, ReloadOnChange = false,
+    FileProvider = null,
+};
+jsonSource.ResolveFileProvider();
+builder.Configuration.Sources.Insert(envIndex < 0 ? builder.Configuration.Sources.Count : envIndex, jsonSource);
+
+// Einzelplatz: nur http://127.0.0.1:5080. Server: HTTPS, im Netz erst, wenn die Anmeldung erzwungen wird.
+var listen = ListenPlan.Resolve(builder.Configuration, AuthSupport.Available,
+    t => OperatingSystem.IsWindows() ? ConfigureCommand.FindInStore(t) : null);
 
 // Schutz gegen DNS-Rebinding: Eine fremde Webseite könnte ihren Namen auf 127.0.0.1 zeigen lassen und so
 // im Browser des Benutzers auf den Dienst zugreifen. Deshalb nur Anfragen an bekannte Namen annehmen.
@@ -28,15 +40,19 @@ builder.WebHost.ConfigureKestrel(o =>
 {
     o.AddServerHeader = false;
     o.Limits.MaxRequestBodySize = 1024 * 1024;
+    // Ausdrücklich gesetzte Urls (z. B. ASPNETCORE_URLS) haben Vorrang vor dem Plan.
+    if (!string.IsNullOrEmpty(builder.Configuration["Urls"])) return;
+    var address = listen.AnyIp ? System.Net.IPAddress.Any : System.Net.IPAddress.Loopback;
+    o.Listen(address, listen.Port, l => { if (listen.Certificate is { } cert) l.UseHttps(cert); });
 });
 
-var dataDir = builder.Configuration["DataDir"] ?? DataDir.Default;
 DataDir.EnsureProtected(dataDir);
 var db = new Db(Path.Combine(dataDir, "releasemaster.db"));
 db.Init();
 builder.Services.AddSingleton(db);
 
 var app = builder.Build();
+if (listen.Warning is not null) app.Logger.LogWarning("{Warning}", listen.Warning);
 
 app.Use(async (ctx, next) =>
 {
