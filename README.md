@@ -107,7 +107,8 @@ und läuft on-premise.
 |---|---|
 | **Anmeldung** | Windows (Active Directory), SSO über Entra ID oder einen anderen OpenID-Connect-Anbieter, oder eigene Benutzer. |
 | **Sicherung** | Herunterladen oder jede Nacht automatisch in einen Ordner, wahlweise mit AES-256 verschlüsselt. Wiederherstellen mit Vorschau, Umzug auf einen neuen Server. |
-| **Einstellungen** | Benutzer und Rollen, Freigabe, Anmeldung, Zertifikate, E-Mail, Kalender, Assistent, Heat-Anbindung, Import, Archiv, Datenbank und Sicherung. Jede Änderung steht im Audit-Trail. |
+| **Updates** | Neue Versionen direkt aus dem GitHub-Repository installieren, auf Knopfdruck oder nachts automatisch, oder per Datei ohne Internet. Nur signierte Setups, vorher eine Sicherung. |
+| **Einstellungen** | Benutzer und Rollen, Freigabe, Anmeldung, Zertifikate, E-Mail, Kalender, Assistent, Heat-Anbindung, Import, Archiv, Datenbank und Sicherung, Updates. Jede Änderung steht im Audit-Trail. |
 | **Anleitung** | In der App unter «Anleitung», mit dem Ablauf in acht Schritten und häufigen Fragen. |
 
 ## Rollen
@@ -155,8 +156,9 @@ Was die App sicherstellt:
 <td><img src="docs/screenshots/freigaberegel.png" alt="Einstellung der Freigaberegel"></td></tr>
 <tr><td><img src="docs/screenshots/sicherung.png" alt="Automatische Sicherung"></td>
 <td><img src="docs/screenshots/wiederherstellen.png" alt="Wiederherstellen mit Vorschau"></td></tr>
-<tr><td><img src="docs/screenshots/anleitung.png" alt="Anleitung"></td>
-<td><img src="docs/screenshots/ersteinrichtung.png" alt="Ersteinrichtung"></td></tr>
+<tr><td><img src="docs/screenshots/updates.png" alt="Updates aus dem GitHub-Repository"></td>
+<td><img src="docs/screenshots/anleitung.png" alt="Anleitung"></td></tr>
+<tr><td><img src="docs/screenshots/ersteinrichtung.png" alt="Ersteinrichtung"></td><td></td></tr>
 </table>
 
 Die Bilder erzeugt der Bau auf GitHub bei jedem Stand von `main` neu aus der laufenden Anwendung
@@ -315,6 +317,23 @@ nicht im Programmordner. Gelöscht werden sie nur von Hand, auf dem Mac mit `uni
   Das Passwort kann auch in der Umgebungsvariable `RM_BACKUP_PASSWORD` stehen. Vor `restore` den Dienst
   anhalten und danach wieder starten. Nicht mit umziehen: HTTPS-Zertifikat, Servername, Port, angemeldete
   Sitzungen und das gespeicherte Passwort der automatischen Sicherung (auf dem neuen Server neu eingeben).
+
+## Updates
+
+Einstellungen › Updates zeigt die installierte und die neueste Version aus dem GitHub-Repository mit den
+Änderungen. «Jetzt aktualisieren» sichert die Datenbank (`backups\Vor-Update_….rmbackup`, die letzten 5
+bleiben), lädt Setup und Signatur, prüft die Echtheit und startet die Installation. Der Dienst ist dabei rund
+eine Minute weg, die Seite wartet und lädt danach neu. Der Verlauf und jeder Schritt im Audit-Trail zeigen,
+wer wann von welcher auf welche Version aktualisiert hat.
+
+- **Echtheit:** Installiert wird nur eine Setup-Datei, deren Signatur zu einem Schlüssel passt, der fest im
+  Programm steckt, deren SHA-256 stimmt, die zum System passt (Windows, Mac Apple Silicon oder Intel) und deren
+  Version höher ist als die installierte. Solange im Programm kein Schlüssel hinterlegt ist, sind Updates aus
+  der App abgeschaltet. Einrichtung für den Herausgeber: [docs/UPDATES.md](docs/UPDATES.md).
+- **Einstellungen:** täglich suchen (Vorgabe ein), nachts automatisch installieren (Vorgabe aus, Uhrzeit
+  wählbar), Quelle (`Besitzer/Repository`) und Proxy. Ohne Suche baut der Dienst keine Verbindung ins Internet auf.
+- **Ohne Internet:** Setup-Datei und `.sig`-Datei aus dem GitHub-Release herunterladen und unter «Update per
+  Datei» hochladen. Gleiche Prüfung wie beim Download.
 
 ## Aufbau
 
