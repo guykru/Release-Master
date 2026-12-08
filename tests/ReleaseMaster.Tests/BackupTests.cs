@@ -114,7 +114,7 @@ public sealed class BackupTests : IDisposable
     public void Sicherung_aus_aelterer_Version_wird_angepasst()
     {
         _a.AddRelease("Alt");
-        _a.Sql("DROP TABLE backup_runs; PRAGMA user_version = 2");
+        _a.Sql("DROP TABLE backup_runs");
         var p = CheckFile(MakeBackup(_a), _b);
         Backups.Restore(_b.Db, _b.Dir, p, "admin");
         Assert.Equal(["Alt"], _b.Releases());
@@ -177,5 +177,82 @@ public sealed class BackupTests : IDisposable
         zip.Position = 0;
         using (var f = File.Create(file)) BackupFile.Write(zip, f, null);
         Assert.Throws<BackupException>(() => CheckFile(file, _b, null));
+    }
+}
+
+public sealed class BackupSchedulerTests : IDisposable
+{
+    private readonly TempData _d = new();
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "rm-ziel-" + Guid.NewGuid().ToString("N"));
+
+    public BackupSchedulerTests() => Directory.CreateDirectory(_folder);
+    public void Dispose() { _d.Dispose(); try { Directory.Delete(_folder, true); } catch (IOException) { } }
+
+    private BackupSettings S(bool encrypt = true, string? folder = null, int keep = 30) =>
+        new(true, folder ?? _folder, new TimeOnly(2, 0), keep, encrypt, encrypt ? "nacht-passwort-123" : null);
+
+    [Fact]
+    public void Faellig_erst_nach_der_Uhrzeit_und_einmal_pro_Tag()
+    {
+        var day = new DateTime(2026, 12, 8);
+        Assert.False(BackupScheduler.Due(S(), day.AddHours(1).AddMinutes(59), null, null));
+        Assert.True(BackupScheduler.Due(S(), day.AddHours(2), null, null));
+        Assert.False(BackupScheduler.Due(S(), day.AddHours(5), day.AddHours(2), day.AddHours(2)));
+        Assert.True(BackupScheduler.Due(S(), day.AddDays(1).AddHours(2), day.AddHours(2), day.AddHours(2)));
+        Assert.False(BackupScheduler.Due(S() with { Enabled = false }, day.AddHours(3), null, null));
+    }
+
+    [Fact]
+    public void Nach_Fehler_stuendlich_neuer_Versuch()
+    {
+        var day = new DateTime(2026, 12, 8);
+        Assert.False(BackupScheduler.Due(S(), day.AddHours(2).AddMinutes(30), day.AddDays(-1).AddHours(2), day.AddHours(2)));
+        Assert.True(BackupScheduler.Due(S(), day.AddHours(3), day.AddDays(-1).AddHours(2), day.AddHours(2)));
+    }
+
+    [Fact]
+    public void Lauf_schreibt_gepruefte_Datei_und_Protokoll()
+    {
+        _d.AddRelease("R1");
+        var run = BackupScheduler.RunNow(_d.Db, _d.Dir, S(), new DateTime(2026, 12, 8, 2, 0, 0));
+        Assert.True(run.Ok, run.Message);
+        Assert.Equal(Path.Combine(_folder, "ReleaseMaster_2026-12-08_0200.rmbackup"), run.File);
+        Assert.True(File.Exists(run.File));
+        Assert.Empty(Directory.GetFiles(_folder, "*.tmp"));
+        using (var f = File.OpenRead(run.File)) Assert.True(BackupFile.IsEncrypted(f));
+        Assert.Equal(1, _d.Db.Query("SELECT COUNT(*) FROM backup_runs WHERE ok=1", r => r.GetInt32(0)).Single());
+        Assert.Contains(_d.Db.Query("SELECT action FROM audit", r => r.GetString(0)), a => a == "Sicherung erstellt");
+    }
+
+    [Fact]
+    public void Verschluesselung_ohne_Passwort_schlaegt_fehl_statt_offen_zu_sichern()
+    {
+        var run = BackupScheduler.RunNow(_d.Db, _d.Dir, S() with { Password = null }, DateTime.Now);
+        Assert.False(run.Ok);
+        Assert.Contains("Passwort", run.Message);
+        Assert.Empty(Directory.GetFiles(_folder));
+    }
+
+    [Fact]
+    public void Unerreichbarer_Ordner_wird_protokolliert()
+    {
+        var bad = Path.Combine(_folder, "datei-statt-ordner");
+        File.WriteAllText(bad, "x");
+        var run = BackupScheduler.RunNow(_d.Db, _d.Dir, S(folder: bad), DateTime.Now);
+        Assert.False(run.Ok);
+        Assert.Equal(1, _d.Db.Query("SELECT COUNT(*) FROM backup_runs WHERE ok=0", r => r.GetInt32(0)).Single());
+        Assert.NotNull(BackupScheduler.TestFolder(bad));
+        Assert.Null(BackupScheduler.TestFolder(_folder));
+    }
+
+    [Fact]
+    public void Aufraeumen_behaelt_die_neuesten_und_fremde_Dateien()
+    {
+        for (var i = 1; i <= 5; i++) File.WriteAllText(Path.Combine(_folder, $"ReleaseMaster_2026-12-0{i}_0200.rmbackup"), "x");
+        File.WriteAllText(Path.Combine(_folder, "fremd.txt"), "x");
+        File.WriteAllText(Path.Combine(_folder, "Anderes.rmbackup"), "x");
+        Backups.Prune(_folder, BackupScheduler.Prefix, 2);
+        var left = Directory.GetFiles(_folder).Select(f => Path.GetFileName(f)!).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        Assert.Equal(["Anderes.rmbackup", "ReleaseMaster_2026-12-04_0200.rmbackup", "ReleaseMaster_2026-12-05_0200.rmbackup", "fremd.txt"], left);
     }
 }

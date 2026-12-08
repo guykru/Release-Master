@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 2;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -26,15 +26,18 @@ public sealed class Db(string path, bool pooling = true)
     public void Init() => Write(tx =>
     {
         var version = (long)tx.Scalar("PRAGMA user_version")!;
-        if (version >= SchemaVersion) return 0;
-        if (version < 1) CreateV1(tx);
-        if (version < 2) MigrateV2(tx);
-        if (version < 3) tx.Exec("""
+        if (version < SchemaVersion)
+        {
+            if (version < 1) CreateV1(tx);
+            if (version < 2) MigrateV2(tx);
+            tx.Exec($"PRAGMA user_version = {SchemaVersion}");
+        }
+        // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
+        tx.Exec("""
             CREATE TABLE IF NOT EXISTS backup_runs(
               id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, file TEXT NOT NULL, size INTEGER NOT NULL,
               ok INTEGER NOT NULL, message TEXT NOT NULL);
             """);
-        tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         return 0;
     });
 
