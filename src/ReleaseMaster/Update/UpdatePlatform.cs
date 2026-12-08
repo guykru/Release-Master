@@ -18,6 +18,9 @@ public static class UpdatePlatform
 
     public static bool IsValidVersion(string v) => Parse(v) is not null;
 
+    /// <summary>Version mit drei Stellen für die Anzeige, z. B. 0.1.142.</summary>
+    public static string Display(string v) => Parse(v) is { } p ? $"{p.Major}.{p.Minor}.{p.Build}" : v;
+
     public static bool IsNewer(string installed, string offered)
     {
         var a = Parse(installed);

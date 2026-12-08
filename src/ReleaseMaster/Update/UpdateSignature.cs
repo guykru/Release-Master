@@ -35,26 +35,38 @@ public static class UpdateSignature
         return JsonSerializer.Serialize(new SigFile(name, version, sha, Convert.ToBase64String(sig)), Json);
     }
 
-    public static UpdateSignatureInfo Verify(string path, string sigJson, IReadOnlyCollection<string> trustedPems)
+    /// <summary>Liest die Angaben der Signaturdatei, ohne sie zu prüfen.</summary>
+    public static UpdateSignatureInfo Read(string sigJson)
     {
-        if (trustedPems.Count == 0)
-            throw new UpdateException("Kein vertrauter Update-Schlüssel eingerichtet. Updates sind deshalb abgeschaltet.");
+        var s = Parse(sigJson);
+        return new UpdateSignatureInfo(s.File!, s.Version!, s.Sha256!.ToLowerInvariant());
+    }
 
+    private static SigFile Parse(string sigJson)
+    {
         SigFile? s;
         try { s = JsonSerializer.Deserialize<SigFile>(sigJson, Json); }
         catch (JsonException) { throw new UpdateException("Die Signaturdatei ist ungültig."); }
         if (s is null || string.IsNullOrEmpty(s.File) || string.IsNullOrEmpty(s.Version) ||
             string.IsNullOrEmpty(s.Sha256) || string.IsNullOrEmpty(s.Signature))
             throw new UpdateException("Die Signaturdatei ist unvollständig.");
+        return s;
+    }
 
+    public static UpdateSignatureInfo Verify(string path, string sigJson, IReadOnlyCollection<string> trustedPems)
+    {
+        if (trustedPems.Count == 0)
+            throw new UpdateException("Kein vertrauter Update-Schlüssel eingerichtet. Updates sind deshalb abgeschaltet.");
+
+        var s = Parse(sigJson);
         byte[] signature;
-        try { signature = Convert.FromBase64String(s.Signature); }
+        try { signature = Convert.FromBase64String(s.Signature!); }
         catch (FormatException) { throw new UpdateException("Die Signaturdatei ist ungültig."); }
 
         if (!string.Equals(s.File, Path.GetFileName(path), StringComparison.Ordinal))
             throw new UpdateException($"Die Signatur gehört zu «{s.File}», nicht zu «{Path.GetFileName(path)}».");
 
-        var message = Message(s.File, s.Version, s.Sha256);
+        var message = Message(s.File!, s.Version!, s.Sha256!);
         var ok = false;
         foreach (var pem in trustedPems)
         {
@@ -71,6 +83,6 @@ public static class UpdateSignature
         if (!string.Equals(Sha256Of(path), s.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new UpdateException("Die Prüfsumme der Setup-Datei stimmt nicht. Die Datei ist beschädigt oder verändert.");
 
-        return new UpdateSignatureInfo(s.File, s.Version, s.Sha256.ToLowerInvariant());
+        return new UpdateSignatureInfo(s.File!, s.Version!, s.Sha256!.ToLowerInvariant());
     }
 }

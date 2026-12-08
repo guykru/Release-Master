@@ -1,0 +1,362 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using ReleaseMaster.Backup;
+
+namespace ReleaseMaster.Update;
+
+/// <summary>Was für die Suche und Prüfung feststeht: Plattform, installierte Version, vertraute Schlüssel, Vorgabe-Repository.</summary>
+public sealed record UpdateEnvironment(string Os, string Arch, string Installed, IReadOnlyList<string> Keys, string Repository);
+
+public sealed record UpdateRelease(string Version, string Name, string Notes, string Url, DateTime? PublishedUtc,
+    string? AssetName, string? AssetUrl, string? SigUrl, long Size);
+
+public sealed record UpdateStatus(string Installed, UpdateRelease? Latest, bool Available, string Message, DateTime? CheckedUtc);
+
+public sealed record UpdatePending(string From, string To, string User, DateTime StartedUtc, string Log);
+
+/// <summary>Startet die Setup-Datei so, dass sie das Anhalten des Dienstes überlebt.</summary>
+public interface IUpdateLauncher
+{
+    void Launch(string setupPath, string logPath);
+}
+
+/// <summary>
+/// Sucht neue Versionen im GitHub-Repository, lädt sie, prüft die Signatur und startet die Installation.
+/// Vorher wird die Datenbank gesichert (backups/Vor-Update_…). Ob das Update geklappt hat, zeigt sich nach dem Neustart.
+/// </summary>
+public sealed partial class UpdateService(Db db, string dataDir, Func<string?, HttpClient> http, IUpdateLauncher launcher, UpdateEnvironment env)
+{
+    public const string SafetyPrefix = "Vor-Update_";
+    public const long MaxSetupBytes = 1024L * 1024 * 1024;
+    public const int MaxSigBytes = 64 * 1024;
+    /// <summary>So lange darf die Installation dauern, bevor ein Update ohne neue Version als fehlgeschlagen gilt.</summary>
+    public static readonly TimeSpan InstallTimeout = TimeSpan.FromMinutes(30);
+    private const string PendingKey = "update_pending", LatestKey = "update_latest", CheckedKey = "update_checked";
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+
+    public UpdateEnvironment Environment => env;
+    public string Installed => UpdatePlatform.Display(env.Installed);
+    public bool KeysConfigured => env.Keys.Count > 0;
+    public string UpdatesDir => Path.Combine(dataDir, "updates");
+
+    [GeneratedRegex("^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")]
+    public static partial Regex RepositoryPattern();
+
+    // ---------- Suche ----------
+
+    public async Task<UpdateStatus> CheckAsync(CancellationToken ct)
+    {
+        var settings = UpdateSettings.Load(db, env.Repository);
+        UpdateRelease? latest = null;
+        string message;
+        try
+        {
+            using var client = http(settings.Proxy);
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{settings.Repository}/releases/latest");
+            req.Headers.UserAgent.ParseAdd("ReleaseMaster-Update");
+            req.Headers.Accept.ParseAdd("application/vnd.github+json");
+            using var res = await client.SendAsync(req, ct);
+            if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
+                message = "Im Repository gibt es noch keine veröffentlichte Version.";
+            else
+            {
+                res.EnsureSuccessStatusCode();
+                var gh = JsonSerializer.Deserialize<GhRelease>(await res.Content.ReadAsStringAsync(ct), Json)
+                    ?? throw new JsonException("leer");
+                var version = (gh.TagName ?? "").TrimStart('v', 'V');
+                if (!UpdatePlatform.IsValidVersion(version)) throw new JsonException($"Unbekannte Versionsangabe «{gh.TagName}»");
+                var name = UpdatePlatform.AssetName(env.Os, env.Arch, version);
+                var asset = gh.Assets?.FirstOrDefault(a => a.Name == name);
+                var sig = gh.Assets?.FirstOrDefault(a => a.Name == name + ".sig");
+                latest = new UpdateRelease(version, gh.Name ?? version, gh.Body ?? "", gh.HtmlUrl ?? "", gh.PublishedAt,
+                    asset is null || sig is null ? null : name, asset?.BrowserDownloadUrl, sig?.BrowserDownloadUrl, asset?.Size ?? 0);
+                message = Describe(latest);
+            }
+        }
+        catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            message = $"Suche fehlgeschlagen: {e.Message}";
+            // Das zuletzt Gefundene bleibt sichtbar.
+            latest = Stored();
+        }
+        var now = DateTime.UtcNow;
+        db.Write(tx =>
+        {
+            SetMeta(tx, CheckedKey, now.ToString("o"));
+            if (latest is not null) SetMeta(tx, LatestKey, JsonSerializer.Serialize(latest, Json));
+            return 0;
+        });
+        return new UpdateStatus(Installed, latest, Available(latest), message, now);
+    }
+
+    public UpdateStatus Status()
+    {
+        var latest = Stored();
+        var checkedUtc = GetMeta(CheckedKey) is { } c && DateTime.TryParse(c, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var d) ? d : (DateTime?)null;
+        return new UpdateStatus(Installed, latest, Available(latest), latest is null ? "Noch nicht gesucht." : Describe(latest), checkedUtc);
+    }
+
+    private bool Available(UpdateRelease? r) => r?.AssetName is not null && UpdatePlatform.IsNewer(env.Installed, r.Version);
+
+    private string Describe(UpdateRelease r) =>
+        !UpdatePlatform.IsNewer(env.Installed, r.Version) ? $"Version {Installed} ist aktuell."
+        : r.AssetName is null ? $"Version {r.Version} enthält keine Setup-Datei mit Signatur für dieses System."
+        : $"Version {r.Version} ist verfügbar.";
+
+    private UpdateRelease? Stored()
+    {
+        if (GetMeta(LatestKey) is not { } json) return null;
+        try { return JsonSerializer.Deserialize<UpdateRelease>(json, Json); }
+        catch (JsonException) { return null; }
+    }
+
+    // ---------- Installation ----------
+
+    public async Task<UpdatePending> InstallLatestAsync(string user, CancellationToken ct)
+    {
+        await Gate.WaitAsync(ct);
+        try
+        {
+            EnsureIdle();
+            var r = Stored();
+            if (r is null || !Available(r) || r.AssetUrl is null || r.SigUrl is null)
+                throw Reject(user, r?.Version ?? "?", "Keine neuere Version mit Signatur gefunden. Bitte zuerst nach Updates suchen.");
+            if (!KeysConfigured) throw Reject(user, r.Version, "Kein vertrauter Update-Schlüssel eingerichtet. Updates sind deshalb abgeschaltet.");
+            if (r.Size > MaxSetupBytes) throw Reject(user, r.Version, "Die Setup-Datei ist grösser als 1 GB.");
+
+            PrepareDir();
+            var settings = UpdateSettings.Load(db, env.Repository);
+            var setup = Path.Combine(UpdatesDir, r.AssetName!);
+            string sig;
+            try
+            {
+                using var client = http(settings.Proxy);
+                sig = await DownloadText(client, r.SigUrl, ct);
+                await Download(client, r.AssetUrl, setup, ct);
+            }
+            catch (Exception e) when (e is HttpRequestException or IOException or UpdateException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                Backups.TryDelete(setup);
+                throw Reject(user, r.Version, $"Download fehlgeschlagen: {e.Message}");
+            }
+            return Start(setup, sig, user);
+        }
+        finally { Gate.Release(); }
+    }
+
+    /// <summary>Update per Datei (ohne Internet): Setup-Datei als Datenstrom, Inhalt der .sig-Datei als Text.</summary>
+    public async Task<UpdatePending> InstallUploadAsync(Stream setupFile, string sigJson, string user, CancellationToken ct)
+    {
+        await Gate.WaitAsync(ct);
+        try
+        {
+            EnsureIdle();
+            UpdateSignatureInfo info;
+            try { info = UpdateSignature.Read(sigJson); }
+            catch (UpdateException e) { throw Reject(user, "?", e.Message); }
+            // Der Dateiname kommt aus der Signaturdatei: nur genau der erwartete Name für dieses System.
+            if (!UpdatePlatform.Matches(env.Os, env.Arch, info.File, info.Version))
+                throw Reject(user, info.Version, $"Die Datei «{info.File}» passt nicht zu diesem System. Erwartet wird {UpdatePlatform.AssetName(env.Os, env.Arch, info.Version)}.");
+            PrepareDir();
+            var setup = Path.Combine(UpdatesDir, info.File);
+            try { await using var f = File.Create(setup); await CopyLimited(setupFile, f, ct); }
+            catch (UpdateException e) { Backups.TryDelete(setup); throw Reject(user, info.Version, e.Message); }
+            return Start(setup, sigJson, user);
+        }
+        finally { Gate.Release(); }
+    }
+
+    private UpdatePending Start(string setup, string sigJson, string user)
+    {
+        UpdateSignatureInfo info;
+        try
+        {
+            info = UpdateSignature.Verify(setup, sigJson, env.Keys);
+            if (!UpdatePlatform.Matches(env.Os, env.Arch, info.File, info.Version))
+                throw new UpdateException($"Die Datei «{info.File}» passt nicht zu diesem System.");
+            if (!UpdatePlatform.IsNewer(env.Installed, info.Version))
+                throw new UpdateException($"Version {info.Version} ist nicht neuer als die installierte Version {Installed}.");
+        }
+        catch (UpdateException e)
+        {
+            Backups.TryDelete(setup);
+            throw Reject(user, SafeVersion(sigJson), e.Message);
+        }
+
+        // Sicherung vor dem Update, die letzten 5 bleiben.
+        var safetyDir = Backups.SafetyDir(dataDir);
+        Directory.CreateDirectory(safetyDir);
+        var safety = Path.Combine(safetyDir, $"{SafetyPrefix}{DateTime.Now:yyyy-MM-dd_HHmmss}.rmbackup");
+        try
+        {
+            using (var f = File.Create(safety)) Backups.Create(db, dataDir, f, null);
+            Backups.Prune(safetyDir, SafetyPrefix, 5);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or BackupException)
+        {
+            Backups.TryDelete(safety);
+            Backups.TryDelete(setup);
+            throw Reject(user, info.Version, $"Die Sicherung vor dem Update ist fehlgeschlagen: {e.Message}");
+        }
+
+        var log = Path.Combine(UpdatesDir, $"update-{info.Version}.log");
+        var pending = new UpdatePending(Installed, info.Version, user, DateTime.UtcNow, log);
+        db.Write(tx =>
+        {
+            SetMeta(tx, PendingKey, JsonSerializer.Serialize(pending, Json));
+            tx.Audit(user, "Update gestartet", $"{Installed} → {info.Version}, Echtheit geprüft (SHA-256 {info.Sha256[..16]}…), Sicherung {Path.GetFileName(safety)}");
+            return 0;
+        });
+        try { launcher.Launch(setup, log); }
+        catch (Exception e)
+        {
+            db.Write(tx => tx.Exec("DELETE FROM meta WHERE key=$a", PendingKey));
+            throw Reject(user, info.Version, $"Das Setup konnte nicht gestartet werden: {e.Message}");
+        }
+        return pending;
+    }
+
+    /// <summary>Nach dem Neustart (und danach jede Minute): Update abschliessen oder nach der Wartezeit als fehlgeschlagen melden.</summary>
+    public void CompletePending(DateTime nowUtc)
+    {
+        if (Pending() is not { } p) return;
+        if (!UpdatePlatform.IsNewer(env.Installed, p.To))
+        {
+            Finish(p, true, $"{p.From} → {Installed}", "Update abgeschlossen");
+            foreach (var f in Directory.Exists(UpdatesDir) ? Directory.GetFiles(UpdatesDir, "ReleaseMaster-*") : [])
+                Backups.TryDelete(f);
+        }
+        else if (nowUtc - p.StartedUtc > InstallTimeout)
+            Finish(p, false, $"Nach {InstallTimeout.TotalMinutes:0} Minuten läuft noch Version {Installed}. Protokoll: {p.Log}", "Update fehlgeschlagen");
+    }
+
+    private void Finish(UpdatePending p, bool ok, string message, string action) => db.Write(tx =>
+    {
+        // Nur einmal abschliessen, auch wenn zwei Aufrufe gleichzeitig kommen.
+        if (tx.Exec("DELETE FROM meta WHERE key=$a", PendingKey) == 0) return 0;
+        AddRun(tx, p.From, p.To, p.User, ok, message);
+        tx.Audit("System", action, message);
+        return 0;
+    });
+
+    public UpdatePending? Pending()
+    {
+        if (GetMeta(PendingKey) is not { } json) return null;
+        try { return JsonSerializer.Deserialize<UpdatePending>(json, Json); }
+        catch (JsonException) { return null; }
+    }
+
+    public List<UpdateRunDto> Runs() => db.Query(
+        "SELECT ts, from_version, to_version, user, ok, message FROM update_runs ORDER BY id DESC LIMIT 30",
+        r => new UpdateRunDto(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(4) == 1, r.GetString(5)));
+
+    // ---------- Hilfen ----------
+
+    private void EnsureIdle()
+    {
+        if (!UpdatePlatform.Supported && env.Os is not ("windows" or "macos"))
+            throw new UpdateException("Updates aus der App gibt es nur unter Windows und macOS.");
+        if (Pending() is { } p)
+            throw new UpdateException($"Ein Update auf Version {p.To} läuft bereits (gestartet {p.StartedUtc.ToLocalTime():dd.MM.yyyy HH:mm}).");
+    }
+
+    private UpdateException Reject(string user, string version, string message)
+    {
+        db.Write(tx =>
+        {
+            AddRun(tx, Installed, version, user, false, message);
+            tx.Audit(user, "Update abgelehnt", $"Version {version}: {message}");
+            return 0;
+        });
+        return new UpdateException(message);
+    }
+
+    private static string SafeVersion(string sigJson)
+    {
+        try { return UpdateSignature.Read(sigJson).Version; }
+        catch (UpdateException) { return "?"; }
+    }
+
+    private static void AddRun(Db.Tx tx, string from, string to, string user, bool ok, string message)
+    {
+        tx.Exec("INSERT INTO update_runs(ts, from_version, to_version, user, ok, message) VALUES($a,$b,$c,$d,$e,$f)",
+            DateTime.UtcNow.ToString("o"), from, to.Length > 50 ? to[..50] : to, user, ok ? 1 : 0, message);
+        tx.Exec("DELETE FROM update_runs WHERE id NOT IN (SELECT id FROM update_runs ORDER BY id DESC LIMIT 100)");
+    }
+
+    private void PrepareDir()
+    {
+        Directory.CreateDirectory(UpdatesDir);
+        foreach (var f in Directory.GetFiles(UpdatesDir, "ReleaseMaster-*")) Backups.TryDelete(f);
+    }
+
+    private static async Task<string> DownloadText(HttpClient client, string url, CancellationToken ct)
+    {
+        using var ms = new MemoryStream();
+        await DownloadTo(client, url, ms, MaxSigBytes, ct);
+        return System.Text.Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    private static async Task Download(HttpClient client, string url, string target, CancellationToken ct)
+    {
+        await using var f = File.Create(target);
+        await DownloadTo(client, url, f, MaxSetupBytes, ct);
+    }
+
+    private static async Task DownloadTo(HttpClient client, string url, Stream target, long max, CancellationToken ct)
+    {
+        if (!url.StartsWith("https://", StringComparison.Ordinal)) throw new HttpRequestException("Nur HTTPS-Adressen sind erlaubt.");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.UserAgent.ParseAdd("ReleaseMaster-Update");
+        using var res = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        res.EnsureSuccessStatusCode();
+        await using var s = await res.Content.ReadAsStreamAsync(ct);
+        await CopyLimited(s, target, ct, max);
+    }
+
+    private static async Task CopyLimited(Stream source, Stream target, CancellationToken ct, long max = MaxSetupBytes)
+    {
+        var buffer = new byte[81920];
+        long total = 0;
+        int n;
+        while ((n = await source.ReadAsync(buffer, ct)) > 0)
+        {
+            total += n;
+            if (total > max) throw new UpdateException($"Die Datei ist grösser als {max / (1024 * 1024)} MB.");
+            await target.WriteAsync(buffer.AsMemory(0, n), ct);
+        }
+    }
+
+    private string? GetMeta(string key) => db.Query("SELECT value FROM meta WHERE key=$a", r => r.GetString(0), key).FirstOrDefault();
+
+    private static void SetMeta(Db.Tx tx, string key, string value) =>
+        tx.Exec("INSERT INTO meta(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value);
+
+    private sealed record GhAsset(string Name, [property: JsonPropertyName("browser_download_url")] string BrowserDownloadUrl, long Size);
+    private sealed record GhRelease(
+        [property: JsonPropertyName("tag_name")] string? TagName, string? Name, string? Body,
+        [property: JsonPropertyName("html_url")] string? HtmlUrl,
+        [property: JsonPropertyName("published_at")] DateTime? PublishedAt, List<GhAsset>? Assets);
+}
+
+public sealed record UpdateRunDto(string Ts, string From, string To, string User, bool Ok, string Message);
+
+/// <summary>Einstellungen (Tabelle settings): tägliche Suche, automatische Installation, Uhrzeit, Quelle, Proxy.</summary>
+public sealed record UpdateSettings(bool Check, bool AutoInstall, TimeOnly Time, string Repository, string Proxy)
+{
+    public static UpdateSettings Load(Db db, string defaultRepository)
+    {
+        var v = db.Query("SELECT key, value FROM settings WHERE key LIKE 'Update:%'", r => (r.GetString(0), r.GetString(1)))
+            .ToDictionary(x => x.Item1, x => x.Item2);
+        return new UpdateSettings(
+            v.GetValueOrDefault("Update:Check") != "false",
+            v.GetValueOrDefault("Update:AutoInstall") == "true",
+            TimeOnly.TryParseExact(v.GetValueOrDefault("Update:Time"), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? t : new TimeOnly(3, 0),
+            v.GetValueOrDefault("Update:Repository") is { Length: > 0 } repo ? repo : defaultRepository,
+            v.GetValueOrDefault("Update:Proxy") ?? "");
+    }
+}

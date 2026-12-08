@@ -38,6 +38,12 @@ public sealed class Db(string path, bool pooling = true)
               id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, file TEXT NOT NULL, size INTEGER NOT NULL,
               ok INTEGER NOT NULL, message TEXT NOT NULL);
             """);
+        // Verlauf der Updates, ebenfalls ausserhalb der Schemaversion.
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS update_runs(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, from_version TEXT NOT NULL, to_version TEXT NOT NULL,
+              user TEXT NOT NULL, ok INTEGER NOT NULL, message TEXT NOT NULL);
+            """);
         return 0;
     });
 
