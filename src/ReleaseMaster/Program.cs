@@ -52,6 +52,7 @@ var keys = builder.Services.AddDataProtection().SetApplicationName("ReleaseMaste
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")));
 if (OperatingSystem.IsWindows()) keys.ProtectKeysWithDpapi(protectToLocalMachine: true);
 AuthSetup.Add(builder, db);
+builder.Services.AddHostedService<ReleaseMaster.Backup.BackupScheduler>();
 if (AuthSetup.Mode(builder.Configuration, db) == AuthModes.Local && !Users.Any(db))
     Console.WriteLine($"Ersteinrichtung offen. Code für die Einrichtung von einem anderen Rechner aus: {AuthSetup.EnsureSetupCode(dataDir)}");
 
@@ -84,6 +85,7 @@ AuthApi.Map(app, dataDir);
 ReleaseApi.Map(app);
 EntryApi.Map(app);
 AdminApi.Map(app, dataDir);
+BackupApi.Map(app, dataDir);
 
 app.MapGet("/api/audit", (Db d) => d.Query(
     "SELECT id, ts, user, action, detail, hash FROM audit ORDER BY id DESC LIMIT 200",

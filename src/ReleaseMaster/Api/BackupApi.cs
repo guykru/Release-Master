@@ -1,0 +1,183 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net;
+using System.Security.Claims;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.Features;
+using ReleaseMaster.Auth;
+using ReleaseMaster.Backup;
+
+namespace ReleaseMaster.Api;
+
+public sealed record BackupDownloadIn(string? Password);
+public sealed record BackupSettingsIn(bool? Enabled, string? Folder, string? Time, int? Keep, bool? Encrypt, string? Password);
+public sealed record FolderIn(string? Folder);
+public sealed record RestoreIn(string? Token, string? Confirm);
+
+/// <summary>Sichern und Wiederherstellen. Nur Administratoren, bei der Ersteinrichtung auch wie /api/setup.</summary>
+public static class BackupApi
+{
+    public const string ConfirmWord = "WIEDERHERSTELLEN";
+    public const long MaxUpload = 2L * 1024 * 1024 * 1024;
+    public const string PasswordHeader = "X-Backup-Password", SetupCodeHeader = "X-Setup-Code";
+
+    /// <summary>Geprüfte, noch nicht eingespielte Sicherungen. Ein Token gilt 15 Minuten und nur einmal.</summary>
+    private static readonly ConcurrentDictionary<string, (BackupPreview Preview, DateTime Until)> Pending = new();
+
+    public static void Map(WebApplication app, string dataDir)
+    {
+        var state = app.Services.GetRequiredService<AuthState>();
+
+        app.MapPost("/api/backup/download", (BackupDownloadIn input, ClaimsPrincipal u, Db db) =>
+        {
+            var pw = string.IsNullOrEmpty(input.Password) ? null : input.Password;
+            if (pw is not null && pw.Length < BackupFile.MinPasswordLength)
+                return Http.Fail(400, $"Das Passwort braucht mindestens {BackupFile.MinPasswordLength} Zeichen.");
+            var tmp = Path.Combine(dataDir, "download-" + Guid.NewGuid().ToString("N") + ".rmbackup");
+            using (var f = File.Create(tmp)) Backups.Create(db, dataDir, f, pw);
+            db.Write(tx => { tx.Audit(u.Login(), "Sicherung heruntergeladen", pw is null ? "unverschlüsselt" : "verschlüsselt"); return 0; });
+            var stream = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Delete, 81920, FileOptions.DeleteOnClose);
+            return Results.File(stream, "application/octet-stream", $"{BackupScheduler.Prefix}{DateTime.Now:yyyy-MM-dd_HHmm}.rmbackup");
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapGet("/api/backup/settings", (Db db, IDataProtectionProvider dp) =>
+        {
+            var s = BackupSettings.Load(db, dp);
+            var stored = db.Query("SELECT value FROM settings WHERE key='Backup:Password'", r => r.GetString(0)).FirstOrDefault() ?? "";
+            var runs = db.Query("SELECT ts, file, size, ok, message FROM backup_runs ORDER BY id DESC LIMIT 30",
+                r => new { ts = r.GetString(0), file = r.GetString(1), size = r.GetInt64(2), ok = r.GetInt64(3) == 1, message = r.GetString(4) });
+            var safety = Directory.Exists(Backups.SafetyDir(dataDir))
+                ? Directory.GetFiles(Backups.SafetyDir(dataDir), Backups.SafetyPrefix + "*.rmbackup").Select(Path.GetFileName).OrderDescending().ToArray()
+                : [];
+            return new
+            {
+                s.Enabled, s.Folder, time = s.Time.ToString("HH:mm", CultureInfo.InvariantCulture), s.Keep, s.Encrypt,
+                hasPassword = s.Password is not null,
+                passwordUnreadable = s.Password is null && stored.Length > 0,
+                dataDir, account = Environment.UserDomainName + "\\" + Environment.UserName,
+                runs, safety,
+            };
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPut("/api/backup/settings", (BackupSettingsIn input, ClaimsPrincipal u, Db db, IDataProtectionProvider dp) =>
+        {
+            var current = BackupSettings.Load(db, dp);
+            var folder = input.Folder?.Trim() ?? current.Folder;
+            if (folder.Length > 400) return Http.Fail(400, "Der Ordnerpfad ist zu lang.");
+            if (folder.Length > 0 && !Path.IsPathFullyQualified(folder)) return Http.Fail(400, "Bitte einen vollständigen Pfad angeben, z. B. D:\\Sicherung oder \\\\server\\freigabe.");
+            var time = current.Time;
+            if (input.Time is not null && !TimeOnly.TryParseExact(input.Time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out time))
+                return Http.Fail(400, "Die Uhrzeit bitte als HH:mm angeben, z. B. 02:00.");
+            var keep = input.Keep ?? current.Keep;
+            if (keep is < 1 or > 365) return Http.Fail(400, "Anzahl Stände: 1 bis 365.");
+            var enabled = input.Enabled ?? current.Enabled;
+            var encrypt = input.Encrypt ?? current.Encrypt;
+            if (!string.IsNullOrEmpty(input.Password) && input.Password.Length < BackupFile.MinPasswordLength)
+                return Http.Fail(400, $"Das Passwort braucht mindestens {BackupFile.MinPasswordLength} Zeichen.");
+            if (enabled && folder.Length == 0) return Http.Fail(400, "Für die automatische Sicherung braucht es einen Zielordner.");
+            if (enabled && encrypt && string.IsNullOrEmpty(input.Password) && current.Password is null)
+                return Http.Fail(400, "Für verschlüsselte Sicherungen bitte ein Passwort eingeben.");
+            var values = new Dictionary<string, string>
+            {
+                ["Backup:Enabled"] = enabled ? "true" : "false", ["Backup:Folder"] = folder,
+                ["Backup:Time"] = time.ToString("HH:mm", CultureInfo.InvariantCulture), ["Backup:Keep"] = keep.ToString(CultureInfo.InvariantCulture),
+                ["Backup:Encrypt"] = encrypt ? "true" : "false",
+            };
+            if (!string.IsNullOrEmpty(input.Password)) values["Backup:Password"] = dp.CreateProtector(BackupSettings.Purpose).Protect(input.Password);
+            db.Write(tx =>
+            {
+                foreach (var (k, v) in values)
+                    tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v);
+                tx.Audit(u.Login(), "Sicherung eingerichtet",
+                    $"{(enabled ? "ein" : "aus")}, {folder}, {values["Backup:Time"]}, {keep} Stände, {(encrypt ? "verschlüsselt" : "unverschlüsselt")}"
+                    + (input.Password is { Length: > 0 } ? ", Passwort geändert" : ""));
+                return 0;
+            });
+            return Results.Ok();
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPost("/api/backup/test-folder", (FolderIn input) =>
+            BackupScheduler.TestFolder(input.Folder ?? "") is { } error ? Http.Fail(400, error) : Results.Ok())
+            .RequireAuthorization(Roles.Admin);
+
+        app.MapPost("/api/backup/run", (ClaimsPrincipal u, Db db, IDataProtectionProvider dp) =>
+        {
+            var s = BackupSettings.Load(db, dp);
+            if (s.Folder.Length == 0) return Http.Fail(400, "Bitte zuerst einen Zielordner speichern.");
+            var run = BackupScheduler.RunNow(db, dataDir, s, DateTime.Now, u.Login());
+            return run.Ok ? Results.Ok(run) : Http.Fail(500, run.Message);
+        }).RequireAuthorization(Roles.Admin);
+
+        // Prüfen: die Datei kommt als Rohdaten, das Passwort im Kopf X-Backup-Password (nie in der Adresse).
+        app.MapPost("/api/backup/restore/check", async (HttpContext ctx, Db db) =>
+        {
+            if (Denied(ctx, db, state, dataDir) is { } denied) return denied;
+            if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f) f.MaxRequestBodySize = MaxUpload;
+            var work = Backups.WorkDir(dataDir);
+            Directory.CreateDirectory(work);
+            var upload = Path.Combine(work, Guid.NewGuid().ToString("N") + ".upload");
+            try
+            {
+                await using (var file = File.Create(upload))
+                {
+                    try { await ctx.Request.Body.CopyToAsync(file); }
+                    catch (BadHttpRequestException) { return Http.Fail(400, "Die Datei ist grösser als 2 GB."); }
+                }
+                if (new FileInfo(upload).Length == 0) return Http.Fail(400, "Die Datei ist leer.");
+                var pw = ctx.Request.Headers[PasswordHeader].ToString();
+                BackupPreview p;
+                await using (var file = File.OpenRead(upload))
+                    p = Backups.Check(file, pw.Length > 0 ? pw : null, work);
+                foreach (var (k, v) in Pending) if (v.Until < DateTime.UtcNow && Pending.TryRemove(k, out _)) Backups.TryDelete(v.Preview.DbPath);
+                var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+                Pending[token] = (p, DateTime.UtcNow.AddMinutes(15));
+                var current = db.Query("SELECT COUNT(*) FROM releases", r => r.GetInt32(0)).Single();
+                return Results.Ok(new
+                {
+                    token, createdUtc = p.CreatedUtc, p.Machine, p.AppVersion, currentVersion = Backups.AppVersion,
+                    p.Releases, p.Users, p.AuditEntries, auditOk = true, currentReleases = current,
+                });
+            }
+            catch (BackupException e) { return Http.Fail(400, e.Message); }
+            finally { Backups.TryDelete(upload); }
+        }).AllowAnonymous();
+
+        app.MapPost("/api/backup/restore", (RestoreIn input, HttpContext ctx, Db db, IConfiguration cfg) =>
+        {
+            if (Denied(ctx, db, state, dataDir) is { } denied) return denied;
+            if (input.Confirm != ConfirmWord) return Http.Fail(400, $"Zur Bestätigung bitte {ConfirmWord} eintippen.");
+            if (input.Token is null || !Pending.TryRemove(input.Token, out var pending) || pending.Until < DateTime.UtcNow)
+                return Http.Fail(409, "Die geprüfte Sicherung ist abgelaufen. Bitte die Datei nochmals prüfen.");
+            var user = ctx.User.Login() is { Length: > 0 } login ? login : "Ersteinrichtung";
+            try
+            {
+                var safety = Backups.Restore(db, dataDir, pending.Preview, user);
+                if (Users.Any(db)) Backups.TryDelete(Path.Combine(dataDir, "ersteinrichtung.txt"));
+                var newMode = AuthSetup.Mode(new ConfigurationBuilder().AddConfiguration(cfg).AddInMemoryCollection(CarriedAuthMode(pending.Preview.SettingsJson)).Build(), db);
+                return Results.Ok(new { safety = Path.GetFileName(safety), restartNeeded = !newMode.Equals(state.Mode, StringComparison.OrdinalIgnoreCase) });
+            }
+            catch (BackupException e) { return Http.Fail(400, e.Message); }
+        }).AllowAnonymous();
+    }
+
+    /// <summary>
+    /// Wer darf wiederherstellen: angemeldete Administratoren, oder bei eigenen Benutzern vor der Ersteinrichtung
+    /// dieselben, die auch einrichten dürfen (am Server selbst oder mit dem Code aus ersteinrichtung.txt).
+    /// </summary>
+    private static IResult? Denied(HttpContext ctx, Db db, AuthState state, string dataDir)
+    {
+        if (ctx.User.HasClaim(c => c.Type == AuthSetup.ActiveClaim) && ctx.User.IsInRole(Roles.Admin)) return null;
+        var setup = state.Mode == AuthModes.Local && !Users.Any(db);
+        if (!setup) return ctx.User.Identity?.IsAuthenticated == true ? Http.Fail(403, "Nur für Administratoren.") : Results.Unauthorized();
+        var remote = ctx.Connection.RemoteIpAddress;
+        if (remote is not null && IPAddress.IsLoopback(remote)) return null;
+        var code = ctx.Request.Headers[SetupCodeHeader].ToString().Trim().ToUpperInvariant();
+        return code.Length > 0 && code == AuthSetup.EnsureSetupCode(dataDir) ? null
+            : Http.Fail(403, "Der Code für die Ersteinrichtung stimmt nicht. Er steht in der Datei ersteinrichtung.txt im Datenverzeichnis.");
+    }
+
+    private static Dictionary<string, string?> CarriedAuthMode(string settingsJson) =>
+        JsonNode.Parse(settingsJson)?["Auth"]?["Mode"] is JsonValue v && v.TryGetValue(out string? mode)
+            ? new() { ["Auth:Mode"] = mode } : new();
+}
