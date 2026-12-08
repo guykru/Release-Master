@@ -1459,7 +1459,7 @@ function restoreCard(setupCode, onDone) {
   const card = h('div', { class: 'card stack' });
   const steps = ['1 Datei wählen', '2 Vorschau', '3 Bestätigen'];
   const head2 = (n) => [h('h2', { text: 'Wiederherstellen' }), h('ol', { class: 'stepper' }, ...steps.map((t, i) => h('li', { class: i + 1 === n ? 'on' : i + 1 < n ? 'done' : '', text: t })))];
-  const headers = (pw) => { const x = { 'Content-Type': 'application/octet-stream' }; if (pw) x['X-Backup-Password'] = pw; if (setupCode) x['X-Setup-Code'] = setupCode; return x; };
+  const headers = (pw) => { const x = { 'Content-Type': 'application/octet-stream' }; if (pw) x['X-Backup-Password-B64'] = btoa(unescape(encodeURIComponent(pw))); if (setupCode) x['X-Setup-Code'] = setupCode; return x; };
   let preview = null;
   const step1 = () => {
     const file = h('input', { type: 'file', accept: '.rmbackup', required: true });
@@ -1478,8 +1478,10 @@ function restoreCard(setupCode, onDone) {
   };
   const step2 = () => {
     const facts = [['Erstellt', dt(preview.createdUtc)], ['Von Server', preview.machine], ['App-Version', preview.appVersion + ' (jetzt ' + preview.currentVersion + ')'],
-      ['Releases', String(preview.releases)], ['Benutzer', String(preview.users)], ['Audit-Trail', '✓ lückenlos geprüft (' + preview.auditEntries + ' Einträge)']];
+      ['Releases', String(preview.releases)], ['Benutzer', String(preview.users)], ['Audit-Trail', '✓ in sich lückenlos (' + preview.auditEntries + ' Einträge)'],
+      ['Herkunft', preview.ownServer ? '✓ von diesem Server, unverändert' : preview.encrypted ? 'Anderer Server, mit Passwort geschützt' : 'Nicht prüfbar']];
     card.replaceChildren(...head2(2), h('div', { class: 'tiles facts' }, ...facts.map(([k, v]) => h('div', { class: 'fact' }, h('div', { class: 'muted', text: k }), h('strong', { text: v })))),
+      preview.ownServer || preview.encrypted ? null : note('Diese Sicherung ist ohne Passwort und stammt nicht nachweisbar von diesem Server. Ob sie unterwegs verändert wurde, lässt sich nicht feststellen. Nur wiederherstellen, wenn Sie der Quelle vertrauen. Die Herkunft wird im Audit-Trail vermerkt.', 'warn'),
       note('Der jetzige Stand (' + preview.currentReleases + ' Releases) wird vollständig ersetzt. Vorher wird er automatisch als Sicherheitskopie im Datenverzeichnis gesichert.', 'warn'),
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Andere Datei', onclick: step1 }), h('button', { type: 'button', class: 'btn p', text: 'Weiter', onclick: step3 })));
   };

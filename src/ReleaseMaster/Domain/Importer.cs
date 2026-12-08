@@ -118,6 +118,7 @@ public static partial class Importer
         {
             shared = OfficeXml.Load(ss).Descendants(S + "si").Select(si => string.Concat(si.Descendants(S + "t").Select(t => t.Value))).ToList();
         }
+        var styles = XlsxStyles.Load(zip);
         var sheet = zip.Entries.Where(e => e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.Ordinal)).OrderBy(e => e.FullName).FirstOrDefault()
             ?? throw new ImportException("Keine Excel-Datei: kein Tabellenblatt gefunden.");
         var rows = new List<string[]>();
@@ -128,8 +129,7 @@ public static partial class Importer
             foreach (var c in row.Elements(S + "c"))
             {
                 var col = ColumnIndex(c.Attribute("r")?.Value ?? "");
-                var v = c.Element(S + "v")?.Value ?? string.Concat(c.Descendants(S + "t").Select(t => t.Value));
-                if (c.Attribute("t")?.Value == "s" && int.TryParse(v, out var idx)) v = idx < shared.Count ? shared[idx] : "";
+                var v = TableReader.CellValue(c, shared, styles);
                 cells[col < 0 ? cells.Count : col] = v;
             }
             var arr = new string[cells.Count == 0 ? 0 : cells.Keys.Max() + 1];
@@ -154,11 +154,9 @@ public static partial class Importer
 
     private static List<ImportCandidate> Csv(string fileName, Stream content)
     {
-        using var reader = new StreamReader(content, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        var lines = reader.ReadToEnd().Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0).ToList();
-        if (lines.Count == 0) throw new ImportException("Die CSV-Datei ist leer.");
-        var sep = lines[0].Count(c => c == ';') >= lines[0].Count(c => c == ',') ? ';' : ',';
-        return Table(fileName, lines.Select(l => SplitCsv(l, sep)).ToList(), "Zeile");
+        var rows = TableReader.ParseCsv(TableReader.DecodeText(content)).Where(r => r.Cells.Any(c => c.Length > 0)).Select(r => r.Cells).ToList();
+        if (rows.Count == 0) throw new ImportException("Die CSV-Datei ist leer.");
+        return Table(fileName, rows, "Zeile");
     }
 
     internal static string[] SplitCsv(string line, char sep)

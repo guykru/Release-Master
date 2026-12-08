@@ -57,6 +57,7 @@ builder.WebHost.ConfigureKestrel(o =>
 DataDir.EnsureProtected(dataDir);
 var db = new Db(Path.Combine(dataDir, "releasemaster.db"));
 db.Init();
+db.UseWal();
 builder.Services.AddSingleton(db);
 builder.Services.AddSingleton<ReleaseMaster.Domain.Mailer>();
 builder.Services.AddHttpClient<ReleaseMaster.Domain.Assistant>(c => c.Timeout = TimeSpan.FromSeconds(90));

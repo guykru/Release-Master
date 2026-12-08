@@ -76,6 +76,7 @@ public static class TableReader
         var shared = zip.GetEntry("xl/sharedStrings.xml") is null ? new List<string>()
             : Load("xl/sharedStrings.xml").Descendants(S + "si").Select(si => string.Concat(si.Descendants(S + "t").Select(t => t.Value))).ToList();
 
+        var styles = XlsxStyles.Load(zip);
         var sheets = new List<(string Name, string Path)>();
         if (zip.GetEntry("xl/workbook.xml") is not null && zip.GetEntry("xl/_rels/workbook.xml.rels") is not null)
         {
@@ -105,8 +106,7 @@ public static class TableReader
                 {
                     var idx = Importer.ColumnIndex((string?)c.Attribute("r") ?? "");
                     col = idx >= 0 ? idx : col + 1;
-                    var v = c.Element(S + "v")?.Value ?? string.Concat(c.Descendants(S + "t").Select(t => t.Value));
-                    if ((string?)c.Attribute("t") == "s" && int.TryParse(v, out var si)) v = si < shared.Count ? shared[si] : "";
+                    var v = CellValue(c, shared, styles);
                     cells[(rowNo, col)] = v;
                 }
                 if (cells.Count > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
@@ -193,11 +193,111 @@ public static class TableReader
     // ---------- CSV ----------
     private static List<SourceTable> Csv(Stream content)
     {
-        using var reader = new StreamReader(content, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        var lines = reader.ReadToEnd().Split('\n').Select(l => l.TrimEnd('\r')).ToList();
-        var first = lines.FirstOrDefault(l => l.Length > 0) ?? "";
+        return Build("Tabelle", ParseCsv(DecodeText(content))) is { } t ? [t] : [];
+    }
+
+    /// <summary>
+    /// Text aus einer CSV-Datei. Excel speichert «CSV (Trennzeichen-getrennt)» in Windows-1252; als UTF-8 gelesen
+    /// würden Umlaute zu Fragezeichen. Deshalb: UTF-8 (oder UTF-16 mit Kennung), und nur wenn das nicht aufgeht, Windows-1252.
+    /// </summary>
+    internal static string DecodeText(Stream content)
+    {
+        using var ms = new MemoryStream();
+        content.CopyTo(ms);
+        var bytes = ms.ToArray();
+        if (bytes.Length >= 2 && (bytes[0] == 0xFF && bytes[1] == 0xFE || bytes[0] == 0xFE && bytes[1] == 0xFF))
+        {
+            using var reader = new StreamReader(new MemoryStream(bytes), Encoding.Unicode, detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+        try
+        {
+            var text = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(bytes);
+            return text.Length > 0 && text[0] == '\uFEFF' ? text[1..] : text;
+        }
+        catch (DecoderFallbackException)
+        {
+            return CodePagesEncodingProvider.Instance.GetEncoding(1252)!.GetString(bytes);
+        }
+    }
+
+    /// <summary>
+    /// Zerlegt CSV in Zeilen und Zellen. Ein Zeilenumbruch innerhalb von Anführungszeichen gehört zur Zelle;
+    /// die Zeilennummer ist die, in der die Zeile in der Datei beginnt.
+    /// </summary>
+    internal static List<(int Line, string[] Cells)> ParseCsv(string text)
+    {
+        var first = text.Split('\n').FirstOrDefault(l => l.Trim().Length > 0) ?? "";
         var sep = first.Count(c => c == ';') >= first.Count(c => c == ',') ? ';' : ',';
-        var raw = lines.Select((l, i) => (i + 1, Importer.SplitCsv(l, sep))).ToList();
-        return Build("Tabelle", raw) is { } t ? [t] : [];
+        var rows = new List<(int, string[])>();
+        var cells = new List<string>();
+        var sb = new StringBuilder();
+        var quoted = false;
+        int line = 1, start = 1;
+        void EndRow() { cells.Add(sb.ToString()); sb.Clear(); rows.Add((start, cells.ToArray())); cells.Clear(); }
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c == '"')
+            {
+                if (quoted && i + 1 < text.Length && text[i + 1] == '"') { sb.Append('"'); i++; }
+                else quoted = !quoted;
+            }
+            else if (c == sep && !quoted) { cells.Add(sb.ToString()); sb.Clear(); }
+            else if (c == '\n' && !quoted) { EndRow(); line++; start = line; }
+            else if (c == '\r' && !quoted) { /* gehört zum Zeilenende */ }
+            else { if (c == '\n') line++; sb.Append(c); }
+        }
+        if (sb.Length > 0 || cells.Count > 0) EndRow();
+        return rows;
+    }
+
+    /// <summary>Wert einer Excel-Zelle als Text. Ein Datum steht in der Datei als Zahl und wird hier lesbar gemacht.</summary>
+    internal static string CellValue(XElement c, List<string> shared, XlsxStyles styles)
+    {
+        var v = c.Element(S + "v")?.Value ?? string.Concat(c.Descendants(S + "t").Select(t => t.Value));
+        var type = (string?)c.Attribute("t");
+        if (type == "s" && int.TryParse(v, out var si)) return si >= 0 && si < shared.Count ? shared[si] : "";
+        if (type is null or "n" && styles.IsDate((string?)c.Attribute("s"))
+            && double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var serial)
+            && serial is >= 0 and < 2958466)
+        {
+            var d = DateTime.FromOADate(serial);
+            return serial < 1 ? d.ToString("HH:mm") : d.TimeOfDay == TimeSpan.Zero ? d.ToString("dd.MM.yyyy") : d.ToString("dd.MM.yyyy HH:mm");
+        }
+        return v;
+    }
+}
+
+/// <summary>Welche Zellformate einer Excel-Datei ein Datum oder eine Uhrzeit anzeigen.</summary>
+public sealed class XlsxStyles
+{
+    private static readonly XNamespace S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    private readonly List<bool> _date = [];
+
+    public static XlsxStyles Load(ZipArchive zip)
+    {
+        var result = new XlsxStyles();
+        if (zip.GetEntry("xl/styles.xml") is not { } entry) return result;
+        var doc = OfficeXml.Load(entry);
+        var custom = new Dictionary<int, string>();
+        foreach (var f in doc.Descendants(S + "numFmt"))
+            if (int.TryParse((string?)f.Attribute("numFmtId"), out var id)) custom[id] = (string?)f.Attribute("formatCode") ?? "";
+        foreach (var xf in doc.Descendants(S + "cellXfs").Elements(S + "xf"))
+        {
+            var id = int.TryParse((string?)xf.Attribute("numFmtId"), out var n) ? n : 0;
+            _ = custom.TryGetValue(id, out var code);
+            result._date.Add(code is not null ? LooksLikeDate(code) : id is >= 14 and <= 22 or >= 27 and <= 36 or >= 45 and <= 47 or >= 50 and <= 58);
+        }
+        return result;
+    }
+
+    public bool IsDate(string? styleIndex) => int.TryParse(styleIndex, out var i) && i >= 0 && i < _date.Count && _date[i];
+
+    /// <summary>Eigenes Format wie «TT.MM.JJJJ»: Datumszeichen ausserhalb von Text in Anführungszeichen und eckigen Klammern.</summary>
+    public static bool LooksLikeDate(string code)
+    {
+        var plain = System.Text.RegularExpressions.Regex.Replace(code, @"""[^""]*""|\[[^\]]*\]|\\.", "");
+        return !plain.Contains("General", StringComparison.OrdinalIgnoreCase) && plain.IndexOfAny(['d', 'D', 'm', 'M', 'y', 'Y', 'h', 'H', 's', 'S']) >= 0;
     }
 }

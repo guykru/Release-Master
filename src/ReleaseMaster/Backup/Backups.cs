@@ -9,7 +9,7 @@ namespace ReleaseMaster.Backup;
 
 /// <summary>Was eine geprüfte Sicherung enthält. <c>DbPath</c> ist die geprüfte, bei Bedarf angepasste Kopie.</summary>
 public sealed record BackupPreview(DateTime CreatedUtc, string Machine, string AppVersion, int Releases, int Users, int AuditEntries,
-    string DbPath, string SettingsJson);
+    string DbPath, string SettingsJson, bool OwnServer = false, bool Encrypted = false);
 
 /// <summary>
 /// Sichern, prüfen und wiederherstellen. Eine Sicherung enthält einen Schnappschuss der Datenbank und aus config.json
@@ -24,6 +24,31 @@ public static partial class Backups
 
     public static string WorkDir(string dataDir) => Path.Combine(dataDir, "restore-tmp");
     public static string SafetyDir(string dataDir) => Path.Combine(dataDir, "backups");
+    /// <summary>
+    /// Schlüssel, mit dem dieser Server seine Sicherungen kennzeichnet. So lässt sich beim Wiederherstellen sagen, ob
+    /// eine Datei unverändert von hier stammt. Eine Sicherung ohne Passwort ist sonst nicht gegen Veränderung geschützt:
+    /// Ihr Prüfwert steht in derselben Datei und liesse sich mit ändern.
+    /// </summary>
+    private static byte[] OriginKey(string dataDir)
+    {
+        var file = Path.Combine(dataDir, "sicherung-herkunft.key");
+        try
+        {
+            if (File.Exists(file) && File.ReadAllBytes(file) is { Length: 32 } existing) return existing;
+            var key = RandomNumberGenerator.GetBytes(32);
+            using (var f = CreatePrivate(file)) f.Write(key);
+            return key;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Ohne Schlüsseldatei gilt jede Sicherung als fremd; das ist die vorsichtige Seite.
+            return RandomNumberGenerator.GetBytes(32);
+        }
+    }
+
+    private static string OriginMark(string dataDir, string dbSha256, string createdUtc, string settings) =>
+        Convert.ToHexString(HMACSHA256.HashData(OriginKey(dataDir), System.Text.Encoding.UTF8.GetBytes($"{dbSha256}\n{createdUtc}\n{settings}")));
+
     public static string AppVersion => typeof(Db).Assembly.GetName().Version?.ToString() ?? "";
 
     public static void Create(Db db, string dataDir, Stream output, string? password)
@@ -35,24 +60,29 @@ public static partial class Backups
             var dbFile = Path.Combine(tmp, DbEntry);
             db.SnapshotTo(dbFile);
             var (releases, users, audit) = Counts(dbFile);
+            var created = DateTime.UtcNow.ToString("o");
+            var dbHash = Sha256(dbFile);
+            // Das Geheimnis des Firmenkontos reist nur in einer Sicherung mit Passwort mit.
+            var settings = CarriedSettings(dataDir, secrets: !string.IsNullOrEmpty(password)).ToJsonString();
             var manifest = new JsonObject
             {
                 ["format"] = Format,
-                ["createdUtc"] = DateTime.UtcNow.ToString("o"),
+                ["createdUtc"] = created,
                 ["machine"] = Environment.MachineName,
                 ["appVersion"] = AppVersion,
                 ["schemaVersion"] = Db.SchemaVersion,
                 ["releases"] = releases,
                 ["users"] = users,
                 ["auditEntries"] = audit,
-                ["dbSha256"] = Sha256(dbFile),
+                ["dbSha256"] = dbHash,
+                ["origin"] = OriginMark(dataDir, dbHash, created, settings),
             };
             var zipFile = Path.Combine(tmp, "content.zip");
             using (var zip = ZipFile.Open(zipFile, ZipArchiveMode.Create))
             {
                 zip.CreateEntryFromFile(dbFile, DbEntry, CompressionLevel.Optimal);
                 WriteEntry(zip, ManifestEntry, manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-                WriteEntry(zip, SettingsEntry, CarriedSettings(dataDir).ToJsonString());
+                WriteEntry(zip, SettingsEntry, settings);
             }
             using var content = File.OpenRead(zipFile);
             BackupFile.Write(content, output, password);
@@ -63,6 +93,7 @@ public static partial class Backups
     /// <summary>Entschlüsselt, entpackt und prüft eine Sicherung in <paramref name="workDir"/>. Der laufende Stand bleibt unberührt.</summary>
     public static BackupPreview Check(Stream input, string? password, string workDir)
     {
+        var encrypted = input.CanSeek && BackupFile.IsEncrypted(input);
         Directory.CreateDirectory(workDir);
         CleanOld(workDir);
         var id = Guid.NewGuid().ToString("N");
@@ -99,7 +130,12 @@ public static partial class Backups
             VerifySeals(dbFile);
             var (releases, users, audit) = Counts(dbFile);
             var created = DateTime.TryParse((string?)manifest["createdUtc"], null, System.Globalization.DateTimeStyles.RoundtripKind, out var c) ? c : DateTime.MinValue;
-            return new BackupPreview(created, (string?)manifest["machine"] ?? "", (string?)manifest["appVersion"] ?? "", releases, users, audit, dbFile, settings);
+            var dataDir = Path.GetDirectoryName(Path.GetFullPath(workDir).TrimEnd(Path.DirectorySeparatorChar)) ?? workDir;
+            var mark = (string?)manifest["origin"] ?? "";
+            var own = mark.Length > 0 && CryptographicOperations.FixedTimeEquals(
+                System.Text.Encoding.ASCII.GetBytes(mark.ToUpperInvariant()),
+                System.Text.Encoding.ASCII.GetBytes(OriginMark(dataDir, (string?)manifest["dbSha256"] ?? "", (string?)manifest["createdUtc"] ?? "", settings)));
+            return new BackupPreview(created, (string?)manifest["machine"] ?? "", (string?)manifest["appVersion"] ?? "", releases, users, audit, dbFile, settings, own, encrypted);
         }
         catch (Exception e) when (e is not BackupException)
         {
@@ -129,12 +165,15 @@ public static partial class Backups
         using (var f = CreatePrivate(safety)) Create(db, dataDir, f, null);
         Prune(dir, SafetyPrefix, 5);
 
+        var before = db.Query("SELECT COUNT(*), COALESCE((SELECT hash FROM audit ORDER BY id DESC LIMIT 1), '') FROM audit", r => (Count: r.GetInt64(0), Head: r.GetString(1))).Single();
         db.ReplaceFrom(p.DbPath);
         // Zuerst der Eintrag im Audit-Trail: Er darf nicht fehlen, falls danach das Schreiben der Einstellungen scheitert.
         db.Write(tx =>
         {
             tx.Audit(user, "Sicherung wiederhergestellt",
-                $"Stand vom {p.CreatedUtc:yyyy-MM-dd HH:mm} UTC, Server {p.Machine}, Version {p.AppVersion}. Vorheriger Stand: {Path.GetFileName(safety)}");
+                $"Stand vom {p.CreatedUtc:yyyy-MM-dd HH:mm} UTC, Server {p.Machine}, Version {p.AppVersion}. Vorheriger Stand: {Path.GetFileName(safety)}. "
+                + "Herkunft: " + (p.OwnServer ? "von diesem Server, unverändert" : p.Encrypted ? "anderer Server, mit Passwort geschützt" : "nicht prüfbar (anderer Server oder verändert, ohne Passwort)")
+                + $". Ersetzter Audit-Trail: {before.Count} Einträge, letzter Prüfwert {before.Head}");
             return 0;
         });
         ApplySettings(dataDir, p.SettingsJson);
@@ -163,7 +202,7 @@ public static partial class Backups
         return new FileStream(path, options);
     }
 
-    private static JsonObject CarriedSettings(string dataDir)
+    private static JsonObject CarriedSettings(string dataDir, bool secrets)
     {
         var result = new JsonObject();
         var path = AppConfig.PathIn(dataDir);
@@ -171,6 +210,7 @@ public static partial class Backups
         if (JsonNode.Parse(File.ReadAllText(path), documentOptions: AppConfig.ReadOptions) is not JsonObject root) return result;
         foreach (var name in CarriedSections)
             if (root[name] is JsonObject section) result[name] = section.DeepClone();
+        if (!secrets && result["Auth"]?["Oidc"] is JsonObject oidc) oidc.Remove("ClientSecret");
         return result;
     }
 
@@ -179,8 +219,11 @@ public static partial class Backups
         if (JsonNode.Parse(json) is not JsonObject carried || carried.Count == 0) return;
         var path = AppConfig.PathIn(dataDir);
         var root = File.Exists(path) && JsonNode.Parse(File.ReadAllText(path), documentOptions: AppConfig.ReadOptions) is JsonObject o ? o : new JsonObject();
+        // Fehlt das Geheimnis in der Sicherung (ohne Passwort gesichert), bleibt das hier eingetragene stehen.
+        var secret = root["Auth"]?["Oidc"]?["ClientSecret"]?.DeepClone();
         foreach (var name in CarriedSections)
             if (carried[name] is JsonObject section) root[name] = section.DeepClone();
+        if (secret is not null && root["Auth"]?["Oidc"] is JsonObject oidc && oidc["ClientSecret"] is null) oidc["ClientSecret"] = secret;
         var tmp = path + ".tmp";
         File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         File.Move(tmp, path, overwrite: true);
