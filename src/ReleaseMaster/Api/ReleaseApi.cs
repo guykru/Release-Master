@@ -70,7 +70,7 @@ public static class ReleaseApi
                 if ((input?.Confirm ?? "") != r.Name) return Results.BadRequest("Zur Bestätigung den Namen des Release genau eingeben.");
                 var entries = (long)tx.Scalar("SELECT COUNT(*) FROM entries WHERE release_id=$a", id)!;
                 tx.Exec("DELETE FROM comments WHERE entry_id IN (SELECT id FROM entries WHERE release_id=$a)", id);
-                foreach (var table in new[] { "authors", "recipients", "release_apps", "entry_history", "entries" })
+                foreach (var table in new[] { "authors", "recipients", "release_apps", "entry_history", "announcements", "entries" })
                     tx.Exec($"DELETE FROM {table} WHERE release_id=$a", id);
                 tx.Exec("DELETE FROM releases WHERE id=$a", id);
                 tx.Audit(u.Login(), "Release gelöscht", $"Release #{id} «{r.Name}», Kunde {(r.Customer.Length > 0 ? r.Customer : "ohne")}, {entries} Einträge");

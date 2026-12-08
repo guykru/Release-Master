@@ -99,7 +99,7 @@ public sealed class ListenPlanTests : IDisposable
     public void Resolve_Server_ThumbprintFromStore_IsAnyIp()
     {
         var (path, pw) = Pfx();
-        var cert = new X509Certificate2(path, pw);
+        var cert = X509CertificateLoader.LoadPkcs12FromFile(path, pw);
         var p = ListenPlan.Resolve(Cfg(("Server:Mode", "Server"), ("Https:CertificateThumbprint", cert.Thumbprint)),
             authAvailable: true, t => t == cert.Thumbprint ? cert : null);
         Assert.True(p.AnyIp);

@@ -240,7 +240,7 @@ installieren. Der Dienst läuft danach im Hintergrund. In «Programme» liegen z
   wählt «Alles löschen». Ein Ziehen in den Papierkorb genügt nicht, weil macOS dabei den Hintergrunddienst
   nicht beendet.
 
-Im Terminal geht das Deinstallieren mit `sudo /usr/local/lib/releasemaster/uninstall.sh` (mit `--purge`
+Im Terminal geht das Deinstallieren mit `sudo /Library/ReleaseMaster/uninstall.sh` (mit `--purge`
 werden auch die Daten gelöscht). Daten liegen in `/Library/Application Support/ReleaseMaster`.
 
 Solange keine Zertifikate hinterlegt sind, sind die Installer unsigniert und beide Systeme warnen beim

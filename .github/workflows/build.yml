@@ -14,40 +14,29 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Tests
         run: dotnet test tests/ReleaseMaster.Tests -c Release
 
-      - name: Update-Schlüssel prüfen
-        # Passt das Secret zum öffentlichen Schlüssel im Programm? Sonst könnten installierte Versionen
-        # die veröffentlichten Setups nicht prüfen. Gibt nichts vom Schlüssel aus.
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+      - name: Pakete auf Sicherheitsmeldungen prüfen
         run: |
-          if [ -z "$UPDATE_SIGNING_KEY" ]; then echo "::warning::Secret UPDATE_SIGNING_KEY ist nicht gesetzt (oder für diesen Lauf nicht verfügbar)."; exit 0; fi
-          secret_pub=$(printf '%s\n' "$UPDATE_SIGNING_KEY" | openssl ec -pubout 2>/dev/null | grep -v -- '-----' | tr -d '\n')
-          [ -n "$secret_pub" ] || { echo "::error::Secret UPDATE_SIGNING_KEY ist kein gültiger EC-Schlüssel."; exit 1; }
-          if grep -o '[A-Za-z0-9+/=]\{20,\}' src/ReleaseMaster/Update/UpdateKeys.cs | tr -d '\n' | grep -qF "$secret_pub"; then
-            echo "Secret UPDATE_SIGNING_KEY passt zum eingebauten öffentlichen Schlüssel."
-          else
-            echo "::error::Secret UPDATE_SIGNING_KEY passt nicht zum öffentlichen Schlüssel in src/ReleaseMaster/Update/UpdateKeys.cs."; exit 1
-          fi
-
+          dotnet list src/ReleaseMaster package --vulnerable --include-transitive | tee vulnerable.txt
+          ! grep -q "has the following vulnerable packages" vulnerable.txt
 
   pdfa:
     # Prüft das PDF/A aus dem Archiv mit veraPDF. PDFsharp nennt seine PDF/A-Unterstützung selbst eine Vorschau.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Anwendung starten und Beispiel-PDF erzeugen
         run: |
@@ -61,7 +50,7 @@ jobs:
           docker run --rm -v "$PWD:/data" verapdf/cli:v1.30.4 --format text /data/beispiel.pdf | tee verapdf.txt
           grep -q '^PASS' verapdf.txt || { docker run --rm -v "$PWD:/data" verapdf/cli:v1.30.4 --format text --verbose /data/beispiel.pdf | head -80; exit 1; }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: pdfa-beispiel
@@ -81,11 +70,11 @@ jobs:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
       AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Version festlegen
         # Bei einem Tag v1.2.3 die Version 1.2.3, sonst 0.1.<Laufnummer>.
@@ -98,7 +87,7 @@ jobs:
 
       - name: Programmdateien signieren
         if: env.AZURE_CLIENT_ID != ''
-        uses: azure/trusted-signing-action@v0
+        uses: azure/trusted-signing-action@1d365fec12862c4aa68fcac418143d73f0cea293 # v0
         with:
           endpoint: ${{ vars.SIGNING_ENDPOINT }}
           trusted-signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
@@ -125,7 +114,7 @@ jobs:
 
       - name: MSI signieren
         if: env.AZURE_CLIENT_ID != ''
-        uses: azure/trusted-signing-action@v0
+        uses: azure/trusted-signing-action@1d365fec12862c4aa68fcac418143d73f0cea293 # v0
         with:
           endpoint: ${{ vars.SIGNING_ENDPOINT }}
           trusted-signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
@@ -295,7 +284,7 @@ jobs:
           if (Get-Service ReleaseMaster -ErrorAction SilentlyContinue) { "Dienst nach Deinstallation noch da"; exit 1 }
           if (-not (Test-Path "$env:ProgramData\ReleaseMaster\releasemaster.db")) { "Datenbank wurde gelöscht"; exit 1 }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ReleaseMaster-${{ env.VERSION }}
           path: out/*.msi
@@ -323,11 +312,11 @@ jobs:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Version festlegen
         run: if [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "VERSION=${GITHUB_REF_NAME#v}"; else echo "VERSION=$RUN_VERSION"; fi >> "$GITHUB_ENV"
@@ -335,11 +324,11 @@ jobs:
       - name: Anwendung bauen
         run: |
           dotnet publish src/ReleaseMaster -c Release -r ${{ matrix.rid }} --self-contained true -o publish -p:Version=$VERSION
-          mkdir -p pkgroot/usr/local/lib out
+          mkdir -p pkgroot/Library out
           cp -R installer/macos/root/ pkgroot/
-          cp -R publish pkgroot/usr/local/lib/releasemaster
-          cp installer/macos/uninstall.sh pkgroot/usr/local/lib/releasemaster/uninstall.sh
-          chmod 755 pkgroot/usr/local/lib/releasemaster/uninstall.sh
+          cp -R publish pkgroot/Library/ReleaseMaster
+          cp installer/macos/uninstall.sh pkgroot/Library/ReleaseMaster/uninstall.sh
+          chmod 755 pkgroot/Library/ReleaseMaster/uninstall.sh
           # Zwei kleine Programme in «Programme»: Oberfläche öffnen und Deinstallieren.
           mkdir -p pkgroot/Applications
           osacompile -o "pkgroot/Applications/Release Master.app" installer/macos/apps/open.applescript
@@ -368,7 +357,7 @@ jobs:
       - name: Programmdateien signieren
         if: env.MACOS_CERT_P12_BASE64 != ''
         run: |
-          find pkgroot/usr/local/lib/releasemaster -type f \( -name "*.dylib" -o -name "ReleaseMaster" \) -print0 |
+          find pkgroot/Library/ReleaseMaster -type f \( -name "*.dylib" -o -name "ReleaseMaster" \) -print0 |
             xargs -0 codesign --force --timestamp --options runtime --entitlements installer/macos/entitlements.plist --sign "Developer ID Application"
           for app in pkgroot/Applications/*.app; do
             codesign --force --deep --timestamp --options runtime --sign "Developer ID Application" "$app"
@@ -403,7 +392,7 @@ jobs:
           # Installieren: Dienst läuft, Programm hat die richtige Architektur, beide Mac-Programme sind da.
           sudo installer -pkg "$PKG" -target /
           wait_up
-          file /usr/local/lib/releasemaster/ReleaseMaster | grep -q "${{ matrix.arch }}" || { file /usr/local/lib/releasemaster/ReleaseMaster; exit 1; }
+          file /Library/ReleaseMaster/ReleaseMaster | grep -q "${{ matrix.arch }}" || { file /Library/ReleaseMaster/ReleaseMaster; exit 1; }
           test -d "/Applications/Release Master.app" || { echo "Programm fehlt"; exit 1; }
           test -d "/Applications/Release Master deinstallieren.app" || { echo "Deinstallationsprogramm fehlt"; exit 1; }
           test -f "/Applications/Release Master.app/Contents/Resources/applet.icns" || { echo "Logo fehlt"; exit 1; }
@@ -416,12 +405,12 @@ jobs:
           # Update aus der App (nur für den Test gebaut, signiert mit einem Testschlüssel): Die App startet das Paket
           # über einen eigenen LaunchDaemon, der Dienst kommt mit der neuen Version zurück, Daten bleiben.
           dotnet publish src/ReleaseMaster -c Release -r ${{ matrix.rid }} --self-contained true -o publish-update -p:Version=$TEST_UPDATE_VERSION
-          rm -rf pkgroot/usr/local/lib/releasemaster/* && cp -R publish-update/ pkgroot/usr/local/lib/releasemaster/
-          cp installer/macos/uninstall.sh pkgroot/usr/local/lib/releasemaster/uninstall.sh && chmod 755 pkgroot/usr/local/lib/releasemaster/uninstall.sh
+          rm -rf pkgroot/Library/ReleaseMaster/* && cp -R publish-update/ pkgroot/Library/ReleaseMaster/
+          cp installer/macos/uninstall.sh pkgroot/Library/ReleaseMaster/uninstall.sh && chmod 755 pkgroot/Library/ReleaseMaster/uninstall.sh
           UPD="$RUNNER_TEMP/ReleaseMaster-$TEST_UPDATE_VERSION-${{ matrix.rid }}.pkg"
           pkgbuild --root pkgroot --component-plist components.plist --scripts installer/macos/scripts --identifier ch.releasemaster.app --version "$TEST_UPDATE_VERSION" --install-location / "$UPD"
           openssl ecparam -genkey -name prime256v1 -noout -out "$RUNNER_TEMP/test-key.pem"
-          RM_UPDATE_SIGNING_KEY="$(cat "$RUNNER_TEMP/test-key.pem")" /usr/local/lib/releasemaster/ReleaseMaster sign-update "$UPD" "$TEST_UPDATE_VERSION"
+          RM_UPDATE_SIGNING_KEY="$(cat "$RUNNER_TEMP/test-key.pem")" /Library/ReleaseMaster/ReleaseMaster sign-update "$UPD" "$TEST_UPDATE_VERSION"
           PUB="$(openssl ec -in "$RUNNER_TEMP/test-key.pem" -pubout 2>/dev/null)"
           sudo env PUB="$PUB" CFG="$DATA/config.json" python3 -c 'import json,os; p=os.environ["CFG"]; c=json.load(open(p)) if os.path.exists(p) else {}; c["Update"]={"TrustedKeys":[os.environ["PUB"]]}; json.dump(c,open(p,"w"),indent=2)'
           sudo launchctl kickstart -k system/ch.releasemaster.service
@@ -446,17 +435,17 @@ jobs:
           curl -fsS -b jar $BASE/api/update/status | python3 -c 'import json,sys; r=json.load(sys.stdin)["runs"]; sys.exit(0 if r and r[0]["ok"] else 1)' || { echo "Update nicht als abgeschlossen eingetragen"; exit 1; }
 
           # Sicherung auf der Kommandozeile.
-          sudo /usr/local/lib/releasemaster/ReleaseMaster backup "$RUNNER_TEMP/mac.rmbackup" --no-password
+          sudo /Library/ReleaseMaster/ReleaseMaster backup "$RUNNER_TEMP/mac.rmbackup" --no-password
           test -s "$RUNNER_TEMP/mac.rmbackup" || { echo "Sicherung fehlt"; exit 1; }
 
           # Deinstallieren ohne --purge: Dienst und Programme weg, Daten bleiben.
-          sudo /usr/local/lib/releasemaster/uninstall.sh
+          sudo /Library/ReleaseMaster/uninstall.sh
           sleep 2
           ! curl -fsS -m 3 $BASE/api/health || { echo "Dienst läuft noch"; exit 1; }
           test ! -e /Library/LaunchDaemons/ch.releasemaster.service.plist || { echo "LaunchDaemon noch da"; exit 1; }
           test ! -e "/Applications/Release Master.app" || { echo "Programm noch da"; exit 1; }
           test ! -e "/Applications/Release Master deinstallieren.app" || { echo "Deinstallationsprogramm noch da"; exit 1; }
-          test ! -e /usr/local/lib/releasemaster || { echo "Programmverzeichnis noch da"; exit 1; }
+          test ! -e /Library/ReleaseMaster || { echo "Programmverzeichnis noch da"; exit 1; }
           ! pkgutil --pkgs | grep -q ch.releasemaster.app || { echo "Paket noch registriert"; exit 1; }
           sudo test -f "$DATA/releasemaster.db" || { echo "Daten gelöscht"; exit 1; }
 
@@ -467,10 +456,10 @@ jobs:
           [ "$(releases)" = 1 ] || { echo "Daten nach Neuinstallation nicht da"; exit 1; }
 
           # Deinstallieren mit --purge: auch die Daten sind weg.
-          sudo /usr/local/lib/releasemaster/uninstall.sh --purge
+          sudo /Library/ReleaseMaster/uninstall.sh --purge
           sudo test ! -e "$DATA" || { echo "Daten trotz --purge noch da"; exit 1; }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ReleaseMaster-${{ env.VERSION }}-${{ matrix.rid }}
           path: out/*.pkg
@@ -481,24 +470,42 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [test, windows, macos]
     runs-on: ubuntu-latest
+    # Der Signierschlüssel liegt nur in dieser Umgebung. In den Einstellungen des Repositorys lässt sie sich so schützen,
+    # dass jeder Lauf eine Freigabe braucht und nur von Tags v* starten darf (siehe docs/SIGNIERUNG.md).
+    environment: release
     permissions:
       contents: write
-    env:
-      RM_UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-dotnet@v4
+      - name: Update-Schlüssel prüfen
+        # Passt das Secret zum öffentlichen Schlüssel im Programm? Sonst könnten installierte Versionen
+        # die veröffentlichten Setups nicht prüfen. Gibt nichts vom Schlüssel aus.
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then echo "::error::Secret UPDATE_SIGNING_KEY ist nicht gesetzt (Umgebung «release»)."; exit 1; fi
+          secret_pub=$(printf '%s\n' "$UPDATE_SIGNING_KEY" | openssl ec -pubout 2>/dev/null | grep -v -- '-----' | tr -d '\n')
+          [ -n "$secret_pub" ] || { echo "::error::Secret UPDATE_SIGNING_KEY ist kein gültiger EC-Schlüssel."; exit 1; }
+          if grep -o '[A-Za-z0-9+/=]\{20,\}' src/ReleaseMaster/Update/UpdateKeys.cs | tr -d '\n' | grep -qF "$secret_pub"; then
+            echo "Secret UPDATE_SIGNING_KEY passt zum eingebauten öffentlichen Schlüssel."
+          else
+            echo "::error::Secret UPDATE_SIGNING_KEY passt nicht zum öffentlichen Schlüssel in src/ReleaseMaster/Update/UpdateKeys.cs."; exit 1
+          fi
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           pattern: ReleaseMaster-*
           merge-multiple: true
 
       - name: Setups signieren
+        env:
+          RM_UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           test -n "$RM_UPDATE_SIGNING_KEY" || { echo "Secret UPDATE_SIGNING_KEY fehlt: ohne Signatur kein Release (siehe docs/UPDATES.md)."; exit 1; }
           VERSION="${GITHUB_REF_NAME#v}"
@@ -524,11 +531,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Anwendung starten
         run: |
@@ -539,7 +546,8 @@ jobs:
 
       - name: Bilder erzeugen
         run: |
-          npm install --no-save playwright
+          # Feste Version und keine Installationsskripte: dieser Job darf nach main schreiben.
+          npm install --no-save --ignore-scripts playwright@1.63.0
           npx playwright install --with-deps chromium
           node tools/screenshots.js
 

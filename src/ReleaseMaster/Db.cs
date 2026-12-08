@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 6;
+    public const int SchemaVersion = 7;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -51,6 +51,7 @@ public sealed class Db(string path, bool pooling = true)
             if (version < 4) MigrateV4(tx);
             if (version < 5) MigrateV5(tx);
             if (version < 6) MigrateV6(tx);
+            if (version < 7) MigrateV7(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -218,6 +219,28 @@ public sealed class Db(string path, bool pooling = true)
             """);
         // Bestehende Links gelten ab dem Versand, ersatzweise ab jetzt.
         tx.Exec("UPDATE recipients SET token_at = CASE WHEN sent_at <> '' THEN sent_at ELSE $a END WHERE token_hash <> ''", DateTime.UtcNow.ToString("o"));
+    }
+
+    /// <summary>
+    /// Schema 7: Nachbetrachtung nach dem Go-Live (Ergebnis, Probleme, Lehre), Wartungsfenster und automatische
+    /// Vorankündigung an die Empfänger.
+    /// </summary>
+    private static void MigrateV7(Tx tx)
+    {
+        tx.Exec("""
+            ALTER TABLE releases ADD COLUMN review_result TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN review_issues TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN review_lesson TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN review_by TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN review_at TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN window_from TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN window_to TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN announce TEXT NOT NULL DEFAULT '';
+            CREATE TABLE announcements(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, release_id INTEGER NOT NULL REFERENCES releases(id),
+              kind TEXT NOT NULL, planned TEXT NOT NULL, lead INTEGER NOT NULL, ts TEXT NOT NULL, sent INTEGER NOT NULL);
+            CREATE INDEX announcements_release ON announcements(release_id);
+            """);
     }
 
     private static void Bind(SqliteCommand cmd, object[] args)

@@ -2,6 +2,13 @@
 mkdir -p "/Library/Application Support/ReleaseMaster"
 chown root:wheel /Library/LaunchDaemons/ch.releasemaster.service.plist
 chmod 644 /Library/LaunchDaemons/ch.releasemaster.service.plist
-chmod 755 /usr/local/lib/releasemaster/ReleaseMaster
+# Programm nur für root änderbar. Der Dienst läuft als root; niemand sonst darf ihm Dateien unterschieben.
+chown -R root:wheel /Library/ReleaseMaster
+chmod -R go-w /Library/ReleaseMaster
+chmod 755 /Library/ReleaseMaster/ReleaseMaster
+# Bis Version 0.1 lag das Programm unter /usr/local/lib. Dieser Ordner kann je nach Mac für Benutzer schreibbar sein.
+rm -rf /usr/local/lib/releasemaster
+# Das Protokoll kann Namen und Adressen enthalten.
+touch /Library/Logs/ReleaseMaster.log && chmod 600 /Library/Logs/ReleaseMaster.log
 launchctl bootstrap system /Library/LaunchDaemons/ch.releasemaster.service.plist
 exit 0
