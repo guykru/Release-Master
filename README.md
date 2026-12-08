@@ -53,8 +53,46 @@ Die Bilder erzeugt der Bau auf GitHub bei jedem Stand neu aus der laufenden Anwe
 
 Die Installer liegen auf GitHub unter Actions im letzten Lauf «Build Installer» als Artefakte.
 
-**Windows:** MSI ausführen (Administratorrechte nötig), dann http://localhost:5080 öffnen.
-Daten liegen in `C:\ProgramData\ReleaseMaster`.
+**Windows:** MSI ausführen (Administratorrechte nötig). Das Setup bringt alles mit: .NET-Laufzeit,
+Webserver und Datenbank. IIS, SQL Server oder eine eigene .NET-Installation braucht es nicht. Im Setup
+wählt man:
+
+- **Einzelplatz:** nur auf diesem Computer, danach öffnet sich http://localhost:5080.
+- **Server:** mehrere Personen arbeiten über den Browser. Abgefragt werden Adresse (DNS-Name), Port
+  (Standard 443), HTTPS-Zertifikat, Anmeldeart (Windows/Active Directory, SSO über Entra ID oder OIDC,
+  eigene Benutzer) und die Administratoren. Die Firewallregel wird automatisch angelegt.
+
+Daten und Konfiguration liegen in `C:\ProgramData\ReleaseMaster` und bleiben beim Deinstallieren erhalten.
+
+### Installation auf einem Server
+
+Mit Dialog: MSI starten und «Server» wählen. Ohne Dialog, etwa für die Softwareverteilung:
+
+```
+msiexec /i ReleaseMaster.msi /qn MODE=Server PORT=443 HOSTNAME=releases.bank.local ^
+  CERT_THUMBPRINT=<Fingerabdruck> AUTH=Windows ADMIN_GROUP=RM-Admins
+```
+
+| Eigenschaft | Bedeutung |
+| --- | --- |
+| `MODE` | `Desktop` oder `Server` |
+| `PORT` | Standard 5080 (Einzelplatz) bzw. 443 (Server) |
+| `HOSTNAME` | DNS-Name, unter dem der Server erreichbar ist |
+| `CERT_THUMBPRINT` | Zertifikat aus «Lokaler Computer\Eigene Zertifikate» mit privatem Schlüssel |
+| `AUTH` | `Windows`, `Oidc` oder `Local` |
+| `ADMIN_GROUP` | AD-Gruppe der Administratoren (Pflicht bei `Windows` auf einem Server) |
+| `INITIAL_ADMIN` | erster Administrator bei `Local` oder `Oidc` (optional, sonst Ersteinrichtung im Browser) |
+
+Eine PFX-Datei statt eines Zertifikats aus dem Speicher wird nach der Installation mit
+`ReleaseMaster.exe configure --cert-path <Datei> --cert-password <Passwort>` hinterlegt, damit das Passwort
+nicht in Installationsprotokollen landet. Ohne Zertifikat erzeugt das Setup ein selbstsigniertes; Browser warnen dann, bis ein echtes hinterlegt ist.
+Ein Update oder eine Reparatur ohne Angaben ändert die Einrichtung nicht, auch nicht die Firewallregel.
+Scheitert die Installation, etwa weil der Port belegt ist, wird die vorherige Einrichtung wiederhergestellt.
+Bricht das Setup ab, steht der Grund in `C:\ProgramData\ReleaseMaster\setup.log`.
+
+Ein Server ist über HTTPS im Netz erreichbar. Alle Schnittstellen ausser der Anmeldung verlangen eine
+Sitzung; ohne lesbares Zertifikat fällt der Dienst auf `http://127.0.0.1:5080` zurück und schreibt den Grund
+ins Ereignisprotokoll.
 
 **macOS:** Paket für den eigenen Prozessor wählen (`osx-arm64` für Apple Silicon, `osx-x64` für Intel),
 installieren, dann http://localhost:5080 öffnen. Daten liegen in
@@ -87,11 +125,17 @@ und lässt sich unter Einstellungen › Anmeldung ändern. Ein Wechsel gilt nach
 
 ## Betrieb
 
-- Der Dienst nimmt nur Anfragen an `localhost`, `127.0.0.1` und `[::1]` an. Für den Serverbetrieb müssen
-  `Urls` und `AllowedHosts` (Namen mit `;` getrennt) gesetzt werden; das übernimmt das Setup.
+- Die Einrichtung steht in `config.json` im Datenverzeichnis. Ändern lässt sie sich mit einer neuen
+  Installation oder mit `ReleaseMaster.exe configure --mode Server --port 443 …` (gleiche Angaben wie
+  oben, als `--mode`, `--port`, `--host`, `--cert-thumbprint`, `--cert-path`, `--cert-password`, `--auth`,
+  `--admin-group`, `--initial-admin`), danach den Dienst neu starten. Was in der App unter Einstellungen
+  geändert wird, hat Vorrang vor der Datei.
+- Der Dienst nimmt nur Anfragen an die eingerichteten Namen an (`AllowedHosts`), im Einzelplatzbetrieb
+  nur `localhost`, `127.0.0.1` und `[::1]`.
 - Alle Schnittstellen ausser `/api/health`, `/api/auth/*` und `/api/setup` verlangen eine Anmeldung.
 - Das Datenverzeichnis ist nur für den Dienst und Administratoren zugänglich. Es enthält die Datenbank,
-  die Schlüssel für die Anmelde-Cookies (`keys`) und bis zur Ersteinrichtung `ersteinrichtung.txt`.
+  `config.json`, die Schlüssel für die Anmelde-Cookies (`keys`) und bis zur Ersteinrichtung
+  `ersteinrichtung.txt`.
 - Der Audit-Trail und die versiegelten Fassungen lassen sich nur ergänzen. `GET /api/audit/verify` und
   «Prüfen» im Archiv rechnen die Ketten nach.
 
