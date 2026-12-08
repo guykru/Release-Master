@@ -1,0 +1,31 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- UpgradeCode nie ändern, sonst erkennt Windows Updates nicht mehr als dasselbe Produkt. -->
+  <Package Name="Release Master" Manufacturer="$(var.Manufacturer)" Version="$(var.Version)"
+           UpgradeCode="7b0f1d54-6a3e-4c1f-9d2a-5e8c4b7a9f10" Scope="perMachine" Language="1031">
+    <MajorUpgrade DowngradeErrorMessage="Es ist bereits eine neuere Version von Release Master installiert." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Release Master">
+        <Component Id="ServiceComponent">
+          <File Id="ServiceExe" Source="$(var.PublishDir)\ReleaseMaster.exe" KeyPath="yes" />
+          <ServiceInstall Id="ServiceInstall" Name="ReleaseMaster" DisplayName="Release Master"
+                          Description="Release Notes erstellen, freigeben und nachweisen."
+                          Type="ownProcess" Start="auto" ErrorControl="normal" />
+          <ServiceControl Id="ServiceControl" Name="ReleaseMaster" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.PublishDir)\**">
+        <Exclude Files="$(var.PublishDir)\ReleaseMaster.exe" />
+      </Files>
+    </ComponentGroup>
+
+    <Feature Id="Main" Title="Release Master">
+      <ComponentRef Id="ServiceComponent" />
+      <ComponentGroupRef Id="AppFiles" />
+    </Feature>
+  </Package>
+</Wix>

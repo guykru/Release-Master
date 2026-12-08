@@ -1,0 +1,82 @@
+name: Build Installer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      VERSION: 0.1.${{ github.run_number }}
+      # Muss später genau dem Firmennamen im Signier-Zertifikat entsprechen.
+      MANUFACTURER: ${{ vars.MANUFACTURER || 'Release Master' }}
+      # Signierung läuft nur, wenn diese Angaben im Repository hinterlegt sind (siehe docs/SIGNIERUNG.md).
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Anwendung bauen
+        run: dotnet publish src/ReleaseMaster -c Release -r win-x64 --self-contained true -o publish -p:Version=${{ env.VERSION }}
+
+      - name: Programmdateien signieren
+        if: env.AZURE_CLIENT_ID != ''
+        uses: azure/trusted-signing-action@v0
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files-folder: publish
+          files-folder-filter: exe,dll
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: WiX installieren
+        run: dotnet tool install --global wix --version 5.0.2
+
+      - name: MSI bauen
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          wix build installer/Package.wxs -arch x64 -d "PublishDir=$PWD\publish" -d "Version=$env:VERSION" -d "Manufacturer=$env:MANUFACTURER" -o "out\ReleaseMaster-$env:VERSION.msi"
+
+      - name: MSI signieren
+        if: env.AZURE_CLIENT_ID != ''
+        uses: azure/trusted-signing-action@v0
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files-folder: out
+          files-folder-filter: msi
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Installieren und Dienst prüfen
+        run: |
+          $msi = (Get-ChildItem out\*.msi).FullName
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 60; exit 1 }
+          Start-Sleep -Seconds 5
+          $r = Invoke-RestMethod http://127.0.0.1:5080/api/health
+          if ($r.status -ne 'ok') { exit 1 }
+          Invoke-RestMethod http://127.0.0.1:5080/api/releases -Method Post -ContentType 'application/json' -Body '{"name":"Test"}' | Out-Null
+          if ((Invoke-RestMethod http://127.0.0.1:5080/api/audit).Count -lt 1) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ReleaseMaster-${{ env.VERSION }}
+          path: out/*.msi
