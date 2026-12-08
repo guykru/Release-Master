@@ -27,12 +27,15 @@ public static class ConfigureCommand
         {
             DataDir.EnsureProtected(dataDir);
             Apply(SetupOptions.Parse(args), dataDir, ThumbprintExists, MachineFqdn());
-            Console.WriteLine($"Konfiguration gespeichert: {AppConfig.PathIn(dataDir)}");
+            var cfg = JsonNode.Parse(File.ReadAllText(AppConfig.PathIn(dataDir)))!;
+            Firewall.Apply((string?)cfg["Server"]?["Mode"] == "Server", (int?)cfg["Server"]?["Port"] ?? ServerPort);
+            Log(dataDir, $"Konfiguration gespeichert: {AppConfig.PathIn(dataDir)}");
             return 0;
         }
         catch (SetupException e)
         {
-            Console.Error.WriteLine("Einrichtung fehlgeschlagen: " + e.Message);
+            // Das Setup zeigt nur einen allgemeinen Fehler; der Grund steht in setup.log im Datenverzeichnis.
+            Log(dataDir, "Einrichtung fehlgeschlagen: " + e.Message, error: true);
             return 1;
         }
     }
@@ -99,6 +102,14 @@ public static class ConfigureCommand
         var tmp = path + ".tmp";
         File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         File.Move(tmp, path, overwrite: true);
+    }
+
+    private static void Log(string dataDir, string message, bool error = false)
+    {
+        (error ? Console.Error : Console.Out).WriteLine(message);
+        try { File.AppendAllText(Path.Combine(dataDir, "setup.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}{Environment.NewLine}"); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private static JsonObject Defaults() => new()

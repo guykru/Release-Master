@@ -57,12 +57,14 @@ jobs:
           timestamp-digest: SHA256
 
       - name: WiX installieren
-        run: dotnet tool install --global wix --version 5.0.2
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
 
       - name: MSI bauen
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          wix build installer/Package.wxs -arch x64 -d "PublishDir=$PWD\publish" -d "Version=$env:VERSION" -d "Manufacturer=$env:MANUFACTURER" -o "out\ReleaseMaster-$env:VERSION.msi"
+          wix build installer/Package.wxs installer/SetupDialogs.wxs -arch x64 -culture de-DE -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "PublishDir=$PWD\publish" -d "Version=$env:VERSION" -d "Manufacturer=$env:MANUFACTURER" -o "out\ReleaseMaster-$env:VERSION.msi"
 
       - name: MSI signieren
         if: env.AZURE_CLIENT_ID != ''
@@ -95,6 +97,47 @@ jobs:
           # Das Datenverzeichnis darf für gewöhnliche Benutzer nicht lesbar sein.
           $acl = (Get-Acl "$env:ProgramData\ReleaseMaster").Access | ForEach-Object { $_.IdentityReference.Value }
           if ($acl -match 'Users|Benutzer|Everyone|Jeder') { $acl; exit 1 }
+
+      - name: Als Server einrichten und prüfen
+        run: |
+          $msi = (Get-ChildItem out\*.msi).FullName
+          $cfg = "$env:ProgramData\ReleaseMaster\config.json"
+          # Fehlerhafte Angaben müssen die Installation abbrechen und den Grund in setup.log hinterlassen.
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn MODE=Server PORT=abc ADMIN_GROUP=RM-Admins /l*v bad.log" -Wait -PassThru
+          if ($p.ExitCode -eq 0) { "Ungültiger Port wurde angenommen"; exit 1 }
+          if (-not (Select-String -Path "$env:ProgramData\ReleaseMaster\setup.log" -Pattern 'Port' -Quiet)) { "setup.log ohne Grund"; exit 1 }
+
+          # Reparatur mit Servermodus (dieselbe Version, deshalb REINSTALL).
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn REINSTALL=ALL REINSTALLMODE=vomus MODE=Server PORT=8443 HOSTNAME=rm-test.example AUTH=Windows ADMIN_GROUP=RM-Admins /l*v server.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content server.log -Tail 80; Get-Content "$env:ProgramData\ReleaseMaster\setup.log" -ErrorAction SilentlyContinue; exit 1 }
+          Get-Content $cfg
+          $r = $null
+          foreach ($i in 1..30) {
+            try { $r = Invoke-RestMethod https://127.0.0.1:8443/api/health -SkipCertificateCheck; break } catch { Start-Sleep -Seconds 2 }
+          }
+          if ($null -eq $r -or $r.status -ne 'ok') { "HTTPS antwortet nicht"; Get-EventLog -LogName Application -Newest 20 | Format-List; exit 1 }
+          # Daten aus dem Einzelplatzbetrieb sind noch da.
+          if ((Invoke-RestMethod https://127.0.0.1:8443/api/releases -SkipCertificateCheck).Count -lt 1) { "Daten fehlen"; exit 1 }
+          # Ohne Anmeldung nur lokal: weder alter HTTP-Port noch Netzadresse.
+          try { Invoke-RestMethod http://127.0.0.1:5080/api/health -TimeoutSec 3; "HTTP 5080 offen"; exit 1 } catch { }
+          $listen = Get-NetTCPConnection -LocalPort 8443 -State Listen
+          if ($listen.LocalAddress -notcontains '127.0.0.1' -or $listen.LocalAddress -contains '0.0.0.0') { $listen; "Bindung falsch"; exit 1 }
+          if (-not (Get-NetFirewallRule -DisplayName 'Release Master' -ErrorAction SilentlyContinue)) { "Firewallregel fehlt"; exit 1 }
+          $port = (Get-NetFirewallRule -DisplayName 'Release Master' | Get-NetFirewallPortFilter).LocalPort
+          if ($port -ne '8443') { "Firewallregel hat Port $port"; exit 1 }
+
+          # Erneute Installation ohne Angaben ändert die Einrichtung nicht.
+          $hash = (Get-FileHash $cfg).Hash
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn REINSTALL=ALL REINSTALLMODE=vomus /l*v repair.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content repair.log -Tail 60; exit 1 }
+          if ((Get-FileHash $cfg).Hash -ne $hash) { "config.json wurde verändert"; exit 1 }
+
+          # Deinstallieren: Firewallregel weg, Daten bleiben.
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn /l*v remove.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content remove.log -Tail 60; exit 1 }
+          if (Get-NetFirewallRule -DisplayName 'Release Master' -ErrorAction SilentlyContinue) { "Firewallregel noch da"; exit 1 }
+          if (-not (Test-Path "$env:ProgramData\ReleaseMaster\releasemaster.db")) { "Datenbank wurde gelöscht"; exit 1 }
+          if (-not (Test-Path $cfg)) { "config.json wurde gelöscht"; exit 1 }
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,0 +1,111 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Fragment>
+    <!-- Werte der Dialoge; sie werden erst beim «Weiter» in MODE und AUTH übernommen, damit eine stille Installation ohne Angaben nichts ändert. -->
+    <Property Id="MODE_UI" Value="Desktop" />
+    <Property Id="AUTH_UI" Value="Windows" />
+
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Release Master im Browser öffnen" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <CustomAction Id="LaunchBrowser" BinaryRef="Wix4UtilCA_X64" DllEntry="WixShellExec" Impersonate="yes" Return="ignore" />
+    <SetProperty Id="WixShellExecTarget" Value="http://localhost:5080" Sequence="ui" After="CostFinalize" Condition="MODE &lt;&gt; &quot;Server&quot;" />
+    <SetProperty Action="SetShellTargetServer" Id="WixShellExecTarget" Value="https://localhost:[PORT]" Sequence="ui" After="SetWixShellExecTarget" Condition="MODE = &quot;Server&quot; AND PORT" />
+    <SetProperty Action="SetShellTargetServerDefault" Id="WixShellExecTarget" Value="https://localhost" Sequence="ui" After="SetShellTargetServer" Condition="MODE = &quot;Server&quot; AND NOT PORT" />
+
+    <UI Id="ReleaseMasterUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+
+      <Dialog Id="ModeDlg" Width="370" Height="270" Title="Release Master einrichten">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Wo läuft Release Master?" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Die Wahl lässt sich später mit einer neuen Installation ändern." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="ModeGroup" Type="RadioButtonGroup" X="25" Y="60" Width="320" Height="110" Property="MODE_UI">
+          <RadioButtonGroup Property="MODE_UI">
+            <RadioButton Value="Desktop" X="0" Y="0" Width="320" Height="16" Text="Einzelplatz: nur auf diesem Computer, ohne Anmeldung" />
+            <RadioButton Value="Server" X="0" Y="40" Width="320" Height="16" Text="Server: mehrere Personen arbeiten über den Browser" />
+          </RadioButtonGroup>
+        </Control>
+        <Control Id="ServerHint" Type="Text" X="42" Y="118" Width="300" Height="40" NoPrefix="yes" Text="Im Servermodus läuft der Dienst über HTTPS. Ohne eigenes Zertifikat wird ein selbstsigniertes erzeugt; Browser zeigen dann eine Warnung, bis ein Zertifikat hinterlegt ist." />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="ServerDlg" Width="370" Height="270" Title="Release Master einrichten">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Server einrichten" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Leere Felder erhalten Standardwerte." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="HostLabel" Type="Text" X="20" Y="54" Width="110" Height="12" Text="Adresse (DNS-Name):" />
+        <Control Id="HostEdit" Type="Edit" X="135" Y="52" Width="215" Height="15" Property="HOSTNAME" />
+        <Control Id="PortLabel" Type="Text" X="20" Y="74" Width="110" Height="12" Text="Port (Standard 443):" />
+        <Control Id="PortEdit" Type="Edit" X="135" Y="72" Width="60" Height="15" Property="PORT" />
+        <Control Id="CertLabel" Type="Text" X="20" Y="94" Width="110" Height="24" Text="Zertifikat (Fingerabdruck, leer = selbstsigniert):" />
+        <Control Id="CertEdit" Type="Edit" X="135" Y="94" Width="215" Height="15" Property="CERT_THUMBPRINT" />
+        <Control Id="AuthLabel" Type="Text" X="20" Y="124" Width="110" Height="12" Text="Anmeldung:" />
+        <Control Id="AuthGroup" Type="RadioButtonGroup" X="135" Y="122" Width="215" Height="44" Property="AUTH_UI">
+          <RadioButtonGroup Property="AUTH_UI">
+            <RadioButton Value="Windows" X="0" Y="0" Width="215" Height="13" Text="Windows-Anmeldung (Active Directory)" />
+            <RadioButton Value="Oidc" X="0" Y="15" Width="215" Height="13" Text="SSO über Entra ID oder OIDC" />
+            <RadioButton Value="Local" X="0" Y="30" Width="215" Height="13" Text="Eigene Benutzer im Tool" />
+          </RadioButtonGroup>
+        </Control>
+        <Control Id="AdminGroupLabel" Type="Text" X="20" Y="174" Width="110" Height="24" Text="AD-Gruppe der Administratoren (bei Windows):" />
+        <Control Id="AdminGroupEdit" Type="Edit" X="135" Y="174" Width="215" Height="15" Property="ADMIN_GROUP" />
+        <Control Id="InitialAdminLabel" Type="Text" X="20" Y="202" Width="110" Height="24" Text="Erster Administrator (bei eigenen Benutzern):" />
+        <Control Id="InitialAdminEdit" Type="Edit" X="135" Y="202" Width="215" Height="15" Property="INITIAL_ADMIN" />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- Bei einem Update wird nicht erneut gefragt: Die bestehende Einrichtung bleibt. -->
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="ModeDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="Installed OR WIX_UPGRADE_DETECTED" />
+
+      <Publish Dialog="ModeDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" />
+      <Publish Dialog="ModeDlg" Control="Next" Property="MODE" Value="[MODE_UI]" Order="1" />
+      <Publish Dialog="ModeDlg" Control="Next" Event="NewDialog" Value="ServerDlg" Order="2" Condition="MODE_UI = &quot;Server&quot;" />
+      <Publish Dialog="ModeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="2" Condition="MODE_UI &lt;&gt; &quot;Server&quot;" />
+
+      <Publish Dialog="ServerDlg" Control="Back" Event="NewDialog" Value="ModeDlg" />
+      <Publish Dialog="ServerDlg" Control="Next" Property="AUTH" Value="[AUTH_UI]" Order="1" />
+      <Publish Dialog="ServerDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="2" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ServerDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND MODE_UI = &quot;Server&quot;" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ModeDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND MODE_UI &lt;&gt; &quot;Server&quot;" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Condition="NOT Installed AND WIX_UPGRADE_DETECTED" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Condition="Installed" />
+
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchBrowser" Order="1" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+    </UI>
+
+    <UIRef Id="WixUI_Common" />
+  </Fragment>
+</Wix>
