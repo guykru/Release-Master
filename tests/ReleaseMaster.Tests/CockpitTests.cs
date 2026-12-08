@@ -177,6 +177,7 @@ public sealed class MigrationTests
                 ALTER TABLE entries DROP COLUMN text_mgmt; ALTER TABLE releases DROP COLUMN nogo_reason; ALTER TABLE releases DROP COLUMN archived_at;
                 DROP TABLE freeze_windows; DROP TABLE calendar_events; DROP TABLE recipients; DROP TABLE auditor_links; DROP TABLE entry_history; DROP TABLE release_apps; DROP TABLE applications; DROP TABLE import_templates; DROP TABLE list_rows; DROP TABLE lists;
                 ALTER TABLE users DROP COLUMN session_stamp; ALTER TABLE users DROP COLUMN pending_change; ALTER TABLE users DROP COLUMN pending_change_by; ALTER TABLE users DROP COLUMN pending_hash;
+                DROP TABLE golive_steps; ALTER TABLE releases DROP COLUMN live_state; ALTER TABLE releases DROP COLUMN live_started_at; ALTER TABLE releases DROP COLUMN live_ended_at; ALTER TABLE releases DROP COLUMN rollback_reason; ALTER TABLE releases DROP COLUMN hypercare_until; ALTER TABLE releases DROP COLUMN hypercare_contact;
                 DROP TABLE announcements; ALTER TABLE releases DROP COLUMN review_result; ALTER TABLE releases DROP COLUMN review_issues; ALTER TABLE releases DROP COLUMN review_lesson; ALTER TABLE releases DROP COLUMN review_by; ALTER TABLE releases DROP COLUMN review_at; ALTER TABLE releases DROP COLUMN window_from; ALTER TABLE releases DROP COLUMN window_to; ALTER TABLE releases DROP COLUMN announce;
                 PRAGMA user_version = 2;
                 """);

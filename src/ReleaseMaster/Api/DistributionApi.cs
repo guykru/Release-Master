@@ -202,7 +202,9 @@ public static class DistributionApi
                 });
             var view = AudienceView(db, p.ReleaseId, p.Audience);
             if (view is null) return Results.NotFound();
-            return Results.Ok(new { p.Name, p.Audience, audienceLabel = Audiences[p.Audience], p.AckAt, p.Question, release = view.Head, items = view.Items });
+            var (from, to, _) = GoLiveApi.Window(db, p.ReleaseId);
+            var live = LiveApi.Public(LiveApi.StateOf(db, p.ReleaseId), from.Length > 0 && to.Length > 0 ? $"{from} bis {to}" : "");
+            return Results.Ok(new { p.Name, p.Audience, audienceLabel = Audiences[p.Audience], p.AckAt, p.Question, release = view.Head, items = view.Items, live });
         }).AllowAnonymous();
 
         app.MapPost("/api/public/recipient/ack", (HttpContext ctx, Db db) =>

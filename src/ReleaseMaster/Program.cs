@@ -137,6 +137,7 @@ CockpitApi.Map(app);
 CalendarApi.Map(app);
 DistributionApi.Map(app);
 GoLiveApi.Map(app);
+LiveApi.Map(app);
 AuditorApi.Map(app);
 AppApi.Map(app);
 ListApi.Map(app);

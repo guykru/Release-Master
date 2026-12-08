@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 7;
+    public const int SchemaVersion = 8;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -52,6 +52,7 @@ public sealed class Db(string path, bool pooling = true)
             if (version < 5) MigrateV5(tx);
             if (version < 6) MigrateV6(tx);
             if (version < 7) MigrateV7(tx);
+            if (version < 8) MigrateV8(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -232,6 +233,24 @@ public sealed class Db(string path, bool pooling = true)
               id INTEGER PRIMARY KEY AUTOINCREMENT, release_id INTEGER NOT NULL REFERENCES releases(id),
               kind TEXT NOT NULL, planned TEXT NOT NULL, lead INTEGER NOT NULL, ts TEXT NOT NULL, sent INTEGER NOT NULL);
             CREATE INDEX announcements_release ON announcements(release_id);
+            """);
+    }
+
+    /// <summary>Schema 8: Go-Live-Tag mit Ablaufplan, Point of no Return, Rollback-Entscheid und Hypercare.</summary>
+    private static void MigrateV8(Tx tx)
+    {
+        tx.Exec("""
+            ALTER TABLE releases ADD COLUMN live_state TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN live_started_at TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN live_ended_at TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN rollback_reason TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN hypercare_until TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN hypercare_contact TEXT NOT NULL DEFAULT '';
+            CREATE TABLE golive_steps(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, release_id INTEGER NOT NULL REFERENCES releases(id),
+              position INTEGER NOT NULL, time TEXT NOT NULL, title TEXT NOT NULL, who TEXT NOT NULL,
+              ponr INTEGER NOT NULL DEFAULT 0, done_at TEXT NOT NULL DEFAULT '', done_by TEXT NOT NULL DEFAULT '');
+            CREATE INDEX golive_steps_release ON golive_steps(release_id, position);
             """);
     }
 
