@@ -12,7 +12,7 @@ Schild = Sicherheit, Zeitleiste mit freigegebenem letzten Punkt = nachvollziehba
 - App: weisses Zeichen links in der Kopfzeile (auch auf der Anmeldeseite), Favicon als marineblaue Fläche mit
   weissem Schild (lesbar in hellen und dunklen Tabs). Keine eingebetteten Stile in SVGs, weil die CSP sie sperrt.
 - Windows: Programmsymbol der `ReleaseMaster.exe` (ApplicationIcon) und Symbol in «Apps und Features» (ARPPRODUCTICON).
-- macOS: `ReleaseMaster.icns` im Apple-Raster für die Programme in /Applications (sobald diese auf main sind).
+- macOS: `ReleaseMaster.icns` im Apple-Raster als applet.icns in beide Programme in /Applications (Bau kopiert es vor dem Signieren).
 - README: Logo oben, Abschnitt «Logo» mit Hinweis auf den Generator.
 
 **Nicht Teil davon:** Logo im PDF/A-Archiv, Markenprüfung.

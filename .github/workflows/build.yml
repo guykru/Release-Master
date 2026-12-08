@@ -232,6 +232,11 @@ jobs:
           for app in "Release Master" "Release Master deinstallieren"; do
             plutil -replace CFBundleIdentifier -string "ch.releasemaster.$(echo "$app" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')" "pkgroot/Applications/$app.app/Contents/Info.plist"
             plutil -replace CFBundleShortVersionString -string "$VERSION" "pkgroot/Applications/$app.app/Contents/Info.plist"
+            # Logo als Programmsymbol (vor dem Signieren). Das Standardsymbol aus Assets.car hätte sonst Vorrang.
+            cp installer/icons/ReleaseMaster.icns "pkgroot/Applications/$app.app/Contents/Resources/applet.icns"
+            rm -f "pkgroot/Applications/$app.app/Contents/Resources/Assets.car"
+            plutil -remove CFBundleIconName "pkgroot/Applications/$app.app/Contents/Info.plist" 2>/dev/null || true
+            plutil -replace CFBundleIconFile -string applet "pkgroot/Applications/$app.app/Contents/Info.plist"
           done
 
       - name: Zertifikate laden
