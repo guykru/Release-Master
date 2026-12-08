@@ -8,9 +8,11 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 launchctl bootout system/ch.releasemaster.service 2>/dev/null || true
-rm -f /Library/LaunchDaemons/ch.releasemaster.service.plist
+launchctl bootout system/ch.releasemaster.updater 2>/dev/null || true
+rm -f /Library/LaunchDaemons/ch.releasemaster.service.plist /Library/LaunchDaemons/ch.releasemaster.updater.plist
+rm -rf "/Library/Application Support/ReleaseMaster-Update"
 rm -rf "/Applications/Release Master.app" "/Applications/Release Master deinstallieren.app"
-rm -f /Library/Logs/ReleaseMaster.log
+rm -f /Library/Logs/ReleaseMaster.log /Library/Logs/ReleaseMaster-Update.log
 pkgutil --forget ch.releasemaster.app >/dev/null 2>&1 || true
 
 if [ "${1:-}" = "--purge" ]; then
