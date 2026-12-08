@@ -58,6 +58,8 @@ jobs:
             beispiel.pdf
             verapdf.txt
   windows:
+    # Auf main baut der Versions-Tag-Lauf die Setups (siehe version-tag); Pull Requests haben sie schon geprüft.
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: windows-latest
     env:
       RUN_VERSION: 0.1.${{ github.run_number }}
@@ -261,7 +263,7 @@ jobs:
           try { Invoke-RestMethod http://127.0.0.1:5080/api/update/upload -Method Post -InFile $upd -ContentType 'application/octet-stream' -Headers @{ 'X-Update-Signature' = $sig } -WebSession $s | Format-List } catch { "Antwort: $($_.Exception.Message) $($_.ErrorDetails.Message)" }
           $r = $null
           foreach ($i in 1..90) { try { $r = Invoke-RestMethod http://127.0.0.1:5080/api/health; if ($r.version.StartsWith('99.0.')) { break } } catch { }; Start-Sleep -Seconds 2 }
-          if ($null -eq $r -or -not $r.version.StartsWith('99.0.')) { "Neue Version läuft nicht: $($r.version)"; Get-ChildItem "$env:ProgramData\ReleaseMaster\updates" -Filter *.log | ForEach-Object { Get-Content $_.FullName -Tail 60 }; exit 1 }
+          if ($null -eq $r -or -not $r.version.StartsWith('99.0.')) { "Neue Version läuft nicht: $($r.version)"; Get-ChildItem "$env:ProgramData\ReleaseMaster-Update\status" -Filter *.log | ForEach-Object { $_.FullName; Get-Content $_.FullName -Tail 60 }; Get-Service ReleaseMasterUpdate | Format-List; exit 1 }
           # Genau eine Version installiert, und zwar die neue; Einrichtung und Daten unverändert.
           # Der Dienst startet, bevor msiexec das Produkt fertig registriert hat: auf das Ende der Installation warten.
           foreach ($i in 1..60) {
@@ -271,6 +273,10 @@ jobs:
           }
           if ($installed.Count -ne 1 -or -not $installed[0].DisplayVersion.StartsWith('99.0.')) { "Update nicht sauber"; $installed | Format-List DisplayName, DisplayVersion; exit 1 }
           if ((Get-FileHash $cfg).Hash -ne $hash) { "config.json beim Update verändert"; exit 1 }
+          # Installiert hat der Update-Helfer: sein Protokoll liegt in seinem eigenen Ordner, der Auftrag ist abgearbeitet.
+          if (-not (Select-String -Path "$env:ProgramData\ReleaseMaster-Update\status\update-$env:TEST_UPDATE_VERSION.log" -Pattern 'Echtheit geprüft' -Quiet)) { "Protokoll des Update-Helfers fehlt"; exit 1 }
+          if (Test-Path "$env:ProgramData\ReleaseMaster\update-auftrag\auftrag.json") { "Auftrag nicht abgearbeitet"; exit 1 }
+          if ((Get-CimInstance Win32_Service -Filter "Name='ReleaseMasterUpdate'").StartMode -ne 'Manual') { "Update-Helfer startet nicht nur bei Bedarf"; exit 1 }
           if (-not (Get-ChildItem "$env:ProgramData\ReleaseMaster\backups\Vor-Update_*.rmbackup")) { "Sicherung vor dem Update fehlt"; exit 1 }
           Invoke-RestMethod http://127.0.0.1:5080/api/auth/login -Method Post -ContentType 'application/json' -Body '{"login":"ci","password":"ci-passwort-lang-genug"}' -SessionVariable s | Out-Null
           if ((Invoke-RestMethod http://127.0.0.1:5080/api/releases -WebSession $s).Count -ne 1) { "Daten nach Update nicht da"; exit 1 }
@@ -290,6 +296,8 @@ jobs:
           path: out/*.msi
 
   macos:
+    # Auf main baut der Versions-Tag-Lauf die Setups (siehe version-tag); Pull Requests haben sie schon geprüft.
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     # Das Paket wird auf Apple Silicon (arm64) installiert und geprüft. Es gibt kein Paket für Intel-Macs.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -421,9 +429,11 @@ jobs:
           curl -sS -b jar -H 'Content-Type: application/octet-stream' -H "X-Update-Signature: $SIG" --data-binary @"$UPD" $BASE/api/update/upload || true
           echo
           for i in $(seq 1 90); do curl -fsS $BASE/api/health 2>/dev/null | grep -q '"version":"99\.0\.' && break; sleep 2; done
-          curl -fsS $BASE/api/health | grep -q '"version":"99\.0\.' || { echo "Neue Version läuft nicht"; sudo sh -c 'cat "/Library/Application Support/ReleaseMaster/updates/"*.log'; sudo tail -50 /Library/Logs/ReleaseMaster.log; exit 1; }
+          curl -fsS $BASE/api/health | grep -q '"version":"99\.0\.' || { echo "Neue Version läuft nicht"; sudo sh -c 'cat "/Library/Application Support/ReleaseMaster-Update/status/"*.log /Library/Logs/ReleaseMaster-Update.log'; sudo tail -50 /Library/Logs/ReleaseMaster.log; exit 1; }
           pkgutil --pkg-info ch.releasemaster.app | grep -q "version: 99.0." || { pkgutil --pkg-info ch.releasemaster.app; exit 1; }
-          sudo launchctl print system/ch.releasemaster.update >/dev/null 2>&1 && { echo "Update-Auftrag nicht aufgeräumt"; exit 1; }
+          sudo launchctl print system/ch.releasemaster.updater >/dev/null 2>&1 || { echo "Update-Helfer nicht geladen"; exit 1; }
+          sudo test ! -e "/Library/Application Support/ReleaseMaster/update-auftrag/auftrag.json" || { echo "Auftrag nicht abgearbeitet"; exit 1; }
+          sudo grep -q 'Echtheit geprüft' "/Library/Application Support/ReleaseMaster-Update/status/update-$TEST_UPDATE_VERSION.log" || { echo "Protokoll des Update-Helfers fehlt"; exit 1; }
           sudo sh -c 'ls "/Library/Application Support/ReleaseMaster/backups/"Vor-Update_*.rmbackup' >/dev/null || { echo "Sicherung vor dem Update fehlt"; exit 1; }
           login
           [ "$(releases)" = 1 ] || { echo "Daten nach Update nicht da"; exit 1; }
@@ -440,6 +450,7 @@ jobs:
           sleep 2
           ! curl -fsS -m 3 $BASE/api/health || { echo "Dienst läuft noch"; exit 1; }
           test ! -e /Library/LaunchDaemons/ch.releasemaster.service.plist || { echo "LaunchDaemon noch da"; exit 1; }
+          test ! -e /Library/LaunchDaemons/ch.releasemaster.updater.plist || { echo "Update-Helfer noch da"; exit 1; }
           test ! -e "/Applications/Release Master.app" || { echo "Programm noch da"; exit 1; }
           test ! -e "/Applications/Release Master deinstallieren.app" || { echo "Deinstallationsprogramm noch da"; exit 1; }
           test ! -e /Library/ReleaseMaster || { echo "Programmverzeichnis noch da"; exit 1; }
@@ -518,6 +529,48 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" dist/ReleaseMaster-$VERSION* --title "Release Master $VERSION" --generate-notes --verify-tag
+          echo "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+
+  version-tag:
+    # Nach jedem Merge auf main: nächste Patch-Version taggen (v0.2.0 -> v0.2.1) und deren Bau mit Release starten.
+    # Commits mit [skip ci] (README-Bilder) starten diesen Workflow gar nicht und bekommen keine Version.
+    # Tags, die mit GITHUB_TOKEN entstehen, lösen keinen Lauf aus; workflow_dispatch schon. Der gestartete Lauf
+    # läuft auf dem Tag, darum gelten für den Release-Schritt dieselben Regeln wie bei einem Tag von Hand.
+    # Dieser Job bekommt keine Secrets.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test]
+    runs-on: ubuntu-latest
+    # Nie zwei gleichzeitig, sonst bekämen zwei Merges dieselbe Nummer.
+    concurrency:
+      group: version-tag
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Version taggen und Bau starten
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -n "$(git tag --points-at "$GITHUB_SHA" -l 'v*')" ]; then
+            echo "Commit hat schon ein Versions-Tag: $(git tag --points-at "$GITHUB_SHA" -l 'v*')"; exit 0
+          fi
+          last=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          if [ -z "$last" ]; then next=v0.2.0; else
+            IFS=. read -r major minor patch <<< "${last#v}"
+            next="v$major.$minor.$((patch + 1))"
+          fi
+          echo "Letzte Version: ${last:-keine}, neue Version: $next"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$next" -f sha="$GITHUB_SHA" > /dev/null
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/dispatches" -f ref="$next"
+          echo "Version $next getaggt, Bau mit Release gestartet: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/build.yml" >> "$GITHUB_STEP_SUMMARY"
 
   screenshots:
     # Hält die Bilder im README aktuell: startet die Anwendung und fotografiert sie.

@@ -18,6 +18,10 @@ if (args is ["notfall-admin", ..])
 if (args is ["sign-update", ..])
     return ReleaseMaster.Update.SignUpdateCommand.Run(args, Environment.GetEnvironmentVariable(ReleaseMaster.Update.SignUpdateCommand.KeyVariable), Console.Out);
 
+// Update-Helfer: installiert mit vollen Rechten, was der Dienst geprüft übergibt, und prüft es selbst noch einmal.
+if (args is ["updater"])
+    return ReleaseMaster.Update.UpdateHelperCommand.Run(args);
+
 if (args is ["backup" or "restore", ..])
     return ReleaseMaster.Backup.BackupCommand.Run(args, Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.In, Console.Out);
 
@@ -78,8 +82,9 @@ builder.Services.AddHttpClient<ReleaseMaster.Domain.HeatClient>(c => c.Timeout =
 builder.Services.AddHostedService<ReleaseMaster.Domain.HeatScheduler>();
 builder.Services.AddHostedService<ReleaseMaster.Api.AnnounceScheduler>();
 builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, dataDir, ReleaseMaster.Update.UpdateHttp.Create,
-    OperatingSystem.IsWindows() ? new ReleaseMaster.Update.WindowsUpdateLauncher()
-    : OperatingSystem.IsMacOS() ? new ReleaseMaster.Update.MacUpdateLauncher() : new ReleaseMaster.Update.UnsupportedUpdateLauncher(),
+    OperatingSystem.IsWindows() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.StartWindowsHelper)
+    : OperatingSystem.IsMacOS() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.NoTrigger)
+    : new ReleaseMaster.Update.UnsupportedUpdateLauncher(),
     new ReleaseMaster.Update.UpdateEnvironment(ReleaseMaster.Update.UpdatePlatform.CurrentOs, ReleaseMaster.Update.UpdatePlatform.CurrentArch,
         typeof(Db).Assembly.GetName().Version?.ToString() ?? "0.0.0",
         ReleaseMaster.Update.UpdateKeys.Trusted(builder.Configuration),

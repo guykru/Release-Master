@@ -17,10 +17,12 @@ public sealed record UpdateStatus(string Installed, UpdateRelease? Latest, bool 
 
 public sealed record UpdatePending(string From, string To, string User, DateTime StartedUtc, string Log);
 
-/// <summary>Startet die Setup-Datei so, dass sie das Anhalten des Dienstes überlebt.</summary>
+/// <summary>Übergibt die geprüfte Setup-Datei an den Update-Helfer, der sie mit vollen Rechten installiert.</summary>
 public interface IUpdateLauncher
 {
-    void Launch(string setupPath, string logPath);
+    /// <summary>Wo der Helfer das Protokoll und daneben den Rückgabewert («.exit») ablegt.</summary>
+    string LogPath(string version);
+    void Launch(string setupPath, string sigJson, string user);
 }
 
 /// <summary>
@@ -213,8 +215,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
             throw Reject(user, info.Version, $"Die Sicherung vor dem Update ist fehlgeschlagen: {e.Message}");
         }
 
-        var log = Path.Combine(UpdatesDir, $"update-{info.Version}.log");
-        Backups.TryDelete(ExitFile(log));
+        var log = launcher.LogPath(info.Version);
         var pending = new UpdatePending(Installed, info.Version, user, DateTime.UtcNow, log);
         db.Write(tx =>
         {
@@ -222,7 +223,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
             tx.Audit(user, "Update gestartet", $"{Installed} → {info.Version}, Echtheit geprüft (SHA-256 {info.Sha256[..16]}…), Sicherung {Path.GetFileName(safety)}");
             return 0;
         });
-        try { launcher.Launch(setup, log); }
+        try { launcher.Launch(setup, sigJson, user); }
         catch (Exception e)
         {
             db.Write(tx => tx.Exec("DELETE FROM meta WHERE key=$a", PendingKey));
@@ -235,9 +236,11 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
     public void CompletePending(DateTime nowUtc)
     {
         if (Pending() is not { } p) return;
-        var exit = ExitCode(p.Log);
+        var exit = ExitCode(p.Log, p.StartedUtc);
         if (UpdatePlatform.IsNewer(env.Installed, p.To) && exit is { } code && code != 0 && code != 3010)
-            Finish(p, false, $"Das Setup hat mit Fehler {code} abgebrochen, Version {Installed} läuft weiter. Protokoll: {p.Log}", "Update fehlgeschlagen");
+            Finish(p, false, code == UpdateHelper.Rejected
+                ? $"Der Update-Helfer hat das Update abgelehnt, Version {Installed} läuft weiter. Protokoll: {p.Log}"
+                : $"Das Setup hat mit Fehler {code} abgebrochen, Version {Installed} läuft weiter. Protokoll: {p.Log}", "Update fehlgeschlagen");
         else if (!UpdatePlatform.IsNewer(env.Installed, p.To))
         {
             Finish(p, true, $"{p.From} → {Installed}", "Update abgeschlossen");
@@ -260,10 +263,15 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
     /// <summary>Rückgabewert des Setups, sobald es fertig ist: der Starter schreibt ihn in «Protokoll.exit».</summary>
     public static string ExitFile(string log) => log + ".exit";
 
-    private static int? ExitCode(string log)
+    /// <summary>Ein Rückgabewert von einem früheren Versuch zählt nicht (den Status-Ordner kann nur der Helfer aufräumen).</summary>
+    private static int? ExitCode(string log, DateTime startedUtc)
     {
-        try { return File.Exists(ExitFile(log)) && int.TryParse(File.ReadAllText(ExitFile(log)).Trim(), out var c) ? c : null; }
-        catch (IOException) { return null; }
+        try
+        {
+            var f = new FileInfo(ExitFile(log));
+            return f.Exists && f.LastWriteTimeUtc >= startedUtc.AddSeconds(-2) && int.TryParse(File.ReadAllText(f.FullName).Trim(), out var c) ? c : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     public UpdatePending? Pending()

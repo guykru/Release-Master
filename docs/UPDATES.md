@@ -4,6 +4,20 @@ Release Master installiert Updates nur, wenn die Setup-Datei mit dem Update-Schl
 signiert ist. So bleibt eine fremde oder veränderte Datei draussen, auch wenn jemand das GitHub-Konto oder
 eine Download-Seite manipuliert.
 
+## Wer installiert
+
+Die App lädt das Update, prüft die Signatur und legt eine Sicherung an. Installieren darf sie selbst nicht:
+Das übernimmt der **Update-Helfer**, dieselbe Programmdatei mit vollen Rechten (`ReleaseMaster updater`).
+
+- Windows: Dienst «Release Master Update» (`ReleaseMasterUpdate`, LocalSystem, Start bei Bedarf).
+- macOS: LaunchDaemon `ch.releasemaster.updater` (root), startet, sobald im Ordner `update-auftrag` des
+  Datenverzeichnisses ein Auftrag liegt.
+
+Der Auftrag enthält nur Dateiname, Signatur und Benutzer. Der Helfer kopiert das Setup in seinen eigenen Ordner,
+prüft dort Signatur (eingebaute Schlüssel und `Update:TrustedKeys` aus `config.json`), System und Version noch
+einmal und installiert erst dann. Protokolle: `C:\ProgramData\ReleaseMaster-Update\status` bzw.
+`/Library/Application Support/ReleaseMaster-Update/status`.
+
 ## Einmalig: Schlüssel erzeugen
 
 Auf dem eigenen Rechner (macOS oder Linux, `openssl` ist dabei):
@@ -23,15 +37,32 @@ openssl ec -in rm-update.pem -pubout
 
 ## Eine Version veröffentlichen
 
+**Automatisch nach jedem Merge (Entscheid Guy, 8.12.2026):** Jede gemergte Änderung auf `main` bekommt
+von GitHub selbst eine neue Version, niemand muss ein Tag setzen. Der Job `version-tag` im Bau wartet auf die
+Tests, nimmt das höchste Tag `vX.Y.Z` und setzt die nächste Patch-Nummer (z. B. `v0.2.0` → `v0.2.1`) auf den
+Merge-Commit. Danach startet er den Bau für dieses Tag. Der erstellt das MSI und die Mac-Pakete mit dieser
+Version, prüft sie wie immer, signiert sie mit `UPDATE_SIGNING_KEY` und legt ein GitHub-Release mit Setups und
+`.sig`-Dateien an. Den Download-Link zeigt die Zusammenfassung des Laufs; die neueste Version liegt immer unter
+`https://github.com/guykru/release-master/releases/latest`.
+
+- Commits mit `[skip ci]` (README-Bilder) bekommen keine Version.
+- Hat die Umgebung `release` «Required reviewers», wartet jedes Release weiter auf die Freigabe
+  (Actions › Lauf › «Review deployments»).
+- Beim Push auf `main` selbst laufen Windows- und Mac-Bau nicht mehr; sie laufen im Pull Request und im
+  Versions-Lauf. So braucht jede Änderung den knappen Mac-Runner nur einmal nach dem Merge.
+- Schlägt das Release fehl, bleibt das Tag stehen. Den Lauf unter Actions neu starten, oder mit der nächsten
+  Änderung kommt die nächste Nummer.
+
+Eine grössere Version (z. B. `v0.3.0` oder `v1.0.0`) setzt Guy von Hand; danach zählt die Automatik von dort
+weiter:
+
 ```
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
-Der Bau erstellt das MSI und beide Mac-Pakete mit dieser Version, prüft sie wie immer, signiert sie mit
-`UPDATE_SIGNING_KEY` und legt ein GitHub-Release mit Setups und `.sig`-Dateien an. Ohne Secret bricht der
-Release-Schritt ab. Die Versionen von `main` heissen `0.1.<Laufnummer>`; ein Tag muss höher sein (z. B. ab
-`v0.2.0`), sonst bieten installierte Versionen das Update nicht an.
+Ohne Secret bricht der Release-Schritt ab. Die Versionen aus Pull Requests heissen `0.1.<Laufnummer>`; ein Tag
+muss höher sein (ab `v0.2.0`), sonst bieten installierte Versionen das Update nicht an.
 
 Von Hand signieren (z. B. für einen eigenen Bau):
 
@@ -54,11 +85,12 @@ Einmalig in GitHub einzurichten (nur der Besitzer des Repositorys kann das):
    Solange es dort steht, kann jeder Lauf es lesen, auch von einem Branch.
 6. Settings › Rules › Rulesets › New tag ruleset: Ziel `v*`, «Restrict creations», «Restrict updates» und
    «Restrict deletions» einschalten, sich selbst als Ausnahme (Bypass) eintragen. So legt niemand sonst ein
-   Versions-Tag an.
+   Versions-Tag an. Weil die Tags nach einem Merge vom Bau selbst kommen, muss auch «GitHub Actions» als
+   Ausnahme eingetragen sein; sonst bricht der Job `version-tag` ab und es entsteht keine Version.
 7. Empfohlen: Settings › Rules › Ruleset für `main` mit «Require a pull request before merging», und unter
    Settings › Code security «Dependabot security updates» einschalten.
 
-Prüfen: Ein Tag wie `v0.2.0` startet den Bau; der Schritt «release» zeigt «Waiting for review» und läuft erst
+Prüfen: Ein Merge auf `main` (oder ein Tag von Hand) startet den Versions-Bau; der Schritt «release» zeigt «Waiting for review» und läuft erst
 nach der Freigabe. Die übrigen Schritte laufen ohne Schlüssel.
 
 ## Schlüssel wechseln
