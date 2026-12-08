@@ -71,7 +71,7 @@ public static class TableReader
     private static List<SourceTable> Xlsx(Stream content)
     {
         using var zip = new ZipArchive(content, ZipArchiveMode.Read);
-        XDocument Load(string path) { using var s = zip.GetEntry(path)!.Open(); return XDocument.Load(s); }
+        XDocument Load(string path) => OfficeXml.Load(zip.GetEntry(path)!);
 
         var shared = zip.GetEntry("xl/sharedStrings.xml") is null ? new List<string>()
             : Load("xl/sharedStrings.xml").Descendants(S + "si").Select(si => string.Concat(si.Descendants(S + "t").Select(t => t.Value))).ToList();
@@ -109,6 +109,7 @@ public static class TableReader
                     if ((string?)c.Attribute("t") == "s" && int.TryParse(v, out var si)) v = si < shared.Count ? shared[si] : "";
                     cells[(rowNo, col)] = v;
                 }
+                if (cells.Count > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
             }
             // Verbundene Zellen: der Wert oben links gilt für den ganzen Bereich.
             foreach (var m in doc.Descendants(S + "mergeCell"))
@@ -116,7 +117,8 @@ public static class TableReader
                 var parts = ((string?)m.Attribute("ref") ?? "").Split(':');
                 if (parts.Length != 2) continue;
                 var (r1, c1) = Ref(parts[0]); var (r2, c2) = Ref(parts[1]);
-                if (r1 < 1 || c1 < 0 || r2 - r1 > MaxRows || c2 - c1 > 200) continue;
+                if (r1 < 1 || c1 < 0 || c2 < 0 || r2 - r1 > MaxRows || c2 - c1 > 200) continue;
+                if (cells.Count > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
                 var value = cells.GetValueOrDefault((r1, c1), "");
                 for (var r = r1; r <= r2; r++)
                     for (var c = c1; c <= c2; c++)
@@ -124,6 +126,7 @@ public static class TableReader
             }
             if (cells.Count == 0) continue;
             var width = cells.Keys.Max(k => k.Col) + 1;
+            if ((long)width * cells.Keys.Select(k => k.Row).Distinct().Count() > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
             var raw = cells.Keys.Select(k => k.Row).Distinct().Order()
                 .Select(r => (r, Enumerable.Range(0, width).Select(c => cells.GetValueOrDefault((r, c), "")).ToArray())).ToList();
             if (Build($"Blatt «{name}»", raw) is { } t) result.Add(t);
@@ -142,8 +145,7 @@ public static class TableReader
     {
         using var zip = new ZipArchive(content, ZipArchiveMode.Read);
         var part = zip.GetEntry("word/document.xml") ?? throw new ImportException("Keine Word-Datei: word/document.xml fehlt.");
-        XDocument doc;
-        using (var s = part.Open()) doc = XDocument.Load(s);
+        var doc = OfficeXml.Load(part);
         var body = doc.Root?.Element(W + "body");
         if (body is null) return [];
 
