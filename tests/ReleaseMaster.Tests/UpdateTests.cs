@@ -100,3 +100,15 @@ public sealed class UpdatePlatformTests
     public void Datei_fuer_andere_Plattform_wird_abgelehnt() =>
         Assert.False(UpdatePlatform.Matches("windows", "x64", "ReleaseMaster-1.2.3-osx-arm64.pkg", "1.2.3"));
 }
+
+public sealed class UpdateKeysTests
+{
+    [Fact]
+    public void Eingebauter_Schluessel_ist_P256_und_lesbar()
+    {
+        var pem = Assert.Single(ReleaseMaster.Update.UpdateKeys.Embedded);
+        using var key = System.Security.Cryptography.ECDsa.Create();
+        key.ImportFromPem(pem);
+        Assert.Equal(256, key.KeySize);
+    }
+}
