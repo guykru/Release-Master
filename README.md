@@ -49,7 +49,7 @@ Die Bilder erzeugt der Bau auf GitHub bei jedem Stand neu aus der laufenden Anwe
 
 ## Installieren
 
-Die Installer liegen auf GitHub unter Actions im letzten Lauf «Build Installer» als Artefakte.
+Die Installer liegen auf GitHub unter Actions im letzten Lauf «Build Installer» auf `main` als Artefakte (das macOS-Paket wird nur dort und bei Versionen gebaut, nicht bei Pull Requests).
 
 **Windows:** MSI ausführen (Administratorrechte nötig). Das Setup bringt alles mit: .NET-Laufzeit,
 Webserver und Datenbank. IIS, SQL Server oder eine eigene .NET-Installation braucht es nicht. Im Setup
