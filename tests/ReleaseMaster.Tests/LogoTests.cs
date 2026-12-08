@@ -9,6 +9,7 @@ public sealed class LogoTests(AppFactory app) : IClassFixture<AppFactory>
     [InlineData("/favicon.svg", "image/svg+xml")]
     [InlineData("/favicon.ico", "image/x-icon")]
     [InlineData("/apple-touch-icon.png", "image/png")]
+    [InlineData("/favicon-32.png", "image/png")]
     [InlineData("/logo.svg", "image/svg+xml")]
     [InlineData("/logo-negativ.svg", "image/svg+xml")]
     public async Task Logodatei_wird_ohne_Anmeldung_ausgeliefert(string path, string type)
@@ -18,11 +19,15 @@ public sealed class LogoTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.Equal(type, r.Content.Headers.ContentType?.MediaType);
     }
 
-    [Fact]
-    public async Task Startseite_verweist_auf_Favicon()
+    [Theory]
+    [InlineData("/")]
+    [InlineData("/empfang.html")]
+    [InlineData("/pruefung.html")]
+    public async Task Seite_verweist_auf_Favicon(string page)
     {
-        var html = await app.CreateClient().GetStringAsync("/");
+        var html = await app.CreateClient().GetStringAsync(page);
         Assert.Contains("href=\"favicon.svg\"", html);
+        Assert.Contains("href=\"favicon-32.png\"", html);
         Assert.Contains("href=\"favicon.ico\"", html);
         Assert.Contains("href=\"apple-touch-icon.png\"", html);
     }

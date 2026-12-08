@@ -238,6 +238,7 @@ tr.retired td{color:var(--muted)}
 /* Kacheln mit Kennzahlen (Sicherung, Updates); .facts allein ist die Definitionsliste. */
 .tiles.facts{grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;font-size:inherit}
 .fact .pill{align-self:flex-start}
+.row.end{align-items:flex-end}
 /* Import ganzer Dateien und eigene Listen */
 .nowrap{white-space:nowrap}
 .pre{white-space:pre-line}

@@ -97,6 +97,8 @@ def main():
     mac[-1].save(os.path.join(ICONS, 'ReleaseMaster.icns'), format='ICNS', append_images=mac[:-1])
     favs[-1].save(os.path.join(WWW, 'favicon.ico'), format='ICO', sizes=[(16, 16), (32, 32), (48, 48)], append_images=favs[:-1])
     touch.save(os.path.join(WWW, 'apple-touch-icon.png'))
+    # PNG-Favicon für Browser ohne SVG-Favicon (z. B. Safari), 32 px.
+    favs[1].save(os.path.join(WWW, 'favicon-32.png'))
     mac[5].save(os.path.join(ICONS, 'app-icon-512.png'))
     print('Logo-Dateien geschrieben.')
 
