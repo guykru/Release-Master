@@ -72,6 +72,14 @@ public sealed class Db(string path, bool pooling = true)
             CREATE TABLE IF NOT EXISTS assistant_keys(
               user_id INTEGER PRIMARY KEY REFERENCES users(id), provider TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL);
             """);
+        // Heat-Anbindung: gelesene Changes und Verlauf der Abgleiche, ebenfalls ausserhalb der Schemaversion.
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS heat_changes(
+              number TEXT PRIMARY KEY, status TEXT NOT NULL, subject TEXT NOT NULL, source TEXT NOT NULL, fetched_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS heat_runs(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, source TEXT NOT NULL, ok INTEGER NOT NULL,
+              count INTEGER NOT NULL, message TEXT NOT NULL);
+            """);
         return 0;
     });
 

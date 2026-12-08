@@ -1,0 +1,188 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using ReleaseMaster.Api;
+using ReleaseMaster.Domain;
+
+namespace ReleaseMaster.Tests;
+
+public sealed class HeatUnitTests
+{
+    [Theory]
+    [InlineData("Cloud", "firma.ivanticloud.com", null)]
+    [InlineData("Cloud", "https://firma.ivanticloud.com", "ohne https://")]
+    [InlineData("Cloud", "firma.ivanticloud.com/HEAT", "ohne Pfad")]
+    [InlineData("Cloud", "heat.firma.ch", ".ivanticloud.com")]
+    [InlineData("Server", "heat.firma.ch", null)]
+    [InlineData("Server", "heat.firma.ch:8443", null)]
+    [InlineData("Server", "heat.firma.ch:99999", "kein gültiger")]
+    [InlineData("Server", "user@heat.firma.ch", "ohne Pfad")]
+    public void Adresse_wird_geprueft(string variant, string host, string? problem)
+    {
+        var p = HeatSettings.HostProblem(variant, host);
+        if (problem is null) Assert.Null(p); else Assert.Contains(problem, p);
+    }
+
+    [Fact]
+    public void Ticketnummern_aus_dem_Feld()
+    {
+        Assert.Equal(["4711"], HeatSettings.Numbers("CHG 4711"));
+        Assert.Equal(["4711", "4712"], HeatSettings.Numbers("4711, 4712"));
+        Assert.Empty(HeatSettings.Numbers("CHG-1"));
+        Assert.Equal(["123"], HeatSettings.Numbers("00123"));
+    }
+
+    private sealed class Fake(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
+    {
+        public HttpRequestMessage? Last;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Last = request;
+            return Task.FromResult(answer(request));
+        }
+    }
+
+    private static HttpResponseMessage Json(HttpStatusCode code, string body) => new(code) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    [Fact]
+    public async Task Test_erfolgreich_und_Schluessel_im_Header()
+    {
+        var fake = new Fake(_ => Json(HttpStatusCode.OK, """{"value":[{"ChangeNumber":4711,"Status":"Approved","Subject":"TLS"}]}"""));
+        var r = await new HeatClient(new HttpClient(fake)).Test("firma.ivanticloud.com", "ABC123", default);
+        Assert.True(r.Ok);
+        Assert.All(r.Checks, c => Assert.Equal("ok", c.State));
+        Assert.Equal("rest_api_key=ABC123", fake.Last!.Headers.GetValues("Authorization").Single());
+        Assert.StartsWith("https://firma.ivanticloud.com/api/odata/businessobject/changes?", fake.Last.RequestUri!.ToString());
+        Assert.Equal(HttpMethod.Get, fake.Last.Method);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "key")]
+    [InlineData(HttpStatusCode.Forbidden, "perm")]
+    [InlineData(HttpStatusCode.NotFound, "addr")]
+    [InlineData(HttpStatusCode.InternalServerError, "addr")]
+    public async Task Test_nennt_den_fehlerhaften_Schritt(HttpStatusCode code, string failed)
+    {
+        var r = await new HeatClient(new HttpClient(new Fake(_ => Json(code, "")))).Test("heat.firma.ch", "k", default);
+        Assert.False(r.Ok);
+        Assert.Equal(failed, r.Checks.First(c => c.State == "bad").Id);
+    }
+
+    [Fact]
+    public async Task Test_ohne_Netz_meldet_Adresse()
+    {
+        var r = await new HeatClient(new HttpClient(new Fake(_ => throw new HttpRequestException("DNS")))).Test("heat.firma.ch", "k", default);
+        Assert.Equal("addr", r.Checks.First(c => c.State == "bad").Id);
+        Assert.Equal("skip", r.Checks.Single(c => c.Id == "key").State);
+    }
+
+    [Fact]
+    public async Task Abgleich_fragt_nach_den_Nummern()
+    {
+        var fake = new Fake(_ => Json(HttpStatusCode.OK, """{"value":[{"ChangeNumber":4711,"Status":"Approved","Subject":"TLS"},{"ChangeNumber":"4712","Status":"Requested"}]}"""));
+        var list = await new HeatClient(new HttpClient(fake)).Fetch("heat.firma.ch", "k", ["4711", "4712"], default);
+        Assert.Equal(2, list.Count);
+        Assert.Contains("ChangeNumber eq 4711 or ChangeNumber eq 4712", Uri.UnescapeDataString(fake.Last!.RequestUri!.Query));
+    }
+
+    private static Entry E(string reference) =>
+        new(1, 1, "Freigegeben", "Neu", "Titel", "B", "F", "T", "System", reference, "S. Brunner", "P", "Getestet", "Gering", "Keine", 1, "", "", "M");
+
+    private static HeatState S(DateTime at, params (string, string)[] rows) =>
+        new(true, rows.ToDictionary(x => x.Item1, x => x.Item2), ["Approved", "Scheduled"], at, "Heat");
+
+    [Fact]
+    public void Gate_inaktiv_ohne_Anbindung()
+    {
+        Assert.False(Gates.HeatGate([E("4711")], HeatState.Off, DateTime.UtcNow).Active);
+    }
+
+    [Fact]
+    public void Gate_erfuellt_wenn_alle_genehmigt()
+    {
+        var now = DateTime.UtcNow;
+        var g = Gates.HeatGate([E("CHG 4711"), E("4712")], S(now, ("4711", "Approved"), ("4712", "scheduled")), now);
+        Assert.True(g.Active);
+        Assert.True(g.Ok, g.Detail);
+    }
+
+    [Fact]
+    public void Gate_offen_bei_nicht_genehmigt_unbekannt_oder_alt()
+    {
+        var now = DateTime.UtcNow;
+        var g = Gates.HeatGate([E("4711"), E("4713"), E("ohne")], S(now, ("4711", "Requested")), now);
+        Assert.False(g.Ok);
+        Assert.Contains("nicht genehmigt: 4711 (Requested)", g.Detail);
+        Assert.Contains("nicht in Heat gefunden: 4713", g.Detail);
+        Assert.Contains("ohne Ticketnummer", g.Detail);
+        var old = Gates.HeatGate([E("4711")], S(now.AddHours(-25), ("4711", "Approved")), now);
+        Assert.False(old.Ok);
+        Assert.Contains("älter als 24 Stunden", old.Detail);
+    }
+
+    [Fact]
+    public void Export_wird_gelesen()
+    {
+        var t = new SourceTable("Changes", ["ChangeNumber", "Subject", "Status"], [["4711", "TLS", "Approved"], ["", "leer", "x"], ["CHG 4712", "", "Requested"]], [2, 3, 4], []);
+        var list = HeatImport.Read([t]);
+        Assert.Equal(2, list.Count);
+        Assert.Equal("Requested", list.Single(c => c.Number == "4712").Status);
+        Assert.Throws<ImportException>(() => HeatImport.Read([new SourceTable("x", ["A", "B"], [["1", "2"]], [2], [])]));
+    }
+}
+
+public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
+{
+    [Fact]
+    public async Task Schluessel_wird_geschuetzt_gespeichert_und_nie_ausgegeben()
+    {
+        var admin = app.Admin();
+        var r = await admin.PutAsJsonAsync("/api/heat", new { variant = "Cloud", host = "firma.ivanticloud.com", apiKey = "GEHEIM-REF-123", intervalMinutes = 15 });
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        var text = await admin.GetStringAsync("/api/heat");
+        Assert.DoesNotContain("GEHEIM-REF-123", text);
+        var j = JsonDocument.Parse(text).RootElement;
+        Assert.True(j.GetProperty("hasKey").GetBoolean());
+        Assert.Equal("firma.ivanticloud.com", j.GetProperty("host").GetString());
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + app.DbPath);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT value FROM settings WHERE key='Heat:ApiKey'";
+        Assert.DoesNotContain("GEHEIM-REF-123", (string)cmd.ExecuteScalar()!);
+        cmd.CommandText = "SELECT detail FROM audit WHERE action='Heat-Anbindung eingerichtet'";
+        Assert.DoesNotContain("GEHEIM", (string)cmd.ExecuteScalar()!);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Cloud", host = "https://firma.ivanticloud.com" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Cloud", host = "heat.firma.ch" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Server", host = "heat.firma.ch", removeKey = true })).StatusCode);
+        Assert.False((await admin.GetFromJsonAsync<JsonElement>("/api/heat")).GetProperty("hasKey").GetBoolean());
+
+        var autor = app.As("heat-autor", "Autor");
+        Assert.Equal(HttpStatusCode.Forbidden, (await autor.GetAsync("/api/heat")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await autor.PutAsJsonAsync("/api/heat", new { host = "x" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Export_import_aktiviert_das_Gate()
+    {
+        var admin = app.Admin();
+        var rid = await Flow.Release(admin, "Heat-Gate");
+        var body = Flow.Complete("Heat-Test");
+        var dict = JsonSerializer.Deserialize<Dictionary<string, object>>(JsonSerializer.Serialize(body))!;
+        dict["reference"] = "CHG 47110";
+        await Flow.Entry(admin, rid, dict);
+
+        var csv = new ByteArrayContent(Encoding.UTF8.GetBytes("ChangeNumber;Status;Subject\n47110;Requested;TLS\n"));
+        var r = await admin.PostAsync("/api/heat/import?name=changes.csv", csv);
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        var gate = (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/cockpit")).GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("id").GetString() == "heat");
+        Assert.True(gate.GetProperty("active").GetBoolean());
+        Assert.False(gate.GetProperty("ok").GetBoolean());
+
+        csv = new ByteArrayContent(Encoding.UTF8.GetBytes("ChangeNumber;Status;Subject\n47110;Approved;TLS\n"));
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=changes.csv", csv)).StatusCode);
+        gate = (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/cockpit")).GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("id").GetString() == "heat");
+        Assert.True(gate.GetProperty("ok").GetBoolean(), gate.GetProperty("detail").GetString());
+    }
+}

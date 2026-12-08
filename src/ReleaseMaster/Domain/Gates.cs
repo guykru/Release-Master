@@ -11,7 +11,7 @@ public static class Gates
     /// <summary>Gehört der Eintrag in die Management-Kurzfassung?</summary>
     public static bool InManagementView(Entry e) => e.Risk is "Mittel" or "Hoch" || e.Category == "Breaking Change";
 
-    public static Gate[] Evaluate(ReleaseRow r, IReadOnlyList<Entry> entries, IReadOnlyList<(string Start, string End, string Name)> freezes)
+    public static Gate[] Evaluate(ReleaseRow r, IReadOnlyList<Entry> entries, IReadOnlyList<(string Start, string End, string Name)> freezes, HeatState? heatState = null)
     {
         var n = entries.Count;
         string Titles(IEnumerable<Entry> list) => string.Join(", ", list.Select(e => "«" + (e.Title.Length > 0 ? e.Title : "ohne Titel") + "»").Take(3));
@@ -44,13 +44,38 @@ public static class Gates
                 : new Gate("freeze", "Kein Konflikt mit Freeze-Fenster", true, false, $"Einführung {day:dd.MM.yyyy} liegt im Freeze «{hit.Name}»");
         }
 
-        var heat = new Gate("heat", "Heat-Changes vom CAB genehmigt", false, false, "Folgt mit der Heat-Anbindung");
+        var heat = HeatGate(entries, heatState ?? HeatState.Off, DateTime.UtcNow);
 
         var missing = entries.Where(e => string.IsNullOrWhiteSpace(e.TextBusiness) || (InManagementView(e) && string.IsNullOrWhiteSpace(e.TextMgmt))).ToList();
         var texts = new Gate("texts", "Texte für alle Zielgruppen", true, n > 0 && missing.Count == 0,
             n == 0 ? "Noch keine Einträge" : missing.Count == 0 ? "IT, Fachbereich und Management vollständig" : $"Fach- oder Management-Text fehlt bei {Titles(missing)}");
 
         return [complete, rollback, approved, freeze, heat, texts];
+    }
+
+    public const string HeatTitle = "Heat-Changes vom CAB genehmigt";
+
+    /// <summary>Jeder Eintrag braucht mindestens einen Heat-Change, und alle seine Changes müssen einen genehmigten Status haben.
+    /// Inaktiv, solange weder ein Schlüssel hinterlegt noch ein Export importiert ist.</summary>
+    public static Gate HeatGate(IReadOnlyList<Entry> entries, HeatState h, DateTime now)
+    {
+        if (!h.Active) return new Gate("heat", HeatTitle, false, false, "Inaktiv: Heat-Anbindung unter Einstellungen einrichten oder einen Export importieren.");
+        if (entries.Count == 0) return new Gate("heat", HeatTitle, true, false, "Noch keine Einträge");
+        if (h.DataAt is null) return new Gate("heat", HeatTitle, true, false, "Noch kein erfolgreicher Abgleich mit Heat.");
+        if (now - h.DataAt.Value > HeatState.MaxAge)
+            return new Gate("heat", HeatTitle, true, false, $"Stand aus Heat ist älter als 24 Stunden ({h.DataAt.Value.ToLocalTime():dd.MM.yyyy HH:mm}). Abgleich oder Export erneuern.");
+        string T(Entry e) => "«" + (e.Title.Length > 0 ? e.Title : "ohne Titel") + "»";
+        var noTicket = entries.Where(e => HeatSettings.Numbers(e.Reference).Length == 0).ToList();
+        var unknown = entries.SelectMany(e => HeatSettings.Numbers(e.Reference)).Where(n => !h.Status.ContainsKey(n)).Distinct().ToList();
+        var open = entries.SelectMany(e => HeatSettings.Numbers(e.Reference)).Where(n => h.Status.ContainsKey(n) && !h.IsApproved(n)).Distinct().ToList();
+        var problems = new List<string>();
+        if (noTicket.Count > 0) problems.Add("ohne Ticketnummer: " + string.Join(", ", noTicket.Select(T).Take(3)));
+        if (unknown.Count > 0) problems.Add("nicht in Heat gefunden: " + string.Join(", ", unknown.Take(5)));
+        if (open.Count > 0) problems.Add("nicht genehmigt: " + string.Join(", ", open.Take(5).Select(n => $"{n} ({h.Status[n]})")));
+        var all = entries.SelectMany(e => HeatSettings.Numbers(e.Reference)).Distinct().Count();
+        return problems.Count == 0
+            ? new Gate("heat", HeatTitle, true, true, $"{all} von {all} Changes genehmigt · Stand {h.DataAt.Value.ToLocalTime():dd.MM. HH:mm}, Quelle {h.Source}")
+            : new Gate("heat", HeatTitle, true, false, string.Join(" · ", problems));
     }
 
     public static int Readiness(Gate[] gates)
