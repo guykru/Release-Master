@@ -238,3 +238,11 @@ tr.retired td{color:var(--muted)}
 /* Kacheln mit Kennzahlen (Sicherung, Updates); .facts allein ist die Definitionsliste. */
 .tiles.facts{grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;font-size:inherit}
 .fact .pill{align-self:flex-start}
+/* Import ganzer Dateien und eigene Listen */
+.nowrap{white-space:nowrap}
+.pre{white-space:pre-line}
+.facts.pre dd{white-space:pre-line}
+.pill.tgt{background:#E3EAF8;color:#1E3A8A}
+.tabs .pill{margin-left:6px}
+table.sheets select{min-width:180px}
+table.cells td{vertical-align:top;min-width:120px}

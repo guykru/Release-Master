@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -32,6 +32,7 @@ public sealed class Db(string path, bool pooling = true)
             if (version < 2) MigrateV2(tx);
             if (version < 3) MigrateV3(tx);
             if (version < 4) MigrateV4(tx);
+            if (version < 5) MigrateV5(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -158,6 +159,21 @@ public sealed class Db(string path, bool pooling = true)
             CREATE INDEX release_apps_app ON release_apps(app_id);
             CREATE TABLE import_templates(
               signature TEXT PRIMARY KEY, name TEXT NOT NULL, mapping TEXT NOT NULL, updated_at TEXT NOT NULL);
+            """);
+    }
+
+    /// <summary>Schema 5: eigene Listen aus importierten Tabellen, mit allen Spalten.</summary>
+    private static void MigrateV5(Tx tx)
+    {
+        tx.Exec("""
+            CREATE TABLE lists(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, kind TEXT NOT NULL,
+              columns TEXT NOT NULL, key_column TEXT NOT NULL DEFAULT '', origin TEXT NOT NULL DEFAULT '',
+              updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '');
+            CREATE TABLE list_rows(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+              position INTEGER NOT NULL, cells TEXT NOT NULL, origin TEXT NOT NULL DEFAULT '');
+            CREATE INDEX list_rows_list ON list_rows(list_id, position);
             """);
     }
 

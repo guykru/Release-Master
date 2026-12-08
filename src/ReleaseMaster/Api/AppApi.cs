@@ -125,7 +125,7 @@ public static class AppApi
                         var suggest = AppImport.Suggest(t.Header);
                         return new
                         {
-                            t.Name, t.Header, t.Rows, t.Lines, template = template is not null,
+                            t.Name, t.Header, t.Rows, t.Lines, t.HeaderCells, guess = AppImport.Guess(t), template = template is not null,
                             mapping = t.Header.Select((_, i) => new { field = template?[i] ?? suggest[i].Field, sure = template is not null || suggest[i].Sure }),
                         };
                     }),
@@ -179,7 +179,7 @@ public static class AppApi
 
     private static string Cut(string s) => s.Length > 200 ? s[..200] : s;
 
-    private static ImportRequest Clean(ImportRequest r) => r with
+    internal static ImportRequest Clean(ImportRequest r) => r with
     {
         File = Cut(Path.GetFileName(r.File ?? "")), Table = Cut(r.Table ?? ""), Header = r.Header ?? [], Rows = r.Rows ?? [], Lines = r.Lines ?? [],
         Mapping = r.Mapping ?? [], DefaultCustomer = r.DefaultCustomer ?? "", FileHash = r.FileHash ?? "",

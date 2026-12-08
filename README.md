@@ -57,6 +57,7 @@ und läuft on-premise.
 |---|---|
 | **Release-Cockpit** | Beantwortet die Frage «Dürfen wir live gehen?»: Bereitschaft in Prozent, Ablauf in sechs Phasen, offene Aufgaben mit Namen, Risiko nach betroffenem System. |
 | **Release-Gates** | Vor dem Go müssen erfüllt sein: alle Einträge vollständig, Rollback bei hohem Risiko getestet, alle Einträge von einer zweiten Person geprüft, Einführungsdatum ausserhalb jedes Freeze-Fensters, Texte für alle Zielgruppen. Das Gate «Heat-Changes vom CAB genehmigt» folgt mit der Heat-Anbindung. |
+| **Entwürfe löschen** | Im Cockpit, als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Nur solange das Release nie versiegelt wurde; der Audit-Trail behält den Vermerk. Versiegelte Releases bleiben als Nachweis erhalten und werden archiviert. |
 | **Go und No-Go** | Das Go versiegelt die Fassung. Ein No-Go braucht eine Begründung, die im Audit-Trail steht. Wird das Einführungsdatum nach dem Go verschoben, ist das Release wieder offen und braucht ein neues Go. |
 | **Vier-Augen-Prinzip** | Wer mitgeschrieben hat, darf nicht freigeben, auch nicht als Administrator. Unter Einstellungen › Freigabe einstellbar: «Streng» (Standard), «Mit Begründung» oder «Aus». Jede Ausnahme steht im Audit-Trail und im Siegel; eine Lockerung bestätigt eine zweite administrierende Person. Für Bankkunden unter FINMA ist «Streng» meist Pflicht. |
 | **Risiko-Ampel** | Aus Auswirkung, Unterbrechung und Rollback: Niedrig, Mittel oder Hoch. |
@@ -73,21 +74,28 @@ und läuft on-premise.
 | **Import** | Word (.docx), Excel (.xlsx) und CSV werden auf dem Server gelesen. Jeder erkannte Eintrag erhält eine Ampel für die Sicherheit der Erkennung. |
 | **Kommentare und Präsenz** | Kommentare mit `@Benutzername`. Sperre während der Bearbeitung, Revisionen gegen Überschreiben, Anzeige, wer gerade aktiv ist. |
 | **Release-Diff und Zeitleiste** | Was sich seit der letzten Freigabe geändert hat; alle Releases eines Kunden in zeitlicher Folge. |
-| **Suchen mit Strg K** | Releases, Einträge, Applikationen und Seiten finden, auf dem Mac mit Cmd K. |
+| **Suchen mit Strg K** | Releases, Einträge, Applikationen, Listen und Seiten finden, auf dem Mac mit Cmd K. |
 
-### Applikationsliste
+### Applikationsliste und eigene Listen
 
 | | |
 |---|---|
 | **Inventar** | Alle Applikationen je Kunde mit Version, Verantwortlichen, Kritikalität (sehr hoch, hoch, mittel, tief), Status, Lieferant, Datenklasse, Betriebszeit und Beschreibung. Spalten ohne eigenes Feld bleiben als «Weitere Angaben» erhalten und sind durchsuchbar. |
-| **Import aus Excel und Word** | In vier Schritten: Datei wählen (jedes Excel-Blatt und jede Tabelle in Word, auch CSV), Spalten zuordnen mit Vorschlag und Übersetzung eigener Stufen («Stufe 1» → sehr hoch), Vorschau mit Neu, Geändert (alt → neu) und Fehlern, Speichern. Name und Kunde erkennen eine Applikation wieder: ein zweiter Import aktualisiert, statt doppelt anzulegen; leere Zellen überschreiben nichts. Die Zuordnung lässt sich als Vorlage merken. Fehlt eine Applikation in der Datei, bleibt sie unverändert oder wird auf Wunsch ausser Betrieb gesetzt, aber nur beim Kunden der Datei. |
-| **Verknüpfung mit Releases** | Im Cockpit hält «Betroffene Applikationen» fest, was ein Release betrifft. Das Detail einer Applikation zeigt ihre Releases und woher jeder Wert stammt (Datei, Blatt, Zeile). Ein Import ist ein Eintrag im Audit-Trail mit Prüfsumme der Datei. |
+| **Ganze Datei importieren** | Eine Excel- oder Word-Datei wird mit allen Blättern, Tabellen und Spalten gelesen. Je Blatt wählen Sie das Ziel: Applikationsliste, eigene Liste, Formular oder überspringen; Release Master schlägt es vor. Alle Blätter werden in einem Schritt gespeichert: scheitert eines, bleibt alles wie vorher. «Datei entfernen» verwirft eine geladene Datei, ohne etwas zu speichern. |
+| **Eigene Listen** | Tabellen wie Server oder Kontakte mit allen Spalten der Datei, unter «Listen» durchsuchbar. Mit Schlüsselspalte erkennt ein späterer Import Zeilen wieder (neue kommen dazu, leere Zellen ändern nichts), ohne Schlüssel ersetzt er den Inhalt. |
+| **Formulare** | Tabellen mit nur einer Zeile, etwa ein Unterzeichnungsblatt, werden als Feld und Wert gespeichert («Leiter Betrieb: Peter Gerber»). Absätze in Word-Zellen bleiben erhalten. |
+| **Import in die Applikationsliste** | In vier Schritten: Datei und Ziele wählen (Excel, Word, CSV), Spalten zuordnen mit Vorschlag und Übersetzung eigener Stufen («Stufe 1» → sehr hoch), Vorschau mit Neu, Geändert (alt → neu) und Fehlern, Speichern. Name und Kunde erkennen eine Applikation wieder: ein zweiter Import aktualisiert, statt doppelt anzulegen; leere Zellen überschreiben nichts. Die Zuordnung lässt sich als Vorlage merken. Fehlt eine Applikation in der Datei, bleibt sie unverändert oder wird auf Wunsch ausser Betrieb gesetzt, aber nur beim Kunden der Datei. |
+| **Verknüpfung mit Releases** | Im Cockpit hält «Betroffene Applikationen» fest, was ein Release betrifft. Das Detail einer Applikation zeigt ihre Releases und woher jeder Wert stammt (Datei, Blatt, Zeile). Jedes importierte Blatt ist ein Eintrag im Audit-Trail mit Prüfsumme der Datei. |
 
 <table>
 <tr><td><img src="docs/screenshots/applikationen.png" alt="Applikationsliste mit Detail und verknüpften Releases"><br><sub>Applikationsliste mit Detail</sub></td>
 <td><img src="docs/screenshots/app-import-spalten.png" alt="Import: Spalten zuordnen und Werte übersetzen"><br><sub>Import: Spalten zuordnen</sub></td></tr>
 <tr><td><img src="docs/screenshots/app-import-vorschau.png" alt="Import: Vorschau mit neuen, geänderten und fehlerhaften Zeilen"><br><sub>Import: Vorschau vor dem Speichern</sub></td>
-<td><img src="docs/screenshots/app-import-datei.png" alt="Import: Tabellenblatt wählen"><br><sub>Import: Blatt oder Word-Tabelle wählen</sub></td></tr>
+<td><img src="docs/screenshots/app-import-datei.png" alt="Import: Ziel je Tabellenblatt wählen"><br><sub>Import: Ziel je Blatt wählen</sub></td></tr>
+<tr><td><img src="docs/screenshots/import-word.png" alt="Word-Datei mit drei Tabellen: Liste, Applikationsliste und Formular"><br><sub>Word: Unterzeichnung als Formular</sub></td>
+<td><img src="docs/screenshots/import-liste.png" alt="Eigene Liste mit Name und Schlüsselspalte"><br><sub>Eigene Liste mit Schlüsselspalte</sub></td></tr>
+<tr><td><img src="docs/screenshots/listen.png" alt="Übersicht der eigenen Listen und Formulare"><br><sub>Listen</sub></td>
+<td><img src="docs/screenshots/formular.png" alt="Formular aus einem Unterzeichnungsblatt"><br><sub>Formular mit Feld und Wert</sub></td></tr>
 </table>
 
 ### Verteilen und nachweisen
