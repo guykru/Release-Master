@@ -146,3 +146,17 @@ public sealed class DistributionTests(AppFactory app) : IClassFixture<AppFactory
         Assert.Equal(HttpStatusCode.Forbidden, (await app.As("vt-leser", "Leser").PostAsync($"/api/releases/{rid}/send", null)).StatusCode);
     }
 }
+
+public sealed class PreviewTests(AppFactory app) : IClassFixture<AppFactory>
+{
+    [Fact]
+    public async Task Vorschau_zeigt_versiegelte_Fassung_je_Zielgruppe()
+    {
+        var (rid, _) = await Flow.SealedRelease(app, "Vorschau");
+        var p = await app.Admin().GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/preview?audience=fach");
+        Assert.Equal("Sicherere Verbindungen.", p.GetProperty("items")[0].GetProperty("text").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await app.Admin().GetAsync($"/api/releases/{rid}/preview?audience=x")).StatusCode);
+        var none = await Flow.Release(app.Admin(), "Ohne Vorschau");
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Admin().GetAsync($"/api/releases/{none}/preview?audience=it")).StatusCode);
+    }
+}

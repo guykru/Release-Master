@@ -4,11 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Release Master</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="top" id="top"></header>
-<main id="main" aria-live="polite"></main>
+<a class="skip" href="#main">Zum Inhalt springen</a>
+<div class="shell">
+<aside class="sidenav" id="top" aria-label="Navigation"></aside>
+<main id="main" tabindex="-1" aria-live="polite"></main>
+</div>
+<div id="palette" hidden></div>
+<script src="zeitreise.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

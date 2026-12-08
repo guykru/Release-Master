@@ -86,6 +86,13 @@ public static class DistributionApi
         app.MapGet("/api/releases/{id:long}/recipients", (long id, Db db) => db.Query($"SELECT {Cols} FROM recipients WHERE release_id=$a ORDER BY audience, name", Read, id)
             .Select(p => new { p.Id, p.Name, p.Email, p.Audience, audienceLabel = Audiences[p.Audience], p.SentAt, p.OpenedAt, p.AckAt, p.Question, p.QuestionAt }));
 
+        app.MapGet("/api/releases/{id:long}/preview", (long id, string? audience, Db db) =>
+        {
+            if (!Audiences.ContainsKey(audience ?? "")) return Results.BadRequest("Zielgruppe muss it, fach oder mgmt sein");
+            var view = AudienceView(db, id, audience!);
+            return view is null ? Results.NotFound() : Results.Ok(new { release = view.Head, items = view.Items });
+        });
+
         app.MapPost("/api/releases/{id:long}/recipients", (long id, RecipientIn input, ClaimsPrincipal u, Db db) =>
         {
             var name = input.Name?.Trim() ?? "";
