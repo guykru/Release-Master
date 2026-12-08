@@ -41,6 +41,8 @@ public sealed class MacUpdateLauncher : IUpdateLauncher
             rc=$?
             echo "$(date) Ende, Rückgabewert $rc" >> "$2"
             echo "$rc" > "$2.exit"
+            # Das Paket hält den Dienst vor der Installation an. Scheitert sie, läuft er sonst nicht mehr.
+            if [ "$rc" -ne 0 ]; then /bin/launchctl bootstrap system /Library/LaunchDaemons/ch.releasemaster.service.plist 2>> "$2"; fi
             /bin/launchctl bootout system/{{Label}} 2>/dev/null
             """.Replace("\r\n", "\n"));
         var plist = Path.Combine(dir, Label + ".plist");
@@ -67,8 +69,7 @@ public sealed class MacUpdateLauncher : IUpdateLauncher
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
         var output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-        p.WaitForExit(30_000);
-        return (p.ExitCode, output.Trim());
+        return p.WaitForExit(30_000) ? (p.ExitCode, output.Trim()) : (-1, "keine Antwort nach 30 Sekunden");
     }
 }
 

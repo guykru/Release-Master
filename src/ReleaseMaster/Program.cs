@@ -28,6 +28,9 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     ContentRootPath = AppContext.BaseDirectory,
 });
 builder.Host.UseWindowsService(o => o.ServiceName = "ReleaseMaster");
+// Ohne eigene Vorgabe schreibt ASP.NET jede Anfrage ins Protokoll. Das füllt die Datei und nennt Benutzer und Adressen.
+if (builder.Configuration["Logging:LogLevel:Microsoft.AspNetCore"] is null)
+    builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
 var dataDir = builder.Configuration["DataDir"] ?? DataDir.Default;
 
@@ -101,6 +104,8 @@ app.Use(async (ctx, next) =>
     // Skripte und Stile nur aus eigenen Dateien; deshalb enthält index.html nichts Eingebettetes.
     h.ContentSecurityPolicy = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
     if (ctx.Request.Path.StartsWithSegments("/api")) h.CacheControl = "no-store";
+    // Wer die Seite einmal über HTTPS geöffnet hat, soll nie auf HTTP zurückfallen.
+    if (ctx.Request.IsHttps) h.StrictTransportSecurity = "max-age=31536000";
     await next();
 });
 // Schutz gegen fremde Webseiten, die im Browser eines angemeldeten Benutzers Aktionen auslösen (CSRF). Bei der

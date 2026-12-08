@@ -4,8 +4,8 @@
 <dict>
   <key>Label</key><string>ch.releasemaster.service</string>
   <key>ProgramArguments</key>
-  <array><string>/usr/local/lib/releasemaster/ReleaseMaster</string></array>
-  <key>WorkingDirectory</key><string>/usr/local/lib/releasemaster</string>
+  <array><string>/Library/ReleaseMaster/ReleaseMaster</string></array>
+  <key>WorkingDirectory</key><string>/Library/ReleaseMaster</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>/Library/Logs/ReleaseMaster.log</string>
