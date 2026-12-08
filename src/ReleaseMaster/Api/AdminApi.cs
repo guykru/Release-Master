@@ -16,7 +16,7 @@ public static class AdminApi
     [
         ("General:Company", ""), ("General:Language", "Deutsch (Schweiz)"), ("General:TimeZone", "Europe/Zurich"),
         ("Auth:Mode", AuthModes.Local), ("Auth:AdminGroup", ""), ("Auth:Oidc:Authority", ""), ("Auth:Oidc:ClientId", ""),
-        ("Heat:Url", ""), ("Heat:Account", ""), ("Heat:IntervalMinutes", "15"),
+        
         ("Import:Sure", "90"), ("Import:Check", "60"),
         ("Archive:Years", "10"), ("Archive:Format", "PDF/A mit eingebetteter Schrift, zusätzlich JSON und HTML"),
         ("Calendar:MaintenanceDays", "Sa"), ("General:BaseUrl", ""),
@@ -76,7 +76,7 @@ public static class AdminApi
                 if (!Settings.Any(s => s.Key == k)) return Results.BadRequest($"Unbekannte Einstellung {k}");
                 if (v.Length > Limits.Reference) return Results.BadRequest($"Wert für {k} ist zu lang");
                 if (k == "Auth:Mode" && !AuthModes.All.Contains(v)) return Results.BadRequest("Unbekannte Anmeldeart");
-                if (k is "Import:Sure" or "Import:Check" or "Archive:Years" or "Heat:IntervalMinutes" or "Mail:Port" && !int.TryParse(v, out _))
+                if (k is "Import:Sure" or "Import:Check" or "Archive:Years" or "Mail:Port" && !int.TryParse(v, out _))
                     return Results.BadRequest($"{k} muss eine Zahl sein");
             }
             if (values.Keys.Any(k => k.StartsWith("Auth:", StringComparison.Ordinal)) && AuthChangeProblem(values, db, cfg) is { } problem)

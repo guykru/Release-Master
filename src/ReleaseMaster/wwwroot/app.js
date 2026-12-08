@@ -1643,7 +1643,6 @@ const SECTION_KEYS = {
   'E-Mail': [['Mail:Host', 'SMTP-Server'], ['Mail:Port', 'Port'], ['Mail:Ssl', 'Verschlüsselt (ja/nein)'], ['Mail:From', 'Absender'], ['Mail:PickupDirectory', 'Oder: Ablageordner statt SMTP']],
   'Kalender': [['Calendar:MaintenanceDays', 'Wartungstage (z. B. Sa, So)']],
   'Assistent': [['Assistant:Url', 'Adresse des Sprachmodell-Servers'], ['Assistant:Model', 'Modellname']],
-  'Heat-Anbindung': [['Heat:Url', 'Adresse des Heat-Servers'], ['Heat:Account', 'Dienstkonto'], ['Heat:IntervalMinutes', 'Abgleich alle … Minuten']],
   'Import': [['Import:Sure', 'Ampel grün ab (%)'], ['Import:Check', 'Ampel gelb ab (%)']],
   'Archiv': [['Archive:Years', 'Aufbewahrung in Jahren'], ['Archive:Format', 'Format']],
 };
@@ -1660,7 +1659,7 @@ async function settingsPage() {
   const show = async (s) => {
     settingsSection = s;
     side.replaceChildren(...SECTIONS.map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
-    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : keySection(s))); }
+    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Heat-Anbindung' ? heatSection() : keySection(s))); }
     catch (e) { fail(e); }
   };
   setPage(head('', 'Einstellungen', 'Alles, was ein Administrator einrichtet, an einem Ort. Jede Änderung steht im Audit-Trail.'), h('div', { class: 'settings' }, side, content));
@@ -1675,9 +1674,137 @@ async function keySection(name) {
   return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/settings', 'PUT', Object.fromEntries(inputs.filter(([k]) => k !== 'Archive:Format').map(([k, , i]) => [k, i.value]))); toast('Gespeichert.'); } catch (e) { fail(e); } } },
     h('h2', { text: name }), ...inputs.map(([k, l, i]) => field(l + ' (' + all[k].source + ')', i)),
-    name === 'Heat-Anbindung' ? h('p', { class: 'muted', text: 'Der Abgleich mit Heat selbst folgt in einer späteren Version. Die Angaben hier sind schon gespeichert.' }) : null,
     SECTION_HINTS[name] ? h('p', { class: 'muted', text: SECTION_HINTS[name] }) : null,
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
+}
+
+// ---------- Heat-Anbindung (Ivanti Service Manager) ----------
+// Muss zur Prüfung in Domain/Heat.cs (HeatSettings.HostProblem) passen; der Server prüft trotzdem.
+function heatHostProblem(variant, host) {
+  if (!host) return null;
+  if (host.includes('://')) return 'Bitte nur den Servernamen eingeben, ohne https://.';
+  if (/[\/?# @\\]/.test(host)) return 'Bitte nur den Servernamen eingeben, ohne Pfad.';
+  if (!/^[a-z0-9.-]+(:\d{1,5})?$/i.test(host)) return 'Das ist kein gültiger Servername.';
+  if (variant === 'Cloud' && !/\.ivanticloud\.com$/i.test(host.split(':')[0])) return 'Eine Ivanti-Cloud-Adresse endet auf .ivanticloud.com, z. B. firma.ivanticloud.com.';
+  return null;
+}
+const HEAT_CHECKLIST = [
+  'Ein eigenes Konto anlegen, z. B. «svc-releasemaster». Kein persönliches Konto.',
+  'Diesem Konto eine Rolle geben, die nur lesen darf: Change-Requests mit Status. Kein Schreiben, keine Admin-Rechte.',
+  'Im Configuration Console unter «Security Controls › API Keys» eine REST-API-Schlüsselgruppe anlegen (falls keine besteht) und darin einen API-Schlüssel für dieses Konto und diese Rolle erzeugen.',
+  'Den Schlüssel auf die IP-Adresse des Release-Master-Servers beschränken.',
+  'Den Schlüssel (Reference ID) sicher übergeben, nicht im Klartext per E-Mail.',
+  'Ein Ablaufdatum festlegen und den Schlüssel regelmässig erneuern, z. B. alle 12 Monate.',
+];
+let heatTab = 'api';
+async function heatSection() {
+  const st = await api('/api/heat');
+  const w = { variant: st.variant, host: st.host, key: '', interval: String(st.intervalMinutes), approved: st.approvedStatuses, step: 1, test: null };
+  const wrap = h('div', { class: 'stack' });
+  const last = st.runs[0];
+  const status = !st.active ? h('div', { class: 'msg warn', role: 'status', text: 'Nicht eingerichtet. Das Gate «Heat-Changes vom CAB genehmigt» ist inaktiv, bis ein Schlüssel hinterlegt oder ein Export importiert ist.' })
+    : h('div', { class: 'card row' }, last ? pill(last.ok ? 'Letzter Abgleich erfolgreich' : 'Letzter Abgleich fehlgeschlagen', last.ok ? 'ok' : 'bad') : pill('Noch kein Abgleich', 'warn'),
+      h('span', { class: 'grow', text: [last && dt(last.ts), last && last.source, last && last.message, st.changes + ' Changes gespeichert'].filter(Boolean).join(' · ') }),
+      st.hasKey ? h('button', { type: 'button', class: 'btn s', text: 'Jetzt abgleichen', onclick: async () => { try { const x = await api('/api/heat/sync', 'POST'); toast(x.message); show(); } catch (e) { fail(e); } } }) : null);
+  const keyWarn = st.keyUnreadable ? note('Der gespeicherte Schlüssel lässt sich auf diesem Server nicht entschlüsseln (z. B. nach einem Umzug). Bitte neu eingeben.', 'bad') : null;
+  const tabs = h('div', { class: 'tabs', role: 'tablist' });
+  const body = h('div', { class: 'stack' });
+  const show = async () => { try { settingsSection = 'Heat-Anbindung'; wrap.replaceWith(await heatSection()); } catch (e) { fail(e); } };
+
+  const drawTabs = () => {
+    tabs.replaceChildren(...[['api', 'API-Schlüssel (empfohlen)'], ['export', 'Ohne Zugang: Export importieren']].map(([k, t]) =>
+      h('button', { type: 'button', role: 'tab', class: k === heatTab ? 'on' : '', 'aria-selected': String(k === heatTab), text: t, onclick: () => { heatTab = k; drawTabs(); draw(); } })));
+  };
+
+  const stepList = () => h('ol', { class: 'steps', 'aria-label': 'Schritte' }, ...['Adresse', 'Zugang einrichten', 'Schlüssel', 'Verbindung testen'].map((t, i) =>
+    h('li', { 'aria-current': i + 1 === w.step ? 'step' : null }, h('span', { class: 'num' + (i + 1 === w.step ? '' : i + 1 < w.step ? ' done' : ' todo'), text: i + 1 < w.step ? '✓' : String(i + 1) }),
+      h('span', { class: 'heat-step' + (i + 1 === w.step ? ' on' : ''), text: t }))));
+
+  const stepOne = () => {
+    const msg = h('div', { role: 'status' });
+    const host = h('input', { id: 'heat-host', value: w.host, placeholder: w.variant === 'Cloud' ? 'firma.ivanticloud.com' : 'heat.firma.ch', autocomplete: 'off', spellcheck: 'false' });
+    const check = () => { w.host = host.value.trim().toLowerCase().replace(/\.$/, ''); const p = heatHostProblem(w.variant, w.host);
+      msg.replaceChildren(p ? h('span', { class: 'bad-text', text: p }) : w.host ? h('span', { class: 'ok-text', text: '✓ Format passt.' })
+        : h('span', { class: 'muted', text: w.variant === 'Cloud' ? 'Nur der Host, ohne https:// und ohne Pfad. Endet auf .ivanticloud.com.' : 'Nur der Servername, z. B. heat.firma.ch, optional mit Port. https:// wird ergänzt.' })); };
+    host.addEventListener('input', check); check();
+    const V = [['Cloud', 'Cloud', 'Ivanti Neurons for ITSM, Adresse wie firma.ivanticloud.com. Der API-Schlüssel ist immer verfügbar.'],
+      ['Server', 'Eigener Server (On-Premises)', 'Ivanti Service Manager ab Version 2017.3. Ältere Heat-Versionen haben keine REST-Schnittstelle: dann «Ohne Zugang: Export importieren» nutzen.']];
+    return [h('h2', { text: '1 · Welche Ivanti-Variante und welche Adresse?' }),
+      h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Wo läuft Heat?' }), ...V.map(([k, t, d]) => h('label', { class: 'choice' + (k === w.variant ? ' on' : '') },
+        h('input', { type: 'radio', name: 'heat-variant', value: k, checked: k === w.variant, onchange: () => { w.variant = k; draw(); } }),
+        h('span', null, h('strong', { text: t }), h('br'), h('span', { class: 'muted', text: d }))))),
+      field(w.variant === 'Cloud' ? 'Adresse Ihrer Ivanti-Cloud' : 'Adresse des Ivanti-Servers', host), msg,
+      w.variant === 'Server' ? h('p', { class: 'muted', text: 'Der Release-Master-Server muss Ivanti über HTTPS erreichen und dessen Zertifikat vertrauen. Bei einem firmeneigenen Zertifikat das Stammzertifikat auf dem Release-Master-Server installieren.' }) : null];
+  };
+
+  const stepTwo = () => [h('h2', { text: '2 · Das muss der Ivanti-Admin tun' }),
+    h('p', { class: 'muted', text: 'Diese Liste können Sie an den Ivanti-Admin weitergeben. Danach braucht Release Master nur noch den Schlüssel.' }),
+    h('ol', { class: 'stack plain-ol' }, ...HEAT_CHECKLIST.map(t => h('li', { text: t }))),
+    h('p', { class: 'muted', text: 'Release Master liest nur Change-Requests und ihren Status. Es schreibt nie etwas nach Heat.' }),
+    h('div', null, h('button', { type: 'button', class: 'btn s', text: 'Liste kopieren', onclick: async () => {
+      try { await navigator.clipboard.writeText('Heat-Zugang für Release Master (nur lesen)\n' + HEAT_CHECKLIST.map((t, i) => (i + 1) + '. ' + t).join('\n')); toast('Kopiert.'); } catch { toast('Kopieren ist hier nicht möglich. Bitte markieren und kopieren.', 'warn'); } } }))];
+
+  const stepThree = () => {
+    const key = h('input', { id: 'heat-key', type: 'password', value: w.key, autocomplete: 'new-password', placeholder: st.hasKey ? 'Gespeichert. Leer lassen, um ihn zu behalten.' : 'Reference ID einfügen', oninput: () => { w.key = key.value.trim(); } });
+    const interval = h('input', { type: 'number', min: '5', max: '1440', value: w.interval, class: 'narrow', oninput: () => { w.interval = interval.value; } });
+    const approved = h('input', { value: w.approved, oninput: () => { w.approved = approved.value; } });
+    return [h('h2', { text: '3 · Schlüssel hinterlegen' }),
+      field('API-Schlüssel (Reference ID)', key),
+      h('div', { class: 'msg info', text: 'Der Schlüssel wird verschlüsselt gespeichert und nie mehr angezeigt, auch nicht Administratoren. Er kann nur ersetzt oder entfernt werden. Beides steht im Audit-Trail.' }),
+      h('div', { class: 'grid2' }, field('Abgleich alle … Minuten', interval), field('Als genehmigt gelten diese Heat-Status', approved)),
+      h('p', { class: 'muted', text: 'Die Status heissen in jedem Heat etwas anders. Tragen Sie die Status ein, die bei Ihnen nach dem CAB-Entscheid kommen, getrennt mit Komma. Vorgabe: Approved, Scheduled, Implemented.' }),
+      st.hasKey ? h('div', null, h('button', { type: 'button', class: 'btn s danger', text: 'Gespeicherten Schlüssel entfernen', onclick: async () => {
+        try { await api('/api/heat', 'PUT', { removeKey: true }); toast('Schlüssel entfernt. Der Abgleich ist aus.'); show(); } catch (e) { fail(e); } } })) : null];
+  };
+
+  const stepFour = () => {
+    const out = h('div', { class: 'stack', 'aria-live': 'polite' });
+    const drawTest = () => out.replaceChildren(...(w.test ? [
+      ...w.test.checks.map(c => h('div', { class: 'msg ' + (c.state === 'ok' ? 'ok' : c.state === 'bad' ? 'bad' : 'info') },
+        h('strong', { text: (c.state === 'ok' ? '✓ ' : c.state === 'bad' ? '✕ ' : '– ') + c.title }), h('div', { text: c.detail }))),
+      w.test.ok ? h('div', { class: 'msg ok', role: 'status', text: 'Verbindung steht. Mit «Speichern und aktivieren» wird der Abgleich eingeschaltet, und das Gate «Heat-Changes vom CAB genehmigt» zählt ab dann.' }) : null] : []));
+    drawTest();
+    return [h('h2', { text: '4 · Verbindung testen' }),
+      h('p', { class: 'muted', text: 'Der Test ruft die Adresse auf, prüft den Schlüssel und liest einen Change-Request zur Probe. Es wird nichts gespeichert und nichts nach Heat geschrieben.' }),
+      h('div', null, h('button', { type: 'button', class: 'btn', text: 'Verbindung testen', onclick: async (ev) => {
+        ev.target.disabled = true; ev.target.textContent = 'Teste …';
+        try { w.test = await api('/api/heat/test', 'POST', { variant: w.variant, host: w.host, apiKey: w.key || null }); drawTest(); } catch (e) { fail(e); }
+        finally { ev.target.disabled = false; ev.target.textContent = 'Verbindung testen'; } } })), out];
+  };
+
+  const draw = () => {
+    if (heatTab === 'export') { body.replaceChildren(exportPart()); return; }
+    const parts = [stepOne, stepTwo, stepThree, stepFour][w.step - 1]();
+    const back = h('button', { type: 'button', class: 'btn', text: 'Zurück', disabled: w.step === 1, onclick: () => { w.step--; draw(); } });
+    const next = h('button', { type: 'button', class: 'btn p', text: w.step === 4 ? 'Speichern und aktivieren' : 'Weiter', onclick: async () => {
+      if (w.step === 1) { const p = !w.host ? 'Bitte die Adresse eingeben.' : heatHostProblem(w.variant, w.host); if (p) { toast(p, 'bad'); return; } }
+      if (w.step === 3 && !w.key && !st.hasKey) { toast('Bitte den API-Schlüssel eingeben.', 'bad'); return; }
+      if (w.step < 4) { w.step++; draw(); return; }
+      try { await api('/api/heat', 'PUT', { variant: w.variant, host: w.host, apiKey: w.key || null, intervalMinutes: Number(w.interval), approvedStatuses: w.approved });
+        toast(w.test && w.test.ok ? 'Gespeichert. Der Abgleich läuft ab jetzt.' : 'Gespeichert. Der Verbindungstest war noch nicht erfolgreich.', w.test && w.test.ok ? 'ok' : 'warn'); show(); } catch (e) { fail(e); } } });
+    body.replaceChildren(h('div', { class: 'heat-wiz' }, stepList(), h('div', { class: 'card stack' }, ...parts, h('div', { class: 'row heat-nav' }, back, next))));
+  };
+
+  const exportPart = () => {
+    const file = h('input', { type: 'file', accept: '.csv,.xlsx', 'aria-label': 'Export-Datei auswählen' });
+    return h('div', { class: 'card stack' }, h('h2', { text: 'Notlösung: Export aus Heat importieren' }),
+      h('p', { text: 'Ohne Schlüssel und ohne Zugang. Eine berechtigte Person exportiert die Changes mit dem eigenen Heat-Konto und lädt die Datei hier hoch.' }),
+      h('ol', { class: 'stack plain-ol' },
+        h('li', { text: 'In Heat die Liste der Changes mit den Spalten «ChangeNumber» und «Status» (optional «Subject») als CSV oder Excel exportieren.' }),
+        h('li', { text: 'Die Datei hier auswählen. Bestehende Changes werden aktualisiert, neue ergänzt.' }),
+        h('li', { text: 'Das Gate rechnet mit diesem Stand. Datei, Person und jeder geänderte Status stehen im Audit-Trail.' })),
+      note('Der Stand ist nur so aktuell wie der letzte Export. Ist er älter als 24 Stunden, ist das Gate nicht erfüllt, bis ein neuer Export importiert ist.'),
+      h('div', { class: 'row' }, file, h('button', { type: 'button', class: 'btn p', text: 'Importieren', onclick: async () => {
+        const f = file.files[0]; if (!f) { toast('Bitte eine Datei wählen.', 'bad'); return; }
+        try { const x = await api('/api/heat/import?name=' + encodeURIComponent(f.name), 'POST', undefined, f);
+          toast(x.count + ' Changes übernommen, ' + x.changed + ' mit neuem Status.'); show(); } catch (e) { fail(e); } } })));
+  };
+
+  drawTabs(); draw();
+  wrap.append(h('div', { class: 'card stack' }, h('h2', { text: 'Heat-Anbindung' }),
+    h('p', { text: 'Release Master liest die Changes aus Heat (Ivanti Service Manager) nur lesend und speichert ihren Status. Damit wird das Gate «Heat-Changes vom CAB genehmigt» aktiv. Jede Einrichtung und jeder geänderte Status steht im Audit-Trail.' })),
+    status, keyWarn, tabs, body);
+  return wrap;
 }
 
 async function authSection() {

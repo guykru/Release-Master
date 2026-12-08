@@ -12,7 +12,7 @@ public static class CockpitApi
     public static List<(string Start, string End, string Name)> Freezes(Db db) =>
         db.Query("SELECT start_date, end_date, name FROM freeze_windows ORDER BY start_date", r => (r.GetString(0), r.GetString(1), r.GetString(2)));
 
-    public static Gate[] GatesFor(Db db, ReleaseRow r, List<Entry> entries) => Gates.Evaluate(r, entries, Freezes(db));
+    public static Gate[] GatesFor(Db db, ReleaseRow r, List<Entry> entries) => Gates.Evaluate(r, entries, Freezes(db), HeatState.Load(db));
 
     private sealed record Todo(string Who, string What, long? EntryId);
 
