@@ -41,7 +41,7 @@ Setups und `.sig`-Dateien an. Ohne Secret wird kein Release erstellt (Fehler im 
 ## Ablauf in der App
 
 - Suche: `GET https://api.github.com/repos/{Update:Repository}/releases/latest` (Vorgabe `guykru/Release-Master`),
-  passende Assets: Windows `ReleaseMaster-{v}.msi`, macOS `ReleaseMaster-{v}-osx-arm64|osx-x64.pkg`, jeweils mit `.sig`.
+  passende Assets: Windows `ReleaseMaster-{v}.msi`, macOS `ReleaseMaster-{v}-osx-arm64.pkg`, jeweils mit `.sig`.
   Proxy aus `Update:Proxy`, sonst Systemeinstellung.
 - Installation: Sicherung `backups/Vor-Update_….rmbackup` (unverschlüsselt im geschützten Datenverzeichnis, die letzten 5),
   Download nach `Datenverzeichnis/updates`, Prüfung, Eintrag «Update gestartet» und `meta.update_pending`, dann:

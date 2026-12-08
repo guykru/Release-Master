@@ -187,8 +187,8 @@ Die Bilder erzeugt der Bau auf GitHub bei jedem Stand von `main` neu aus der lau
 ## Installieren
 
 Die Installer liegen auf GitHub unter Actions im letzten Lauf «Build Installer» auf `main` als Artefakte.
-Jeder Lauf installiert alle Pakete testweise: das Windows-MSI als Einzelplatz und als Server, die beiden
-macOS-Pakete auf Apple Silicon und auf Intel. Geprüft werden jeweils Dienst, Anmeldung, Update auf eine höhere
+Jeder Lauf installiert alle Pakete testweise: das Windows-MSI als Einzelplatz und als Server, das
+macOS-Paket auf Apple Silicon. Geprüft werden jeweils Dienst, Anmeldung, Update auf eine höhere
 Version mit Datenerhalt, Sicherung, Deinstallation (Daten bleiben) und Neuinstallation (Daten wieder da).
 
 **Windows:** MSI ausführen (Administratorrechte nötig). Das Setup bringt alles mit: .NET-Laufzeit,
@@ -232,7 +232,7 @@ Ein Server ist über HTTPS im Netz erreichbar. Alle Schnittstellen ausser der An
 Sitzung; ohne lesbares Zertifikat fällt der Dienst auf `http://127.0.0.1:5080` zurück und schreibt den Grund
 ins Ereignisprotokoll.
 
-**macOS:** Paket für den eigenen Prozessor wählen (`osx-arm64` für Apple Silicon, `osx-x64` für Intel),
+**macOS:** Paket `osx-arm64` (Apple Silicon; Intel-Macs werden nicht mehr unterstützt)
 installieren. Der Dienst läuft danach im Hintergrund. In «Programme» liegen zwei Programme:
 
 - **Release Master** öffnet die Oberfläche im Browser (http://localhost:5080).
@@ -361,7 +361,7 @@ eine Minute weg, die Seite wartet und lädt danach neu. Der Verlauf und jeder Sc
 wer wann von welcher auf welche Version aktualisiert hat.
 
 - **Echtheit:** Installiert wird nur eine Setup-Datei, deren Signatur zu einem Schlüssel passt, der fest im
-  Programm steckt, deren SHA-256 stimmt, die zum System passt (Windows, Mac Apple Silicon oder Intel) und deren
+  Programm steckt, deren SHA-256 stimmt, die zum System passt (Windows oder Mac mit Apple Silicon) und deren
   Version höher ist als die installierte. Solange im Programm kein Schlüssel hinterlegt ist, sind Updates aus
   der App abgeschaltet. Einrichtung für den Herausgeber: [docs/UPDATES.md](docs/UPDATES.md).
 - **Einstellungen:** täglich suchen (Vorgabe ein), nachts automatisch installieren (Vorgabe aus, Uhrzeit

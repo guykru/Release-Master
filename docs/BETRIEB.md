@@ -93,7 +93,7 @@ Gilt für den Stand von `main`. Wo etwas noch nicht gebaut ist, steht es ausdrü
       nur zum Testen.
 - [ ] **PFX statt Zertifikatsspeicher:** `ReleaseMaster.exe configure --cert-path <Datei> --cert-password <Passwort>`
       (Passwort nicht in Installationsprotokollen). PFX-Datei danach löschen oder im Tresor ablegen.
-- [ ] **macOS:** Paket für den Prozessor wählen (`osx-arm64` oder `osx-x64`). Daten unter
+- [ ] **macOS:** Paket `osx-arm64` (nur Apple Silicon, kein Intel). Daten unter
       `/Library/Application Support/ReleaseMaster`, Protokoll `/Library/Logs/ReleaseMaster.log`.
 - [ ] Scheitert die Installation, steht der Grund in `C:\ProgramData\ReleaseMaster\setup.log`.
 - [ ] **Zertifikatserneuerung einplanen:** Ablaufdatum in den Kalender, Zuständigkeit festlegen. Ein neues Zertifikat

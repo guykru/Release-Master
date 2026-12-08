@@ -290,18 +290,15 @@ jobs:
           path: out/*.msi
 
   macos:
-    # Beide Pakete werden auf passender Hardware installiert und geprüft: Apple Silicon und Intel.
+    # Das Paket wird auf Apple Silicon (arm64) installiert und geprüft. Es gibt kein Paket für Intel-Macs.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - rid: osx-arm64
-            os: macos-latest
+            os: macos-15
             arch: arm64
-          - rid: osx-x64
-            os: macos-15-intel
-            arch: x86_64
     env:
       RUN_VERSION: 0.1.${{ github.run_number }}
       TEST_UPDATE_VERSION: 99.0.${{ github.run_number }}
@@ -510,7 +507,7 @@ jobs:
           test -n "$RM_UPDATE_SIGNING_KEY" || { echo "Secret UPDATE_SIGNING_KEY fehlt: ohne Signatur kein Release (siehe docs/UPDATES.md)."; exit 1; }
           VERSION="${GITHUB_REF_NAME#v}"
           dotnet build src/ReleaseMaster -c Release -o signer
-          for f in dist/ReleaseMaster-$VERSION.msi dist/ReleaseMaster-$VERSION-osx-arm64.pkg dist/ReleaseMaster-$VERSION-osx-x64.pkg; do
+          for f in dist/ReleaseMaster-$VERSION.msi dist/ReleaseMaster-$VERSION-osx-arm64.pkg; do
             test -f "$f" || { echo "Fehlt: $f"; ls dist; exit 1; }
             dotnet signer/ReleaseMaster.dll sign-update "$f" "$VERSION"
           done
