@@ -12,6 +12,23 @@ public sealed class Db(string path, bool pooling = true)
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
     private readonly object _lock = new();
+    // Lesen darf nebeneinander und neben einer Änderung laufen (WAL). Nur das Ersetzen der ganzen Datenbank schliesst alle aus.
+    private readonly ReaderWriterLockSlim _whole = new(LockRecursionPolicy.SupportsRecursion);
+
+    /// <summary>
+    /// Schaltet auf das Write-Ahead-Log um: Lesende warten nicht mehr auf eine laufende Änderung und umgekehrt.
+    /// Die Einstellung steht in der Datei und gilt für alle Verbindungen.
+    /// </summary>
+    public void UseWal()
+    {
+        lock (_lock)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;";
+            cmd.ExecuteNonQuery();
+        }
+    }
 
     public string Path { get; } = path;
 
@@ -203,7 +220,8 @@ public sealed class Db(string path, bool pooling = true)
 
     public List<T> Query<T>(string sql, Func<SqliteDataReader, T> map, params object[] args)
     {
-        lock (_lock)
+        _whole.EnterReadLock();
+        try
         {
             using var c = Open();
             using var cmd = c.CreateCommand();
@@ -214,6 +232,7 @@ public sealed class Db(string path, bool pooling = true)
             while (r.Read()) list.Add(map(r));
             return list;
         }
+        finally { _whole.ExitReadLock(); }
     }
 
     /// <summary>
@@ -224,11 +243,16 @@ public sealed class Db(string path, bool pooling = true)
     {
         lock (_lock)
         {
-            using var c = Open();
-            using var t = c.BeginTransaction();
-            var result = work(new Tx(c, t));
-            t.Commit();
-            return result;
+            _whole.EnterReadLock();
+            try
+            {
+                using var c = Open();
+                using var t = c.BeginTransaction();
+                var result = work(new Tx(c, t));
+                t.Commit();
+                return result;
+            }
+            finally { _whole.ExitReadLock(); }
         }
     }
 
@@ -253,10 +277,15 @@ public sealed class Db(string path, bool pooling = true)
     {
         lock (_lock)
         {
-            using var src = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = source, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
-            src.Open();
-            using var dst = Open();
-            src.BackupDatabase(dst);
+            _whole.EnterWriteLock();
+            try
+            {
+                using var src = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = source, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+                src.Open();
+                using var dst = Open();
+                src.BackupDatabase(dst);
+            }
+            finally { _whole.ExitWriteLock(); }
         }
     }
 

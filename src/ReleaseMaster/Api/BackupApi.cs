@@ -131,7 +131,13 @@ public static class BackupApi
                     catch (BadHttpRequestException) { return Http.Fail(400, "Die Datei ist grösser als 2 GB."); }
                 }
                 if (new FileInfo(upload).Length == 0) return Http.Fail(400, "Die Datei ist leer.");
+                // Kopfzeilen tragen nur ASCII sicher; Umlaute im Passwort kommen deshalb als Base64 von UTF-8.
                 var pw = ctx.Request.Headers[PasswordHeader].ToString();
+                if (ctx.Request.Headers[PasswordHeader + "-B64"].ToString() is { Length: > 0 } b64)
+                {
+                    try { pw = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(b64)); }
+                    catch (FormatException) { return Http.Fail(400, "Das Passwort wurde nicht richtig übermittelt."); }
+                }
                 BackupPreview p;
                 await using (var file = File.OpenRead(upload))
                     p = Backups.Check(file, pw.Length > 0 ? pw : null, work);
@@ -141,7 +147,7 @@ public static class BackupApi
                 return Results.Ok(new
                 {
                     token, createdUtc = p.CreatedUtc, p.Machine, p.AppVersion, currentVersion = Backups.AppVersion,
-                    p.Releases, p.Users, p.AuditEntries, auditOk = true, currentReleases = current,
+                    p.Releases, p.Users, p.AuditEntries, auditOk = true, currentReleases = current, ownServer = p.OwnServer, encrypted = p.Encrypted,
                 });
             }
             catch (BackupException e) { return Http.Fail(400, e.Message); }
