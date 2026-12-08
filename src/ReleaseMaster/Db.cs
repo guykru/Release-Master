@@ -5,13 +5,15 @@ using Microsoft.Data.Sqlite;
 namespace ReleaseMaster;
 
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
-public sealed class Db(string path)
+public sealed class Db(string path, bool pooling = true)
 {
-    private const int SchemaVersion = 2;
+    public const int SchemaVersion = 2;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
-    private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true }.ToString();
+    private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
     private readonly object _lock = new();
+
+    public string Path { get; } = path;
 
     private SqliteConnection Open()
     {
@@ -24,10 +26,18 @@ public sealed class Db(string path)
     public void Init() => Write(tx =>
     {
         var version = (long)tx.Scalar("PRAGMA user_version")!;
-        if (version >= SchemaVersion) return 0;
-        if (version < 1) CreateV1(tx);
-        if (version < 2) MigrateV2(tx);
-        tx.Exec($"PRAGMA user_version = {SchemaVersion}");
+        if (version < SchemaVersion)
+        {
+            if (version < 1) CreateV1(tx);
+            if (version < 2) MigrateV2(tx);
+            tx.Exec($"PRAGMA user_version = {SchemaVersion}");
+        }
+        // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS backup_runs(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, file TEXT NOT NULL, size INTEGER NOT NULL,
+              ok INTEGER NOT NULL, message TEXT NOT NULL);
+            """);
         return 0;
     });
 
@@ -129,6 +139,34 @@ public sealed class Db(string path)
             var result = work(new Tx(c, t));
             t.Commit();
             return result;
+        }
+    }
+
+    /// <summary>Konsistenter Schnappschuss der ganzen Datenbank in eine neue Datei (auch während andere lesen).</summary>
+    public void SnapshotTo(string target)
+    {
+        lock (_lock)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "VACUUM INTO $a";
+            cmd.Parameters.AddWithValue("$a", target);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>
+    /// Ersetzt den ganzen Inhalt durch den einer geprüften Kopie. Über die Backup-API von SQLite, damit Hash-Ketten
+    /// und Trigger genau so übernommen werden, wie sie in der Kopie stehen.
+    /// </summary>
+    public void ReplaceFrom(string source)
+    {
+        lock (_lock)
+        {
+            using var src = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = source, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+            src.Open();
+            using var dst = Open();
+            src.BackupDatabase(dst);
         }
     }
 

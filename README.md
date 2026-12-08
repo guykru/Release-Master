@@ -24,7 +24,8 @@ Die Bilder erzeugt der Bau auf GitHub bei jedem Stand neu aus der laufenden Anwe
 | **Import-Vorschau** | Word (.docx), Excel (.xlsx) und CSV werden auf dem Server ausgelesen. Jeder erkannte Eintrag erhält eine Ampel für die Sicherheit der Erkennung. |
 | **Kommentare** | Direkt am Eintrag, mit `@Benutzername`. |
 | **Mehrbenutzer** | Anmeldung wahlweise per Windows (Active Directory), SSO (Entra ID oder anderer OpenID-Connect-Anbieter) oder eigenen Benutzern. Rollen Leser, Autor, Prüfer, Freigeber, Administrator. Gleichzeitiges Bearbeiten ohne Überschreiben (Sperre und Revisionen). |
-| **Einstellungen** | Zahnrad oben rechts: Benutzer und Rollen, Anmeldung, Zertifikate, Heat-Anbindung, Import, Archiv. |
+| **Einstellungen** | Zahnrad oben rechts: Benutzer und Rollen, Anmeldung, Zertifikate, Heat-Anbindung, Import, Archiv, Datenbank und Sicherung. |
+| **Sicherung und Wiederherstellung** | Sicherung herunterladen oder jede Nacht automatisch in einen Ordner, wahlweise mit Passwort verschlüsselt (AES-256). Wiederherstellen mit Vorschau, Prüfung des Audit-Trails und automatischer Sicherheitskopie. Umzug auf einen neuen Server im Browser oder per Kommandozeile. |
 | **Anleitung** | Info-Knopf oben rechts. |
 
 <table>
@@ -40,6 +41,8 @@ Die Bilder erzeugt der Bau auf GitHub bei jedem Stand neu aus der laufenden Anwe
 <td><img src="docs/screenshots/einstellungen.png" alt="Anmeldeart wählen"></td></tr>
 <tr><td><img src="docs/screenshots/anleitung.png" alt="Anleitung"></td>
 <td><img src="docs/screenshots/ersteinrichtung.png" alt="Ersteinrichtung"></td></tr>
+<tr><td><img src="docs/screenshots/sicherung.png" alt="Automatische Sicherung"></td>
+<td><img src="docs/screenshots/wiederherstellen.png" alt="Wiederherstellen mit Vorschau"></td></tr>
 <tr><td><img src="docs/screenshots/freigaberegel.png" alt="Einstellung der Freigaberegel"></td><td></td></tr>
 </table>
 
@@ -145,10 +148,42 @@ und lässt sich unter Einstellungen › Anmeldung ändern. Ein Wechsel gilt nach
 - Der Audit-Trail und die versiegelten Fassungen lassen sich nur ergänzen. `GET /api/audit/verify` und
   «Prüfen» im Archiv rechnen die Ketten nach.
 
+## Daten sichern und umziehen
+
+Die Daten bleiben bei Update, Reparatur, Deinstallation und Neuinstallation erhalten: Sie liegen im
+Datenverzeichnis (`C:\ProgramData\ReleaseMaster`, auf dem Mac `/Library/Application Support/ReleaseMaster`),
+nicht im Programmordner. Gelöscht werden sie nur von Hand, auf dem Mac mit `uninstall.sh --purge`.
+
+- **Sicherung herunterladen:** Einstellungen › Datenbank und Sicherung › Jetzt sichern. Ergibt eine Datei
+  `.rmbackup` mit Datenbank (Releases, Einträge, Kommentare, Siegel, Benutzer, Einstellungen, Audit-Trail) und
+  der Anmeldeeinrichtung aus `config.json`. Mit Passwort (mindestens 12 Zeichen) ist sie mit AES-256-GCM
+  verschlüsselt; ohne Passwort kann sie jede Person lesen, die eine Kopie hat. Bei OIDC enthält sie das
+  Client-Secret, deshalb dort immer mit Passwort sichern.
+- **Automatisch:** Reiter «Automatisch»: Zielordner (lokal oder `\\server\freigabe`), Uhrzeit, Anzahl Stände,
+  mit oder ohne Passwort. Jede Sicherung wird nach dem Schreiben geprüft. Der Dienst schreibt mit seinem Konto,
+  auf einer Freigabe braucht deshalb das Computerkonto (`DOMÄNE\SERVER$`) Schreibrechte. Gelöscht werden nur
+  ältere Dateien `ReleaseMaster_*.rmbackup`. Fehler stehen in der Liste und im Ereignisprotokoll.
+- **Wiederherstellen:** Reiter «Wiederherstellen»: Datei und Passwort, Vorschau (Datum, Server, Version,
+  Anzahl Releases und Benutzer, Audit-Trail geprüft), Bestätigung mit `WIEDERHERSTELLEN`. Vorher wird der
+  jetzige Stand nach `backups\Vor-Wiederherstellung_….rmbackup` im Datenverzeichnis gesichert (die letzten 5
+  bleiben). Sicherungen aus älteren Versionen werden angepasst, aus neueren abgelehnt.
+- **Umzug:** Auf dem neuen Server installieren, dann auf der Ersteinrichtungsseite «Aus Sicherung übernehmen»
+  oder als Administrator auf der Kommandozeile:
+
+  ```
+  ReleaseMaster.exe restore D:\Umzug\ReleaseMaster.rmbackup [--password-file pw.txt] [--yes]
+  ReleaseMaster.exe backup  D:\Umzug\ReleaseMaster.rmbackup  --password-file pw.txt | --no-password
+  ```
+
+  Das Passwort kann auch in der Umgebungsvariable `RM_BACKUP_PASSWORD` stehen. Vor `restore` den Dienst
+  anhalten und danach wieder starten. Nicht mit umziehen: HTTPS-Zertifikat, Servername, Port, angemeldete
+  Sitzungen und das gespeicherte Passwort der automatischen Sicherung (auf dem neuen Server neu eingeben).
+
 ## Aufbau
 
 - `src/ReleaseMaster`: Dienst (.NET 8, ASP.NET Core, SQLite).
   - `Auth/`: Anmeldung, Rollen, Passwörter. `Domain/`: Risiko, Vollständigkeit, Siegel, Diff, Import.
+  - `Backup/`: Sicherungsdatei, Sichern und Wiederherstellen, automatische Sicherung, Kommandozeile.
   - `Api/`: Schnittstellen nach Bereich. `wwwroot/`: Oberfläche (eine Seite, ohne eingebetteten Code).
 - `tests/ReleaseMaster.Tests`: automatische Tests für Schnittstelle, Rechte, Audit-Trail, Siegel und Import.
 - `installer/Package.wxs`: Windows-MSI (WiX 5). `installer/macos`: macOS-Paket (launchd).

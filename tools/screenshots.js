@@ -106,6 +106,18 @@ const PW = 'beispiel-passwort-1234';
   await admin.getByRole('button', { name: 'Anmeldung' }).click(); await admin.locator('.choice').first().waitFor(); await shot(admin, 'einstellungen');
   await admin.getByRole('button', { name: 'Freigabe', exact: true }).click(); await admin.getByText('Darf ein Mitautor freigeben?').waitFor(); await shot(admin, 'freigaberegel');
 
+  // Sicherung: automatische Sicherung in einen Ordner, ein Lauf, dann die Vorschau einer Wiederherstellung.
+  const folder = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'rm-sicherung-'));
+  await call(admin, 'PUT', '/api/backup/settings', { enabled: true, folder, time: '02:00', keep: 30, encrypt: true, password: PW });
+  await call(admin, 'POST', '/api/backup/run');
+  await admin.getByRole('button', { name: 'Datenbank und Sicherung' }).click();
+  await admin.getByRole('tab', { name: 'Automatisch' }).click(); await admin.locator('tbody tr').first().waitFor(); await shot(admin, 'sicherung');
+  const file = await (await admin.request.fetch(BASE + '/api/backup/download', { method: 'POST', data: { password: PW }, headers: { 'Content-Type': 'application/json' } })).body();
+  await admin.getByRole('tab', { name: 'Wiederherstellen' }).click();
+  await admin.locator('input[type=file]').setInputFiles({ name: 'ReleaseMaster_2026-12-08_0200.rmbackup', mimeType: 'application/octet-stream', buffer: file });
+  await admin.getByLabel('Passwort der Sicherung', { exact: false }).fill(PW);
+  await admin.getByRole('button', { name: 'Datei prüfen' }).click(); await admin.locator('.fact').first().waitFor(); await shot(admin, 'wiederherstellen');
+
   await browser.close();
   if (errors.length) { console.error('Fehler im Browser:\n' + errors.join('\n')); process.exit(1); }
   console.log('Bilder geschrieben nach ' + OUT);
