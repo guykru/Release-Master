@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<style>:root{--m:#0F1B2D;--p:#fff;--a:#1D4ED8}@media (prefers-color-scheme:dark){:root{--m:#fff;--p:#0F1B2D;--a:#3B82F6}}</style>
+<path d="M32 3.5 L54.5 11.5 V30 C54.5 45 44.5 55.5 32 60.5 C19.5 55.5 9.5 45 9.5 30 V11.5 Z" style="fill:var(--m)"/>
+<path d="M24 18 V42" style="stroke:var(--p)" stroke-opacity=".45" stroke-width="2.4"/>
+<circle cx="24" cy="18" r="3" style="fill:var(--p)" fill-opacity=".7"/>
+<circle cx="24" cy="29" r="3" style="fill:var(--p)" fill-opacity=".7"/>
+<rect x="31" y="16.5" width="13" height="3" rx="1.5" style="fill:var(--p)" fill-opacity=".55"/>
+<rect x="31" y="27.5" width="10" height="3" rx="1.5" style="fill:var(--p)" fill-opacity=".55"/>
+<circle cx="24" cy="42" r="6" style="fill:var(--a);stroke:var(--m)" stroke-width="2"/>
+<path d="M21.3 42.1 L23.3 44.1 L27 40.1" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="34" y="40.5" width="13" height="3" rx="1.5" style="fill:var(--p)"/>
+</svg>

@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" width="72" alt="Logo von Release Master: Schild mit Zeitleiste">
+
 # Release Master
 
 Web-Tool für Release Notes, das autonom beim Kunden läuft: ein Dienst mit lokaler Datenbank, bedient im
@@ -198,3 +200,11 @@ nicht im Programmordner. Gelöscht werden sie nur von Hand, auf dem Mac mit `uni
 dotnet run --project src/ReleaseMaster
 dotnet test tests/ReleaseMaster.Tests
 ```
+
+## Logo
+
+Das Zeichen ist ein Schild mit einer Zeitleiste: frühere Versionen und die aktuelle, freigegebene Fassung.
+Alle Logo-Dateien (SVG für App und README, Favicon, Windows-Symbol `installer/icons/ReleaseMaster.ico`
+für Programm und Setup, macOS-Symbol `installer/icons/ReleaseMaster.icns`) entstehen aus
+`tools/logo/logo.py`. Nach einer Änderung dort `python3 tools/logo/logo.py` ausführen (braucht Pillow und
+Node mit Playwright) und alle erzeugten Dateien einchecken.

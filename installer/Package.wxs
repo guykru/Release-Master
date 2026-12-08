@@ -4,6 +4,9 @@
            UpgradeCode="7b0f1d54-6a3e-4c1f-9d2a-5e8c4b7a9f10" Scope="perMachine" Language="1031">
     <MajorUpgrade DowngradeErrorMessage="Es ist bereits eine neuere Version von Release Master installiert." />
     <MediaTemplate EmbedCab="yes" />
+    <!-- Symbol in "Apps und Features" / "Programme und Features"; erzeugt von tools/logo/logo.py. -->
+    <Icon Id="AppIcon" SourceFile="$(sys.SOURCEFILEDIR)icons\ReleaseMaster.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
 
     <!--
       Angaben zur Einrichtung. Leer heisst «nicht angegeben»: Dann bleibt die bestehende config.json unverändert.
