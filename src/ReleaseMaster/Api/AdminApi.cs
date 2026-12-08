@@ -163,7 +163,7 @@ public static class AdminApi
                     cert = store.Certificates.Find(X509FindType.FindByThumbprint, thumb, false).FirstOrDefault();
                 }
                 else if (!string.IsNullOrEmpty(path) && File.Exists(path))
-                    cert = new X509Certificate2(path, cfg["Https:CertificatePassword"]);
+                    cert = X509CertificateLoader.LoadPkcs12FromFile(path, cfg["Https:CertificatePassword"]);
                 if (cert is not null)
                     list.Add(new { use = "HTTPS der Web-Oberfläche", subject = cert.GetNameInfo(X509NameType.SimpleName, false), notAfter = cert.NotAfter.ToString("yyyy-MM-dd"),
                         daysLeft = (int)(cert.NotAfter - DateTime.Now).TotalDays });

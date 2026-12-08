@@ -60,7 +60,7 @@ public sealed record ListenPlan(bool AnyIp, int Port, X509Certificate2? Certific
         try
         {
             // Kein EphemeralKeySet: Windows (SChannel) kann TLS nur mit einem gespeicherten Schlüssel anbieten.
-            var cert = new X509Certificate2(path, c["Https:CertificatePassword"]);
+            var cert = X509CertificateLoader.LoadPkcs12FromFile(path, c["Https:CertificatePassword"]);
             return cert.HasPrivateKey ? (cert, null) : (null, $"Zertifikatsdatei {path} enthält keinen privaten Schlüssel.");
         }
         catch (CryptographicException e)

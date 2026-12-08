@@ -97,7 +97,7 @@ public sealed class ConfigureTests : IDisposable
         var https = Config()["Https"]!;
         var path = (string)https["CertificatePath"]!;
         Assert.True(File.Exists(path));
-        using var cert = new X509Certificate2(path, (string)https["CertificatePassword"]!);
+        using var cert = X509CertificateLoader.LoadPkcs12FromFile(path, (string)https["CertificatePassword"]!);
         Assert.True(cert.HasPrivateKey);
         Assert.Contains("releases.bank.local", cert.GetNameInfo(X509NameType.DnsName, false) + string.Join(",", SanNames(cert)));
         Assert.True(cert.NotAfter > DateTime.Now.AddDays(700));
