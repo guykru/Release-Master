@@ -1,0 +1,141 @@
+using System.Globalization;
+using System.Security.Claims;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.Features;
+using ReleaseMaster.Auth;
+using ReleaseMaster.Domain;
+
+namespace ReleaseMaster.Api;
+
+public sealed record HeatIn(string? Variant, string? Host, string? ApiKey, bool? RemoveKey, int? IntervalMinutes, string? ApprovedStatuses);
+public sealed record HeatTestIn(string? Variant, string? Host, string? ApiKey);
+
+/// <summary>Heat-Anbindung: Einrichten, Verbindungstest, Abgleich und Import eines Exports. Nur Administratoren.</summary>
+public static class HeatApi
+{
+    public static void Map(WebApplication app)
+    {
+        app.MapGet("/api/heat", (Db db, IDataProtectionProvider dp) =>
+        {
+            var s = HeatSettings.Load(db, dp);
+            var runs = db.Query("SELECT ts, source, ok, count, message FROM heat_runs ORDER BY id DESC LIMIT 10",
+                r => new { ts = r.GetString(0), source = r.GetString(1), ok = r.GetInt64(2) == 1, count = r.GetInt64(3), message = r.GetString(4) });
+            var state = HeatState.Load(db);
+            return new
+            {
+                variant = s.Variant, host = s.Host, hasKey = s.ApiKey is not null, keyUnreadable = s.KeyUnreadable,
+                intervalMinutes = s.IntervalMinutes, approvedStatuses = string.Join(", ", s.ApprovedStatuses),
+                active = state.Active, changes = state.Status.Count, dataAt = state.DataAt?.ToString("o"), source = state.Source, runs,
+            };
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPut("/api/heat", (HeatIn input, ClaimsPrincipal u, Db db, IDataProtectionProvider dp) =>
+        {
+            var cur = HeatSettings.Load(db, dp);
+            var variant = input.Variant ?? cur.Variant;
+            if (variant is not (HeatSettings.Cloud or HeatSettings.Server)) return Http.Fail(400, "Unbekannte Variante. Erlaubt: Cloud, Server.");
+            var host = (input.Host ?? cur.Host).Trim().TrimEnd('.').ToLowerInvariant();
+            if (HeatSettings.HostProblem(variant, host) is { } problem) return Http.Fail(400, problem);
+            var interval = input.IntervalMinutes ?? cur.IntervalMinutes;
+            if (interval is < 5 or > 1440) return Http.Fail(400, "Abgleich alle 5 bis 1440 Minuten.");
+            var approved = HeatSettings.ParseStatuses(input.ApprovedStatuses ?? string.Join(", ", cur.ApprovedStatuses));
+            if (approved.Length == 0) return Http.Fail(400, "Mindestens ein Status muss als genehmigt gelten.");
+            var key = input.ApiKey?.Trim() ?? "";
+            if (key.Length > 500 || key.Any(char.IsControl)) return Http.Fail(400, "Der Schlüssel ist ungültig.");
+            var values = new Dictionary<string, string>
+            {
+                [HeatSettings.KeyVariant] = variant, [HeatSettings.KeyHost] = host,
+                [HeatSettings.KeyInterval] = interval.ToString(CultureInfo.InvariantCulture), [HeatSettings.KeyApproved] = string.Join(", ", approved),
+            };
+            if (key.Length > 0) values[HeatSettings.KeyApiKey] = dp.CreateProtector(HeatSettings.Purpose).Protect(key);
+            db.Write(tx =>
+            {
+                foreach (var (k, v) in values)
+                    tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v);
+                if (input.RemoveKey == true && key.Length == 0) tx.Exec("DELETE FROM settings WHERE key=$a", HeatSettings.KeyApiKey);
+                tx.Audit(u.Login(), "Heat-Anbindung eingerichtet",
+                    $"{variant}, {(host.Length > 0 ? host : "ohne Adresse")}, alle {interval} Minuten, genehmigt: {string.Join(", ", approved)}"
+                    + (key.Length > 0 ? ", Schlüssel gesetzt" : input.RemoveKey == true ? ", Schlüssel entfernt" : ""));
+                return 0;
+            });
+            return Results.Ok();
+        }).RequireAuthorization(Roles.Admin);
+
+        // Testet mit den Angaben aus dem Assistenten; ohne neuen Schlüssel mit dem gespeicherten. Schreibt nichts nach Heat.
+        app.MapPost("/api/heat/test", async (HeatTestIn input, ClaimsPrincipal u, Db db, IDataProtectionProvider dp, HeatClient client, CancellationToken ct) =>
+        {
+            var cur = HeatSettings.Load(db, dp);
+            var variant = input.Variant ?? cur.Variant;
+            var host = (input.Host ?? cur.Host).Trim().TrimEnd('.').ToLowerInvariant();
+            if (host.Length == 0) return Http.Fail(400, "Bitte zuerst die Adresse eingeben.");
+            if (HeatSettings.HostProblem(variant, host) is { } problem) return Http.Fail(400, problem);
+            var key = string.IsNullOrWhiteSpace(input.ApiKey) ? cur.ApiKey : input.ApiKey.Trim();
+            if (key is null) return Http.Fail(400, "Bitte zuerst den API-Schlüssel eingeben.");
+            if (key.Length > 500 || key.Any(char.IsControl)) return Http.Fail(400, "Der Schlüssel ist ungültig.");
+            var result = await client.Test(host, key, ct);
+            db.Write(tx => { tx.Audit(u.Login(), "Heat-Verbindung getestet", $"{host}: {(result.Ok ? "erfolgreich" : result.Checks.First(c => c.State == "bad").Title)}"); return 0; });
+            return Results.Ok(result);
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPost("/api/heat/sync", async (ClaimsPrincipal u, Db db, IDataProtectionProvider dp, HeatClient client, CancellationToken ct) =>
+        {
+            var (ok, message, count) = await HeatScheduler.SyncNow(db, client, HeatSettings.Load(db, dp), u.Login(), ct);
+            return ok ? Results.Ok(new { message, count }) : Http.Fail(502, message);
+        }).RequireAuthorization(Roles.Admin);
+
+        // Notlösung ohne Zugang: CSV oder Excel aus Heat mit Ticketnummer und Status.
+        app.MapPost("/api/heat/import", async (string? name, ClaimsPrincipal u, Db db, HttpContext ctx) =>
+        {
+            if (string.IsNullOrWhiteSpace(name)) return Http.Fail(400, "Dateiname fehlt");
+            if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f) f.MaxRequestBodySize = AdminApi.ImportMaxBytes;
+            using var ms = new MemoryStream();
+            try { await ctx.Request.Body.CopyToAsync(ms); }
+            catch (BadHttpRequestException) { return Http.Fail(400, "Die Datei ist grösser als 20 MB."); }
+            if (ms.Length == 0) return Http.Fail(400, "Die Datei ist leer.");
+            ms.Position = 0;
+            var file = Path.GetFileName(name);
+            List<HeatChange> changes;
+            try { changes = HeatImport.Read(TableReader.Read(file, ms)); }
+            catch (ImportException e) { return Http.Fail(400, e.Message); }
+            var changed = HeatStore.Save(db, changes, "Export", u.Login(), $"{changes.Count} Changes aus {file}");
+            db.Write(tx => { tx.Audit(u.Login(), "Heat-Export importiert", $"{file}: {changes.Count} Changes, {changed} mit neuem Status"); return 0; });
+            return Results.Ok(new { count = changes.Count, changed });
+        }).RequireAuthorization(Roles.Admin);
+    }
+}
+
+/// <summary>Liest einen Heat-Export: die erste Tabelle mit einer Spalte für die Change-Nummer und einer für den Status.</summary>
+public static class HeatImport
+{
+    private static readonly string[] NumberCols = ["changenumber", "change number", "change-nr", "change nr", "changenr", "nummer", "number", "ticket", "id"];
+    private static readonly string[] StatusCols = ["status", "state", "zustand"];
+
+    private static int Find(string[] header, string[] names)
+    {
+        var h = header.Select(x => x.Trim().ToLowerInvariant()).ToArray();
+        foreach (var n in names) { var i = Array.IndexOf(h, n); if (i >= 0) return i; }
+        foreach (var n in names) { var i = Array.FindIndex(h, x => x.Contains(n, StringComparison.Ordinal)); if (i >= 0) return i; }
+        return -1;
+    }
+
+    public static List<HeatChange> Read(List<SourceTable> tables)
+    {
+        foreach (var t in tables)
+        {
+            int num = Find(t.Header, NumberCols), st = Find(t.Header, StatusCols);
+            if (num < 0 || st < 0 || num == st) continue;
+            var subj = Find(t.Header, ["subject", "titel", "title", "betreff"]);
+            var list = new Dictionary<string, HeatChange>();
+            foreach (var row in t.Rows)
+            {
+                string C(int i) => i >= 0 && i < row.Length ? row[i].Trim() : "";
+                var numbers = HeatSettings.Numbers(C(num));
+                if (numbers.Length != 1 || C(st).Length == 0) continue;
+                list[numbers[0]] = new HeatChange(numbers[0], C(st).Length > 100 ? C(st)[..100] : C(st), C(subj));
+            }
+            if (list.Count == 0) throw new ImportException("Die Datei enthält keine Zeile mit Change-Nummer und Status.");
+            return list.Values.ToList();
+        }
+        throw new ImportException("Keine Spalten für Change-Nummer und Status gefunden. Erwartet werden Überschriften wie «ChangeNumber» und «Status».");
+    }
+}

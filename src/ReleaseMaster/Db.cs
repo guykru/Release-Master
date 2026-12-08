@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 6;
+    public const int SchemaVersion = 8;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -51,6 +51,8 @@ public sealed class Db(string path, bool pooling = true)
             if (version < 4) MigrateV4(tx);
             if (version < 5) MigrateV5(tx);
             if (version < 6) MigrateV6(tx);
+            if (version < 7) MigrateV7(tx);
+            if (version < 8) MigrateV8(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -64,6 +66,19 @@ public sealed class Db(string path, bool pooling = true)
             CREATE TABLE IF NOT EXISTS update_runs(
               id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, from_version TEXT NOT NULL, to_version TEXT NOT NULL,
               user TEXT NOT NULL, ok INTEGER NOT NULL, message TEXT NOT NULL);
+            """);
+        // Eigene KI-Schlüssel der Benutzer, verschlüsselt und an die Benutzer-ID gebunden. Ausserhalb der Schemaversion.
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS assistant_keys(
+              user_id INTEGER PRIMARY KEY REFERENCES users(id), provider TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+            """);
+        // Heat-Anbindung: gelesene Changes und Verlauf der Abgleiche, ebenfalls ausserhalb der Schemaversion.
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS heat_changes(
+              number TEXT PRIMARY KEY, status TEXT NOT NULL, subject TEXT NOT NULL, source TEXT NOT NULL, fetched_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS heat_runs(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, source TEXT NOT NULL, ok INTEGER NOT NULL,
+              count INTEGER NOT NULL, message TEXT NOT NULL);
             """);
         return 0;
     });
@@ -210,6 +225,46 @@ public sealed class Db(string path, bool pooling = true)
             """);
         // Bestehende Links gelten ab dem Versand, ersatzweise ab jetzt.
         tx.Exec("UPDATE recipients SET token_at = CASE WHEN sent_at <> '' THEN sent_at ELSE $a END WHERE token_hash <> ''", DateTime.UtcNow.ToString("o"));
+    }
+
+    /// <summary>
+    /// Schema 7: Nachbetrachtung nach dem Go-Live (Ergebnis, Probleme, Lehre), Wartungsfenster und automatische
+    /// Vorankündigung an die Empfänger.
+    /// </summary>
+    private static void MigrateV7(Tx tx)
+    {
+        tx.Exec("""
+            ALTER TABLE releases ADD COLUMN review_result TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN review_issues TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN review_lesson TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN review_by TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN review_at TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN window_from TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN window_to TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN announce TEXT NOT NULL DEFAULT '';
+            CREATE TABLE announcements(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, release_id INTEGER NOT NULL REFERENCES releases(id),
+              kind TEXT NOT NULL, planned TEXT NOT NULL, lead INTEGER NOT NULL, ts TEXT NOT NULL, sent INTEGER NOT NULL);
+            CREATE INDEX announcements_release ON announcements(release_id);
+            """);
+    }
+
+    /// <summary>Schema 8: Go-Live-Tag mit Ablaufplan, Point of no Return, Rollback-Entscheid und Hypercare.</summary>
+    private static void MigrateV8(Tx tx)
+    {
+        tx.Exec("""
+            ALTER TABLE releases ADD COLUMN live_state TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN live_started_at TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN live_ended_at TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN rollback_reason TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN hypercare_until TEXT NOT NULL DEFAULT '';
+            ALTER TABLE releases ADD COLUMN hypercare_contact TEXT NOT NULL DEFAULT '';
+            CREATE TABLE golive_steps(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, release_id INTEGER NOT NULL REFERENCES releases(id),
+              position INTEGER NOT NULL, time TEXT NOT NULL, title TEXT NOT NULL, who TEXT NOT NULL,
+              ponr INTEGER NOT NULL DEFAULT 0, done_at TEXT NOT NULL DEFAULT '', done_by TEXT NOT NULL DEFAULT '');
+            CREATE INDEX golive_steps_release ON golive_steps(release_id, position);
+            """);
     }
 
     private static void Bind(SqliteCommand cmd, object[] args)

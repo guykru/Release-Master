@@ -118,7 +118,7 @@ public sealed class DistributionTests(AppFactory app) : IClassFixture<AppFactory
         Assert.Equal("Betrifft das SWIFT?", p.GetProperty("question").GetString());
         Assert.Contains("Kenntnisnahme", await app.Admin().GetStringAsync("/api/audit"));
         var cockpit = await app.Admin().GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/cockpit");
-        Assert.Equal("Kenntnisnahme", cockpit.GetProperty("stage").GetString());
+        Assert.Equal("Go-Live", cockpit.GetProperty("stage").GetString());
         Assert.Equal(1, cockpit.GetProperty("acked").GetInt32());
     }
 

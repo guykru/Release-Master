@@ -12,7 +12,7 @@ public static class CockpitApi
     public static List<(string Start, string End, string Name)> Freezes(Db db) =>
         db.Query("SELECT start_date, end_date, name FROM freeze_windows ORDER BY start_date", r => (r.GetString(0), r.GetString(1), r.GetString(2)));
 
-    public static Gate[] GatesFor(Db db, ReleaseRow r, List<Entry> entries) => Gates.Evaluate(r, entries, Freezes(db));
+    public static Gate[] GatesFor(Db db, ReleaseRow r, List<Entry> entries) => Gates.Evaluate(r, entries, Freezes(db), HeatState.Load(db));
 
     private sealed record Todo(string Who, string What, long? EntryId);
 
@@ -52,15 +52,17 @@ public static class CockpitApi
             var (sent, acked) = r.Status != Statuses.Approved ? (0, 0) : db.Query(
                 "SELECT COUNT(*) FILTER (WHERE sent_at<>''), COUNT(*) FILTER (WHERE ack_at<>'') FROM recipients WHERE release_id=$a AND seal_id=$b",
                 x => (x.GetInt32(0), x.GetInt32(1)), id, DistributionApi.CurrentSeal(db, id)).Single();
+            var live = LiveApi.StateOf(db, id);
             var stage = Lifecycle.Stage(entries.Count,
                 entries.All(e => e.Status != Statuses.Draft), entries.All(e => e.Status == Statuses.Approved),
-                r.Status == Statuses.Approved, sent, acked, archived.Length > 0);
+                r.Status == Statuses.Approved, live.Live is LiveApi.Done or LiveApi.RolledBack || Lifecycle.LiveDone(r.Planned, DateOnly.FromDateTime(DateTime.Now)), archived.Length > 0);
             return Results.Ok(new
             {
                 release = r, nogo, archived, stage, stages = Lifecycle.Stages,
                 gates, readiness = Gates.Readiness(gates),
                 todos = Todos(entries), systems = Systems(entries),
                 risk = Risk.Max(entries.Select(e => e.Risk)), entries = entries.Count, sent, acked,
+                review = GoLiveApi.ReviewOf(db, id), lessons = GoLiveApi.Lessons(db, id), live,
             });
         });
 
@@ -82,6 +84,8 @@ public static class CockpitApi
             var r = ReleaseApi.Get(db, id);
             if (r is null) return Results.NotFound();
             if (r.Status != Statuses.Approved) return Http.Fail(409, "Archivieren geht erst nach dem Go.");
+            if ((string)tx.Scalar("SELECT review_result FROM releases WHERE id=$a", id)! is { Length: 0 })
+                return Http.Fail(409, "Archivieren geht erst nach der Nachbetrachtung: drei kurze Fragen im Cockpit.");
             tx.Exec("UPDATE releases SET archived_at=$a WHERE id=$b", DateTime.UtcNow.ToString("o"), id);
             tx.Audit(u.Login(), "Release archiviert", $"Release #{id}");
             return Results.Ok();

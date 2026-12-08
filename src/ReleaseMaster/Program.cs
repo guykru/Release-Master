@@ -82,6 +82,9 @@ builder.Configuration.AddInMemoryCollection(db.Query(
     r => new KeyValuePair<string, string?>(r.GetString(0), r.GetString(1))));
 AuthSetup.Add(builder, db);
 builder.Services.AddHostedService<ReleaseMaster.Backup.BackupScheduler>();
+builder.Services.AddHttpClient<ReleaseMaster.Domain.HeatClient>(c => c.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddHostedService<ReleaseMaster.Domain.HeatScheduler>();
+builder.Services.AddHostedService<ReleaseMaster.Api.AnnounceScheduler>();
 builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, dataDir, ReleaseMaster.Update.UpdateHttp.Create,
     OperatingSystem.IsWindows() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.StartWindowsHelper)
     : OperatingSystem.IsMacOS() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.NoTrigger)
@@ -157,12 +160,15 @@ EntryApi.Map(app);
 CockpitApi.Map(app);
 CalendarApi.Map(app);
 DistributionApi.Map(app);
+GoLiveApi.Map(app);
+LiveApi.Map(app);
 AuditorApi.Map(app);
 AppApi.Map(app);
 ListApi.Map(app);
 AssistantApi.Map(app);
 AdminApi.Map(app, dataDir);
 BackupApi.Map(app, dataDir);
+HeatApi.Map(app);
 UpdateApi.Map(app);
 
 app.MapGet("/api/audit", (Db d) => d.Query(

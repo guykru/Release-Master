@@ -56,7 +56,7 @@ und läuft on-premise.
 | | |
 |---|---|
 | **Release-Cockpit** | Beantwortet die Frage «Dürfen wir live gehen?»: Bereitschaft in Prozent, Ablauf in sechs Phasen, offene Aufgaben mit Namen, Risiko nach betroffenem System. |
-| **Release-Gates** | Vor dem Go müssen erfüllt sein: alle Einträge vollständig, Rollback bei hohem Risiko getestet, alle Einträge von einer zweiten Person geprüft, Einführungsdatum ausserhalb jedes Freeze-Fensters, Texte für alle Zielgruppen. Das Gate «Heat-Changes vom CAB genehmigt» folgt mit der Heat-Anbindung. |
+| **Release-Gates** | Vor dem Go müssen erfüllt sein: alle Einträge vollständig, Rollback bei hohem Risiko getestet, alle Einträge von einer zweiten Person geprüft, Einführungsdatum ausserhalb jedes Freeze-Fensters, Texte für alle Zielgruppen. Mit der Heat-Anbindung zusätzlich: alle Heat-Changes der Einträge vom CAB genehmigt. |
 | **Entwürfe löschen** | Im Cockpit, als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Nur solange das Release nie versiegelt wurde; der Audit-Trail behält den Vermerk. Versiegelte Releases bleiben als Nachweis erhalten und werden archiviert. |
 | **Go und No-Go** | Das Go versiegelt die Fassung. Ein No-Go braucht eine Begründung, die im Audit-Trail steht. Wird das Einführungsdatum nach dem Go verschoben, ist das Release wieder offen und braucht ein neues Go. |
 | **Vier-Augen-Prinzip** | Wer mitgeschrieben hat, darf nicht freigeben, auch nicht als Administrator. Unter Einstellungen › Freigabe einstellbar: «Streng» (Standard), «Mit Begründung» oder «Aus». Jede Ausnahme steht im Audit-Trail und im Siegel; eine Lockerung bestätigt eine zweite administrierende Person. Für Bankkunden unter FINMA ist «Streng» meist Pflicht. |
@@ -70,7 +70,7 @@ und läuft on-premise.
 |---|---|
 | **Board** | Spalten Entwurf, In Prüfung, Freigegeben. Jede Karte zeigt Risiko, Vollständigkeit, Kommentare und wer gerade daran arbeitet. Filter nach Zielgruppe und «Nur Änderungen seit Freigabe». |
 | **Detail-Panel** | Texte für IT-Betrieb, Fachbereich und Management nebeneinander, dazu Überblick und Kommentare, ohne die Seite zu verlassen. |
-| **Lokaler Assistent** | Schlägt Fach- und Management-Texte aus dem IT-Text vor. Er arbeitet nur mit einem Sprachmodell-Server in Ihrem Netz (OpenAI-kompatible Schnittstelle, z. B. Ollama oder vLLM). Ohne Einrichtung ist er ausgeblendet. |
+| **Assistent** | Schlägt Fach- und Management-Texte aus dem IT-Text vor. Entweder mit einem Sprachmodell-Server in Ihrem Netz (z. B. Ollama oder vLLM) oder über das Firmenkonto bei Claude (Anthropic), Azure OpenAI oder OpenAI. Bei einem Anbieter hinterlegt jede Person ihren eigenen Schlüssel; private Konten sind nicht vorgesehen. Ohne Einrichtung ist er ausgeblendet. |
 | **Import** | Word (.docx), Excel (.xlsx) und CSV werden auf dem Server gelesen. Jeder erkannte Eintrag erhält eine Ampel für die Sicherheit der Erkennung. |
 | **Kommentare und Präsenz** | Kommentare mit `@Benutzername`. Sperre während der Bearbeitung, Revisionen gegen Überschreiben, Anzeige, wer gerade aktiv ist. |
 | **Release-Diff und Zeitleiste** | Was sich seit der letzten Freigabe geändert hat; alle Releases eines Kunden in zeitlicher Folge. |
@@ -116,6 +116,7 @@ und läuft on-premise.
 | **Anmeldung** | Windows (Active Directory), SSO über Entra ID oder einen anderen OpenID-Connect-Anbieter, oder eigene Benutzer. |
 | **Sicherung** | Herunterladen oder jede Nacht automatisch in einen Ordner, wahlweise mit AES-256 verschlüsselt. Wiederherstellen mit Vorschau, Umzug auf einen neuen Server. |
 | **Updates** | Neue Versionen direkt aus dem GitHub-Repository installieren, auf Knopfdruck oder nachts automatisch, oder per Datei ohne Internet. Nur signierte Setups, vorher eine Sicherung. |
+| **Heat-Anbindung** | Liest Changes aus Ivanti Service Manager (Cloud oder eigener Server ab 2017.3) nur lesend über einen API-Schlüssel. Ein Assistent führt in vier Schritten durch Adresse, Checkliste für den Ivanti-Admin, Schlüssel und Verbindungstest. Der Schlüssel wird verschlüsselt gespeichert und nie angezeigt. Ohne Zugang: Export aus Heat als CSV oder Excel importieren. |
 | **Einstellungen** | Benutzer und Rollen, Freigabe, Anmeldung, Zertifikate, E-Mail, Kalender, Assistent, Heat-Anbindung, Import, Archiv, Datenbank und Sicherung, Updates. Jede Änderung steht im Audit-Trail. |
 | **Anleitung** | In der App unter «Anleitung», mit dem Ablauf in acht Schritten und häufigen Fragen. |
 
@@ -148,7 +149,7 @@ Was die App sicherstellt:
 - Freigaben nach dem Vier-Augen-Prinzip; Ausnahmen nur nach Einstellung, begründet und protokolliert.
 - Audit-Trail und Siegel als Hash-Ketten, die sich nachrechnen lassen.
 - Kenntnisnahme pro versiegelter Fassung, mit Zeitpunkt.
-- Daten nur auf Ihrem Server; auch Import und Assistent arbeiten im eigenen Netz.
+- Daten nur auf Ihrem Server; der Import arbeitet im eigenen Netz. Der Assistent auch, ausser Sie wählen bewusst einen KI-Anbieter.
 
 <details>
 <summary>Weitere Bilder</summary>
@@ -170,7 +171,8 @@ Was die App sicherstellt:
 <td><img src="docs/screenshots/wiederherstellen.png" alt="Wiederherstellen mit Vorschau"></td></tr>
 <tr><td><img src="docs/screenshots/updates.png" alt="Updates aus dem GitHub-Repository"></td>
 <td><img src="docs/screenshots/anleitung.png" alt="Anleitung"></td></tr>
-<tr><td><img src="docs/screenshots/ersteinrichtung.png" alt="Ersteinrichtung"></td><td></td></tr>
+<tr><td><img src="docs/screenshots/ersteinrichtung.png" alt="Ersteinrichtung"></td>
+<td><img src="docs/screenshots/heat.png" alt="Heat-Anbindung: Assistent mit Checkliste für den Ivanti-Admin"></td></tr>
 </table>
 
 Die Bilder erzeugt der Bau auf GitHub bei jedem Stand von `main` neu aus der laufenden Anwendung
@@ -179,7 +181,6 @@ Die Bilder erzeugt der Bau auf GitHub bei jedem Stand von `main` neu aus der lau
 
 ## Noch nicht enthalten
 
-- Abgleich mit Heat (Ivanti) und damit das Gate «Heat-Changes vom CAB genehmigt». Die Einstellungen sind schon da.
 - PDF als Importquelle.
 - Zweiter Faktor für eigene Benutzer. Bei SSO regelt ihn Ihr Anbieter.
 
@@ -245,6 +246,8 @@ werden auch die Daten gelöscht). Daten liegen in `/Library/Application Support/
 Solange keine Zertifikate hinterlegt sind, sind die Installer unsigniert und beide Systeme warnen beim
 Öffnen. Was zu hinterlegen ist, steht in [docs/SIGNIERUNG.md](docs/SIGNIERUNG.md).
 
+**Betrieb im Unternehmen:** Die vollständige Checkliste für eine sichere Einführung auf einem Server (Netzwerk, Firewall, Proxy, Anmeldung, KI-Anbieter, Heat, Mail, Sicherung, Updates, Härtung, Abnahmetest) steht in [docs/BETRIEB.md](docs/BETRIEB.md).
+
 ## Erster Start
 
 Mit eigenen Benutzern (Vorgabe) führt die App beim ersten Aufruf durch die **Ersteinrichtung** und legt
@@ -273,8 +276,17 @@ Unter Einstellungen (Administratoren):
   Diese Dateien enthalten die persönlichen Links; der Ordner gehört deshalb nur dem Dienst und dem Mailserver.
   Ohne beides zeigt die App die Links zum Kopieren an.
 - **Kalender:** Wartungstage (Vorgabe `Sa`). Freeze-Fenster und Termine pflegen Administratoren direkt im Kalender.
-- **Assistent:** Adresse eines Sprachmodell-Servers mit OpenAI-kompatibler Schnittstelle in Ihrem Netz
-  (z. B. `http://llm.intern:11434/v1`) und Modellname. Leer bedeutet: Assistent aus.
+- **Assistent:** Wählen Sie, wer formuliert:
+  - *Claude (Anthropic)*, empfohlen: Modellname, z. B. `claude-opus-5-5`.
+  - *Azure OpenAI*: Adresse der Ressource (`https://firma.openai.azure.com`) und Name der Bereitstellung.
+  - *OpenAI*: Modellname und Organisations-ID der Firma (`org-…`).
+  - *Sprachmodell im eigenen Netz*: Adresse mit OpenAI-kompatibler Schnittstelle (z. B. `http://llm.intern:11434/v1`)
+    und Modellname. Leer bedeutet: Assistent aus.
+
+  Bei einem Anbieter gibt es keinen gemeinsamen Schlüssel. Jede Person hinterlegt unter **Mein Konto** den Schlüssel
+  ihres eigenen Firmenkontos. Er wird verschlüsselt und an ihr Konto gebunden gespeichert, nie angezeigt, und niemand
+  sonst kann ihn benutzen, auch kein Administrator. Jede Nutzung steht mit Namen im Audit-Trail (ohne Inhalt). Die Texte
+  des Eintrags gehen dabei an den Anbieter: Klären Sie das vorher mit Datenschutz und Compliance.
 
 ## Anmeldung einstellen
 

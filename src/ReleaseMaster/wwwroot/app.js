@@ -82,7 +82,7 @@ function toast(msg, kind) {
 let me = null, authStatus = null, cleanup = [];
 const main = () => document.getElementById('main');
 
-function setPage(...nodes) { main().replaceChildren(...nodes.flat().filter(n => n !== null && n !== undefined && n !== false)); window.scrollTo(0, 0); }
+function setPage(...nodes) { main().replaceChildren(...[areaTabs()].concat(nodes.flat()).filter(n => n !== null && n !== undefined && n !== false)); window.scrollTo(0, 0); }
 
 // Icons als Pfade (24er-Raster), gezeichnet mit svg().
 const ICONS = {
@@ -105,35 +105,69 @@ function brand() {
   return h('div', { class: 'brand' }, h('img', { src: 'logo-negativ.svg', alt: '', width: 30, height: 30 }), 'Release Master');
 }
 
+// Bereiche der Seitenleiste. Jeder Bereich hat Tabs (Unterseiten) und weitere Seiten, die ihn hervorheben.
+// Die Schlüssel sind die «active»-Werte aus routes. Eine Seite verschieben (z. B. die Zeitleiste) = ihre Zeile verschieben.
+const AREAS = [
+  { key: 'releases', label: 'Releases', icon: 'list', href: () => '#/', tabs: [], also: ['#/'] },
+  { key: 'release', label: 'Release', icon: 'cockpit', href: () => currentRelease ? '#/release/' + currentRelease : '#/', release: true, tabs: [
+    ['cockpit', 'Cockpit', () => '#/release/' + currentRelease],
+    ['board', 'Board', () => '#/board/' + currentRelease],
+    ['verteilen', 'Verteilen', () => '#/verteilen/' + currentRelease, canWork],
+    ['golive', 'Go-Live', () => '#/golive/' + currentRelease, canWork],
+    ['pruefer', 'Prüfer-Modus', () => '#/pruefer/' + currentRelease]] },
+  { key: 'kalender', label: 'Kalender', icon: 'calendar', href: () => '#/kalender', tabs: [
+    ['kalender', 'Kalender', () => '#/kalender'],
+    ['#/zeitleiste', 'Zeitleiste', () => '#/zeitleiste']] },
+  { key: 'bibliothek', label: 'Bibliothek', icon: 'apps', href: () => '#/applikationen', also: ['#/import'], tabs: [
+    ['applikationen', 'Applikationen', () => '#/applikationen'],
+    ['listen', 'Listen', () => '#/listen'],
+    ['#/archiv', 'Archiv', () => '#/archiv']],
+    action: () => can('Autor') ? link('#/import', 'Importieren') : null },
+  { key: 'audit', label: 'Audit-Trail', icon: 'audit', href: () => '#/audit', tabs: [], also: ['#/audit'], show: canAudit },
+  { key: 'einstellungen', label: 'Einstellungen', icon: 'gear', href: () => '#/einstellungen', tabs: [], also: ['#/einstellungen'], show: () => can('Administrator') },
+];
+const areaOf = (active) => AREAS.find(a => a.tabs.some(t => t[0] === active) || (a.also || []).includes(active)) || null;
+let navActive = null;
+
+/** Tab-Leiste über dem Inhalt: die Unterseiten des aktuellen Bereichs. Bei nur einer erlaubten Unterseite keine Leiste. */
+function areaTabs() {
+  const a = areaOf(navActive);
+  if (!a || (a.release && !currentRelease)) return null;
+  const tabs = a.tabs.filter(t => !t[3] || t[3]());
+  const action = a.action ? a.action() : null;
+  if (tabs.length < 2 && !action) return null;
+  return h('div', { class: 'areatabs noprint' },
+    h('nav', { class: 'tabs', 'aria-label': a.label }, ...tabs.map(([k, t, href]) => h('a', { class: 'tab' + (k === navActive ? ' on' : ''), href: href(), 'aria-current': k === navActive ? 'page' : null, text: t }))),
+    h('span', { class: 'grow' }),
+    a.release ? h('a', { class: 'btn s', href: '#/', text: 'Release wechseln' }) : null, action);
+}
+
 function renderTop(active) {
+  navActive = active || null;
   const top = document.getElementById('top');
   if (!me) { top.replaceChildren(h('div', { class: 'brand' }, logoImg(), h('span', { text: 'Release Master' }))); return; }
-  const rid = currentRelease;
-  const item = (href, text, icon, key) => h('a', { class: 'nv' + (active === key ? ' on' : ''), href, 'aria-current': active === key ? 'page' : null }, svg(ICONS[icon]), h('span', { text }));
-  const relItem = (path, text, icon, key) => rid ? item('#/' + path + '/' + rid, text, icon, key)
-    : h('span', { class: 'nv off', title: 'Zuerst ein Release wählen' }, svg(ICONS[icon]), h('span', { text }));
+  const cur = areaOf(active);
   const r = currentReleaseInfo;
+  const item = (a) => {
+    const on = cur === a;
+    const sub = a.release ? (r ? r.name : 'Noch keins gewählt') : null;
+    return h('a', { class: 'nv' + (on ? ' on' : '') + (sub ? ' two' : ''), href: a.href(), 'aria-current': on ? 'page' : null },
+      svg(a.icon === 'gear' ? ICON_GEAR : ICONS[a.icon]),
+      sub ? h('span', { class: 'nvt' }, h('span', { text: a.label }), h('span', { class: 'k', text: sub })) : h('span', { text: a.label }));
+  };
+  const logout = async () => { await api('/api/auth/logout', 'POST'); me = null; location.hash = '#/'; route(); };
   top.replaceChildren(
     h('a', { class: 'brand', href: '#/' }, logoImg(), h('span', { text: 'Release Master' })),
-    r ? h('a', { class: 'relcard', href: '#/release/' + r.id }, h('span', { class: 'k', text: r.customer || 'Ohne Kunde' }), h('strong', { text: r.name }),
-      h('span', { class: 'k', text: r.planned ? 'Einführung ' + dateCh(r.planned) : 'Einführung offen' }))
-      : h('a', { class: 'relcard', href: '#/' }, h('span', { class: 'k', text: 'Kein Release gewählt' }), h('strong', { text: 'Release wählen' })),
     h('button', { type: 'button', class: 'searchbtn', onclick: openPalette }, svg(ICONS.search), h('span', { text: 'Suchen' }), h('kbd', { text: 'Strg K' })),
-    h('nav', { class: 'nvgroup', 'aria-label': 'Release' },
-      relItem('release', 'Cockpit', 'cockpit', 'cockpit'), relItem('board', 'Board', 'board', 'board'),
-      item('#/kalender', 'Kalender', 'calendar', 'kalender'), canWork() ? relItem('verteilen', 'Verteilen', 'send', 'verteilen') : null, relItem('pruefer', 'Prüfer-Modus', 'shield', 'pruefer')),
-    h('div', { class: 'nvsep' }),
-    h('nav', { class: 'nvgroup', 'aria-label': 'Allgemein' },
-      item('#/', 'Alle Releases', 'list', '#/'), item('#/applikationen', 'Applikationen', 'apps', 'applikationen'), item('#/listen', 'Listen', 'table', 'listen'), item('#/zeitleiste', 'Zeitleiste', 'time', '#/zeitleiste'), item('#/import', 'Import', 'upload', '#/import'),
-      item('#/archiv', 'Archiv', 'archive', '#/archiv'), canAudit() ? item('#/audit', 'Audit-Trail', 'audit', '#/audit') : null),
+    h('nav', { class: 'nvgroup', 'aria-label': 'Bereiche' }, ...AREAS.filter(a => !a.show || a.show()).map(item)),
     h('div', { class: 'grow' }),
-    h('div', { class: 'nvgroup' },
-      h('a', { class: 'nv' + (active === '#/hilfe' ? ' on' : ''), href: '#/hilfe' }, svg(ICON_INFO), h('span', { text: 'Anleitung' })),
-      can('Administrator') ? h('a', { class: 'nv' + (active === '#/einstellungen' ? ' on' : ''), href: '#/einstellungen' }, svg(ICON_GEAR), h('span', { text: 'Einstellungen' })) : null),
-    h('div', { class: 'who' }, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(me.display) }),
-      h('div', null, h('strong', { text: me.display }), h('div', { class: 'k', text: me.roles.join(', ') || 'keine Rolle' }),
-        h('div', { class: 'row tight' }, me.canChangePassword ? h('a', { href: '#/konto', text: 'Konto' }) : null,
-          h('button', { class: 'linkbtn', type: 'button', text: 'Abmelden', onclick: async () => { await api('/api/auth/logout', 'POST'); me = null; location.hash = '#/'; route(); } })))));
+    h('details', { class: 'who' },
+      h('summary', null, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(me.display) }),
+        h('span', { class: 'nvt' }, h('strong', { text: me.display }), h('span', { class: 'k', text: me.roles.join(', ') || 'keine Rolle' }))),
+      h('div', { class: 'whomenu' },
+        h('a', { class: 'nv' + (active === '#/hilfe' ? ' on' : ''), href: '#/hilfe', 'aria-current': active === '#/hilfe' ? 'page' : null }, svg(ICON_INFO), h('span', { text: 'Anleitung' })),
+        h('a', { class: 'nv', href: '#/konto' }, h('span', { text: 'Mein Konto' })),
+        h('button', { type: 'button', class: 'nv', text: 'Abmelden', onclick: logout }))));
 }
 const logoImg = () => { const i = h('img', { src: 'logo-negativ.svg', alt: '', width: '34', height: '34' }); i.addEventListener('error', () => i.remove()); return i; };
 
@@ -147,6 +181,7 @@ const routes = [
   [/^#\/zielgruppen\/(\d+)$/, 'verteilen', audiencePage],
   [/^#\/kalender(?:\/(\d{4})-(\d{2}))?$/, 'kalender', calendarPage],
   [/^#\/verteilen\/(\d+)$/, 'verteilen', distributePage],
+  [/^#\/golive\/(\d+)$/, 'golive', goLivePage],
   [/^#\/pruefer\/(\d+)$/, 'pruefer', auditorPage],
   [/^#\/applikationen$/, 'applikationen', () => appsPage()],
   [/^#\/applikationen\/import$/, 'applikationen', appImportPage],
@@ -173,7 +208,7 @@ async function route() {
     const m = hash.match(re);
     if (m) {
       const args = m.slice(1).map(x => x === undefined ? undefined : Number(x));
-      const rid = ['cockpit', 'board', 'verteilen', 'pruefer'].includes(active) && !/eintrag/.test(hash) ? args[0] : null;
+      const rid = ['cockpit', 'board', 'verteilen', 'golive', 'pruefer'].includes(active) && !/eintrag/.test(hash) ? args[0] : null;
       if (rid && rid !== (currentReleaseInfo && currentReleaseInfo.id)) { try { setCurrentRelease((await api('/api/releases/' + rid)).release); } catch { /* still */ } }
       else if (!currentReleaseInfo && currentRelease) { try { setCurrentRelease((await api('/api/releases/' + currentRelease)).release); } catch { currentRelease = null; localStorage.removeItem('rm-release'); } }
       renderTop(active);
@@ -233,12 +268,47 @@ function loginPage() {
   login.focus();
 }
 
-function accountPage() {
+const PROVIDER_NAMES = { Lokal: 'Sprachmodell im eigenen Netz', Claude: 'Claude (Anthropic)', AzureOpenAI: 'Azure OpenAI', OpenAI: 'OpenAI' };
+const KEY_HELP = {
+  Claude: 'Schlüssel aus der Claude Console Ihrer Firma (platform.claude.com › API Keys). Er beginnt mit sk-ant-.',
+  AzureOpenAI: 'Schlüssel Ihrer Azure-OpenAI-Ressource (Azure-Portal › Ressource › Schlüssel und Endpunkt) oder den Ihnen zugeteilten Schlüssel.',
+  OpenAI: 'Schlüssel aus dem Firmenkonto bei OpenAI (platform.openai.com › API keys), in der Organisation Ihrer Firma.',
+};
+
+async function accountPage() {
   const cur = h('input', { type: 'password', autocomplete: 'current-password' });
   const nw = h('input', { type: 'password', autocomplete: 'new-password', minlength: '12' });
-  setPage(head('', 'Konto', me.display + ' · ' + me.login), h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
+  const pw = me.canChangePassword ? h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/auth/password', 'POST', { current: cur.value, new: nw.value }); toast('Passwort geändert.'); cur.value = nw.value = ''; } catch (e) { fail(e); } } },
-    h('h2', { text: 'Passwort ändern' }), field('Bisheriges Passwort', cur), field('Neues Passwort (mindestens 12 Zeichen)', nw), h('div', null, h('button', { class: 'btn p', text: 'Speichern' }))));
+    h('h2', { text: 'Passwort ändern' }), field('Bisheriges Passwort', cur), field('Neues Passwort (mindestens 12 Zeichen)', nw), h('div', null, h('button', { class: 'btn p', text: 'Speichern' }))) : null;
+  setPage(head('', 'Mein Konto', me.display + ' · ' + me.login), h('div', { class: 'stack' }, await myKeyCard(), pw));
+}
+
+/** Eigener Schlüssel für den Assistenten. Er wird nie angezeigt, auch nicht teilweise. */
+async function myKeyCard() {
+  let a; try { a = await api('/api/assistant'); } catch { return null; }
+  const card = h('div', { class: 'card stack' }, h('h2', { text: 'KI-Assistent' }));
+  if (!a.setup) { card.append(h('p', { class: 'muted', text: 'Der Assistent ist noch nicht eingerichtet. Das macht ein Administrator unter Einstellungen › Assistent.' })); return card; }
+  if (a.local) { card.append(h('p', { class: 'muted', text: 'Der Assistent nutzt ein Sprachmodell im eigenen Netz. Sie brauchen keinen Schlüssel.' })); return card; }
+  const state = { ok: pill('Schlüssel hinterlegt', 'ok'), fehlt: pill('Kein Schlüssel', 'warn'), unlesbar: pill('Schlüssel nicht mehr lesbar, bitte neu hinterlegen', 'bad') }[a.key];
+  const key = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: a.key === 'ok' ? 'Neuen Schlüssel einfügen, um ihn zu ersetzen' : 'Schlüssel einfügen' });
+  const msg = h('div');
+  card.append(
+    h('div', { class: 'row' }, h('span', { text: 'Anbieter: ' + PROVIDER_NAMES[a.provider] + (a.model ? ' · ' + a.model : '') }), state),
+    h('p', { text: 'Der Assistent arbeitet mit dem Schlüssel Ihres eigenen Firmenkontos. Private Konten sind nicht erlaubt.' }),
+    h('p', { class: 'muted', text: KEY_HELP[a.provider] || '' }),
+    h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
+      try { await api('/api/assistant/my-key', 'PUT', { key: key.value }); key.value = ''; assistantOn = null; toast('Schlüssel gespeichert.'); accountPage(); } catch (e) { fail(e); } } },
+      field('API-Schlüssel', key),
+      h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Speichern' }),
+        a.key === 'ok' ? h('button', { type: 'button', class: 'btn s', text: 'Verbindung testen', onclick: async () => {
+          msg.replaceChildren(note('Teste …', 'ok'));
+          try { await api('/api/assistant/test', 'POST'); msg.replaceChildren(note('Verbindung klappt.', 'ok')); } catch (e) { msg.replaceChildren(note(e.message, 'bad')); } } }) : null,
+        a.key !== 'fehlt' ? h('button', { type: 'button', class: 'btn s', text: 'Schlüssel löschen', onclick: async () => {
+          try { await api('/api/assistant/my-key', 'DELETE'); assistantOn = null; toast('Schlüssel gelöscht.'); accountPage(); } catch (e) { fail(e); } } }) : null)),
+    msg,
+    h('p', { class: 'muted', text: 'Ihr Schlüssel wird verschlüsselt gespeichert und an Ihr Konto gebunden. Niemand sonst kann ihn sehen oder benutzen, auch Administratoren nicht. Jede Nutzung steht mit Ihrem Namen im Audit-Trail, ohne Inhalt. Die Texte des Eintrags gehen dabei an den Anbieter.' }));
+  return card;
 }
 
 // ---------- Übersicht ----------
@@ -271,10 +341,10 @@ async function overview() {
 
 // ---------- Board mit Detail-Panel ----------
 let boardAudience = 'alle', boardOnlyChanged = false;
-let assistantOn = null;
+let assistantOn = null, assistantInfo = null;
 async function board(rid, openId) {
   const data = await api('/api/releases/' + rid);
-  if (assistantOn === null) { try { assistantOn = (await api('/api/assistant')).configured; } catch { assistantOn = false; } }
+  if (assistantOn === null) { try { assistantInfo = await api('/api/assistant'); assistantOn = assistantInfo.configured; } catch { assistantOn = false; } }
   const r = data.release, entries = data.entries;
   let changed = new Set();
   if (boardOnlyChanged) { try { const d = await api('/api/releases/' + rid + '/diff?base=sealed');
@@ -316,7 +386,7 @@ async function board(rid, openId) {
       onclick: () => { boardOnlyChanged = !boardOnlyChanged; board(rid, openId); } }));
   const open = entries.find(e => e.id === openId);
   setPage(head(r.customer + ' · ' + r.version + ' · ' + r.status, r.name, 'Karte anklicken öffnet die Details rechts. Ampel, Vollständigkeit und Kommentare stehen auf jeder Karte.',
-      link('#/release/' + rid, 'Cockpit'), link('#/diff/' + rid, 'Änderungen'), can('Autor') ? h('button', { type: 'button', class: 'btn p', text: 'Eintrag hinzufügen', onclick: add }) : null),
+      link('#/diff/' + rid, 'Änderungen'), can('Autor') ? h('button', { type: 'button', class: 'btn p', text: 'Eintrag hinzufügen', onclick: add }) : null),
     h('div', { class: 'card row' }, h('span', { class: 'kicker', text: 'Release-Risiko' }), riskPill(data.risk),
       h('span', { text: high + ' Einträge mit hohem Risiko, ' + entries.length + ' insgesamt' }), h('span', { class: 'grow' }),
       h('span', { text: complete + ' von ' + entries.length + ' Einträgen vollständig' })),
@@ -376,7 +446,9 @@ function entryPanel(e, rid) {
         ta, sug,
         can('Autor') ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s p', text: 'Speichern', onclick: () => save(ta.value) }),
           panelAudience !== 'it' && assistantOn ? h('button', { type: 'button', class: 'btn s', onclick: ask }, '✦ Aus IT-Text formulieren') : null,
-          panelAudience !== 'it' && assistantOn ? h('span', { class: 'muted', text: 'Sprachmodell im eigenen Netz, nichts verlässt das Haus.' }) : null) : null);
+          panelAudience !== 'it' && assistantOn ? h('span', { class: 'muted', text: assistantInfo.local ? 'Sprachmodell im eigenen Netz, nichts verlässt das Haus.' : 'Mit Ihrem Firmenkonto bei ' + PROVIDER_NAMES[assistantInfo.provider] + '. Die Texte dieses Eintrags gehen an den Anbieter.' }) : null,
+          panelAudience !== 'it' && !assistantOn && assistantInfo && assistantInfo.setup && assistantInfo.key !== 'ok' && !assistantInfo.local
+            ? h('a', { class: 'muted', href: '#/konto', text: 'Assistent nutzen: eigenen Schlüssel unter «Mein Konto» hinterlegen' }) : null) : null);
     }
   };
   drawTabs(); draw();
@@ -390,6 +462,7 @@ function entryPanel(e, rid) {
 async function entryPage(eid) {
   let e = await api('/api/entries/' + eid);
   const rel = (await api('/api/releases/' + e.releaseId)).release;
+  if (rel.id !== currentRelease) { setCurrentRelease(rel); renderTop('board'); }
   const editable = can('Autor');
   let lockMsg = h('div');
   if (editable) {
@@ -515,13 +588,19 @@ async function cockpitPage(rid) {
   const maxRisk = (x) => ({ Hoch: 'w4', Mittel: 'w2', Niedrig: 'w1' })[x] || 'w0';
   setPage(
     head('Release-Cockpit · ' + (r.customer || 'Ohne Kunde') + ' · ' + r.version, r.name, 'Eine Frage zählt: Dürfen wir live gehen? Die Gates unten beantworten sie.',
-      link('#/board/' + rid, 'Board'), canWork() ? link('#/verteilen/' + rid, 'Verteilen', r.status === 'Freigegeben') : null),
+      canWork() && r.status === 'Freigegeben' ? link('#/verteilen/' + rid, 'Jetzt verteilen', true) : null),
     h('ol', { class: 'phases', 'aria-label': 'Ablauf des Release' }, ...c.stages.map((s, i) => h('li', { class: i < stageIdx ? 'done' : i === stageIdx ? 'now' : '', 'aria-current': i === stageIdx ? 'step' : null },
       h('span', { class: 'n', text: String(i + 1).padStart(2, '0') }), s))),
     c.nogo ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'No-Go: ' }), c.nogo) : null,
     r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
       c.sent ? c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Nächster Schritt: verteilen.') : null,
     msg,
+    c.live.live === 'Läuft' ? h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Go-Live läuft. ' }), 'Seit ' + dt(c.live.startedAt) + '. ', h('a', { href: '#/golive/' + rid, text: 'Zum Ablauf' })) : null,
+    c.live.live === 'Zurückgerollt' ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'Zurückgerollt. ' }), c.live.rollbackReason) : null,
+    c.lessons.length ? h('section', { class: 'card stack', 'aria-label': 'Lehren aus früheren Releases' }, h('h2', { text: 'Aus früheren Releases' }),
+      ...c.lessons.map(l => h('div', { class: 'lesson' }, l.text, h('div', { class: 'muted', text: l.release + ' · ' + l.apps + ' · ' + l.by }))))
+      : null,
+    r.status === 'Freigegeben' && (c.stage === 'Nachbetrachtung' || c.review.result || c.archived) ? reviewCard(rid, c) : null,
     h('div', { class: 'cockpit' },
       h('section', { class: 'card stack center' }, h('h2', { text: 'Bereitschaft' }), ring(c.readiness, !openGates.length),
         h('strong', { text: openGates.length ? 'Noch ' + openGates.length + ' offene Gates' : 'Alle Gates erfüllt' }),
@@ -538,7 +617,7 @@ async function cockpitPage(rid) {
         h('div', { class: 'row' },
           r.status !== 'Freigegeben' ? h('button', { type: 'button', class: 'btn go', text: 'Go erteilen und versiegeln', disabled: !!why, onclick: go }) : null,
           r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go', onclick: () => { nogoForm.hidden = !nogoForm.hidden; reason.focus(); } }) : null,
-          r.status === 'Freigegeben' && !c.archived && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'Archivieren', onclick: archive }) : null,
+          r.status === 'Freigegeben' && !c.archived && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'Archivieren', onclick: archive, disabled: !c.review.result, title: c.review.result ? '' : 'Erst die Nachbetrachtung ausfüllen' }) : null,
           link('#/pruefung/' + rid, 'Vollständigkeit im Detail'),
           h('span', { class: 'muted grow', text: why })),
         nogoForm,
@@ -558,9 +637,33 @@ async function cockpitPage(rid) {
           : h('p', { class: 'muted', text: 'Noch keine betroffenen Systeme erfasst.' }),
         h('p', { class: 'muted', text: 'Quelle: Feld «Betroffene Systeme» und Risiko-Ampel der Einträge.' })),
       h('section', { class: 'card stack' }, h('h2', { text: 'Gerade aktiv' }), h('div', { id: 'pres', class: 'muted' }),
-        h('div', { class: 'stack' }, link('#/kalender', 'Kalender und Freeze-Fenster'), link('#/pruefer/' + rid, 'Prüfer-Modus und Nachweis-Paket')))),
+        h('div', { class: 'stack' }, link('#/kalender', 'Kalender und Freeze-Fenster')))),
     releaseAppsCard(rid));
   pollPresence('Cockpit ' + r.name, document.getElementById('pres'));
+}
+
+/** Nachbetrachtung in drei Fragen. Vor dem Archivieren Pflicht; die Lehre erscheint bei späteren Releases derselben Applikation. */
+function reviewCard(rid, c) {
+  const rv = c.review, edit = !c.archived && (can('Autor') || can('Freigeber'));
+  const RESULTS = ['Erfolgreich', 'Mit Problemen', 'Zurückgerollt'];
+  const rolled = c.live.live === 'Zurückgerollt';
+  let result = rv.result || (rolled ? 'Zurückgerollt' : '');
+  const issues = h('textarea', { rows: '3', value: rv.issues || (rolled ? 'Rollback: ' + c.live.rollbackReason : ''), disabled: !edit, placeholder: 'Was lief nicht wie geplant? Störungen, Verzögerungen, Überraschungen.' });
+  const lesson = h('textarea', { rows: '2', value: rv.lesson, disabled: !edit, placeholder: 'Eine Lehre für das nächste Mal, z. B. «Migration mit Produktionsmenge testen».' });
+  const btns = h('div', { class: 'results', role: 'group', 'aria-label': 'Ergebnis' });
+  const draw = () => btns.replaceChildren(...RESULTS.map(x => h('button', { type: 'button', class: 'chip' + (x === result ? ' on' : ''), 'aria-pressed': String(x === result), text: x, disabled: !edit,
+    onclick: () => { result = x; draw(); } })));
+  draw();
+  const save = async (ev) => { ev.preventDefault();
+    try { await api('/api/releases/' + rid + '/review', 'PUT', { result, issues: issues.value, lesson: lesson.value }); toast('Nachbetrachtung gespeichert.'); cockpitPage(rid); } catch (e) { fail(e); } };
+  return h('form', { class: 'card stack', 'aria-label': 'Nachbetrachtung', onsubmit: save },
+    h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Nachbetrachtung' }),
+      rv.at ? h('span', { class: 'muted', text: 'Zuletzt ' + dt(rv.at) + ' von ' + rv.by }) : h('span', { class: 'muted', text: 'Drei Fragen, zwei Minuten. Danach lässt sich das Release archivieren.' })),
+    h('div', { class: 'stack tight' }, h('strong', { text: '1 · Ergebnis' }), btns),
+    field('2 · Was lief nicht wie geplant?', issues),
+    field('3 · Eine Lehre für das nächste Mal', lesson),
+    h('p', { class: 'muted', text: 'Die Lehre erscheint im Cockpit jedes späteren Release, das dieselbe Applikation betrifft.' }),
+    edit ? h('div', null, h('button', { class: 'btn p', text: 'Nachbetrachtung speichern' })) : null);
 }
 
 // ---------- Kalender ----------
@@ -664,6 +767,7 @@ async function distributePage(rid) {
     out,
     h('div', { class: 'tiles' }, ...groups.map(([t, a, n, q]) => h('div', { class: 'card tile' }, h('div', { class: 'kicker', text: t }), h('div', { class: 'n' }, String(a), h('small', { text: ' / ' + n })),
       h('span', { class: 'bar big' }, h('span', { class: 'fill ' + (n ? 'w' + Math.round(a / n * 4) : 'w0') })), h('div', { class: 'muted', text: q ? q + ' Fragen offen' : 'Keine Fragen' })))),
+    announceCard(rid),
     h('div', { class: 'two' },
       h('section', { class: 'card stack' }, h('h2', { text: 'Empfänger' }),
         h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Name', 'Zielgruppe', 'Verteilt', 'Geöffnet', 'Bestätigt', 'Frage', ''].map(t => h('th', { text: t })))),
@@ -678,6 +782,121 @@ async function distributePage(rid) {
       h('aside', { class: 'stack' }, h('h2', { text: 'Vorschau für Empfänger' }), preview)));
   drawPreview();
   void cockpit;
+}
+
+// ---------- Go-Live-Tag ----------
+/** Ablaufplan mit Uhrzeit und Person, Point of no Return, Rollback-Entscheid und Hypercare. */
+async function goLivePage(rid) {
+  const [detail, g] = await Promise.all([api('/api/releases/' + rid), api('/api/releases/' + rid + '/live')]);
+  const r = detail.release, L = g.live, state = L.live, sealed = r.status === 'Freigegeben';
+  const lead = can('Autor') || can('Freigeber'), editable = can('Autor') && state !== 'Läuft';
+  const reload = () => goLivePage(rid);
+  const call = async (url, method, body, msg) => { try { await api(url, method || 'POST', body); if (msg) toast(msg); reload(); } catch (e) { fail(e); } };
+  const STATE = { '': ['Geplant', ''], 'Läuft': ['Läuft', 'warn'], 'Abgeschlossen': ['Abgeschlossen', 'ok'], 'Zurückgerollt': ['Zurückgerollt', 'bad'] };
+
+  // Ablauf: bearbeiten, solange er nicht läuft; sonst abhaken.
+  let rows = g.steps.map(s => ({ ...s }));
+  const list = h('div', { class: 'stack' });
+  const ponrLine = () => h('div', { class: 'ponr', role: 'separator', text: 'Point of no Return · ab hier ist ein Rollback nur mit Datenverlust oder gar nicht möglich' });
+  const drawEdit = () => {
+    list.replaceChildren(
+      ...rows.map((s, i) => h('div', { class: 'steprow' },
+        h('input', { type: 'time', value: s.time, 'aria-label': 'Uhrzeit Schritt ' + (i + 1), oninput: ev => { s.time = ev.target.value; } }),
+        h('input', { class: 'grow', value: s.title, placeholder: 'Was passiert?', 'aria-label': 'Schritt ' + (i + 1), oninput: ev => { s.title = ev.target.value; } }),
+        h('input', { value: s.who, placeholder: 'Wer?', 'aria-label': 'Verantwortlich Schritt ' + (i + 1), oninput: ev => { s.who = ev.target.value; } }),
+        h('label', { class: 'switch', title: 'Point of no Return liegt vor diesem Schritt' }, h('input', { type: 'radio', name: 'ponr', checked: s.ponr, onchange: () => { rows.forEach(x => { x.ponr = x === s; }); } }), h('span', { text: 'PoNR' })),
+        h('button', { type: 'button', class: 'btn s', text: 'Entfernen', 'aria-label': 'Schritt ' + (i + 1) + ' entfernen', onclick: () => { rows.splice(i, 1); drawEdit(); } }))),
+      rows.length ? null : h('p', { class: 'muted', text: 'Noch kein Ablauf. Erfassen Sie die Schritte des Einführungstags mit Uhrzeit und verantwortlicher Person.' }),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'btn', text: 'Schritt hinzufügen', onclick: () => { rows.push({ time: rows.length ? rows[rows.length - 1].time : '06:00', title: '', who: '', ponr: false }); drawEdit(); } }),
+        rows.some(x => x.ponr) ? h('button', { type: 'button', class: 'btn', text: 'PoNR entfernen', onclick: () => { rows.forEach(x => { x.ponr = false; }); drawEdit(); } }) : null,
+        h('span', { class: 'grow' }),
+        g.template && !g.steps.length ? h('button', { type: 'button', class: 'btn', text: 'Ablauf aus «' + g.template.name + '» übernehmen', onclick: () => call('/api/releases/' + rid + '/live/copy', 'POST', { from: g.template.id }, 'Ablauf übernommen.') }) : null,
+        h('button', { type: 'button', class: 'btn p', text: 'Ablauf speichern', onclick: () => call('/api/releases/' + rid + '/live/steps', 'PUT', { steps: rows.map(x => ({ time: x.time, title: x.title, who: x.who, ponr: !!x.ponr })) }, 'Ablauf gespeichert.') })));
+  };
+  const drawRun = () => {
+    const next = g.steps.find(s => !s.doneAt);
+    list.replaceChildren(h('ol', { class: 'plain steps' }, ...g.steps.flatMap(s => [s.ponr ? ponrLine() : null,
+      h('li', { class: 'steprun' + (s.doneAt ? ' done' : '') + (state === 'Zurückgerollt' && !s.doneAt ? ' dim' : '') },
+        h('span', { class: 'time', text: s.time }),
+        h('div', { class: 'grow' }, h('strong', { text: s.title }), s.who ? h('div', { class: 'muted', text: s.who }) : null),
+        s.doneAt ? h('span', { class: 'okt', text: 'erledigt ' + dt(s.doneAt) + ' · ' + s.doneBy }) : null,
+        state === 'Läuft' && lead && next && next.id === s.id ? h('button', { type: 'button', class: 'btn s p', text: 'Erledigt', onclick: () => call('/api/releases/' + rid + '/live/steps/' + s.id + '/done') }) : null)])));
+  };
+  if (editable && state === '') drawEdit(); else drawRun();
+
+  // Entscheid
+  const reason = h('textarea', { rows: '2', 'aria-label': 'Grund für den Rollback', placeholder: 'Was ist passiert? Pflicht, steht im Audit-Trail und in der Nachbetrachtung.' });
+  const decide = state === 'Läuft' && lead ? h('section', { class: 'card stack' }, h('h2', { text: 'Entscheid' }),
+      g.pastPonr ? note('Der Point of no Return ist überschritten. Ein Rollback ist jetzt riskant; prüfen Sie den Fix-Forward-Plan.', 'warn')
+        : h('p', { class: 'muted', text: 'Geht etwas schief, löst die Leitung den Rollback aus. Empfänger sehen den Status sofort.' }),
+      field('Grund', reason),
+      h('div', null, h('button', { type: 'button', class: 'btn danger', text: 'Rollback auslösen', onclick: () => call('/api/releases/' + rid + '/live/rollback', 'POST', { reason: reason.value }, 'Rollback festgehalten.') })))
+    : state === 'Zurückgerollt' ? h('section', { class: 'card stack' }, h('h2', { text: 'Entscheid' }), note('Rollback ' + dt(L.endedAt) + ': ' + L.rollbackReason, 'bad'),
+      h('p', { class: 'muted', text: 'Für einen neuen Versuch im Kalender einen neuen Termin wählen. Danach braucht es ein neues Go.' }))
+    : null;
+
+  // Hypercare
+  const until = h('input', { type: 'date', value: L.hypercareUntil, disabled: !can('Autor'), 'aria-label': 'Hypercare bis' });
+  const contact = h('input', { value: L.hypercareContact, disabled: !can('Autor'), placeholder: 'z. B. S. Brunner, Pikett 044 000 00 00', 'aria-label': 'Ansprechperson' });
+  const hyper = h('section', { class: 'card stack' }, h('h2', { text: 'Hypercare' }),
+    h('p', { class: 'muted', text: 'Erhöhte Bereitschaft nach der Einführung. Empfänger sehen die Ansprechperson auf ihrer Seite.' }),
+    field('Bis', until), field('Ansprechperson', contact),
+    can('Autor') ? h('div', null, h('button', { type: 'button', class: 'btn', text: 'Speichern', onclick: () => call('/api/releases/' + rid + '/live/hypercare', 'PUT', { until: until.value, contact: contact.value }, 'Gespeichert.') })) : null);
+
+  const pub = { 'Läuft': ['Wartung läuft', 'Die Einführung läuft. Einzelne Systeme sind in dieser Zeit nicht verfügbar.'], 'Abgeschlossen': ['Einführung abgeschlossen', 'Alle Systeme sind wieder verfügbar.'],
+    'Zurückgerollt': ['Einführung verschoben', 'Der bisherige Stand läuft wieder. Ein neuer Termin folgt.'] }[state];
+  const [label, kind] = STATE[state] || STATE[''];
+  const done = g.steps.filter(s => s.doneAt).length;
+  setPage(head('Go-Live · ' + r.name, 'Der Einführungstag', 'Ablauf abhaken, bei Problemen den Rollback entscheiden, danach Hypercare. Jeder Schritt steht mit Zeit und Person im Audit-Trail.',
+      kind ? pill(label, kind) : pill(label),
+      state === '' && lead ? h('button', { type: 'button', class: 'btn p', text: 'Go-Live starten', disabled: !sealed || !g.steps.length,
+        title: !sealed ? 'Erst nach dem Go' : !g.steps.length ? 'Zuerst den Ablauf erfassen' : '', onclick: () => call('/api/releases/' + rid + '/live/start', 'POST', null, 'Go-Live gestartet.') }) : null),
+    sealed || state ? null : note('Den Ablauf können Sie schon planen. Starten lässt sich der Go-Live erst nach dem Go im Cockpit.'),
+    h('div', { class: 'two' },
+      h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Ablauf' }),
+        g.steps.length ? h('span', { class: 'muted', text: done + ' von ' + g.steps.length + ' erledigt' }) : null), list),
+      h('div', { class: 'stack' }, decide, hyper,
+        h('section', { class: 'card stack' }, h('h2', { text: 'Das sehen Betroffene' }),
+          pub ? h('div', { class: 'lesson' }, h('strong', { text: pub[0] }), h('div', { text: pub[1] })) : h('p', { class: 'muted', text: 'Sobald der Go-Live startet, zeigt der persönliche Link der Empfänger den aktuellen Stand.' })))));
+}
+
+// ---------- Vorankündigung ----------
+let announceAudience = 'fach';
+/** Wartungsfenster und automatische Vorankündigung 7 und 1 Tag vorher. Der Text entsteht aus den Daten des Release. */
+function announceCard(rid) {
+  const box = h('section', { class: 'card stack', 'aria-label': 'Vorankündigung' }, h('h2', { text: 'Vorankündigung' }), h('p', { class: 'muted', text: 'Wird geladen …' }));
+  const draw = async () => {
+    let g; try { g = await api('/api/releases/' + rid + '/golive'); } catch (e) { box.replaceChildren(h('h2', { text: 'Vorankündigung' }), note(e.message)); return; }
+    const edit = can('Autor');
+    const from = h('input', { type: 'time', value: g.windowFrom, disabled: !edit, 'aria-label': 'Fenster von' });
+    const to = h('input', { type: 'time', value: g.windowTo, disabled: !edit, 'aria-label': 'Fenster bis' });
+    const days = new Set(g.announce);
+    const save = async () => { try { await api('/api/releases/' + rid + '/golive', 'PUT', { windowFrom: from.value, windowTo: to.value, announce: [...days] }); toast('Gespeichert.'); draw(); } catch (e) { fail(e); } };
+    const sw = (d, label) => h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: days.has(d), disabled: !edit,
+      onchange: ev => { ev.target.checked ? days.add(d) : days.delete(d); save(); } }), h('span', { text: label }));
+    const total = Object.values(g.recipients).reduce((a, b) => a + b, 0);
+    const A = { it: 'IT-Betrieb', fach: 'Fachbereich', mgmt: 'Management' };
+    const mail = g.preview[announceAudience];
+    const KIND = (k) => k === 'Korrektur' ? 'Terminänderung' : k.replace('T-', '') + (k === 'T-1' ? ' Tag vorher' : ' Tage vorher');
+    box.replaceChildren(
+      h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Vorankündigung' }), h('span', { class: 'muted', text: g.when })),
+      h('p', { class: 'muted', text: 'Betroffene erfahren vorher, wann was nicht verfügbar ist. Den Text baut die App aus Datum, Fenster, erwarteter Unterbrechung und den Einträgen. Verschiebt sich der Termin, geht automatisch eine Korrektur an alle, die schon informiert sind.' }),
+      h('div', { class: 'two even' },
+        h('div', { class: 'stack' },
+          h('div', { class: 'row' }, field('Wartungsfenster von', from), field('bis', to), edit ? h('button', { type: 'button', class: 'btn', text: 'Fenster speichern', onclick: save }) : null),
+          h('div', { class: 'stack tight' }, sw(7, '7 Tage vorher ankündigen'), sw(1, '1 Tag vorher ankündigen')),
+          !g.mail ? note('Es ist kein Mailserver eingerichtet. Die App verschickt nichts; kopieren Sie den Text rechts bei Bedarf selbst.', 'warn')
+            : !total ? note('Noch keine Empfänger erfasst. Die Ankündigung geht an alle Empfänger unten.', 'warn')
+            : h('p', { class: 'muted', text: days.size ? 'Geht an ' + total + ' Empfänger.' : 'Ausgeschaltet.' }),
+          g.sent.length ? h('ul', { class: 'plain' }, ...g.sent.map(x => h('li', { text: dt(x.ts) + ' · ' + KIND(x.kind) + ' für ' + dateCh(x.planned) + ' · ' + x.sent + ' Empfänger' }))) : null),
+        h('div', { class: 'stack' },
+          h('div', { class: 'chips', role: 'group', 'aria-label': 'Vorschau für' }, ...Object.entries(A).map(([k, t]) => h('button', { type: 'button', class: 'chip' + (k === announceAudience ? ' on' : ''),
+            'aria-pressed': String(k === announceAudience), text: t, onclick: () => { announceAudience = k; draw(); } }))),
+          h('article', { class: 'card stack pubcard' }, h('strong', { text: mail.subject }), h('div', { class: 'pre', text: mail.body })))));
+  };
+  draw();
+  return box;
 }
 
 // ---------- Prüfer-Modus ----------
@@ -1642,8 +1861,6 @@ const SECTION_KEYS = {
   'Allgemein': [['General:Company', 'Firmenname'], ['General:Language', 'Sprache'], ['General:TimeZone', 'Zeitzone'], ['General:BaseUrl', 'Adresse des Tools für Links in E-Mails']],
   'E-Mail': [['Mail:Host', 'SMTP-Server'], ['Mail:Port', 'Port'], ['Mail:Ssl', 'Verschlüsselt (ja/nein)'], ['Mail:From', 'Absender'], ['Mail:PickupDirectory', 'Oder: Ablageordner statt SMTP']],
   'Kalender': [['Calendar:MaintenanceDays', 'Wartungstage (z. B. Sa, So)']],
-  'Assistent': [['Assistant:Url', 'Adresse des Sprachmodell-Servers'], ['Assistant:Model', 'Modellname']],
-  'Heat-Anbindung': [['Heat:Url', 'Adresse des Heat-Servers'], ['Heat:Account', 'Dienstkonto'], ['Heat:IntervalMinutes', 'Abgleich alle … Minuten']],
   'Import': [['Import:Sure', 'Ampel grün ab (%)'], ['Import:Check', 'Ampel gelb ab (%)']],
   'Archiv': [['Archive:Years', 'Aufbewahrung in Jahren'], ['Archive:Format', 'Format']],
 };
@@ -1651,7 +1868,6 @@ const SECTION_HINTS = {
   'Allgemein': 'Die Adresse brauchen E-Mails an Empfänger und Prüfer-Links, z. B. https://release.firma.ch. Leer: die Adresse, unter der Sie gerade arbeiten.',
   'E-Mail': 'Ohne SMTP-Server zeigt das Tool die persönlichen Links zum Kopieren an. Ein Ablageordner legt jede Mail als Datei ab, die Ihr Mailserver abholt.',
   'Kalender': 'An diesen Wochentagen schlägt der Kalender Einführungen vor. Freeze-Fenster und Termine pflegen Sie direkt im Kalender.',
-  'Assistent': 'Der Assistent schlägt Texte für Fachbereich und Management vor. Er braucht einen eigenen Server mit OpenAI-kompatibler Schnittstelle im Firmennetz (z. B. Ollama oder vLLM, Adresse wie http://llm.intern:11434/v1). Es gehen keine Daten ins Internet. Leer: Assistent aus.',
 };
 let settingsSection = 'Allgemein';
 async function settingsPage() {
@@ -1660,7 +1876,7 @@ async function settingsPage() {
   const show = async (s) => {
     settingsSection = s;
     side.replaceChildren(...SECTIONS.map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
-    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : keySection(s))); }
+    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Assistent' ? assistantSection() : s === 'Heat-Anbindung' ? heatSection() : keySection(s))); }
     catch (e) { fail(e); }
   };
   setPage(head('', 'Einstellungen', 'Alles, was ein Administrator einrichtet, an einem Ort. Jede Änderung steht im Audit-Trail.'), h('div', { class: 'settings' }, side, content));
@@ -1675,9 +1891,167 @@ async function keySection(name) {
   return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/settings', 'PUT', Object.fromEntries(inputs.filter(([k]) => k !== 'Archive:Format').map(([k, , i]) => [k, i.value]))); toast('Gespeichert.'); } catch (e) { fail(e); } } },
     h('h2', { text: name }), ...inputs.map(([k, l, i]) => field(l + ' (' + all[k].source + ')', i)),
-    name === 'Heat-Anbindung' ? h('p', { class: 'muted', text: 'Der Abgleich mit Heat selbst folgt in einer späteren Version. Die Angaben hier sind schon gespeichert.' }) : null,
     SECTION_HINTS[name] ? h('p', { class: 'muted', text: SECTION_HINTS[name] }) : null,
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
+}
+
+async function assistantSection() {
+  const all = await loadSettings();
+  let pick = all['Assistant:Provider'].value;
+  const P = [['Claude', 'Claude (Anthropic), empfohlen', 'Über das Firmenkonto in der Claude Console. Jede Person hinterlegt ihren eigenen Schlüssel.'],
+    ['AzureOpenAI', 'Azure OpenAI', 'Über die Azure-OpenAI-Ressource im Azure-Mandanten der Firma. Jede Person hinterlegt ihren eigenen Schlüssel.'],
+    ['OpenAI', 'OpenAI', 'Nur mit der Organisation der Firma (Organisations-ID). Jede Person hinterlegt ihren eigenen Schlüssel.'],
+    ['Lokal', 'Sprachmodell im eigenen Netz', 'Eigener Server mit OpenAI-kompatibler Schnittstelle (z. B. Ollama oder vLLM). Es gehen keine Daten ins Internet, es braucht keine Schlüssel.']];
+  const url = h('input', { value: all['Assistant:Url'].value }), model = h('input', { value: all['Assistant:Model'].value }), org = h('input', { value: all['Assistant:OpenAIOrg'].value, placeholder: 'org-…' });
+  const box = h('div', { class: 'stack' }), extra = h('div', { class: 'stack' });
+  const draw = () => {
+    box.replaceChildren(...P.map(([k, t, d]) => h('label', { class: 'choice' + (k === pick ? ' on' : '') },
+      h('input', { type: 'radio', name: 'prov', value: k, checked: k === pick, onchange: () => { pick = k; draw(); } }), h('span', null, h('strong', { text: t }), h('br'), h('span', { class: 'muted', text: d })))));
+    url.placeholder = pick === 'Lokal' ? 'http://llm.intern:11434/v1' : 'https://firma.openai.azure.com';
+    model.placeholder = pick === 'Claude' ? 'claude-opus-5-5' : pick === 'Lokal' ? 'llama3.1' : '';
+    extra.replaceChildren(...[
+      pick === 'Lokal' || pick === 'AzureOpenAI' ? field(pick === 'Lokal' ? 'Adresse des Sprachmodell-Servers (leer: Assistent aus)' : 'Adresse der Azure-OpenAI-Ressource', url) : null,
+      field(pick === 'AzureOpenAI' ? 'Name der Bereitstellung (Deployment)' : 'Modellname', model),
+      pick === 'OpenAI' ? field('Organisations-ID der Firma', org) : null,
+      pick !== 'Lokal' ? h('div', { class: 'msg warn' }, h('strong', { text: 'Nur Firmenkonten. ' }),
+        'Private Konten bei KI-Anbietern sind nicht erlaubt. Es gibt keinen gemeinsamen Schlüssel: Jede Person hinterlegt unter «Mein Konto» den Schlüssel ihres eigenen Firmenkontos. Niemand, auch kein Administrator, kann den Schlüssel einer anderen Person sehen oder benutzen. ',
+        'Die Texte eines Eintrags gehen beim Formulieren an den Anbieter. Klären Sie vorher mit Datenschutz und Compliance, ob das für Ihre Daten zulässig ist.') : null].filter(Boolean));
+  };
+  draw();
+  return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
+    try { await api('/api/settings', 'PUT', { 'Assistant:Provider': pick, 'Assistant:Url': url.value, 'Assistant:Model': model.value, 'Assistant:OpenAIOrg': org.value }); assistantOn = null; toast('Gespeichert.'); } catch (e) { fail(e); } } },
+    h('h2', { text: 'Assistent' }), h('p', { class: 'muted', text: 'Der Assistent schlägt Texte für Fachbereich und Management vor. Nichts wird ohne «Übernehmen» gespeichert.' }),
+    h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Welches Sprachmodell formuliert?' }), box), extra,
+    h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
+}
+
+// ---------- Heat-Anbindung (Ivanti Service Manager) ----------
+// Muss zur Prüfung in Domain/Heat.cs (HeatSettings.HostProblem) passen; der Server prüft trotzdem.
+function heatHostProblem(variant, host) {
+  if (!host) return null;
+  if (host.includes('://')) return 'Bitte nur den Servernamen eingeben, ohne https://.';
+  if (/[\/?# @\\]/.test(host)) return 'Bitte nur den Servernamen eingeben, ohne Pfad.';
+  if (!/^[a-z0-9.-]+(:\d{1,5})?$/i.test(host)) return 'Das ist kein gültiger Servername.';
+  if (variant === 'Cloud' && !/\.ivanticloud\.com$/i.test(host.split(':')[0])) return 'Eine Ivanti-Cloud-Adresse endet auf .ivanticloud.com, z. B. firma.ivanticloud.com.';
+  return null;
+}
+const HEAT_CHECKLIST = [
+  'Ein eigenes Konto anlegen, z. B. «svc-releasemaster». Kein persönliches Konto.',
+  'Diesem Konto eine Rolle geben, die nur lesen darf: Change-Requests mit Status. Kein Schreiben, keine Admin-Rechte.',
+  'Im Configuration Console unter «Security Controls › API Keys» eine REST-API-Schlüsselgruppe anlegen (falls keine besteht) und darin einen API-Schlüssel für dieses Konto und diese Rolle erzeugen.',
+  'Den Schlüssel auf die IP-Adresse des Release-Master-Servers beschränken.',
+  'Den Schlüssel (Reference ID) sicher übergeben, nicht im Klartext per E-Mail.',
+  'Ein Ablaufdatum festlegen und den Schlüssel regelmässig erneuern, z. B. alle 12 Monate.',
+];
+let heatTab = 'api';
+async function heatSection() {
+  const st = await api('/api/heat');
+  const w = { variant: st.variant, host: st.host, key: '', interval: String(st.intervalMinutes), approved: st.approvedStatuses, step: 1, test: null };
+  const wrap = h('div', { class: 'stack' });
+  const last = st.runs[0];
+  const status = !st.active ? h('div', { class: 'msg warn', role: 'status', text: 'Nicht eingerichtet. Das Gate «Heat-Changes vom CAB genehmigt» ist inaktiv, bis ein Schlüssel hinterlegt oder ein Export importiert ist.' })
+    : h('div', { class: 'card row' }, last ? pill(last.ok ? 'Letzter Abgleich erfolgreich' : 'Letzter Abgleich fehlgeschlagen', last.ok ? 'ok' : 'bad') : pill('Noch kein Abgleich', 'warn'),
+      h('span', { class: 'grow', text: [last && dt(last.ts), last && last.source, last && last.message, st.changes + ' Changes gespeichert'].filter(Boolean).join(' · ') }),
+      st.hasKey ? h('button', { type: 'button', class: 'btn s', text: 'Jetzt abgleichen', onclick: async () => { try { const x = await api('/api/heat/sync', 'POST'); toast(x.message); show(); } catch (e) { fail(e); } } }) : null);
+  const keyWarn = st.keyUnreadable ? note('Der gespeicherte Schlüssel lässt sich auf diesem Server nicht entschlüsseln (z. B. nach einem Umzug). Bitte neu eingeben.', 'bad') : null;
+  const tabs = h('div', { class: 'tabs', role: 'tablist' });
+  const body = h('div', { class: 'stack' });
+  const show = async () => { try { settingsSection = 'Heat-Anbindung'; wrap.replaceWith(await heatSection()); } catch (e) { fail(e); } };
+
+  const drawTabs = () => {
+    tabs.replaceChildren(...[['api', 'API-Schlüssel (empfohlen)'], ['export', 'Ohne Zugang: Export importieren']].map(([k, t]) =>
+      h('button', { type: 'button', role: 'tab', class: k === heatTab ? 'on' : '', 'aria-selected': String(k === heatTab), text: t, onclick: () => { heatTab = k; drawTabs(); draw(); } })));
+  };
+
+  const stepList = () => h('ol', { class: 'steps', 'aria-label': 'Schritte' }, ...['Adresse', 'Zugang einrichten', 'Schlüssel', 'Verbindung testen'].map((t, i) =>
+    h('li', { 'aria-current': i + 1 === w.step ? 'step' : null }, h('span', { class: 'num' + (i + 1 === w.step ? '' : i + 1 < w.step ? ' done' : ' todo'), text: i + 1 < w.step ? '✓' : String(i + 1) }),
+      h('span', { class: 'heat-step' + (i + 1 === w.step ? ' on' : ''), text: t }))));
+
+  const stepOne = () => {
+    const msg = h('div', { role: 'status' });
+    const host = h('input', { id: 'heat-host', value: w.host, placeholder: w.variant === 'Cloud' ? 'firma.ivanticloud.com' : 'heat.firma.ch', autocomplete: 'off', spellcheck: 'false' });
+    const check = () => { w.host = host.value.trim().toLowerCase().replace(/\.$/, ''); const p = heatHostProblem(w.variant, w.host);
+      msg.replaceChildren(p ? h('span', { class: 'bad-text', text: p }) : w.host ? h('span', { class: 'ok-text', text: '✓ Format passt.' })
+        : h('span', { class: 'muted', text: w.variant === 'Cloud' ? 'Nur der Host, ohne https:// und ohne Pfad. Endet auf .ivanticloud.com.' : 'Nur der Servername, z. B. heat.firma.ch, optional mit Port. https:// wird ergänzt.' })); };
+    host.addEventListener('input', check); check();
+    const V = [['Cloud', 'Cloud', 'Ivanti Neurons for ITSM, Adresse wie firma.ivanticloud.com. Der API-Schlüssel ist immer verfügbar.'],
+      ['Server', 'Eigener Server (On-Premises)', 'Ivanti Service Manager ab Version 2017.3. Ältere Heat-Versionen haben keine REST-Schnittstelle: dann «Ohne Zugang: Export importieren» nutzen.']];
+    return [h('h2', { text: '1 · Welche Ivanti-Variante und welche Adresse?' }),
+      h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Wo läuft Heat?' }), ...V.map(([k, t, d]) => h('label', { class: 'choice' + (k === w.variant ? ' on' : '') },
+        h('input', { type: 'radio', name: 'heat-variant', value: k, checked: k === w.variant, onchange: () => { w.variant = k; draw(); } }),
+        h('span', null, h('strong', { text: t }), h('br'), h('span', { class: 'muted', text: d }))))),
+      field(w.variant === 'Cloud' ? 'Adresse Ihrer Ivanti-Cloud' : 'Adresse des Ivanti-Servers', host), msg,
+      w.variant === 'Server' ? h('p', { class: 'muted', text: 'Der Release-Master-Server muss Ivanti über HTTPS erreichen und dessen Zertifikat vertrauen. Bei einem firmeneigenen Zertifikat das Stammzertifikat auf dem Release-Master-Server installieren.' }) : null];
+  };
+
+  const stepTwo = () => [h('h2', { text: '2 · Das muss der Ivanti-Admin tun' }),
+    h('p', { class: 'muted', text: 'Diese Liste können Sie an den Ivanti-Admin weitergeben. Danach braucht Release Master nur noch den Schlüssel.' }),
+    h('ol', { class: 'stack plain-ol' }, ...HEAT_CHECKLIST.map(t => h('li', { text: t }))),
+    h('p', { class: 'muted', text: 'Release Master liest nur Change-Requests und ihren Status. Es schreibt nie etwas nach Heat.' }),
+    h('div', null, h('button', { type: 'button', class: 'btn s', text: 'Liste kopieren', onclick: async () => {
+      try { await navigator.clipboard.writeText('Heat-Zugang für Release Master (nur lesen)\n' + HEAT_CHECKLIST.map((t, i) => (i + 1) + '. ' + t).join('\n')); toast('Kopiert.'); } catch { toast('Kopieren ist hier nicht möglich. Bitte markieren und kopieren.', 'warn'); } } }))];
+
+  const stepThree = () => {
+    const key = h('input', { id: 'heat-key', type: 'password', value: w.key, autocomplete: 'new-password', placeholder: st.hasKey ? 'Gespeichert. Leer lassen, um ihn zu behalten.' : 'Reference ID einfügen', oninput: () => { w.key = key.value.trim(); } });
+    const interval = h('input', { type: 'number', min: '5', max: '1440', value: w.interval, class: 'narrow', oninput: () => { w.interval = interval.value; } });
+    const approved = h('input', { value: w.approved, oninput: () => { w.approved = approved.value; } });
+    return [h('h2', { text: '3 · Schlüssel hinterlegen' }),
+      field('API-Schlüssel (Reference ID)', key),
+      h('div', { class: 'msg info', text: 'Der Schlüssel wird verschlüsselt gespeichert und nie mehr angezeigt, auch nicht Administratoren. Er kann nur ersetzt oder entfernt werden. Beides steht im Audit-Trail.' }),
+      h('div', { class: 'grid2' }, field('Abgleich alle … Minuten', interval), field('Als genehmigt gelten diese Heat-Status', approved)),
+      h('p', { class: 'muted', text: 'Die Status heissen in jedem Heat etwas anders. Tragen Sie die Status ein, die bei Ihnen nach dem CAB-Entscheid kommen, getrennt mit Komma. Vorgabe: Approved, Scheduled, Implemented.' }),
+      st.hasKey ? h('div', null, h('button', { type: 'button', class: 'btn s danger', text: 'Gespeicherten Schlüssel entfernen', onclick: async () => {
+        try { await api('/api/heat', 'PUT', { removeKey: true }); toast('Schlüssel entfernt. Der Abgleich ist aus.'); show(); } catch (e) { fail(e); } } })) : null];
+  };
+
+  const stepFour = () => {
+    const out = h('div', { class: 'stack', 'aria-live': 'polite' });
+    const drawTest = () => out.replaceChildren(...(w.test ? [
+      ...w.test.checks.map(c => h('div', { class: 'msg ' + (c.state === 'ok' ? 'ok' : c.state === 'bad' ? 'bad' : 'info') },
+        h('strong', { text: (c.state === 'ok' ? '✓ ' : c.state === 'bad' ? '✕ ' : '– ') + c.title }), h('div', { text: c.detail }))),
+      w.test.ok ? h('div', { class: 'msg ok', role: 'status', text: 'Verbindung steht. Mit «Speichern und aktivieren» wird der Abgleich eingeschaltet, und das Gate «Heat-Changes vom CAB genehmigt» zählt ab dann.' }) : null] : []));
+    drawTest();
+    return [h('h2', { text: '4 · Verbindung testen' }),
+      h('p', { class: 'muted', text: 'Der Test ruft die Adresse auf, prüft den Schlüssel und liest einen Change-Request zur Probe. Es wird nichts gespeichert und nichts nach Heat geschrieben.' }),
+      h('div', null, h('button', { type: 'button', class: 'btn', text: 'Verbindung testen', onclick: async (ev) => {
+        ev.target.disabled = true; ev.target.textContent = 'Teste …';
+        try { w.test = await api('/api/heat/test', 'POST', { variant: w.variant, host: w.host, apiKey: w.key || null }); drawTest(); } catch (e) { fail(e); }
+        finally { ev.target.disabled = false; ev.target.textContent = 'Verbindung testen'; } } })), out];
+  };
+
+  const draw = () => {
+    if (heatTab === 'export') { body.replaceChildren(exportPart()); return; }
+    const parts = [stepOne, stepTwo, stepThree, stepFour][w.step - 1]();
+    const back = h('button', { type: 'button', class: 'btn', text: 'Zurück', disabled: w.step === 1, onclick: () => { w.step--; draw(); } });
+    const next = h('button', { type: 'button', class: 'btn p', text: w.step === 4 ? 'Speichern und aktivieren' : 'Weiter', onclick: async () => {
+      if (w.step === 1) { const p = !w.host ? 'Bitte die Adresse eingeben.' : heatHostProblem(w.variant, w.host); if (p) { toast(p, 'bad'); return; } }
+      if (w.step === 3 && !w.key && !st.hasKey) { toast('Bitte den API-Schlüssel eingeben.', 'bad'); return; }
+      if (w.step < 4) { w.step++; draw(); return; }
+      try { await api('/api/heat', 'PUT', { variant: w.variant, host: w.host, apiKey: w.key || null, intervalMinutes: Number(w.interval), approvedStatuses: w.approved });
+        toast(w.test && w.test.ok ? 'Gespeichert. Der Abgleich läuft ab jetzt.' : 'Gespeichert. Der Verbindungstest war noch nicht erfolgreich.', w.test && w.test.ok ? 'ok' : 'warn'); show(); } catch (e) { fail(e); } } });
+    body.replaceChildren(h('div', { class: 'heat-wiz' }, stepList(), h('div', { class: 'card stack' }, ...parts, h('div', { class: 'row heat-nav' }, back, next))));
+  };
+
+  const exportPart = () => {
+    const file = h('input', { type: 'file', accept: '.csv,.xlsx', 'aria-label': 'Export-Datei auswählen' });
+    return h('div', { class: 'card stack' }, h('h2', { text: 'Notlösung: Export aus Heat importieren' }),
+      h('p', { text: 'Ohne Schlüssel und ohne Zugang. Eine berechtigte Person exportiert die Changes mit dem eigenen Heat-Konto und lädt die Datei hier hoch.' }),
+      h('ol', { class: 'stack plain-ol' },
+        h('li', { text: 'In Heat die Liste der Changes mit den Spalten «ChangeNumber» und «Status» (optional «Subject») als CSV oder Excel exportieren.' }),
+        h('li', { text: 'Die Datei hier auswählen. Bestehende Changes werden aktualisiert, neue ergänzt.' }),
+        h('li', { text: 'Das Gate rechnet mit diesem Stand. Datei, Person und jeder geänderte Status stehen im Audit-Trail.' })),
+      note('Der Stand ist nur so aktuell wie der letzte Export. Ist er älter als 24 Stunden, ist das Gate nicht erfüllt, bis ein neuer Export importiert ist.'),
+      h('div', { class: 'row' }, file, h('button', { type: 'button', class: 'btn p', text: 'Importieren', onclick: async () => {
+        const f = file.files[0]; if (!f) { toast('Bitte eine Datei wählen.', 'bad'); return; }
+        try { const x = await api('/api/heat/import?name=' + encodeURIComponent(f.name), 'POST', undefined, f);
+          toast(x.count + ' Changes übernommen, ' + x.changed + ' mit neuem Status.'); show(); } catch (e) { fail(e); } } })));
+  };
+
+  drawTabs(); draw();
+  wrap.append(h('div', { class: 'card stack' }, h('h2', { text: 'Heat-Anbindung' }),
+    h('p', { text: 'Release Master liest die Changes aus Heat (Ivanti Service Manager) nur lesend und speichert ihren Status. Damit wird das Gate «Heat-Changes vom CAB genehmigt» aktiv. Jede Einrichtung und jeder geänderte Status steht im Audit-Trail.' })),
+    status, keyWarn, tabs, body);
+  return wrap;
 }
 
 async function authSection() {
@@ -1786,16 +2160,19 @@ async function usersSection() {
 
 // ---------- Anleitung ----------
 function helpPage() {
-  const steps = [['Release anlegen', 'In «Alle Releases» ein Release für einen Kunden erfassen. Es startet als Entwurf und wird zum aktuellen Release in der Seitenleiste.'],
-    ['Einträge sammeln', 'Einträge auf dem Board von Hand erfassen oder unter «Import» bestehende Word-, Excel- und CSV-Dateien einspielen. Die Import-Vorschau zeigt mit einer Ampel, wie sicher jeder Eintrag erkannt wurde.'],
+  const steps = [['Release anlegen', 'Unter «Releases» ein Release für einen Kunden erfassen. Es startet als Entwurf und wird zum aktuellen Release in der Seitenleiste.'],
+    ['Einträge sammeln', 'Einträge auf dem Board von Hand erfassen oder unter «Bibliothek» mit «Importieren» bestehende Word-, Excel- und CSV-Dateien einspielen. Die Import-Vorschau zeigt mit einer Ampel, wie sicher jeder Eintrag erkannt wurde.'],
     ['Auf dem Board bearbeiten', 'Ein Klick auf eine Karte öffnet rechts das Detail-Panel mit den Texten für IT, Fachbereich und Management, dem Überblick und den Kommentaren. Mit @Benutzername holen Sie Kolleginnen und Kollegen dazu. Ist ein Assistent eingerichtet, schlägt er die Texte für Fachbereich und Management vor.'],
     ['Einführung planen', 'Im Kalender sehen Sie Freeze-Fenster, Wartungstage und andere Releases. Wählen Sie ein Datum, prüft das Tool Konflikte, bevor Sie das Release verschieben.'],
     ['Gates erfüllen', 'Das Cockpit zeigt, was vor dem Go erfüllt sein muss: vollständige Einträge, getesteter Rollback bei hohem Risiko, geprüfte Einträge, kein Freeze am Einführungstag und Texte für alle Zielgruppen. «Was jetzt zu tun ist» nennt, wer was erledigen muss.'],
     ['Go oder No-Go', 'Sind alle Gates grün, erteilt eine Person mit der Rolle Freigeber das Go. Das versiegelt die Fassung mit einem Prüfwert. Wer mitgeschrieben hat, darf je nach Einstellung unter «Freigabe» nicht oder nur mit Begründung freigeben. Ein No-Go braucht eine Begründung.'],
     ['Verteilen und Kenntnisnahme', 'Unter «Verteilen» erfassen Sie Empfänger je Zielgruppe. Jede Person erhält einen eigenen Link, liest ihre Fassung ohne Anmeldung, bestätigt «gelesen und verstanden» oder stellt eine Frage. Das Cockpit zählt die Bestätigungen.'],
+    ['Vorankündigen', 'Unter «Verteilen» tragen Sie das Wartungsfenster ein und schalten die Vorankündigung 7 und 1 Tag vorher ein. Die App schreibt den Text selbst und schickt bei einem neuen Termin eine Korrektur.'],
+    ['Go-Live-Tag', 'Im Tab «Go-Live» planen Sie den Ablauf mit Uhrzeit, Person und Point of no Return, übernehmen ihn auf Wunsch aus einem früheren Release und haken ihn am Einführungstag ab. Ein Rollback braucht einen Grund. Empfänger sehen den Stand über ihren Link.'],
+    ['Nachbetrachtung', 'Am Tag nach der Einführung erscheint im Cockpit die Nachbetrachtung: Ergebnis, was nicht wie geplant lief, und eine Lehre. Erst danach lässt sich das Release archivieren. Die Lehre zeigt das Cockpit bei späteren Releases derselben Applikation.'],
     ['Nachweisen', 'Im Prüfer-Modus prüfen Sie Siegel und Audit-Kette, laden das Nachweis-Paket als ZIP und sehen mit der Zeitreise jeden früheren Stand. Externe Prüfer erhalten einen befristeten Lese-Link.']];
   const faq = [['Warum ist «Go erteilen» gesperrt?', 'Neben dem Knopf steht der Grund: offene Gates, fehlende Rolle Freigeber oder Sie haben selbst an diesem Release geschrieben.'],
-    ['Wie übernehme ich unsere Applikationsliste?', 'Unter «Applikationen» auf «Aus Excel oder Word importieren» klicken. Sie wählen das Tabellenblatt oder die Tabelle im Word-Dokument, ordnen die Spalten zu und sehen vor dem Speichern, was neu ist und was sich ändert. Name und Kunde erkennen eine Applikation wieder, ein zweiter Import aktualisiert also statt doppelt anzulegen. Im Cockpit verknüpfen Sie ein Release mit den betroffenen Applikationen.'],
+    ['Wie übernehme ich unsere Applikationsliste?', 'Unter «Bibliothek», Tab «Applikationen», auf «Aus Excel oder Word importieren» klicken. Sie wählen das Tabellenblatt oder die Tabelle im Word-Dokument, ordnen die Spalten zu und sehen vor dem Speichern, was neu ist und was sich ändert. Name und Kunde erkennen eine Applikation wieder, ein zweiter Import aktualisiert also statt doppelt anzulegen. Im Cockpit verknüpfen Sie ein Release mit den betroffenen Applikationen.'],
     ['Kann ich eine ganze Datei mit allen Blättern übernehmen?', 'Ja. Beim Import wählen Sie je Blatt oder Word-Tabelle das Ziel: Applikationsliste, eigene Liste (z. B. Server, alle Spalten), Formular (Tabellen mit nur einer Zeile, etwa Unterzeichnungen) oder überspringen. Alles wird in einem Schritt gespeichert und steht danach unter «Listen».'],
     ['Wie entferne ich eine geladene Datei wieder?', 'Im ersten Schritt neben dem Dateinamen auf «Datei entfernen» klicken, in den weiteren Schritten auf «Abbrechen und Datei entfernen». Gespeichert wird erst mit «Alles speichern».'],
     ['Wie finde ich schnell etwas?', 'Strg K (auf dem Mac Cmd K) öffnet die Suche. Sie findet Releases, Einträge des aktuellen Release und alle Seiten. Pfeiltasten und Enter genügen.'],
@@ -1803,8 +2180,8 @@ function helpPage() {
     ['Wie lösche ich ein Release?', 'Im Cockpit mit «Entwurf löschen …», als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Das geht nur, solange das Release nie versiegelt wurde. Versiegelte Releases bleiben als Nachweis erhalten und lassen sich archivieren.'],
     ['Kann ich eine freigegebene Fassung korrigieren?', 'Die versiegelte Fassung bleibt unverändert im Archiv. Eine Korrektur öffnet das Release wieder und braucht ein neues Go. «Änderungen seit Freigabe» zeigt den Unterschied.'],
     ['Was geht per E-Mail hinaus?', 'Nur der persönliche Link für die Empfänger, wenn ein SMTP-Server eingerichtet ist. Ohne Mailserver zeigt das Tool die Links zum Kopieren.'],
-    ['Verlassen Daten unser Netz?', 'Nein. Die App läuft auf Ihrem Server mit eigener Datenbank. Import und Assistent arbeiten nur mit Servern in Ihrem Netz.'],
-    ['Wo stelle ich Anmeldung, E-Mail oder den Assistenten ein?', 'Unter «Einstellungen» unten in der Seitenleiste. Sie sind nur für Administratoren sichtbar.']];
+    ['Verlassen Daten unser Netz?', 'Nur wenn Sie es so einrichten. Die App läuft auf Ihrem Server mit eigener Datenbank. Der Import arbeitet nur in Ihrem Netz. Den Assistenten richtet Ihr Administrator ein: entweder im eigenen Netz oder über das Firmenkonto eines KI-Anbieters wie Claude. Dann gehen die Texte des Eintrags, den Sie formulieren lassen, an diesen Anbieter.'],
+    ['Wo stelle ich Anmeldung, E-Mail oder den Assistenten ein?', 'Unter «Einstellungen» in der Seitenleiste. Sie sind nur für Administratoren sichtbar. Anleitung, Konto und Abmelden finden Sie im Menü unter Ihrem Namen.']];
   setPage(head('', 'So funktioniert Release Master', 'Vom ersten Eintrag bis zum Nachweis für die Revision in acht Schritten.'),
     h('div', { class: 'two' },
       h('ol', { class: 'steps' }, ...steps.map(([t, d], i) => h('li', { class: 'card' }, h('span', { class: 'num', 'aria-hidden': 'true', text: i + 1 }), h('div', null, h('h2', { text: t }), h('p', { text: d }))))),
