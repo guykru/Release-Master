@@ -1,0 +1,277 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Authentication;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.DataProtection;
+
+namespace ReleaseMaster.Domain;
+
+/// <summary>
+/// Einstellungen der Heat-Anbindung (Ivanti Service Manager, Cloud oder eigener Server). Der API-Schlüssel ist hier im
+/// Klartext, gespeichert wird er mit Data Protection geschützt und nie an den Browser zurückgegeben.
+/// </summary>
+public sealed record HeatSettings(string Variant, string Host, string? ApiKey, bool KeyUnreadable, int IntervalMinutes, string[] ApprovedStatuses)
+{
+    public const string Cloud = "Cloud", Server = "Server";
+    public const string Purpose = "ReleaseMaster.Heat.ApiKey";
+    public const string KeyVariant = "Heat:Variant", KeyHost = "Heat:Url", KeyApiKey = "Heat:ApiKey",
+        KeyInterval = "Heat:IntervalMinutes", KeyApproved = "Heat:ApprovedStatuses";
+    public const string DefaultApproved = "Approved, Scheduled, Implemented";
+
+    public bool Configured => Host.Length > 0 && ApiKey is not null;
+
+    public static HeatSettings Load(Db db, IDataProtectionProvider dp)
+    {
+        var v = db.Query("SELECT key, value FROM settings WHERE key LIKE 'Heat:%'", r => (r.GetString(0), r.GetString(1)))
+            .ToDictionary(x => x.Item1, x => x.Item2);
+        string? key = null;
+        var stored = v.GetValueOrDefault(KeyApiKey) ?? "";
+        if (stored.Length > 0)
+        {
+            try { key = dp.CreateProtector(Purpose).Unprotect(stored); }
+            catch (System.Security.Cryptography.CryptographicException) { key = null; }
+        }
+        return new HeatSettings(
+            v.GetValueOrDefault(KeyVariant) == Server ? Server : Cloud,
+            v.GetValueOrDefault(KeyHost) ?? "",
+            key, key is null && stored.Length > 0,
+            int.TryParse(v.GetValueOrDefault(KeyInterval), out var m) && m is >= 5 and <= 1440 ? m : 15,
+            ParseStatuses(v.GetValueOrDefault(KeyApproved) ?? DefaultApproved));
+    }
+
+    public static string[] ParseStatuses(string s) =>
+        s.Split((char[])[',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    /// <summary>Prüft die Adresse: nur der Host (optional mit Port), ohne https:// und ohne Pfad. Gibt die Fehlermeldung zurück oder null.</summary>
+    public static string? HostProblem(string variant, string host)
+    {
+        if (host.Length == 0) return null;
+        if (host.Contains("://", StringComparison.Ordinal)) return "Bitte nur den Servernamen eingeben, ohne https://.";
+        if (host.IndexOfAny(['/', '?', '#', ' ', '@', '\\']) >= 0) return "Bitte nur den Servernamen eingeben, ohne Pfad.";
+        if (host.Length > 253 || Uri.CheckHostName(host.Split(':')[0]) == UriHostNameType.Unknown
+            || (host.Contains(':') && !(host.Split(':') is [_, var p] && int.TryParse(p, out var port) && port is > 0 and < 65536)))
+            return "Das ist kein gültiger Servername.";
+        if (variant == Cloud && !host.Split(':')[0].EndsWith(".ivanticloud.com", StringComparison.OrdinalIgnoreCase))
+            return "Eine Ivanti-Cloud-Adresse endet auf .ivanticloud.com, z. B. firma.ivanticloud.com.";
+        return null;
+    }
+
+    /// <summary>Ticketnummern aus dem Feld «Heat-Ticket», z. B. «CHG 4711» oder «4711, 4712». Nur Zahlen ab drei Stellen.</summary>
+    public static string[] Numbers(string reference) =>
+        Regex.Matches(reference ?? "", @"\d{3,10}").Select(m => m.Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
+}
+
+/// <summary>Ein Schritt des Verbindungstests.</summary>
+public sealed record HeatCheck(string Id, string State, string Title, string Detail);
+
+/// <summary>Ergebnis eines Tests oder Abgleichs.</summary>
+public sealed record HeatResult(bool Ok, HeatCheck[] Checks, int Count);
+
+/// <summary>Ein Change aus Heat, wie Release Master ihn speichert.</summary>
+public sealed record HeatChange(string Number, string Status, string Subject);
+
+/// <summary>
+/// Liest Changes aus Ivanti Service Manager über die REST-Schnittstelle (OData), nur lesend.
+/// Anmeldung mit API-Schlüssel: <c>Authorization: rest_api_key=…</c>. Den Schlüssel gibt es in Ivanti ab 2017.3,
+/// in der Cloud immer. Ältere Server haben keine REST-Schnittstelle; dort bleibt der Export als Weg.
+/// </summary>
+public sealed class HeatClient(HttpClient http)
+{
+    public const string Fields = "ChangeNumber,Status,Subject";
+
+    private static HttpRequestMessage Get(string host, string key, string query)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, $"https://{host}/api/odata/businessobject/changes?{query}");
+        req.Headers.TryAddWithoutValidation("Authorization", "rest_api_key=" + key);
+        req.Headers.TryAddWithoutValidation("Accept", "application/json");
+        return req;
+    }
+
+    private static HeatCheck Ok(string id, string title, string detail) => new(id, "ok", title, detail);
+    private static HeatCheck Bad(string id, string title, string detail) => new(id, "bad", title, detail);
+    private static HeatCheck Skip(string id, string title) => new(id, "skip", title, "Wird nicht geprüft, solange der Schritt davor fehlschlägt.");
+
+    /// <summary>Prüft Adresse, Schlüssel und Leserecht mit einer einzigen Abfrage. Schreibt nichts.</summary>
+    public async Task<HeatResult> Test(string host, string key, CancellationToken ct)
+    {
+        HttpResponseMessage res;
+        try { res = await http.SendAsync(Get(host, key, "$top=1&$select=" + Fields), ct); }
+        catch (Exception x) when (x is HttpRequestException or TaskCanceledException or AuthenticationException)
+        {
+            var why = x is TaskCanceledException ? "Keine Antwort innerhalb der Wartezeit."
+                : x.InnerException is AuthenticationException || x is AuthenticationException
+                    ? "Das HTTPS-Zertifikat des Servers wird nicht vertraut. Bei einem eigenen Server das Stammzertifikat der Firma auf dem Release-Master-Server installieren."
+                    : "Der Server antwortet nicht. Adresse prüfen und ob der Release-Master-Server Ivanti über HTTPS (Port 443) erreichen darf.";
+            return new HeatResult(false, [Bad("addr", "Adresse nicht erreichbar", why), Skip("key", "Schlüssel"), Skip("perm", "Rechte")], 0);
+        }
+        using (res)
+        {
+            var addr = Ok("addr", "Adresse erreichbar", "Der Server antwortet über HTTPS, das Zertifikat ist gültig.");
+            switch (res.StatusCode)
+            {
+                case HttpStatusCode.Unauthorized:
+                    return new HeatResult(false, [addr, Bad("key", "Schlüssel abgelehnt",
+                        "Ivanti kennt diesen Schlüssel nicht, er ist abgelaufen oder auf eine andere IP-Adresse beschränkt. Der Ivanti-Admin soll Schlüssel, Schlüsselgruppe und IP-Beschränkung prüfen."),
+                        Skip("perm", "Rechte")], 0);
+                case HttpStatusCode.Forbidden:
+                    return new HeatResult(false, [addr, Ok("key", "Schlüssel gültig", "Ivanti hat den Schlüssel angenommen."), Bad("perm", "Recht fehlt",
+                        "Die Rolle des Schlüssels darf Change-Requests nicht lesen. Der Ivanti-Admin soll der Rolle das Leserecht auf «Change» geben.")], 0);
+                case HttpStatusCode.NotFound:
+                    return new HeatResult(false, [Bad("addr", "REST-Schnittstelle nicht gefunden",
+                        "Unter dieser Adresse gibt es keine Ivanti-REST-Schnittstelle. Adresse prüfen. Ältere Heat-Versionen (vor 2017.3) haben keine: Dann den Export unter «Ohne Zugang» nutzen."),
+                        Skip("key", "Schlüssel"), Skip("perm", "Rechte")], 0);
+            }
+            if (!res.IsSuccessStatusCode)
+                return new HeatResult(false, [Bad("addr", "Unerwartete Antwort", $"Ivanti antwortet mit {(int)res.StatusCode} {res.ReasonPhrase}."), Skip("key", "Schlüssel"), Skip("perm", "Rechte")], 0);
+            try
+            {
+                var list = Parse(await res.Content.ReadAsStringAsync(ct));
+                return new HeatResult(true, [addr, Ok("key", "Schlüssel gültig", "Ivanti hat den Schlüssel angenommen."),
+                    Ok("perm", "Rechte reichen", "Change-Requests sind lesbar. Release Master schreibt nie etwas nach Heat.")], list.Count);
+            }
+            catch (JsonException)
+            {
+                return new HeatResult(false, [Bad("addr", "Keine Ivanti-Antwort", "Die Antwort ist kein JSON. Steht vor Ivanti eine Anmeldeseite oder ein Proxy?"), Skip("key", "Schlüssel"), Skip("perm", "Rechte")], 0);
+            }
+        }
+    }
+
+    /// <summary>Liest die genannten Changes, 20 je Abfrage. Wirft <see cref="HeatException"/> bei einem Fehler.</summary>
+    public async Task<List<HeatChange>> Fetch(string host, string key, IReadOnlyCollection<string> numbers, CancellationToken ct)
+    {
+        var all = new List<HeatChange>();
+        foreach (var chunk in numbers.Where(n => n.All(char.IsAsciiDigit)).Chunk(20))
+        {
+            var filter = string.Join(" or ", chunk.Select(n => "ChangeNumber eq " + n));
+            HttpResponseMessage res;
+            try { res = await http.SendAsync(Get(host, key, "$select=" + Fields + "&$top=" + chunk.Length + "&$filter=" + Uri.EscapeDataString(filter)), ct); }
+            catch (Exception x) when (x is HttpRequestException or TaskCanceledException or AuthenticationException) { throw new HeatException("Heat ist nicht erreichbar: " + x.Message); }
+            using (res)
+            {
+                if (!res.IsSuccessStatusCode) throw new HeatException($"Heat antwortet mit {(int)res.StatusCode} {res.ReasonPhrase}. Verbindungstest unter Einstellungen › Heat-Anbindung ausführen.");
+                try { all.AddRange(Parse(await res.Content.ReadAsStringAsync(ct))); }
+                catch (JsonException) { throw new HeatException("Die Antwort von Heat ist kein gültiges JSON."); }
+            }
+        }
+        return all;
+    }
+
+    /// <summary>Liest die OData-Antwort <c>{"value":[{"ChangeNumber":4711,"Status":"Approved","Subject":"…"}]}</c>.</summary>
+    public static List<HeatChange> Parse(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Array) throw new JsonException("value fehlt");
+        var list = new List<HeatChange>();
+        foreach (var item in value.EnumerateArray())
+        {
+            string S(string name) => item.TryGetProperty(name, out var p)
+                ? p.ValueKind == JsonValueKind.Number ? p.GetRawText() : p.ValueKind == JsonValueKind.String ? p.GetString() ?? "" : "" : "";
+            var number = S("ChangeNumber").Split('.')[0].TrimStart('0');
+            if (number.Length > 0) list.Add(new HeatChange(number, S("Status"), S("Subject")));
+        }
+        return list;
+    }
+}
+
+public sealed class HeatException(string message) : Exception(message);
+
+/// <summary>Gespeicherte Heat-Changes und ihr Stand. Grundlage für das Gate «Heat-Changes vom CAB genehmigt».</summary>
+public sealed record HeatState(bool Active, IReadOnlyDictionary<string, string> Status, string[] Approved, DateTime? DataAt, string Source)
+{
+    public static readonly TimeSpan MaxAge = TimeSpan.FromHours(24);
+
+    public static HeatState Load(Db db)
+    {
+        var settings = db.Query("SELECT key, value FROM settings WHERE key IN ('Heat:Url','Heat:ApiKey','Heat:ApprovedStatuses')", r => (r.GetString(0), r.GetString(1)))
+            .ToDictionary(x => x.Item1, x => x.Item2);
+        var rows = db.Query("SELECT number, status, source FROM heat_changes", r => (r.GetString(0), r.GetString(1), r.GetString(2)));
+        var hasApi = settings.GetValueOrDefault("Heat:Url", "").Length > 0 && settings.GetValueOrDefault("Heat:ApiKey", "").Length > 0;
+        var last = db.Query("SELECT ts, source FROM heat_runs WHERE ok=1 ORDER BY id DESC LIMIT 1", r => (r.GetString(0), r.GetString(1))).FirstOrDefault();
+        DateTime? at = last.Item1 is { } ts && DateTime.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var d) ? d : null;
+        return new HeatState(hasApi || rows.Count > 0, rows.ToDictionary(x => x.Item1, x => x.Item2),
+            HeatSettings.ParseStatuses(settings.GetValueOrDefault("Heat:ApprovedStatuses") ?? HeatSettings.DefaultApproved),
+            at, last.Item2 ?? "");
+    }
+
+    public static readonly HeatState Off = new(false, new Dictionary<string, string>(), [], null, "");
+
+    public bool IsApproved(string number) =>
+        Status.TryGetValue(number, out var s) && Approved.Contains(s, StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>Speichert gelesene Changes und protokolliert den Lauf. Statuswechsel stehen im Audit-Trail.</summary>
+public static class HeatStore
+{
+    public static int Save(Db db, IReadOnlyCollection<HeatChange> changes, string source, string user, string detail)
+    {
+        var now = DateTime.UtcNow.ToString("o");
+        return db.Write(tx =>
+        {
+            var changed = 0;
+            foreach (var c in changes)
+            {
+                var old = tx.Scalar("SELECT status FROM heat_changes WHERE number=$a", c.Number) as string;
+                tx.Exec("""
+                    INSERT INTO heat_changes(number, status, subject, source, fetched_at) VALUES($a,$b,$c,$d,$e)
+                    ON CONFLICT(number) DO UPDATE SET status=excluded.status, subject=excluded.subject, source=excluded.source, fetched_at=excluded.fetched_at
+                    """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, source, now);
+                if (old != c.Status)
+                {
+                    changed++;
+                    tx.Audit(user, "Heat-Status übernommen", $"Change {c.Number}: {(old is null ? "neu" : old)} → {c.Status} ({source})");
+                }
+            }
+            tx.Exec("INSERT INTO heat_runs(ts, source, ok, count, message) VALUES($a,$b,1,$c,$d)", now, source, changes.Count, detail);
+            return changed;
+        });
+    }
+
+    public static void Failed(Db db, string source, string message) =>
+        db.Write(tx => { tx.Exec("INSERT INTO heat_runs(ts, source, ok, count, message) VALUES($a,$b,0,0,$c)", DateTime.UtcNow.ToString("o"), source, message); return 0; });
+
+    /// <summary>Alle Ticketnummern aus Einträgen von Releases, die nicht archiviert sind.</summary>
+    public static string[] OpenNumbers(Db db) =>
+        db.Query("SELECT e.reference FROM entries e JOIN releases r ON r.id=e.release_id WHERE r.archived_at='' AND e.reference<>''", r => r.GetString(0))
+            .SelectMany(HeatSettings.Numbers).Distinct().ToArray();
+}
+
+/// <summary>Gleicht regelmässig mit Heat ab, wenn ein Schlüssel hinterlegt ist. Nach einem Fehler beim nächsten Intervall erneut.</summary>
+public sealed class HeatScheduler(Db db, IDataProtectionProvider dp, IServiceProvider sp, ILogger<HeatScheduler> log) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        DateTime last = DateTime.MinValue;
+        while (!stop.IsCancellationRequested)
+        {
+            try { await Task.Delay(TimeSpan.FromMinutes(1), stop); } catch (TaskCanceledException) { return; }
+            try
+            {
+                var s = HeatSettings.Load(db, dp);
+                if (!s.Configured || DateTime.UtcNow - last < TimeSpan.FromMinutes(s.IntervalMinutes)) continue;
+                last = DateTime.UtcNow;
+                await SyncNow(db, sp.GetRequiredService<HeatClient>(), s, "System", stop);
+            }
+            catch (Exception x) when (x is not OperationCanceledException) { log.LogWarning(x, "Heat-Abgleich fehlgeschlagen"); }
+        }
+    }
+
+    public static async Task<(bool Ok, string Message, int Count)> SyncNow(Db db, HeatClient client, HeatSettings s, string user, CancellationToken ct)
+    {
+        if (!s.Configured) return (false, "Die Heat-Anbindung ist nicht eingerichtet.", 0);
+        var numbers = HeatStore.OpenNumbers(db);
+        try
+        {
+            var list = await client.Fetch(s.Host, s.ApiKey!, numbers, ct);
+            var missing = numbers.Length - list.Select(c => c.Number).Distinct().Count();
+            var msg = $"{list.Count} Changes gelesen" + (missing > 0 ? $", {missing} nicht gefunden" : "");
+            HeatStore.Save(db, list, "Heat", user, msg);
+            return (true, msg, list.Count);
+        }
+        catch (HeatException x)
+        {
+            HeatStore.Failed(db, "Heat", x.Message);
+            return (false, x.Message, 0);
+        }
+    }
+}
