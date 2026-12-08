@@ -79,7 +79,7 @@ und läuft on-premise.
 
 | | |
 |---|---|
-| **Fassungen je Zielgruppe** | IT-Fassung mit technischen Details, Fachfassung für die Bank, Management-Kurzfassung mit den Einträgen ab mittlerem Risiko. |
+| **Fassungen je Zielgruppe** | IT-Fassung mit technischen Details, Fachfassung für die Bank, Management-Kurzfassung mit den Einträgen ab mittlerem Risiko und allen Breaking Changes. |
 | **Kenntnisnahme** | Empfänger je Zielgruppe erfassen, nach dem Go verteilen. Jeder Link ist persönlich und wird nur als Prüfwert gespeichert. Erinnern erzeugt einen neuen Link, der alte wird ungültig. Eine neue Fassung wird neu verteilt; frühere Bestätigungen zählen dann nicht mehr. Versand über Ihren Mailserver oder einen Ablageordner, sonst zeigt die App die Links zum Kopieren. |
 | **Versiegeltes Archiv** | Jede Fassung wird mit SHA-256 versiegelt und mit der vorherigen verkettet. Download als PDF/A (geprüft mit veraPDF) oder HTML. |
 | **Audit-Trail** | Jede Änderung mit Person und Zeit, als Hash-Kette, die sich nur ergänzen lässt. |
