@@ -20,6 +20,8 @@ public static class EntryApi
         };
     }
 
+    private static readonly System.Text.Json.JsonSerializerOptions HistoryJson = new() { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
+
     /// <summary>Momentaufnahme für die Zeitreise. Liest den Stand innerhalb der laufenden Änderung.</summary>
     public static void Snapshot(Db.Tx tx, long entryId, string user, bool deleted = false)
     {
@@ -27,7 +29,7 @@ public static class EntryApi
         if (e is null) return;
         tx.Exec("INSERT INTO entry_history(entry_id, release_id, ts, user, deleted, content) VALUES($a,$b,$c,$d,$e,$f)",
             entryId, e.ReleaseId, DateTime.UtcNow.ToString("o"), user, deleted ? 1 : 0,
-            System.Text.Json.JsonSerializer.Serialize(new { e.Status, entry = Seal.From(e) }));
+            System.Text.Json.JsonSerializer.Serialize(new { status = e.Status, entry = Seal.From(e) }, HistoryJson));
     }
 
     private static Entry? Get(Db db, long id) => db.Query($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
