@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path)
 {
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 2;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true }.ToString();
@@ -25,6 +25,14 @@ public sealed class Db(string path)
     {
         var version = (long)tx.Scalar("PRAGMA user_version")!;
         if (version >= SchemaVersion) return 0;
+        if (version < 1) CreateV1(tx);
+        if (version < 2) MigrateV2(tx);
+        tx.Exec($"PRAGMA user_version = {SchemaVersion}");
+        return 0;
+    });
+
+    private static void CreateV1(Tx tx)
+    {
 
         tx.Exec("""
             CREATE TABLE IF NOT EXISTS releases(
@@ -48,9 +56,44 @@ public sealed class Db(string path)
             """);
         // Einträge aus der Zeit vor Schema 1 tragen noch den Prüfwert im alten Format.
         tx.Exec($"INSERT OR IGNORE INTO meta(key, value) SELECT '{LegacyAuditKey}', COALESCE(MAX(id), 0) FROM audit");
-        tx.Exec($"PRAGMA user_version = {SchemaVersion}");
-        return 0;
-    });
+    }
+
+    /// <summary>Schema 2: Benutzer, Board, Risiko, Kommentare, Siegel und Einstellungen.</summary>
+    private static void MigrateV2(Tx tx)
+    {
+        tx.Exec("""
+            ALTER TABLE entries ADD COLUMN status TEXT NOT NULL DEFAULT 'Entwurf';
+            ALTER TABLE entries ADD COLUMN owner TEXT NOT NULL DEFAULT '';
+            ALTER TABLE entries ADD COLUMN test_evidence TEXT NOT NULL DEFAULT '';
+            ALTER TABLE entries ADD COLUMN rollback TEXT NOT NULL DEFAULT '';
+            ALTER TABLE entries ADD COLUMN impact_level TEXT NOT NULL DEFAULT '';
+            ALTER TABLE entries ADD COLUMN downtime TEXT NOT NULL DEFAULT '';
+            ALTER TABLE entries ADD COLUMN text_business TEXT NOT NULL DEFAULT '';
+            ALTER TABLE entries ADD COLUMN text_tech TEXT NOT NULL DEFAULT '';
+            ALTER TABLE entries ADD COLUMN rev INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE entries ADD COLUMN locked_by TEXT NOT NULL DEFAULT '';
+            ALTER TABLE entries ADD COLUMN locked_until TEXT NOT NULL DEFAULT '';
+            CREATE TABLE users(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT NOT NULL UNIQUE COLLATE NOCASE, display TEXT NOT NULL,
+              roles TEXT NOT NULL, pending_roles TEXT NOT NULL DEFAULT '', pending_by TEXT NOT NULL DEFAULT '',
+              password_hash TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, last_seen TEXT NOT NULL DEFAULT '');
+            CREATE TABLE comments(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+              user TEXT NOT NULL, ts TEXT NOT NULL, text TEXT NOT NULL);
+            CREATE INDEX comments_entry ON comments(entry_id);
+            CREATE TABLE authors(release_id INTEGER NOT NULL, entry_id INTEGER NOT NULL, user TEXT NOT NULL COLLATE NOCASE,
+              PRIMARY KEY(release_id, entry_id, user));
+            CREATE TABLE seals(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, release_id INTEGER NOT NULL REFERENCES releases(id),
+              version TEXT NOT NULL, ts TEXT NOT NULL, approved_by TEXT NOT NULL, content TEXT NOT NULL,
+              hash TEXT NOT NULL, prev_hash TEXT NOT NULL);
+            CREATE TRIGGER seals_no_update BEFORE UPDATE ON seals
+              BEGIN SELECT RAISE(ABORT, 'Versiegelte Fassungen sind unveränderlich'); END;
+            CREATE TRIGGER seals_no_delete BEFORE DELETE ON seals
+              BEGIN SELECT RAISE(ABORT, 'Versiegelte Fassungen sind unveränderlich'); END;
+            CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            """);
+    }
 
     private static void Bind(SqliteCommand cmd, object[] args)
     {

@@ -1,0 +1,116 @@
+using System.Net;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using ReleaseMaster.Auth;
+
+namespace ReleaseMaster.Api;
+
+public sealed record LoginIn(string? Login, string? Password);
+public sealed record SetupIn(string? Login, string? Display, string? Password, string? Code);
+public sealed record PasswordIn(string? Current, string? New);
+
+public static class AuthApi
+{
+    public static void Map(WebApplication app, string dataDir)
+    {
+        var state = app.Services.GetRequiredService<AuthState>();
+
+        app.MapGet("/api/auth/status", (Db db, IConfiguration cfg) => new
+        {
+            mode = state.Mode,
+            needsSetup = state.Mode == AuthModes.Local && !Users.Any(db),
+            initialAdmin = cfg["Auth:InitialAdmin"] ?? "",
+        }).AllowAnonymous();
+
+        // Ersteinrichtung: der erste Administrator. Von einem anderen Rechner aus braucht es den Code aus dem Datenverzeichnis.
+        app.MapPost("/api/setup", async (SetupIn input, HttpContext ctx, Db db, IConfiguration cfg) =>
+        {
+            if (state.Mode != AuthModes.Local) return Http.Fail(409, "Die Ersteinrichtung gilt nur für eigene Benutzer.");
+            if (Users.Any(db)) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
+            var remote = ctx.Connection.RemoteIpAddress;
+            var local = remote is not null && IPAddress.IsLoopback(remote);
+            if (!local && input.Code?.Trim().ToUpperInvariant() != AuthSetup.EnsureSetupCode(dataDir))
+                return Http.Fail(403, "Der Code für die Ersteinrichtung stimmt nicht. Er steht in der Datei ersteinrichtung.txt im Datenverzeichnis.");
+            var login = input.Login?.Trim() ?? "";
+            if (cfg["Auth:InitialAdmin"] is { Length: > 0 } initial) login = initial;
+            if (login.Length is 0 or > Limits.Name) return Http.Fail(400, "Benutzername fehlt");
+            if ((input.Password ?? "").Length < Passwords.MinLength) return Http.Fail(400, $"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
+            var display = string.IsNullOrWhiteSpace(input.Display) ? login : input.Display.Trim();
+            if (display.Length > Limits.Name) return Http.Fail(400, "Name ist zu lang");
+            var roles = Roles.Join([Roles.Admin, Roles.Author, Roles.Reviewer]);
+            db.Write(tx =>
+            {
+                tx.Exec("INSERT INTO users(login, display, roles, password_hash) VALUES($a,$b,$c,$d)", login, display, roles, Passwords.Hash(input.Password!));
+                tx.Audit(login, "Ersteinrichtung", $"Erster Administrator {login}, Rollen: {roles}");
+                return 0;
+            });
+            File.Delete(Path.Combine(dataDir, "ersteinrichtung.txt"));
+            await SignIn(ctx, login);
+            return Results.Ok();
+        }).AllowAnonymous();
+
+        app.MapPost("/api/auth/login", async (LoginIn input, HttpContext ctx, Db db, LoginThrottle throttle) =>
+        {
+            if (state.Mode != AuthModes.Local) return Http.Fail(409, "Die Anmeldung läuft über " + (state.Mode == AuthModes.Windows ? "Windows" : "das Firmenkonto") + ".");
+            var login = input.Login?.Trim() ?? "";
+            if (throttle.Blocked(login)) return Http.Fail(429, "Zu viele Fehlversuche. Bitte in 5 Minuten erneut versuchen.");
+            var user = Users.Find(db, login);
+            if (user is null || !user.Active || user.PasswordHash.Length == 0 || !Passwords.Verify(input.Password ?? "", user.PasswordHash))
+            {
+                throttle.Fail(login);
+                db.Write(tx => { tx.Audit(login.Length > 0 ? login : "unbekannt", "Anmeldung fehlgeschlagen", ""); return 0; });
+                return Http.Fail(401, "Benutzername oder Passwort stimmt nicht.");
+            }
+            throttle.Success(login);
+            await SignIn(ctx, user.Login);
+            db.Write(tx => { tx.Audit(user.Login, "Angemeldet", ""); return 0; });
+            return Results.Ok();
+        }).AllowAnonymous();
+
+        app.MapGet("/api/auth/oidc", () => Results.Challenge(new AuthenticationProperties { RedirectUri = "/" }, [AuthSetup.OidcScheme]))
+            .AllowAnonymous();
+
+        app.MapPost("/api/auth/logout", async (HttpContext ctx) =>
+        {
+            await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            return Results.Ok();
+        }).AllowAnonymous();
+
+        app.MapGet("/api/auth/me", (ClaimsPrincipal u, Db db) =>
+        {
+            var user = Users.Find(db, u.Login());
+            return new
+            {
+                login = u.Login(), display = u.Display(), roles = u.RoleList(),
+                pendingRoles = Roles.Parse(user?.PendingRoles ?? ""), mode = state.Mode,
+                canChangePassword = state.Mode == AuthModes.Local,
+            };
+        });
+
+        app.MapPost("/api/auth/password", (PasswordIn input, ClaimsPrincipal u, Db db) =>
+        {
+            var user = Users.Find(db, u.Login());
+            if (state.Mode != AuthModes.Local || user is null) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
+            if (!Passwords.Verify(input.Current ?? "", user.PasswordHash)) return Http.Fail(403, "Das bisherige Passwort stimmt nicht.");
+            if ((input.New ?? "").Length < Passwords.MinLength) return Http.Fail(400, $"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
+            db.Write(tx => { tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), user.Id); tx.Audit(user.Login, "Passwort geändert", ""); return 0; });
+            return Results.Ok();
+        });
+
+        app.MapGet("/api/presence", (string? where, ClaimsPrincipal u) =>
+        {
+            Presence.Touch(u.Login(), u.Display(), where);
+            return Presence.Active();
+        });
+    }
+
+    private static Task SignIn(HttpContext ctx, string login) => ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
+        new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, login)], CookieAuthenticationDefaults.AuthenticationScheme)));
+}
+
+public static class Http
+{
+    /// <summary>Fehler mit Text für die Oberfläche, im gleichen Format wie die übrigen Fehlermeldungen.</summary>
+    public static IResult Fail(int status, string message) => Results.Json(message, statusCode: status);
+}

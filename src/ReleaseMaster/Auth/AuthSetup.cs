@@ -1,0 +1,181 @@
+using System.Collections.Concurrent;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.Negotiate;
+using Microsoft.AspNetCore.Authorization;
+
+namespace ReleaseMaster.Auth;
+
+public static class Roles
+{
+    public const string Reader = "Leser", Author = "Autor", Reviewer = "Prüfer", Approver = "Freigeber", Admin = "Administrator";
+    public static readonly string[] All = [Reader, Author, Reviewer, Approver, Admin];
+    /// <summary>Diese Rollen werden erst wirksam, wenn eine zweite administrierende Person sie bestätigt.</summary>
+    public static readonly string[] Privileged = [Approver, Admin];
+
+    public static string[] Parse(string s) => s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Where(All.Contains).Distinct().ToArray();
+    public static string Join(IEnumerable<string> roles) => string.Join(',', All.Where(roles.Contains));
+}
+
+public static class AuthModes
+{
+    public const string Windows = "Windows", Oidc = "Oidc", Local = "Local";
+    public static readonly string[] All = [Windows, Oidc, Local];
+}
+
+/// <summary>Anmeldung: Windows (Negotiate), OpenID Connect oder eigene Benutzer. Die Art steht in Auth:Mode.</summary>
+public static class AuthSetup
+{
+    public const string ActiveClaim = "rm_active", DisplayClaim = "rm_display", OidcScheme = "oidc";
+
+    /// <summary>Die Anmeldeart. Eine Änderung in den Einstellungen gilt ab dem nächsten Start des Dienstes.</summary>
+    public static string Mode(IConfiguration cfg, Db db)
+    {
+        var stored = db.Query("SELECT value FROM settings WHERE key='Auth:Mode'", r => r.GetString(0)).FirstOrDefault();
+        var mode = stored ?? cfg["Auth:Mode"] ?? AuthModes.Local;
+        return AuthModes.All.FirstOrDefault(m => m.Equals(mode, StringComparison.OrdinalIgnoreCase)) ?? AuthModes.Local;
+    }
+
+    public static void Add(WebApplicationBuilder builder, Db db)
+    {
+        var mode = Mode(builder.Configuration, db);
+        builder.Services.AddSingleton(new AuthState(mode));
+        builder.Services.AddSingleton<LoginThrottle>();
+        builder.Services.AddTransient<IClaimsTransformation, RoleLoader>();
+
+        var auth = builder.Services.AddAuthentication(o =>
+        {
+            o.DefaultScheme = mode == AuthModes.Windows ? NegotiateDefaults.AuthenticationScheme : CookieAuthenticationDefaults.AuthenticationScheme;
+        });
+        auth.AddCookie(o =>
+        {
+            o.Cookie.Name = "rm_session";
+            o.Cookie.HttpOnly = true;
+            o.Cookie.SameSite = SameSiteMode.Lax;
+            o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+            o.ExpireTimeSpan = TimeSpan.FromMinutes(30);
+            o.SlidingExpiration = true;
+            // Eine API antwortet mit Statuscodes statt mit Umleitungen auf eine Anmeldeseite.
+            o.Events.OnRedirectToLogin = c => { c.Response.StatusCode = 401; return Task.CompletedTask; };
+            o.Events.OnRedirectToAccessDenied = c => { c.Response.StatusCode = 403; return Task.CompletedTask; };
+        });
+        if (mode == AuthModes.Windows) auth.AddNegotiate();
+        if (mode == AuthModes.Oidc)
+        {
+            var cfg = builder.Configuration;
+            auth.AddOpenIdConnect(OidcScheme, o =>
+            {
+                o.Authority = cfg["Auth:Oidc:Authority"];
+                o.ClientId = cfg["Auth:Oidc:ClientId"];
+                o.ClientSecret = cfg["Auth:Oidc:ClientSecret"];
+                o.ResponseType = "code";
+                o.SignInScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+                o.MapInboundClaims = false;
+                o.Scope.Add("profile");
+                o.Scope.Add("email");
+                o.TokenValidationParameters.NameClaimType = "preferred_username";
+            });
+        }
+
+        builder.Services.AddAuthorization(o =>
+        {
+            o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().RequireClaim(ActiveClaim).Build();
+            foreach (var role in Roles.All)
+                o.AddPolicy(role, p => p.RequireAuthenticatedUser().RequireClaim(ActiveClaim).RequireRole(role));
+            o.AddPolicy("Pruefen", p => p.RequireClaim(ActiveClaim).RequireRole(Roles.Reviewer, Roles.Approver));
+        });
+    }
+
+    public static string Login(this ClaimsPrincipal u) => u.Identity?.Name ?? "";
+    public static string Display(this ClaimsPrincipal u) => u.FindFirst(DisplayClaim)?.Value ?? u.Login();
+    public static string[] RoleList(this ClaimsPrincipal u) => Roles.All.Where(u.IsInRole).ToArray();
+
+    /// <summary>Für eigene Benutzer: Code für die Ersteinrichtung, liegt im Datenverzeichnis.</summary>
+    public static string EnsureSetupCode(string dataDir)
+    {
+        var file = Path.Combine(dataDir, "ersteinrichtung.txt");
+        if (File.Exists(file)) return File.ReadAllText(file).Trim();
+        var code = Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
+        File.WriteAllText(file, code);
+        return code;
+    }
+}
+
+public sealed record AuthState(string Mode);
+
+/// <summary>Lädt bei jeder Anfrage die Rollen aus der Datenbank, damit Änderungen sofort gelten.</summary>
+public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : IClaimsTransformation
+{
+    public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal p)
+    {
+        if (p.Identity?.IsAuthenticated != true || p.HasClaim(c => c.Type == AuthSetup.ActiveClaim || c.Type == "rm_checked"))
+            return Task.FromResult(p);
+        var login = p.Login();
+        var user = Users.Find(db, login) ?? AutoCreate(p, login);
+        var id = new ClaimsIdentity("rm");
+        id.AddClaim(new Claim("rm_checked", "1"));
+        if (user is { Active: true })
+        {
+            id.AddClaim(new Claim(AuthSetup.ActiveClaim, "1"));
+            id.AddClaim(new Claim(AuthSetup.DisplayClaim, user.Display));
+            var roles = Roles.Parse(user.Roles).ToList();
+            // Bei Windows-Anmeldung bleibt die AD-Gruppe die Quelle für die Administratorrolle.
+            if (state.Mode == AuthModes.Windows && cfg["Auth:AdminGroup"] is { Length: > 0 } g && p.IsInRole(g) && !roles.Contains(Roles.Admin))
+                roles.Add(Roles.Admin);
+            foreach (var r in roles) id.AddClaim(new Claim(ClaimTypes.Role, r));
+            Presence.Touch(login, user.Display);
+        }
+        var result = new ClaimsPrincipal(p.Identities);
+        result.AddIdentity(id);
+        return Task.FromResult(result);
+    }
+
+    /// <summary>Wer sich per Windows oder OIDC zum ersten Mal anmeldet, wird als Leser angelegt.</summary>
+    private User? AutoCreate(ClaimsPrincipal p, string login)
+    {
+        if (state.Mode == AuthModes.Local || login.Length == 0) return null;
+        var first = !db.Query("SELECT 1 FROM users LIMIT 1", r => 1).Any();
+        var initial = cfg["Auth:InitialAdmin"];
+        var admin = (first && string.IsNullOrEmpty(initial)) || login.Equals(initial, StringComparison.OrdinalIgnoreCase)
+            || (state.Mode == AuthModes.Windows && cfg["Auth:AdminGroup"] is { Length: > 0 } g && p.IsInRole(g));
+        var roles = admin ? Roles.Join([Roles.Admin, Roles.Author, Roles.Reviewer]) : Roles.Reader;
+        var display = p.FindFirst("name")?.Value ?? login;
+        db.Write(tx =>
+        {
+            tx.Exec("INSERT OR IGNORE INTO users(login, display, roles) VALUES($a,$b,$c)", login, display, roles);
+            tx.Audit(login, "Benutzer angelegt", $"{login} bei der ersten Anmeldung, Rollen: {roles}");
+            return 0;
+        });
+        return Users.Find(db, login);
+    }
+}
+
+/// <summary>Bremst das Erraten von Passwörtern: nach 5 Fehlversuchen ist das Konto 5 Minuten gesperrt.</summary>
+public sealed class LoginThrottle
+{
+    private readonly ConcurrentDictionary<string, (int Count, DateTime Until)> _fails = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool Blocked(string login) => _fails.TryGetValue(login, out var f) && f.Count >= 5 && f.Until > DateTime.UtcNow;
+
+    public void Fail(string login) => _fails.AddOrUpdate(login, _ => (1, DateTime.UtcNow.AddMinutes(5)),
+        (_, f) => (f.Until < DateTime.UtcNow ? 1 : f.Count + 1, DateTime.UtcNow.AddMinutes(5)));
+
+    public void Success(string login) => _fails.TryRemove(login, out _);
+}
+
+/// <summary>Wer in den letzten 45 Sekunden aktiv war. Nur im Speicher, geht bei einem Neustart verloren.</summary>
+public static class Presence
+{
+    private static readonly ConcurrentDictionary<string, (string Display, DateTime Seen, string Where)> Seen = new(StringComparer.OrdinalIgnoreCase);
+
+    public static void Touch(string login, string display, string? where = null) =>
+        Seen.AddOrUpdate(login, _ => (display, DateTime.UtcNow, where ?? ""), (_, old) => (display, DateTime.UtcNow, where ?? old.Where));
+
+    public static IEnumerable<object> Active() => Seen
+        .Where(s => s.Value.Seen > DateTime.UtcNow.AddSeconds(-45))
+        .OrderBy(s => s.Value.Display)
+        .Select(s => new { login = s.Key, display = s.Value.Display, where = s.Value.Where });
+}

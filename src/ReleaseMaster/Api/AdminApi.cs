@@ -1,0 +1,196 @@
+using System.Security.Claims;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Http.Features;
+using ReleaseMaster.Auth;
+using ReleaseMaster.Domain;
+
+namespace ReleaseMaster.Api;
+
+public sealed record UserIn(string? Login, string? Display, string[]? Roles, string? Password, bool? Active);
+
+public static class AdminApi
+{
+    /// <summary>Einstellungen mit Vorgabewert. Werte aus config.json sind Startwerte, Änderungen liegen in der Datenbank.</summary>
+    public static readonly (string Key, string Default)[] Settings =
+    [
+        ("General:Company", ""), ("General:Language", "Deutsch (Schweiz)"), ("General:TimeZone", "Europe/Zurich"),
+        ("Auth:Mode", AuthModes.Local), ("Auth:AdminGroup", ""), ("Auth:Oidc:Authority", ""), ("Auth:Oidc:ClientId", ""),
+        ("Heat:Url", ""), ("Heat:Account", ""), ("Heat:IntervalMinutes", "15"),
+        ("Import:Sure", "90"), ("Import:Check", "60"),
+        ("Archive:Years", "10"), ("Archive:Format", "JSON und HTML, PDF/A folgt"),
+    ];
+
+    public const int ImportMaxBytes = 20 * 1024 * 1024;
+
+    public static void Map(WebApplication app, string dataDir)
+    {
+        var state = app.Services.GetRequiredService<AuthState>();
+
+        app.MapPost("/api/import", async (string? name, HttpContext ctx) =>
+        {
+            if (string.IsNullOrWhiteSpace(name)) return Results.BadRequest("Dateiname fehlt");
+            if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f) f.MaxRequestBodySize = ImportMaxBytes;
+            using var ms = new MemoryStream();
+            try { await ctx.Request.Body.CopyToAsync(ms); }
+            catch (BadHttpRequestException) { return Results.BadRequest("Die Datei ist grösser als 20 MB."); }
+            if (ms.Length == 0) return Results.BadRequest("Die Datei ist leer.");
+            ms.Position = 0;
+            try
+            {
+                var list = Importer.Read(Path.GetFileName(name), ms);
+                return Results.Ok(list.Select(c => new { c.Category, c.Title, c.Description, c.Reference, c.Source, c.Confidence, c.Level }));
+            }
+            catch (ImportException e) { return Results.BadRequest(e.Message); }
+        }).RequireAuthorization(Roles.Author);
+
+        app.MapGet("/api/settings", (Db db, IConfiguration cfg) =>
+        {
+            var stored = db.Query("SELECT key, value FROM settings", r => (r.GetString(0), r.GetString(1))).ToDictionary(x => x.Item1, x => x.Item2);
+            return Settings.Select(s => new
+            {
+                key = s.Key,
+                value = stored.TryGetValue(s.Key, out var v) ? v : cfg[s.Key] ?? s.Default,
+                source = stored.ContainsKey(s.Key) ? "App" : cfg[s.Key] is not null ? "Setup" : "Vorgabe",
+                active = s.Key != "Auth:Mode" || (stored.GetValueOrDefault(s.Key) ?? cfg[s.Key] ?? s.Default).Equals(state.Mode, StringComparison.OrdinalIgnoreCase),
+            });
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPut("/api/settings", (Dictionary<string, string> values, ClaimsPrincipal u, Db db) =>
+        {
+            foreach (var (k, v) in values)
+            {
+                if (!Settings.Any(s => s.Key == k)) return Results.BadRequest($"Unbekannte Einstellung {k}");
+                if (v.Length > Limits.Reference) return Results.BadRequest($"Wert für {k} ist zu lang");
+                if (k == "Auth:Mode" && !AuthModes.All.Contains(v)) return Results.BadRequest("Unbekannte Anmeldeart");
+                if (k is "Import:Sure" or "Import:Check" or "Archive:Years" or "Heat:IntervalMinutes" && !int.TryParse(v, out _))
+                    return Results.BadRequest($"{k} muss eine Zahl sein");
+            }
+            db.Write(tx =>
+            {
+                foreach (var (k, v) in values)
+                {
+                    tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v);
+                    tx.Audit(u.Login(), "Einstellung geändert", $"{k} = {v}");
+                }
+                return 0;
+            });
+            return Results.Ok(new { restartNeeded = values.ContainsKey("Auth:Mode") });
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapGet("/api/settings/certificates", (IConfiguration cfg) =>
+        {
+            var list = new List<object>();
+            var thumb = cfg["Https:CertificateThumbprint"];
+            var path = cfg["Https:CertificatePath"];
+            try
+            {
+                X509Certificate2? cert = null;
+                if (!string.IsNullOrEmpty(thumb) && OperatingSystem.IsWindows())
+                {
+                    using var store = new X509Store(StoreName.My, StoreLocation.LocalMachine);
+                    store.Open(OpenFlags.ReadOnly);
+                    cert = store.Certificates.Find(X509FindType.FindByThumbprint, thumb, false).FirstOrDefault();
+                }
+                else if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                    cert = new X509Certificate2(path, cfg["Https:CertificatePassword"]);
+                if (cert is not null)
+                    list.Add(new { use = "HTTPS der Web-Oberfläche", subject = cert.GetNameInfo(X509NameType.SimpleName, false), notAfter = cert.NotAfter.ToString("yyyy-MM-dd"),
+                        daysLeft = (int)(cert.NotAfter - DateTime.Now).TotalDays });
+                else if (!string.IsNullOrEmpty(thumb) || !string.IsNullOrEmpty(path))
+                    list.Add(new { use = "HTTPS der Web-Oberfläche", subject = "nicht gefunden", notAfter = "", daysLeft = -1 });
+            }
+            catch (System.Security.Cryptography.CryptographicException)
+            {
+                list.Add(new { use = "HTTPS der Web-Oberfläche", subject = "nicht lesbar", notAfter = "", daysLeft = -1 });
+            }
+            return new { certificates = list, note = list.Count == 0 ? "Kein HTTPS-Zertifikat eingerichtet. Das Setup legt es fest." : "" };
+        }).RequireAuthorization(Roles.Admin);
+
+        // ---------- Benutzer ----------
+        app.MapGet("/api/users", (Db db) => db.Query($"SELECT {User.Columns}, last_seen FROM users ORDER BY display", r =>
+        {
+            var u = User.Read(r);
+            return new { u.Id, u.Login, u.Display, roles = Roles.Parse(u.Roles), pendingRoles = Roles.Parse(u.PendingRoles), u.PendingBy, u.Active,
+                hasPassword = u.PasswordHash.Length > 0 };
+        })).RequireAuthorization(Roles.Admin);
+
+        app.MapPost("/api/users", (UserIn input, ClaimsPrincipal me, Db db) =>
+        {
+            var login = input.Login?.Trim() ?? "";
+            if (login.Length is 0 or > Limits.Name) return Results.BadRequest("Benutzername fehlt");
+            if (Users.Find(db, login) is not null) return Http.Fail(409, "Diesen Benutzer gibt es schon.");
+            var display = string.IsNullOrWhiteSpace(input.Display) ? login : input.Display.Trim();
+            if (display.Length > Limits.Name) return Results.BadRequest("Name ist zu lang");
+            var wanted = Roles.Parse(string.Join(',', input.Roles ?? [Roles.Reader]));
+            var pw = input.Password ?? "";
+            if (state.Mode == AuthModes.Local && pw.Length < Passwords.MinLength)
+                return Results.BadRequest($"Das Startpasswort braucht mindestens {Passwords.MinLength} Zeichen.");
+            var direct = wanted.Except(Roles.Privileged).DefaultIfEmpty(Roles.Reader);
+            var pending = wanted.Intersect(Roles.Privileged).ToArray();
+            var id = db.Write(tx =>
+            {
+                var id = tx.Insert("INSERT INTO users(login, display, roles, pending_roles, pending_by, password_hash) VALUES($a,$b,$c,$d,$e,$f)",
+                    login, display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", pw.Length > 0 ? Passwords.Hash(pw) : "");
+                tx.Audit(me.Login(), "Benutzer angelegt", $"{login}, Rollen: {Roles.Join(direct)}" + (pending.Length > 0 ? $", wartet auf Bestätigung: {Roles.Join(pending)}" : ""));
+                return id;
+            });
+            return Results.Ok(new { id, pending });
+        }).RequireAuthorization(Roles.Admin);
+
+        // Rollen ändern. Freigeber und Administrator werden erst nach Bestätigung durch eine zweite administrierende Person wirksam.
+        app.MapPut("/api/users/{id:long}", (long id, UserIn input, ClaimsPrincipal me, Db db) =>
+        {
+            var u = Users.Get(db, id);
+            if (u is null) return Results.NotFound();
+            var current = Roles.Parse(u.Roles);
+            var wanted = input.Roles is null ? current : Roles.Parse(string.Join(',', input.Roles));
+            var active = input.Active ?? u.Active;
+            var display = string.IsNullOrWhiteSpace(input.Display) ? u.Display : input.Display.Trim();
+            if (display.Length > Limits.Name) return Results.BadRequest("Name ist zu lang");
+            // Gewährte privilegierte Rollen bleiben, neue warten auf Bestätigung.
+            var direct = wanted.Where(r => !Roles.Privileged.Contains(r) || current.Contains(r)).ToArray();
+            var pending = wanted.Where(r => Roles.Privileged.Contains(r) && !current.Contains(r)).ToArray();
+            var losesAdmin = current.Contains(Roles.Admin) && (!direct.Contains(Roles.Admin) || !active);
+            if (losesAdmin && AdminCount(db) <= 1) return Http.Fail(409, "Der letzte Administrator kann nicht entfernt oder gesperrt werden.");
+            db.Write(tx =>
+            {
+                tx.Exec("UPDATE users SET display=$a, roles=$b, pending_roles=$c, pending_by=$d, active=$e WHERE id=$f",
+                    display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", active ? 1 : 0, id);
+                tx.Audit(me.Login(), "Benutzer geändert", $"{u.Login}: Rollen {Roles.Join(direct)}, aktiv {(active ? "ja" : "nein")}"
+                    + (pending.Length > 0 ? $", wartet auf Bestätigung: {Roles.Join(pending)}" : ""));
+                return 0;
+            });
+            return Results.Ok(new { pending });
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPost("/api/users/{id:long}/confirm", (long id, ClaimsPrincipal me, Db db) =>
+        {
+            var u = Users.Get(db, id);
+            if (u is null) return Results.NotFound();
+            if (u.PendingRoles.Length == 0) return Http.Fail(409, "Es wartet keine Rolle auf Bestätigung.");
+            if (u.PendingBy.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) || u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase))
+                return Http.Fail(403, "Bestätigen muss eine zweite administrierende Person.");
+            var roles = Roles.Join(Roles.Parse(u.Roles + "," + u.PendingRoles));
+            db.Write(tx =>
+            {
+                tx.Exec("UPDATE users SET roles=$a, pending_roles='', pending_by='' WHERE id=$b", roles, id);
+                tx.Audit(me.Login(), "Rolle bestätigt", $"{u.Login}: {u.PendingRoles}, beantragt von {u.PendingBy}");
+                return 0;
+            });
+            return Results.Ok();
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPost("/api/users/{id:long}/password", (long id, PasswordIn input, ClaimsPrincipal me, Db db) =>
+        {
+            var u = Users.Get(db, id);
+            if (u is null) return Results.NotFound();
+            if (state.Mode != AuthModes.Local) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
+            if ((input.New ?? "").Length < Passwords.MinLength) return Results.BadRequest($"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
+            db.Write(tx => { tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), id); tx.Audit(me.Login(), "Passwort zurückgesetzt", u.Login); return 0; });
+            return Results.Ok();
+        }).RequireAuthorization(Roles.Admin);
+    }
+
+    private static int AdminCount(Db db) => db.Query("SELECT roles, active FROM users", r => (r.GetString(0), r.GetInt64(1)))
+        .Count(x => x.Item2 == 1 && Roles.Parse(x.Item1).Contains(Roles.Admin));
+}
