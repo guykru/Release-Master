@@ -4,6 +4,20 @@ Release Master installiert Updates nur, wenn die Setup-Datei mit dem Update-Schl
 signiert ist. So bleibt eine fremde oder veränderte Datei draussen, auch wenn jemand das GitHub-Konto oder
 eine Download-Seite manipuliert.
 
+## Wer installiert
+
+Die App lädt das Update, prüft die Signatur und legt eine Sicherung an. Installieren darf sie selbst nicht:
+Das übernimmt der **Update-Helfer**, dieselbe Programmdatei mit vollen Rechten (`ReleaseMaster updater`).
+
+- Windows: Dienst «Release Master Update» (`ReleaseMasterUpdate`, LocalSystem, Start bei Bedarf).
+- macOS: LaunchDaemon `ch.releasemaster.updater` (root), startet, sobald im Ordner `update-auftrag` des
+  Datenverzeichnisses ein Auftrag liegt.
+
+Der Auftrag enthält nur Dateiname, Signatur und Benutzer. Der Helfer kopiert das Setup in seinen eigenen Ordner,
+prüft dort Signatur (eingebaute Schlüssel und `Update:TrustedKeys` aus `config.json`), System und Version noch
+einmal und installiert erst dann. Protokolle: `C:\ProgramData\ReleaseMaster-Update\status` bzw.
+`/Library/Application Support/ReleaseMaster-Update/status`.
+
 ## Einmalig: Schlüssel erzeugen
 
 Auf dem eigenen Rechner (macOS oder Linux, `openssl` ist dabei):

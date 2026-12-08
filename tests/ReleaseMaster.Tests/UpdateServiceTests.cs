@@ -27,7 +27,9 @@ public sealed class FakeGitHub : HttpMessageHandler
 public sealed class FakeLauncher : IUpdateLauncher
 {
     public List<string> Started { get; } = new();
-    public void Launch(string setupPath, string logPath) => Started.Add(setupPath);
+    public string LogDir { get; set; } = Path.GetTempPath();
+    public string LogPath(string version) => Path.Combine(LogDir, $"update-{version}.log");
+    public void Launch(string setupPath, string sigJson, string user) => Started.Add(setupPath);
 }
 
 public sealed class UpdateServiceTests : IDisposable
@@ -39,9 +41,12 @@ public sealed class UpdateServiceTests : IDisposable
 
     public void Dispose() { _key.Dispose(); _d.Dispose(); }
 
-    private UpdateService Service(string installed = "0.1.142.0", string os = "windows", string arch = "x64", string[]? keys = null) =>
-        new(_d.Db, _d.Dir, _ => new HttpClient(_gh, disposeHandler: false), _launcher,
+    private UpdateService Service(string installed = "0.1.142.0", string os = "windows", string arch = "x64", string[]? keys = null)
+    {
+        _launcher.LogDir = _d.Dir;
+        return new(_d.Db, _d.Dir, _ => new HttpClient(_gh, disposeHandler: false), _launcher,
             new UpdateEnvironment(os, arch, installed, keys ?? [_key.ExportSubjectPublicKeyInfoPem()], "guykru/Release-Master"));
+    }
 
     /// <summary>Legt ein Release mit Setup und Signatur an. <paramref name="tamper"/> verändert die Datei nach dem Signieren.</summary>
     private void Publish(string version, string asset, bool tamper = false, bool withSig = true)
@@ -260,6 +265,31 @@ public sealed class UpdateServiceTests : IDisposable
         var run = Assert.Single(Runs());
         Assert.False(run.Ok);
         Assert.Contains("1603", run.Message);
+    }
+
+    [Fact]
+    public async Task Rueckgabewert_eines_frueheren_Versuchs_zaehlt_nicht()
+    {
+        Publish("0.1.150", "ReleaseMaster-0.1.150.msi");
+        var svc = Service();
+        await svc.CheckAsync(default);
+        var p = await svc.InstallLatestAsync("admin", default);
+        File.WriteAllText(UpdateService.ExitFile(p.Log), "1603");
+        File.SetLastWriteTimeUtc(UpdateService.ExitFile(p.Log), p.StartedUtc.AddMinutes(-10));
+        svc.CompletePending(DateTime.UtcNow.AddMinutes(1));
+        Assert.NotNull(svc.Pending());
+    }
+
+    [Fact]
+    public async Task Ablehnung_durch_den_Helfer_wird_so_gemeldet()
+    {
+        Publish("0.1.150", "ReleaseMaster-0.1.150.msi");
+        var svc = Service();
+        await svc.CheckAsync(default);
+        var p = await svc.InstallLatestAsync("admin", default);
+        File.WriteAllText(UpdateService.ExitFile(p.Log), "-1");
+        svc.CompletePending(DateTime.UtcNow.AddMinutes(1));
+        Assert.Contains("Update-Helfer hat das Update abgelehnt", Assert.Single(Runs()).Message);
     }
 
     [Fact]

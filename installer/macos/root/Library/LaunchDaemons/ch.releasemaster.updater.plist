@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Update-Helfer (root): startet, sobald der Dienst einen Auftrag ablegt, prüft das Setup selbst und installiert es. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ch.releasemaster.updater</string>
+  <key>ProgramArguments</key>
+  <array><string>/Library/ReleaseMaster/ReleaseMaster</string><string>updater</string></array>
+  <key>WorkingDirectory</key><string>/Library/ReleaseMaster</string>
+  <key>QueueDirectories</key>
+  <array><string>/Library/Application Support/ReleaseMaster/update-auftrag</string></array>
+  <!-- Das Paket ersetzt auch dieses Programm; installer soll weiterlaufen, auch wenn der Helfer endet. -->
+  <key>AbandonProcessGroup</key><true/>
+  <key>StandardOutPath</key><string>/Library/Logs/ReleaseMaster-Update.log</string>
+  <key>StandardErrorPath</key><string>/Library/Logs/ReleaseMaster-Update.log</string>
+</dict>
+</plist>

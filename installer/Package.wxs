@@ -31,6 +31,12 @@
                           Description="Release Notes erstellen, freigeben und nachweisen."
                           Type="ownProcess" Start="auto" ErrorControl="normal" />
           <ServiceControl Id="ServiceControl" Name="ReleaseMaster" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+          <!-- Update-Helfer: dieselbe Programmdatei mit vollen Rechten, startet nur, wenn der Dienst ein geprüftes Update übergibt.
+               Er prüft das Setup selbst noch einmal und installiert es; danach beendet er sich. -->
+          <ServiceInstall Id="UpdaterInstall" Name="ReleaseMasterUpdate" DisplayName="Release Master Update"
+                          Description="Installiert geprüfte Updates von Release Master. Startet nur bei Bedarf."
+                          Type="ownProcess" Start="demand" ErrorControl="normal" Arguments="updater" />
+          <ServiceControl Id="UpdaterControl" Name="ReleaseMasterUpdate" Stop="both" Remove="uninstall" Wait="yes" />
         </Component>
       </Directory>
     </StandardDirectory>
