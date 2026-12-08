@@ -154,7 +154,6 @@ jobs:
   screenshots:
     # Hält die Bilder im README aktuell: startet die Anwendung und fotografiert sie.
     if: github.event_name == 'push'
-    needs: [windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
