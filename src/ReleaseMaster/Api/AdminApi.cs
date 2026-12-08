@@ -21,13 +21,33 @@ public static class AdminApi
         ("Archive:Years", "10"), ("Archive:Format", "PDF/A mit eingebetteter Schrift, zusätzlich JSON und HTML"),
         ("Calendar:MaintenanceDays", "Sa"), ("General:BaseUrl", ""),
         ("Mail:Host", ""), ("Mail:Port", "25"), ("Mail:Ssl", "nein"), ("Mail:From", ""), ("Mail:PickupDirectory", ""),
-        ("Assistant:Url", ""), ("Assistant:Model", ""),
+        ("Assistant:Provider", AssistantProviders.Local), ("Assistant:Url", ""), ("Assistant:Model", ""), ("Assistant:OpenAIOrg", ""),
     ];
 
     /// <summary>Aktueller Wert einer Einstellung: zuerst Datenbank, dann Konfiguration, dann Vorgabe.</summary>
     public static string Setting(Db db, IConfiguration cfg, string key) =>
         db.Query("SELECT value FROM settings WHERE key=$a", r => r.GetString(0), key).FirstOrDefault()
         ?? cfg[key] ?? Settings.FirstOrDefault(s => s.Key == key).Default ?? "";
+
+    /// <summary>Prüft die Einrichtung des Assistenten. Private Konten sind nicht vorgesehen: Claude und OpenAI nur über
+    /// die festen Adressen der Anbieter, OpenAI nur mit der Organisations-ID der Firma, Azure nur über Azure-Adressen.</summary>
+    private static string? AssistantProblem(Dictionary<string, string> values, Db db, IConfiguration cfg)
+    {
+        if (!values.Keys.Any(k => k.StartsWith("Assistant:", StringComparison.Ordinal))) return null;
+        string Now(string k) => (values.TryGetValue(k, out var v) ? v : Setting(db, cfg, k)).Trim();
+        var provider = Now("Assistant:Provider");
+        if (!AssistantProviders.All.Contains(provider)) return "Unbekannter Anbieter für den Assistenten";
+        var url = Now("Assistant:Url");
+        if (provider == AssistantProviders.Local && url.Length > 0
+            && !(Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https"))
+            return "Die Adresse des Servers muss mit http:// oder https:// beginnen.";
+        if (provider == AssistantProviders.Azure && url.Length > 0 && !AssistantProviders.IsAzureHost(url))
+            return "Die Adresse muss die Ihrer Azure-OpenAI-Ressource sein, z. B. https://firma.openai.azure.com.";
+        var org = Now("Assistant:OpenAIOrg");
+        if (provider == AssistantProviders.OpenAI && org.Length > 0 && !org.StartsWith("org-", StringComparison.Ordinal))
+            return "Die Organisations-ID von OpenAI beginnt mit org-.";
+        return null;
+    }
 
     private static void SetValue(Db.Tx tx, string key, string value) =>
         tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value);
@@ -81,6 +101,7 @@ public static class AdminApi
             }
             if (values.Keys.Any(k => k.StartsWith("Auth:", StringComparison.Ordinal)) && AuthChangeProblem(values, db, cfg) is { } problem)
                 return Results.BadRequest(problem);
+            if (AssistantProblem(values, db, cfg) is { } assistantProblem) return Results.BadRequest(assistantProblem);
             if (values.TryGetValue("General:BaseUrl", out var baseUrl) && baseUrl.Length > 0
                 && !(Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https"))
                 return Results.BadRequest("Die Adresse muss mit http:// oder https:// beginnen.");
