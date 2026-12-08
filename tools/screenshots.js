@@ -172,6 +172,19 @@ const PW = 'beispiel-passwort-1234';
   await admin.goto(BASE + `/#/release/${cur}`); await admin.locator('.gates li').first().waitFor();
   await admin.keyboard.press('Control+k'); await admin.locator('.pal input').fill('tls'); await admin.waitForTimeout(500); await admin.screenshot({ path: `${OUT}/befehlspalette.png` });
 
+  // Updates: Der Bilder-Lauf hat kein Setup (Linux). Damit das Bild zeigt, was ein Server unter Windows sieht,
+  // kommt der Status hier als Beispiel; die Oberfläche selbst ist die echte.
+  await admin.route('**/api/update/status', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({
+    installed: '0.1.142', os: 'windows', arch: 'x64', supported: true, keysConfigured: true, available: true,
+    message: 'Version 0.2.0 ist verfügbar.', checkedUtc: '2026-12-08T05:00:00Z', pending: null,
+    latest: { version: '0.2.0', name: 'Version 0.2.0', notes: '- Update-Knopf: neue Versionen direkt aus der App installieren\n- Sicherung und Wiederherstellung, auch automatisch jede Nacht\n- Vier-Augen-Regel einstellbar',
+      url: 'https://github.com/guykru/Release-Master/releases', publishedUtc: '2026-12-08T09:00:00Z', assetName: 'ReleaseMaster-0.2.0.msi', size: 84000000 },
+    runs: [{ ts: '2026-12-01T02:00:00Z', from: '0.1.131', to: '0.1.142', user: 'System (automatisches Update)', ok: true, message: '0.1.131 → 0.1.142' },
+      { ts: '2026-11-24T16:12:00Z', from: '0.1.120', to: '0.1.131', user: 'rmeier', ok: true, message: '0.1.120 → 0.1.131' }],
+    settings: { check: true, autoInstall: false, time: '03:00', repository: 'guykru/Release-Master', proxy: '' } }) }));
+  await admin.goto(BASE + '/#/einstellungen'); await admin.getByRole('button', { name: 'Updates' }).click(); await admin.getByRole('button', { name: 'Jetzt aktualisieren' }).waitFor(); await shot(admin, 'updates');
+  await admin.unroute('**/api/update/status');
+
   await browser.close();
   if (errors.length) { console.error('Fehler im Browser:\n' + errors.join('\n')); process.exit(1); }
   console.log('Bilder geschrieben nach ' + OUT);

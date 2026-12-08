@@ -56,7 +56,9 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      VERSION: 0.1.${{ github.run_number }}
+      RUN_VERSION: 0.1.${{ github.run_number }}
+      # Nur für den Update-Test: eine höhere Version derselben Anwendung (wird nie veröffentlicht).
+      TEST_UPDATE_VERSION: 99.0.${{ github.run_number }}
       # Muss später genau dem Firmennamen im Signier-Zertifikat entsprechen.
       MANUFACTURER: ${{ vars.MANUFACTURER || 'Release Master' }}
       # Signierung läuft nur, wenn diese Angaben im Repository hinterlegt sind (siehe docs/SIGNIERUNG.md).
@@ -70,8 +72,14 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
+      - name: Version festlegen
+        # Bei einem Tag v1.2.3 die Version 1.2.3, sonst 0.1.<Laufnummer>.
+        run: if ($env:GITHUB_REF -like 'refs/tags/v*') { "VERSION=$($env:GITHUB_REF_NAME.Substring(1))" >> $env:GITHUB_ENV } else { "VERSION=$env:RUN_VERSION" >> $env:GITHUB_ENV }
+
       - name: Anwendung bauen
-        run: dotnet publish src/ReleaseMaster -c Release -r win-x64 --self-contained true -o publish -p:Version=${{ env.VERSION }}
+        run: |
+          dotnet publish src/ReleaseMaster -c Release -r win-x64 --self-contained true -o publish -p:Version=$env:VERSION
+          dotnet publish src/ReleaseMaster -c Release -r win-x64 --self-contained true -o publish-update -p:Version=$env:TEST_UPDATE_VERSION
 
       - name: Programmdateien signieren
         if: env.AZURE_CLIENT_ID != ''
@@ -96,6 +104,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           wix build installer/Package.wxs installer/SetupDialogs.wxs -arch x64 -culture de-DE -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "PublishDir=$PWD\publish" -d "Version=$env:VERSION" -d "Manufacturer=$env:MANUFACTURER" -o "out\ReleaseMaster-$env:VERSION.msi"
+          # Nur für den Test: dieselbe Anwendung als höhere Version, um ein Update zu prüfen (wird nicht veröffentlicht).
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\upd" | Out-Null
+          wix build installer/Package.wxs installer/SetupDialogs.wxs -arch x64 -culture de-DE -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "PublishDir=$PWD\publish-update" -d "Version=$env:TEST_UPDATE_VERSION" -d "Manufacturer=$env:MANUFACTURER" -o "$env:RUNNER_TEMP\upd\ReleaseMaster-$env:TEST_UPDATE_VERSION.msi"
 
       - name: MSI signieren
         if: env.AZURE_CLIENT_ID != ''
@@ -219,20 +230,77 @@ jobs:
           Invoke-RestMethod http://127.0.0.1:5080/api/backup/run -Method Post -WebSession $s | Out-Null
           if (-not (Get-ChildItem C:\rm-sicherung\ReleaseMaster_*.rmbackup)) { "Automatische Sicherung fehlt"; exit 1 }
 
+      - name: Update aus der App prüfen (signiert, per Datei)
+        run: |
+          $cfg = "$env:ProgramData\ReleaseMaster\config.json"
+          $upd = "$env:RUNNER_TEMP\upd\ReleaseMaster-$env:TEST_UPDATE_VERSION.msi"
+          # Testschlüssel nur für diesen Lauf: signieren und den öffentlichen Teil in config.json eintragen.
+          $key = [System.Security.Cryptography.ECDsa]::Create([System.Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+          $env:RM_UPDATE_SIGNING_KEY = $key.ExportECPrivateKeyPem()
+          & publish\ReleaseMaster.exe sign-update $upd $env:TEST_UPDATE_VERSION
+          if ($LASTEXITCODE -ne 0) { "sign-update fehlgeschlagen"; exit 1 }
+          $env:RM_UPDATE_SIGNING_KEY = $null
+          $c = Get-Content $cfg -Raw | ConvertFrom-Json
+          $c | Add-Member -NotePropertyName Update -NotePropertyValue ([pscustomobject]@{ TrustedKeys = @($key.ExportSubjectPublicKeyInfoPem()) }) -Force
+          $c | ConvertTo-Json -Depth 10 | Set-Content $cfg -Encoding utf8
+          $hash = (Get-FileHash $cfg).Hash
+          Restart-Service ReleaseMaster
+          foreach ($i in 1..30) { try { Invoke-RestMethod http://127.0.0.1:5080/api/health | Out-Null; break } catch { Start-Sleep -Seconds 2 } }
+          Invoke-RestMethod http://127.0.0.1:5080/api/auth/login -Method Post -ContentType 'application/json' -Body '{"login":"ci","password":"ci-passwort-lang-genug"}' -SessionVariable s | Out-Null
+          $st = Invoke-RestMethod http://127.0.0.1:5080/api/update/status -WebSession $s
+          if (-not $st.keysConfigured) { "Testschlüssel nicht übernommen"; exit 1 }
+          # Eine veränderte Datei wird abgelehnt.
+          $sig = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$upd.sig"))
+          Copy-Item $upd "$env:RUNNER_TEMP\bad.msi"; Add-Content "$env:RUNNER_TEMP\bad.msi" 'x'
+          try { Invoke-RestMethod http://127.0.0.1:5080/api/update/upload -Method Post -InFile "$env:RUNNER_TEMP\bad.msi" -ContentType 'application/octet-stream' -Headers @{ 'X-Update-Signature' = $sig } -WebSession $s | Out-Null; "Veränderte Datei angenommen"; exit 1 } catch { "Veränderte Datei abgelehnt: $($_.ErrorDetails.Message)" }
+          # Die echte Datei: Die App sichert, prüft und startet msiexec; der Dienst startet mit der neuen Version.
+          try { Invoke-RestMethod http://127.0.0.1:5080/api/update/upload -Method Post -InFile $upd -ContentType 'application/octet-stream' -Headers @{ 'X-Update-Signature' = $sig } -WebSession $s | Format-List } catch { "Antwort: $($_.Exception.Message) $($_.ErrorDetails.Message)" }
+          $r = $null
+          foreach ($i in 1..90) { try { $r = Invoke-RestMethod http://127.0.0.1:5080/api/health; if ($r.version.StartsWith('99.0.')) { break } } catch { }; Start-Sleep -Seconds 2 }
+          if ($null -eq $r -or -not $r.version.StartsWith('99.0.')) { "Neue Version läuft nicht: $($r.version)"; Get-ChildItem "$env:ProgramData\ReleaseMaster\updates" -Filter *.log | ForEach-Object { Get-Content $_.FullName -Tail 60 }; exit 1 }
+          # Genau eine Version installiert, und zwar die neue; Einrichtung und Daten unverändert.
+          # Der Dienst startet, bevor msiexec das Produkt fertig registriert hat: auf das Ende der Installation warten.
+          foreach ($i in 1..60) {
+            $installed = @(Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -eq 'Release Master')
+            if ($installed.Count -eq 1 -and $installed[0].DisplayVersion.StartsWith('99.0.') -and -not (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\InProgress")) { break }
+            Start-Sleep -Seconds 2
+          }
+          if ($installed.Count -ne 1 -or -not $installed[0].DisplayVersion.StartsWith('99.0.')) { "Update nicht sauber"; $installed | Format-List DisplayName, DisplayVersion; exit 1 }
+          if ((Get-FileHash $cfg).Hash -ne $hash) { "config.json beim Update verändert"; exit 1 }
+          if (-not (Get-ChildItem "$env:ProgramData\ReleaseMaster\backups\Vor-Update_*.rmbackup")) { "Sicherung vor dem Update fehlt"; exit 1 }
+          Invoke-RestMethod http://127.0.0.1:5080/api/auth/login -Method Post -ContentType 'application/json' -Body '{"login":"ci","password":"ci-passwort-lang-genug"}' -SessionVariable s | Out-Null
+          if ((Invoke-RestMethod http://127.0.0.1:5080/api/releases -WebSession $s).Count -ne 1) { "Daten nach Update nicht da"; exit 1 }
+          if (-not (Invoke-RestMethod http://127.0.0.1:5080/api/audit/verify -WebSession $s).ok) { "Audit-Kette nach Update gebrochen"; exit 1 }
+          $ok = $false
+          foreach ($i in 1..30) { $st = Invoke-RestMethod http://127.0.0.1:5080/api/update/status -WebSession $s; if ($st.runs.Count -gt 0 -and $st.runs[0].ok) { $ok = $true; break }; Start-Sleep -Seconds 2 }
+          if (-not $ok) { "Update nicht als abgeschlossen eingetragen"; $st | ConvertTo-Json -Depth 5; exit 1 }
+          # Zum Schluss deinstallieren: Daten bleiben.
+          $p = Start-Process msiexec -ArgumentList "/x `"$env:RUNNER_TEMP\upd\ReleaseMaster-$env:TEST_UPDATE_VERSION.msi`" /qn /l*v remove2.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content remove2.log -Tail 60; exit 1 }
+          if (Get-Service ReleaseMaster -ErrorAction SilentlyContinue) { "Dienst nach Deinstallation noch da"; exit 1 }
+          if (-not (Test-Path "$env:ProgramData\ReleaseMaster\releasemaster.db")) { "Datenbank wurde gelöscht"; exit 1 }
+
       - uses: actions/upload-artifact@v4
         with:
           name: ReleaseMaster-${{ env.VERSION }}
           path: out/*.msi
 
   macos:
-    # Mac-Minuten zählen bei privaten Repositorys zehnfach: nur auf main, bei Versionen (Tag v…) und von Hand.
-    if: github.event_name != 'pull_request'
-    runs-on: macos-latest
+    # Beide Pakete werden auf passender Hardware installiert und geprüft: Apple Silicon und Intel.
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        rid: [osx-arm64, osx-x64]
+        include:
+          - rid: osx-arm64
+            os: macos-latest
+            arch: arm64
+          - rid: osx-x64
+            os: macos-15-intel
+            arch: x86_64
     env:
-      VERSION: 0.1.${{ github.run_number }}
+      RUN_VERSION: 0.1.${{ github.run_number }}
+      TEST_UPDATE_VERSION: 99.0.${{ github.run_number }}
       # Signierung und Notarisierung laufen nur, wenn diese Angaben hinterlegt sind (siehe docs/SIGNIERUNG.md).
       MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
       MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -245,6 +313,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+
+      - name: Version festlegen
+        run: if [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "VERSION=${GITHUB_REF_NAME#v}"; else echo "VERSION=$RUN_VERSION"; fi >> "$GITHUB_ENV"
 
       - name: Anwendung bauen
         run: |
@@ -304,29 +375,130 @@ jobs:
             mv out/unsigned.pkg "$PKG"
           fi
 
-      - name: Installieren und Dienst prüfen
-        # Die Runner sind arm64; das x64-Paket wird nur gebaut, nicht gestartet.
-        if: matrix.rid == 'osx-arm64'
+      - name: Installieren, Update und Deinstallation prüfen
         run: |
-          sudo installer -pkg out/*.pkg -target /
-          sleep 8
-          curl -fsS http://127.0.0.1:5080/api/health || { sudo cat /Library/Logs/ReleaseMaster.log; exit 1; }
+          set -e
+          PKG=$(ls out/*.pkg)
+          BASE=http://127.0.0.1:5080
+          DATA="/Library/Application Support/ReleaseMaster"
+          wait_up() { for i in $(seq 1 30); do curl -fsS $BASE/api/health && return 0; sleep 2; done; sudo cat /Library/Logs/ReleaseMaster.log; return 1; }
+          login() { rm -f jar; curl -fsS -c jar -H 'Content-Type: application/json' -d '{"login":"ci","password":"ci-passwort-lang-genug"}' $BASE/api/auth/login >/dev/null; }
+          releases() { curl -fsS -b jar $BASE/api/releases | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'; }
+
+          # Installieren: Dienst läuft, Programm hat die richtige Architektur, beide Mac-Programme sind da.
+          sudo installer -pkg "$PKG" -target /
+          wait_up
+          file /usr/local/lib/releasemaster/ReleaseMaster | grep -q "${{ matrix.arch }}" || { file /usr/local/lib/releasemaster/ReleaseMaster; exit 1; }
           test -d "/Applications/Release Master.app" || { echo "Programm fehlt"; exit 1; }
           test -d "/Applications/Release Master deinstallieren.app" || { echo "Deinstallationsprogramm fehlt"; exit 1; }
+          test -f "/Applications/Release Master.app/Contents/Resources/applet.icns" || { echo "Logo fehlt"; exit 1; }
+
+          # Ersteinrichtung und Daten anlegen.
+          curl -fsS -c jar -H 'Content-Type: application/json' -d '{"login":"ci","password":"ci-passwort-lang-genug"}' $BASE/api/setup >/dev/null
+          curl -fsS -b jar -H 'Content-Type: application/json' -d '{"name":"Mac-Test"}' $BASE/api/releases >/dev/null
+          [ "$(releases)" = 1 ] || { echo "Release nicht angelegt"; exit 1; }
+
+          # Update aus der App (nur für den Test gebaut, signiert mit einem Testschlüssel): Die App startet das Paket
+          # über einen eigenen LaunchDaemon, der Dienst kommt mit der neuen Version zurück, Daten bleiben.
+          dotnet publish src/ReleaseMaster -c Release -r ${{ matrix.rid }} --self-contained true -o publish-update -p:Version=$TEST_UPDATE_VERSION
+          rm -rf pkgroot/usr/local/lib/releasemaster/* && cp -R publish-update/ pkgroot/usr/local/lib/releasemaster/
+          cp installer/macos/uninstall.sh pkgroot/usr/local/lib/releasemaster/uninstall.sh && chmod 755 pkgroot/usr/local/lib/releasemaster/uninstall.sh
+          UPD="$RUNNER_TEMP/ReleaseMaster-$TEST_UPDATE_VERSION-${{ matrix.rid }}.pkg"
+          pkgbuild --root pkgroot --component-plist components.plist --scripts installer/macos/scripts --identifier ch.releasemaster.app --version "$TEST_UPDATE_VERSION" --install-location / "$UPD"
+          openssl ecparam -genkey -name prime256v1 -noout -out "$RUNNER_TEMP/test-key.pem"
+          RM_UPDATE_SIGNING_KEY="$(cat "$RUNNER_TEMP/test-key.pem")" /usr/local/lib/releasemaster/ReleaseMaster sign-update "$UPD" "$TEST_UPDATE_VERSION"
+          PUB="$(openssl ec -in "$RUNNER_TEMP/test-key.pem" -pubout 2>/dev/null)"
+          sudo env PUB="$PUB" CFG="$DATA/config.json" python3 -c 'import json,os; p=os.environ["CFG"]; c=json.load(open(p)) if os.path.exists(p) else {}; c["Update"]={"TrustedKeys":[os.environ["PUB"]]}; json.dump(c,open(p,"w"),indent=2)'
+          sudo launchctl kickstart -k system/ch.releasemaster.service
+          sleep 2; wait_up
+          login
+          curl -fsS -b jar $BASE/api/update/status | grep -q '"keysConfigured":true' || { echo "Testschlüssel nicht übernommen"; exit 1; }
+          SIG=$(base64 < "$UPD.sig" | tr -d '\n')
+          cp "$UPD" "$RUNNER_TEMP/bad.pkg"; echo x >> "$RUNNER_TEMP/bad.pkg"
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' -b jar -H 'Content-Type: application/octet-stream' -H "X-Update-Signature: $SIG" --data-binary @"$RUNNER_TEMP/bad.pkg" $BASE/api/update/upload)
+          [ "$CODE" = 400 ] || { echo "Veränderte Datei nicht abgelehnt ($CODE)"; exit 1; }
+          curl -sS -b jar -H 'Content-Type: application/octet-stream' -H "X-Update-Signature: $SIG" --data-binary @"$UPD" $BASE/api/update/upload || true
+          echo
+          for i in $(seq 1 90); do curl -fsS $BASE/api/health 2>/dev/null | grep -q '"version":"99\.0\.' && break; sleep 2; done
+          curl -fsS $BASE/api/health | grep -q '"version":"99\.0\.' || { echo "Neue Version läuft nicht"; sudo sh -c 'cat "/Library/Application Support/ReleaseMaster/updates/"*.log'; sudo tail -50 /Library/Logs/ReleaseMaster.log; exit 1; }
+          pkgutil --pkg-info ch.releasemaster.app | grep -q "version: 99.0." || { pkgutil --pkg-info ch.releasemaster.app; exit 1; }
+          sudo launchctl print system/ch.releasemaster.update >/dev/null 2>&1 && { echo "Update-Auftrag nicht aufgeräumt"; exit 1; }
+          sudo sh -c 'ls "/Library/Application Support/ReleaseMaster/backups/"Vor-Update_*.rmbackup' >/dev/null || { echo "Sicherung vor dem Update fehlt"; exit 1; }
+          login
+          [ "$(releases)" = 1 ] || { echo "Daten nach Update nicht da"; exit 1; }
+          curl -fsS -b jar $BASE/api/audit/verify | grep -q '"ok":true' || { echo "Audit-Kette gebrochen"; exit 1; }
+          for i in $(seq 1 30); do curl -fsS -b jar $BASE/api/update/status | python3 -c 'import json,sys; r=json.load(sys.stdin)["runs"]; sys.exit(0 if r and r[0]["ok"] else 1)' && break; sleep 2; done
+          curl -fsS -b jar $BASE/api/update/status | python3 -c 'import json,sys; r=json.load(sys.stdin)["runs"]; sys.exit(0 if r and r[0]["ok"] else 1)' || { echo "Update nicht als abgeschlossen eingetragen"; exit 1; }
+
+          # Sicherung auf der Kommandozeile.
+          sudo /usr/local/lib/releasemaster/ReleaseMaster backup "$RUNNER_TEMP/mac.rmbackup" --no-password
+          test -s "$RUNNER_TEMP/mac.rmbackup" || { echo "Sicherung fehlt"; exit 1; }
+
           # Deinstallieren ohne --purge: Dienst und Programme weg, Daten bleiben.
           sudo /usr/local/lib/releasemaster/uninstall.sh
           sleep 2
-          ! curl -fsS -m 3 http://127.0.0.1:5080/api/health || { echo "Dienst läuft noch"; exit 1; }
+          ! curl -fsS -m 3 $BASE/api/health || { echo "Dienst läuft noch"; exit 1; }
           test ! -e /Library/LaunchDaemons/ch.releasemaster.service.plist || { echo "LaunchDaemon noch da"; exit 1; }
           test ! -e "/Applications/Release Master.app" || { echo "Programm noch da"; exit 1; }
+          test ! -e "/Applications/Release Master deinstallieren.app" || { echo "Deinstallationsprogramm noch da"; exit 1; }
           test ! -e /usr/local/lib/releasemaster || { echo "Programmverzeichnis noch da"; exit 1; }
           ! pkgutil --pkgs | grep -q ch.releasemaster.app || { echo "Paket noch registriert"; exit 1; }
-          sudo test -f "/Library/Application Support/ReleaseMaster/releasemaster.db" || { echo "Daten gelöscht"; exit 1; }
+          sudo test -f "$DATA/releasemaster.db" || { echo "Daten gelöscht"; exit 1; }
+
+          # Neu installieren: die Daten von vorher sind wieder da.
+          sudo installer -pkg "$PKG" -target /
+          wait_up
+          login
+          [ "$(releases)" = 1 ] || { echo "Daten nach Neuinstallation nicht da"; exit 1; }
+
+          # Deinstallieren mit --purge: auch die Daten sind weg.
+          sudo /usr/local/lib/releasemaster/uninstall.sh --purge
+          sudo test ! -e "$DATA" || { echo "Daten trotz --purge noch da"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
           name: ReleaseMaster-${{ env.VERSION }}-${{ matrix.rid }}
           path: out/*.pkg
+
+
+  release:
+    # Bei einem Versions-Tag (v1.2.3): Setups signieren und als GitHub-Release veröffentlichen. Die App findet sie dort.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RM_UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: ReleaseMaster-*
+          merge-multiple: true
+
+      - name: Setups signieren
+        run: |
+          test -n "$RM_UPDATE_SIGNING_KEY" || { echo "Secret UPDATE_SIGNING_KEY fehlt: ohne Signatur kein Release (siehe docs/UPDATES.md)."; exit 1; }
+          VERSION="${GITHUB_REF_NAME#v}"
+          dotnet build src/ReleaseMaster -c Release -o signer
+          for f in dist/ReleaseMaster-$VERSION.msi dist/ReleaseMaster-$VERSION-osx-arm64.pkg dist/ReleaseMaster-$VERSION-osx-x64.pkg; do
+            test -f "$f" || { echo "Fehlt: $f"; ls dist; exit 1; }
+            dotnet signer/ReleaseMaster.dll sign-update "$f" "$VERSION"
+          done
+
+      - name: GitHub-Release erstellen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" dist/ReleaseMaster-$VERSION* --title "Release Master $VERSION" --generate-notes --verify-tag
 
   screenshots:
     # Hält die Bilder im README aktuell: startet die Anwendung und fotografiert sie.
