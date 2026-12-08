@@ -678,8 +678,121 @@ function backupMove() {
     h('p', { class: 'muted', text: 'Eine Sicherung aus einer älteren Version wird beim Wiederherstellen angepasst. Eine Sicherung aus einer neueren Version wird abgelehnt: zuerst Release Master aktualisieren.' }));
 }
 
+// ---------- Updates ----------
+const UPDATE_STEPS = [['Sicherung erstellen', 'Die Datenbank wird vorher gesichert (Ordner backups im Datenverzeichnis).'],
+  ['Herunterladen', 'Setup-Datei und Signatur von GitHub laden.'], ['Echtheit prüfen', 'Signatur und SHA-256 müssen stimmen.'],
+  ['Installieren', 'Der Dienst wird neu gestartet.'], ['Prüfen', 'Läuft die neue Version?']];
+const shortVersion = (v) => (v || '').split('.').slice(0, 3).join('.');
+
+async function updateSection() {
+  const s = await api('/api/update/status');
+  const wrap = h('div', { class: 'stack' });
+  const progress = h('div');
+  const notes = (text) => {
+    const lines = (text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 15);
+    return lines.length ? h('ul', { class: 'notes' }, ...lines.map(l => h('li', { text: l.replace(/^[-*#]+\s*/, '') }))) : null;
+  };
+  const latest = s.latest;
+  const blocked = !s.supported ? 'Updates aus der App gibt es nur unter Windows und macOS.'
+    : !s.keysConfigured ? 'Updates sind noch nicht eingerichtet: Der Herausgeber hat noch keinen Update-Schlüssel im Programm hinterlegt. Ohne Schlüssel installiert Release Master nichts.' : null;
+
+  const runSteps = (n, done) => h('ol', { class: 'stepper vertical' }, ...UPDATE_STEPS.map(([t, d], i) =>
+    h('li', { class: i < n ? 'done' : i === n ? 'on' : '' }, h('strong', { text: (i < n ? '✓ ' : '') + t }), h('span', { class: 'muted', text: i < n && done[i] ? ' ' + done[i] : ' ' + d }))));
+
+  const waitForRestart = async (target) => {
+    const until = Date.now() + 15 * 60 * 1000;
+    while (Date.now() < until) {
+      await new Promise(r => setTimeout(r, 3000));
+      try {
+        const r = await fetch('/api/health', { cache: 'no-store' });
+        if (r.ok && shortVersion((await r.json()).version) === shortVersion(target)) return true;
+      } catch { /* Dienst startet gerade neu */ }
+    }
+    return false;
+  };
+
+  const follow = async (pending) => {
+    const done = ['erledigt', 'erledigt', 'Signatur und SHA-256 stimmen'];
+    progress.replaceChildren(h('div', { class: 'card stack' }, h('h2', { text: 'Update auf ' + pending.to }), runSteps(3, done),
+      note('Release Master ist rund eine Minute nicht erreichbar. Diese Seite wartet und lädt danach neu.', 'warn')));
+    const ok = await waitForRestart(pending.to);
+    progress.replaceChildren(h('div', { class: 'card stack' }, h('h2', { text: 'Update auf ' + pending.to }),
+      ok ? runSteps(5, [...done, 'Dienst neu gestartet', 'Version ' + pending.to + ' läuft']) : runSteps(3, done),
+      ok ? note('Fertig. Version ' + pending.to + ' läuft. Die Seite wird neu geladen.', 'ok')
+        : note('Die neue Version meldet sich nicht. Schlägt die Installation fehl, bleibt die bisherige Version installiert. Protokoll: ' + pending.log, 'bad')));
+    if (ok) setTimeout(() => location.reload(), 2500);
+  };
+
+  const install = async (btn) => {
+    btn.disabled = true;
+    progress.replaceChildren(h('div', { class: 'card stack' }, h('h2', { text: 'Update auf ' + latest.version }), runSteps(0, []),
+      h('p', { class: 'muted', text: 'Sichern, herunterladen und prüfen läuft …' })));
+    try { await follow(await api('/api/update/install', 'POST')); }
+    catch (e) { progress.replaceChildren(note(e.message, 'bad')); btn.disabled = false; settingsPage(); }
+  };
+
+  const top = h('div', { class: 'card stack' },
+    h('div', { class: 'tiles facts' },
+      h('div', { class: 'fact' }, h('div', { class: 'muted', text: 'Installiert' }), h('strong', { text: s.installed })),
+      h('div', { class: 'fact' }, h('div', { class: 'muted', text: 'Neueste Version auf GitHub' }),
+        h('strong', { text: latest ? latest.version : '–' }), s.available ? pill('neu', 'ok') : null,
+        h('div', { class: 'muted', text: (latest && latest.publishedUtc ? 'veröffentlicht ' + dt(latest.publishedUtc) + ' · ' : '') + (s.checkedUtc ? 'zuletzt gesucht ' + dt(s.checkedUtc) : 'noch nicht gesucht') })),
+      h('div', { class: 'fact' }, h('div', { class: 'muted', text: 'Echtheit' }),
+        h('strong', { text: latest && latest.assetName ? 'Signatur vorhanden' : '–' }),
+        h('div', { class: 'muted', text: 'Signatur und SHA-256 werden vor der Installation geprüft, mit dem Schlüssel, der fest im Programm steckt.' }))),
+    blocked ? note(blocked, 'warn') : note(s.message, s.available ? 'ok' : 'warn'),
+    latest && s.available ? h('div', { class: 'stack' }, h('strong', { text: 'Neu in ' + latest.version }), notes(latest.notes),
+      latest.url ? h('a', { href: latest.url, target: '_blank', rel: 'noopener noreferrer', text: 'Alle Änderungen auf GitHub' }) : null) : null,
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'btn p', text: 'Jetzt aktualisieren', disabled: !s.available || !!blocked || !!s.pending, onclick: ev => install(ev.target) }),
+      h('button', { type: 'button', class: 'btn', text: 'Jetzt suchen', onclick: async ev => { ev.target.disabled = true; try { const r = await api('/api/update/check', 'POST'); toast(r.message); settingsPage(); } catch (e) { fail(e); ev.target.disabled = false; } } })),
+    h('p', { class: 'muted', text: 'Release Master ist beim Update rund eine Minute nicht erreichbar. Schlägt ein Schritt fehl, bleibt die bisherige Version installiert.' }));
+
+  const st = s.settings;
+  const check = h('input', { type: 'checkbox', checked: st.check });
+  const auto = h('input', { type: 'checkbox', checked: st.autoInstall });
+  const time = h('input', { type: 'time', value: st.time });
+  const repo = h('input', { value: st.repository });
+  const proxy = h('input', { value: st.proxy, placeholder: 'z. B. http://proxy.bank.local:8080' });
+  const settingsCard = h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
+      try { await api('/api/update/settings', 'PUT', { check: check.checked, autoInstall: auto.checked, time: time.value, repository: repo.value, proxy: proxy.value }); toast('Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } },
+    h('h2', { text: 'Einstellungen' }),
+    h('label', { class: 'checkline' }, check, 'Täglich nach Updates suchen'),
+    h('div', { class: 'row' }, h('label', { class: 'checkline' }, auto, 'Automatisch installieren, nachts um'), time),
+    h('div', { class: 'grid2' }, field('Quelle (GitHub-Repository)', repo), field('Proxy (falls nötig)', proxy)),
+    h('p', { class: 'muted', text: 'Ausgeschaltet nimmt der Dienst keine Verbindung ins Internet auf. Für Server ohne Internetzugang gibt es das Update per Datei.' }),
+    h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
+
+  const setup = h('input', { type: 'file', accept: '.msi,.pkg', required: true });
+  const sig = h('input', { type: 'file', accept: '.sig', required: true });
+  const fileCard = h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
+      const btn = ev.submitter; btn.disabled = true;
+      try {
+        const sigText = await sig.files[0].text();
+        const r = await fetch('/api/update/upload', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Update-Signature': btoa(unescape(encodeURIComponent(sigText))) }, body: setup.files[0] });
+        const data = await r.json().catch(() => 'Fehler ' + r.status);
+        if (!r.ok) throw new ApiError(r.status, typeof data === 'string' ? data : 'Fehler ' + r.status);
+        await follow(data);
+      } catch (e) { fail(e); btn.disabled = false; } } },
+    h('h2', { text: 'Update per Datei (ohne Internet)' }),
+    field('Setup-Datei (ReleaseMaster-….msi bzw. .pkg)', setup), field('Signaturdatei (gleicher Name mit .sig)', sig),
+    h('p', { class: 'muted', text: 'Gleiche Prüfung wie beim Download: Signatur und Prüfsumme müssen stimmen, sonst wird nichts installiert. Ältere Versionen als die installierte werden abgelehnt.' }),
+    h('div', null, h('button', { class: 'btn', text: 'Prüfen und installieren', disabled: !!blocked || !!s.pending })));
+
+  const history = h('div', { class: 'card stack' }, h('h2', { text: 'Verlauf' }),
+    s.runs.length ? h('div', { class: 'scroll' }, h('table', null,
+      h('thead', null, h('tr', null, ...['Zeitpunkt', 'Von → Nach', 'Durch', 'Status'].map(t => h('th', { text: t })))),
+      h('tbody', null, ...s.runs.map(r => h('tr', null, h('td', { text: dt(r.ts) }), h('td', { text: r.from + ' → ' + r.to }), h('td', { text: r.user }),
+        h('td', null, pill(r.ok ? 'Erfolgreich' : r.message, r.ok ? 'ok' : 'bad')))))))
+      : h('p', { class: 'muted', text: 'Noch kein Update.' }));
+
+  wrap.append(progress, top, h('div', { class: 'grid2' }, settingsCard, fileCard), history);
+  if (s.pending) follow(s.pending);
+  return wrap;
+}
+
 // ---------- Einstellungen ----------
-const SECTIONS = ['Allgemein', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung'];
+const SECTIONS = ['Allgemein', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
 const SECTION_KEYS = {
   'Allgemein': [['General:Company', 'Firmenname'], ['General:Language', 'Sprache'], ['General:TimeZone', 'Zeitzone']],
   'Heat-Anbindung': [['Heat:Url', 'Adresse des Heat-Servers'], ['Heat:Account', 'Dienstkonto'], ['Heat:IntervalMinutes', 'Abgleich alle … Minuten']],
@@ -693,7 +806,7 @@ async function settingsPage() {
   const show = async (s) => {
     settingsSection = s;
     side.replaceChildren(...SECTIONS.map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
-    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : keySection(s))); }
+    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : keySection(s))); }
     catch (e) { fail(e); }
   };
   setPage(head('', 'Einstellungen', 'Alles, was ein Administrator einrichtet, an einem Ort. Jede Änderung steht im Audit-Trail.'), h('div', { class: 'settings' }, side, content));
