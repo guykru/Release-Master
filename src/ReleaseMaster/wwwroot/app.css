@@ -233,3 +233,11 @@ tr.retired td{color:var(--muted)}
 .valrow{display:grid;grid-template-columns:minmax(70px,auto) 16px minmax(0,1fr) 32px;gap:8px;align-items:center}
 .crit{white-space:nowrap}
 .withpanel .opt{display:none}
+/* Import ganzer Dateien und eigene Listen */
+.nowrap{white-space:nowrap}
+.pre{white-space:pre-line}
+.facts.pre dd{white-space:pre-line}
+.pill.tgt{background:#E3EAF8;color:#1E3A8A}
+.tabs .pill{margin-left:6px}
+table.sheets select{min-width:180px}
+table.cells td{vertical-align:top;min-width:120px}
