@@ -74,6 +74,7 @@ builder.Configuration.AddInMemoryCollection(db.Query(
     r => new KeyValuePair<string, string?>(r.GetString(0), r.GetString(1))));
 AuthSetup.Add(builder, db);
 builder.Services.AddHostedService<ReleaseMaster.Backup.BackupScheduler>();
+builder.Services.AddHostedService<ReleaseMaster.Api.AnnounceScheduler>();
 builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, dataDir, ReleaseMaster.Update.UpdateHttp.Create,
     OperatingSystem.IsWindows() ? new ReleaseMaster.Update.WindowsUpdateLauncher()
     : OperatingSystem.IsMacOS() ? new ReleaseMaster.Update.MacUpdateLauncher() : new ReleaseMaster.Update.UnsupportedUpdateLauncher(),
@@ -135,6 +136,7 @@ EntryApi.Map(app);
 CockpitApi.Map(app);
 CalendarApi.Map(app);
 DistributionApi.Map(app);
+GoLiveApi.Map(app);
 AuditorApi.Map(app);
 AppApi.Map(app);
 ListApi.Map(app);
