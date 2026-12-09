@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 11;
+    public const int SchemaVersion = 12;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -56,6 +56,7 @@ public sealed class Db(string path, bool pooling = true)
             if (version < 9) MigrateV9(tx);
             if (version < 10) MigrateV10(tx);
             if (version < 11) MigrateV11(tx);
+            if (version < 12) MigrateV12(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -308,6 +309,53 @@ public sealed class Db(string path, bool pooling = true)
             tx.Exec("ALTER TABLE entries ADD COLUMN special_test INTEGER NOT NULL DEFAULT 0");
         if (Convert.ToInt64(tx.Scalar("SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name='test_hint'")) == 0)
             tx.Exec("ALTER TABLE entries ADD COLUMN test_hint TEXT NOT NULL DEFAULT ''");
+    }
+
+    /// <summary>
+    /// Schema 12: Kundenkartei, Release-Rhythmus, Autopilot und Soll/Ist-Abgleich.
+    /// Der Kunde bleibt in allen Tabellen als Text gespeichert (alte Daten bleiben gültig); die Kartei hält pro Name die
+    /// Angaben dazu. Alle bisher verwendeten Kundennamen werden als Karteikarte übernommen.
+    /// </summary>
+    private static void MigrateV12(Tx tx)
+    {
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS customers(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, short_name TEXT NOT NULL DEFAULT '',
+              heat_names TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', logo TEXT NOT NULL DEFAULT '',
+              rhythm_nth INTEGER NOT NULL DEFAULT 0, rhythm_weekday INTEGER NOT NULL DEFAULT 0, rhythm_lead INTEGER NOT NULL DEFAULT 21,
+              announce TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '');
+            CREATE TABLE IF NOT EXISTS customer_contacts(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+              name TEXT NOT NULL, email TEXT NOT NULL, audience TEXT NOT NULL, role TEXT NOT NULL DEFAULT '');
+            CREATE INDEX IF NOT EXISTS customer_contacts_customer ON customer_contacts(customer_id);
+            CREATE TABLE IF NOT EXISTS inventory_snapshots(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, customer TEXT NOT NULL COLLATE NOCASE, computer TEXT NOT NULL, taken_at TEXT NOT NULL,
+              read_at TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, content TEXT NOT NULL, read_by TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS inventory_snapshots_customer ON inventory_snapshots(customer, read_at);
+            CREATE TABLE IF NOT EXISTS release_checks(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, release_id INTEGER NOT NULL REFERENCES releases(id), ts TEXT NOT NULL,
+              user TEXT NOT NULL, content TEXT NOT NULL, hash TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS release_checks_release ON release_checks(release_id);
+            """);
+        void Col(string table, string col, string def)
+        {
+            if (Convert.ToInt64(tx.Scalar($"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{col}'")) == 0)
+                tx.Exec($"ALTER TABLE {table} ADD COLUMN {col} {def}");
+        }
+        Col("freeze_windows", "customer", "TEXT NOT NULL DEFAULT ''");
+        Col("releases", "autopilot", "TEXT NOT NULL DEFAULT ''");
+        Col("entries", "origin", "TEXT NOT NULL DEFAULT ''");
+        Col("entries", "confirmed_by", "TEXT NOT NULL DEFAULT ''");
+        Col("entries", "confirmed_at", "TEXT NOT NULL DEFAULT ''");
+        // Alle bisherigen Kundennamen werden Karteikarten. Schreibweise: die zuerst verwendete.
+        tx.Exec("""
+            INSERT OR IGNORE INTO customers(name)
+            SELECT trim(customer) FROM (
+              SELECT customer, id AS o, 1 AS t FROM releases UNION ALL
+              SELECT customer, id, 2 FROM applications UNION ALL
+              SELECT customer, id, 3 FROM auditor_links)
+            WHERE trim(customer)<>'' ORDER BY t, o
+            """);
     }
 
     private static void Bind(SqliteCommand cmd, object[] args)

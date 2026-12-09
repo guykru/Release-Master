@@ -455,3 +455,25 @@ table.prefill td{vertical-align:top}table.prefill td:nth-child(3){min-width:200p
 .frow:hover .fx,.fx:focus-visible{opacity:1}.fx:hover{background:#FDECEC;color:#B42318}
 .fempty{padding:12px 16px;margin:0;border-top:1px solid #EEF1F5}
 .ffoot{padding:8px 16px 12px;font-size:12.5px;border-top:1px solid #EEF1F5}
+/* Autopilot, Nur bestätigen, Soll/Ist, Kundenkartei */
+.apstrip{padding:14px 18px;gap:14px;align-items:center}
+.srcgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.srctile{display:flex;flex-direction:column;gap:6px;padding:14px 16px}.srctile .n{font-size:26px;font-weight:700}
+.apsum{background:var(--navy);color:#fff;border-radius:10px;padding:16px 18px;gap:14px;align-items:center}.apsum span{color:#C9D3E3;font-size:13px}
+.apsum .btn{background:#fff;color:var(--ink);border-color:#fff}
+.aplist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}.aplist li{border-top:1px solid var(--soft);padding:10px 0}
+.aplist .checkline{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.confirmcard{display:flex;flex-wrap:wrap;gap:20px;background:#F7F9FC}
+.confirmcard>.grow{flex:999 1 460px;min-width:0}
+.confirmbtns{flex:1 1 200px;justify-content:flex-end}.confirmbtns .btn{gap:10px;justify-content:space-between}
+dl.kv{display:grid;grid-template-columns:150px 1fr;gap:6px 12px;margin:0;font-size:14px}dl.kv dt{color:var(--muted)}dl.kv dd{margin:0;font-weight:500}dl.kv dd.miss{color:#8A4B00;font-weight:600}
+.custgrid{display:grid;grid-template-columns:280px minmax(0,1fr);gap:20px;align-items:start}
+.custlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.custrow{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:8px;text-decoration:none;color:var(--ink)}
+.custrow:hover{background:var(--soft)}.custrow.on{background:var(--navy);color:#fff}.custrow.on .muted{color:#C9D3E3}
+.custlogo{max-width:120px;max-height:56px;object-fit:contain;border:1px solid var(--line);border-radius:8px;padding:6px;background:#fff}.custlogo.big{max-width:220px;max-height:90px}
+h2.big{font-size:24px}
+.plainset{border:0;padding:0;margin:0}
+input.num{width:84px;min-height:40px}
+.plainset .row select{width:auto;flex:0 0 auto}
+@media(max-width:900px){.custgrid{grid-template-columns:1fr}dl.kv{grid-template-columns:1fr}}

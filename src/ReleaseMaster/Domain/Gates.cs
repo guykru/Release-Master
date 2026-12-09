@@ -22,6 +22,14 @@ public static class Gates
             : new Gate("complete", "Alle Einträge vollständig", true, incomplete.Count == 0,
                 incomplete.Count == 0 ? $"{n} von {n} vollständig" : $"{n - incomplete.Count} von {n} vollständig · fehlt bei {Titles(incomplete)}");
 
+        // Vorschläge des Autopiloten: aktiv, sobald ein Eintrag aus dem Autopiloten stammt.
+        var auto = entries.Where(e => e.Origin.Length > 0).ToList();
+        var unconfirmed = auto.Where(e => e.Unconfirmed).ToList();
+        var confirmed = new Gate("confirmed", ConfirmedTitle, auto.Count > 0, unconfirmed.Count == 0,
+            auto.Count == 0 ? "Kein Eintrag vom Autopiloten"
+            : unconfirmed.Count == 0 ? $"{auto.Count} von {auto.Count} Vorschlägen von einer Person bestätigt"
+            : $"{auto.Count - unconfirmed.Count} von {auto.Count} bestätigt · offen: {Titles(unconfirmed)}");
+
         var high = entries.Where(e => e.Risk == "Hoch").ToList();
         var untested = high.Where(e => e.Rollback != "Getestet").ToList();
         var rollback = new Gate("rollback", "Rollback getestet bei hohem Risiko", true, untested.Count == 0,
@@ -50,10 +58,12 @@ public static class Gates
         var texts = new Gate("texts", "Texte für alle Zielgruppen", true, n > 0 && missing.Count == 0,
             n == 0 ? "Noch keine Einträge" : missing.Count == 0 ? "IT, Fachbereich und Management vollständig" : $"Fach- oder Management-Text fehlt bei {Titles(missing)}");
 
-        return [complete, rollback, approved, freeze, heat, texts];
+        // Das Gate für den Autopiloten erscheint nur, wenn ein Eintrag von ihm stammt.
+        return auto.Count > 0 ? [complete, confirmed, rollback, approved, freeze, heat, texts] : [complete, rollback, approved, freeze, heat, texts];
     }
 
     public const string HeatTitle = "Heat-Changes vom CAB genehmigt";
+    public const string ConfirmedTitle = "Vorschläge des Autopiloten bestätigt";
 
     /// <summary>Jeder Eintrag braucht mindestens einen Heat-Change, und alle seine Changes müssen einen genehmigten Status haben.
     /// Inaktiv, solange weder ein Schlüssel hinterlegt noch ein Export importiert ist.</summary>

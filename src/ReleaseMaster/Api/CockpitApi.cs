@@ -9,10 +9,14 @@ public sealed record ReasonIn(string? Reason);
 /// <summary>Cockpit eines Release: Gates, Bereitschaft, Ablauf, nächste Schritte, Go und No-Go.</summary>
 public static class CockpitApi
 {
-    public static List<(string Start, string End, string Name)> Freezes(Db db) =>
-        db.Query("SELECT start_date, end_date, name FROM freeze_windows ORDER BY start_date", r => (r.GetString(0), r.GetString(1), r.GetString(2)));
+    /// <summary>Freeze-Fenster. Mit Kunde nur die allgemeinen und die dieses Kunden (Kundenkartei); ohne Kunde alle.</summary>
+    public static List<(string Start, string End, string Name)> Freezes(Db db, string? customer = null) => customer is null
+        ? db.Query("SELECT start_date, end_date, name || CASE WHEN customer<>'' THEN ' (' || customer || ')' ELSE '' END FROM freeze_windows ORDER BY start_date",
+            r => (r.GetString(0), r.GetString(1), r.GetString(2)))
+        : db.Query("SELECT start_date, end_date, name FROM freeze_windows WHERE customer='' OR lower(customer)=lower($a) ORDER BY start_date",
+            r => (r.GetString(0), r.GetString(1), r.GetString(2)), customer.Trim());
 
-    public static Gate[] GatesFor(Db db, ReleaseRow r, List<Entry> entries) => Gates.Evaluate(r, entries, Freezes(db), HeatState.Load(db));
+    public static Gate[] GatesFor(Db db, ReleaseRow r, List<Entry> entries) => Gates.Evaluate(r, entries, Freezes(db, r.Customer), HeatState.Load(db));
 
     private sealed record Todo(string Who, string What, long? EntryId);
 

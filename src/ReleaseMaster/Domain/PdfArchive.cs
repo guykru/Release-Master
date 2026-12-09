@@ -64,17 +64,38 @@ public static class PdfArchive
         ? r.Entries.Where(e => e.Risk is "Mittel" or "Hoch" || e.Category == "Breaking Change")
         : r.Entries;
 
+    private const double LogoW = 132, LogoH = 60;
+
+    /// <summary>Logo auf weisser Fläche oben rechts im Kopfband, Seitenverhältnis bleibt. Ohne Interpolation (PDF/A).</summary>
+    private static void DrawLogo(XGraphics g, byte[] logo)
+    {
+        try
+        {
+            using var ms = new MemoryStream(logo);
+            using var img = XImage.FromStream(ms);
+            img.Interpolate = false;
+            double x = PageW - Margin - LogoW, y = 56;
+            g.DrawRoundedRectangle(new XSolidBrush(XColors.White), x, y, LogoW, LogoH, 8, 8);
+            double pad = 8, bw = LogoW - 2 * pad, bh = LogoH - 2 * pad;
+            var scale = Math.Min(bw / Math.Max(1, img.PointWidth), bh / Math.Max(1, img.PointHeight));
+            double w = img.PointWidth * scale, h = img.PointHeight * scale;
+            g.DrawImage(img, x + pad + (bw - w) / 2, y + pad + (bh - h) / 2, w, h);
+        }
+        catch (Exception) { /* Ein Logo, das sich nicht zeichnen lässt, verhindert das PDF nicht. */ }
+    }
+
     private static string First(params string?[] v) => v.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)) ?? "";
 
     /// <summary>Versiegelte Fassung als PDF/A. Mit draft ein Entwurf mit Wasserzeichen, ohne Prüfwert.</summary>
-    public static byte[] Render(SealedRelease r, string hash, string? audience = null, bool draft = false)
+    /// <param name="logo">Logo des Kunden aus der Kundenkartei (JPEG oder PNG ohne Transparenz), oben rechts im Kopf.</param>
+    public static byte[] Render(SealedRelease r, string hash, string? audience = null, bool draft = false, byte[]? logo = null)
     {
         var aud = NormAudience(audience);
-        var (_, pages) = Build(r, hash, aud, draft, 0);
-        return Build(r, hash, aud, draft, pages).Bytes;
+        var (_, pages) = Build(r, hash, aud, draft, 0, logo);
+        return Build(r, hash, aud, draft, pages, logo).Bytes;
     }
 
-    private static (byte[] Bytes, int Pages) Build(SealedRelease r, string hash, string aud, bool draft, int total)
+    private static (byte[] Bytes, int Pages) Build(SealedRelease r, string hash, string aud, bool draft, int total, byte[]? logo)
     {
         EnsureFonts();
         var doc = new PdfDocument();
@@ -174,16 +195,18 @@ public static class PdfArchive
             g.DrawRectangle(new XSolidBrush(XColor.FromArgb(0x1D, 0x4E, 0xD8)), 0, BandH - 4, PageW, 4);
             g.DrawString("Release Master", new XFont(Family, 9, XFontStyleEx.Bold), new XSolidBrush(Pale), new XRect(Margin, 30, Width, 12), XStringFormats.TopLeft);
             g.DrawString(AudienceLabel(aud), small, new XSolidBrush(Pale), new XRect(Margin, 31, Width, 12), XStringFormats.TopRight);
+            if (logo is not null) DrawLogo(g, logo);
         });
+        var headW = logo is null ? Width : Width - LogoW - 16;
         y = 70;
         Open(PdfBlockLevelElementTag.Paragraph);
-        Text(("Release Notes · " + Or(r.Customer)).ToUpperInvariant(), new XFont(Family, 8, XFontStyleEx.Bold), Pale, Margin, Width, 2);
+        Text(("Release Notes · " + Or(r.Customer)).ToUpperInvariant(), new XFont(Family, 8, XFontStyleEx.Bold), Pale, Margin, headW, 2);
         Close();
         Open(PdfBlockLevelElementTag.Heading1);
-        Text(r.Name, title, XColors.White, Margin, Width, 2);
+        Text(r.Name, title, XColors.White, Margin, headW, 2);
         Close();
         Open(PdfBlockLevelElementTag.Paragraph);
-        Text($"Version {r.Version} · Einführung {Or(DateCh(r.Planned))}" + (draft ? " · Entwurf, nicht freigegeben" : ""), body, XColor.FromArgb(0xDC, 0xE4, 0xF0), Margin, Width);
+        Text($"Version {r.Version} · Einführung {Or(DateCh(r.Planned))}" + (draft ? " · Entwurf, nicht freigegeben" : ""), body, XColor.FromArgb(0xDC, 0xE4, 0xF0), Margin, headW);
         Close();
         y = BandH + 18;
 

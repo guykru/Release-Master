@@ -87,6 +87,7 @@ public static class AuditorApi
             var expires = DateTime.UtcNow.AddDays(input.Days.Value).ToString("o");
             var id = db.Write(tx =>
             {
+                Customers.Ensure(tx, customer);
                 var id = tx.Insert("INSERT INTO auditor_links(name, token_hash, expires, created_by, created_at, customer) VALUES($a,$b,$c,$d,$e,$f)",
                     name, hash, expires, u.Login(), DateTime.UtcNow.ToString("o"), customer);
                 tx.Audit(u.Login(), "Prüfer-Link erstellt", $"#{id} für {name}, Kunde {customer}, gültig bis {expires}");

@@ -87,6 +87,14 @@ public static class EvidencePack
                 "- kenntnisnahmen.csv: Empfänger und ihre Bestätigungen.\r\n- verlauf.csv: " + (scoped ? "jede Änderung an Einträgen dieses Release bis zur versiegelten Fassung" : "jede Änderung an Einträgen dieses Release") + ".\r\n\r\n" +
                 "Prüfen: sha256sum -c SHA256SUMS.txt (Linux, macOS) oder Get-FileHash in PowerShell.\r\n")),
         };
+        // Soll/Ist nach dem Go-Live, wenn als Nachweis versiegelt.
+        var checks = db.Query("SELECT id, ts, user, content, hash FROM release_checks WHERE release_id=$a ORDER BY id",
+            r => (Id: r.GetInt64(0), Ts: r.GetString(1), User: r.GetString(2), Content: r.GetString(3), Hash: r.GetString(4)), releaseId);
+        foreach (var c in checks)
+            files.Add(($"soll-ist-{c.Id}.json", Encoding.UTF8.GetBytes(c.Content)));
+        if (checks.Count > 0)
+            files.Add(("soll-ist.csv", Encoding.UTF8.GetBytes(Csv(new[] { new[] { "abgleich", "zeit", "benutzer", "pruefwert" } }.Concat(
+                checks.Select(c => new[] { c.Id.ToString(CultureInfo.InvariantCulture), c.Ts, c.User, c.Hash }))))));
         var sums = string.Join("\n", files.Select(f => Convert.ToHexString(SHA256.HashData(f.Data)).ToLowerInvariant() + "  " + f.Name)) + "\n";
         files.Add(("SHA256SUMS.txt", Encoding.UTF8.GetBytes(sums)));
         using var ms = new MemoryStream();

@@ -153,7 +153,7 @@ public static class Prefill
     /// Freeze-Fenster und ohne anderes Release dieses Kunden am selben Tag, frühestens in einer Woche.</summary>
     public static (string Name, string Planned, string Why) ForRelease(Db db, IConfiguration cfg, string customer, DateOnly today)
     {
-        var freezes = CockpitApi.Freezes(db);
+        var freezes = CockpitApi.Freezes(db, customer);
         var maintenance = CalendarApi.MaintenanceDays(db, cfg);
         var taken = db.Query("SELECT planned FROM releases WHERE lower(customer)=lower($a) AND archived_at=''", r => r.GetString(0), customer.Trim()).ToHashSet();
         DateOnly? day = today.AddDays(6);

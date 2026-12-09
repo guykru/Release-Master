@@ -56,7 +56,13 @@ public static class ReleaseApi
                     ? tx.Read("SELECT id FROM applications WHERE recurring=1 AND status='Aktiv' AND customer<>'' AND customer=$a", r => r.GetInt64(0), customer)
                     : input.AppIds.Distinct().Where(id => (long)tx.Scalar("SELECT COUNT(*) FROM applications WHERE id=$a AND customer=$b", id, customer)! > 0).ToList();
                 foreach (var a in apps) tx.Exec("INSERT INTO release_apps(release_id, app_id) VALUES($a,$b)", rid, a);
-                tx.Audit(u.Login(), "Release erstellt", $"#{rid} {name}" + (apps.Count > 0 ? $", {apps.Count} Applikationen verknüpft" : ""));
+                // Kundenkartei: Karte anlegen, falls neu; Kontakte als Empfänger und Vorankündigung des Kunden übernehmen.
+                Customers.Ensure(tx, customer);
+                var card = Customers.Find(tx, customer);
+                var contacts = Autopilot.AddContacts(tx, rid, card);
+                if (card is { Announce.Length: > 0 }) tx.Exec("UPDATE releases SET announce=$a WHERE id=$b", card.Announce, rid);
+                tx.Audit(u.Login(), "Release erstellt", $"#{rid} {name}" + (apps.Count > 0 ? $", {apps.Count} Applikationen verknüpft" : "")
+                    + (contacts > 0 ? $", {contacts} Empfänger aus der Kundenkartei" : ""));
                 return rid;
             });
             return Results.Ok(new { id });
@@ -75,7 +81,7 @@ public static class ReleaseApi
                 if ((input?.Confirm ?? "") != r.Name) return Results.BadRequest("Zur Bestätigung den Namen des Release genau eingeben.");
                 var entries = (long)tx.Scalar("SELECT COUNT(*) FROM entries WHERE release_id=$a", id)!;
                 tx.Exec("DELETE FROM comments WHERE entry_id IN (SELECT id FROM entries WHERE release_id=$a)", id);
-                foreach (var table in new[] { "authors", "recipients", "release_apps", "entry_history", "announcements", "golive_steps", "entries" })
+                foreach (var table in new[] { "authors", "recipients", "release_apps", "entry_history", "announcements", "golive_steps", "release_checks", "entries" })
                     tx.Exec($"DELETE FROM {table} WHERE release_id=$a", id);
                 tx.Exec("DELETE FROM releases WHERE id=$a", id);
                 tx.Audit(u.Login(), "Release gelöscht", $"Release #{id} «{r.Name}», Kunde {(r.Customer.Length > 0 ? r.Customer : "ohne")}, {entries} Einträge");
@@ -218,7 +224,8 @@ public static class ReleaseApi
         {
             var s = db.Query("SELECT content, hash, version FROM seals WHERE id=$a", x => (Content: x.GetString(0), Hash: x.GetString(1), Version: x.GetString(2)), id).FirstOrDefault();
             if (s.Content is null) return Results.NotFound();
-            return PdfFile(Seal.Parse(s.Content), s.Hash, s.Version, fassung, false);
+            var sealedRel = Seal.Parse(s.Content);
+            return PdfFile(sealedRel, s.Hash, s.Version, fassung, false, Customers.Logo(db, sealedRel.Customer));
         });
 
         // PDF eines Release, jederzeit: die zuletzt veröffentlichte Fassung, sonst ein Entwurf mit Wasserzeichen.
@@ -226,7 +233,7 @@ public static class ReleaseApi
         {
             var n = Notes(db, id);
             if (n is null) return Results.NotFound();
-            return PdfFile(n.Value.Release, n.Value.Hash, n.Value.Release.Version, fassung, n.Value.Draft);
+            return PdfFile(n.Value.Release, n.Value.Hash, n.Value.Release.Version, fassung, n.Value.Draft, Customers.Logo(db, n.Value.Release.Customer));
         });
 
         // Daten für die Ansicht «Fertige Release Notes».
@@ -302,11 +309,11 @@ public static class ReleaseApi
         return (draft, "", null, true);
     }
 
-    private static IResult PdfFile(SealedRelease r, string hash, string version, string? fassung, bool draft)
+    private static IResult PdfFile(SealedRelease r, string hash, string version, string? fassung, bool draft, byte[]? logo)
     {
         var aud = PdfArchive.NormAudience(fassung);
         var suffix = (aud == "voll" ? "" : "-" + aud) + (draft ? "-Entwurf" : "");
         var name = string.Concat($"ReleaseNotes-{r.Name}-{version}{suffix}".Select(c => char.IsLetterOrDigit(c) || c is '-' or '.' ? c : '_'));
-        return Results.File(PdfArchive.Render(r, hash, aud, draft), "application/pdf", name + ".pdf");
+        return Results.File(PdfArchive.Render(r, hash, aud, draft, logo), "application/pdf", name + ".pdf");
     }
 }
