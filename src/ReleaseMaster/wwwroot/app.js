@@ -110,6 +110,7 @@ function setPage(...nodes) { main().replaceChildren(...[areaTabs()].concat(nodes
 
 // Icons als Pfade (24er-Raster), gezeichnet mit svg().
 const ICONS = {
+  trash: ['M3 6h18', 'M8 6V4h8v2', 'M6 6l1 14h10l1-14', 'M10 11v6', 'M14 11v6'], lock: ['M5 11h14v10H5z', 'M8 11V7a4 4 0 0 1 8 0v4'],
   cockpit: ['M12 13l4-4', 'M3.3 17a9 9 0 1 1 17.4 0'], board: ['M3 4h5v16H3z', 'M10 4h5v11h-5z', 'M17 4h4v7h-4z'],
   calendar: ['M3 5h18v16H3z', 'M3 10h18', 'M8 3v4', 'M16 3v4'], send: ['M22 3 11 14', 'M22 3l-7 18-4-7-7-4z'],
   shield: ['M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z', 'M9 12l2 2 4-4'], list: ['M8 6h13', 'M8 12h13', 'M8 18h13', 'M3 6h.01', 'M3 12h.01', 'M3 18h.01'],
@@ -357,14 +358,30 @@ async function overview() {
   const rels = await api('/api/releases');
   const filters = simple() ? ['Alle', 'Entwurf', 'Veröffentlicht'] : ['Alle', 'Entwurf', 'In Prüfung', 'Freigegeben'];
   if (!filters.includes(overviewFilter)) overviewFilter = 'Alle';
+    // Löschen direkt in der Liste: nur nie versiegelte Entwürfe; der Server prüft Rolle und Status erneut.
+  const delCell = (r) => {
+    if (r.status === 'Freigegeben' || (r.version && r.version !== 'v0.1')) return [h('span', { class: 'muted', title: 'Freigegeben: bleibt als Nachweis erhalten. Archivieren im Cockpit.', 'aria-label': 'Freigegeben: bleibt als Nachweis erhalten, nur archivieren' }, svg(ICONS.lock)), null];
+    if (!can('Autor') && !can('Administrator')) return [null, null];
+    const name = h('input', { 'aria-label': 'Name des Release zur Bestätigung', placeholder: r.name, autocomplete: 'off' });
+    const form = h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
+      try { await api('/api/releases/' + r.id, 'DELETE', { confirm: name.value });
+        if (currentRelease === Number(r.id)) { currentRelease = null; currentReleaseInfo = null; localStorage.removeItem('rm-release'); }
+        toast('Release «' + r.name + '» gelöscht. Der Audit-Trail behält den Eintrag.'); rels.splice(rels.indexOf(r), 1); draw(); } catch (e) { fail(e); } } },
+      note('«' + r.name + '» endgültig löschen? Entfernt den Entwurf mit allen Einträgen, Kommentaren und Empfängern. Das lässt sich nicht rückgängig machen; im Audit-Trail bleibt vermerkt, wer wann gelöscht hat.', 'warn'),
+      field('Zur Bestätigung den Namen eingeben: ' + r.name, name),
+      h('div', { class: 'row' }, h('button', { class: 'btn danger', text: 'Endgültig löschen' }), h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => { draw(); } })));
+    const btn = h('button', { type: 'button', class: 'btn s', title: 'Entwurf löschen', 'aria-label': 'Entwurf ' + r.name + ' löschen', onclick: () => { row.hidden = !row.hidden; if (!row.hidden) name.focus(); } }, svg(ICONS.trash));
+    const row = h('tr', { hidden: true }, h('td', { colspan: '10' }, form));
+    return [btn, row];
+  };
   const body = h('tbody');
   const draw = () => {
-    body.replaceChildren(...rels.filter(r => overviewFilter === 'Alle' || relStatus(r.status) === overviewFilter).map(r => h('tr', null,
+    body.replaceChildren(...rels.filter(r => overviewFilter === 'Alle' || relStatus(r.status) === overviewFilter).flatMap(r => { const [dBtn, dRow] = delCell(r); return [h('tr', null,
       h('td', null, h('a', { href: '#/release/' + r.id, text: r.name })), h('td', { text: r.customer }), h('td', { text: r.version }),
       h('td', null, pill(relStatus(r.status), 's-' + (r.status || '').split(' ').pop())), h('td', null, r.entries ? riskPill(r.risk) : '–'), h('td', { text: r.entries }),
       h('td', { text: r.gaps ? r.gaps + ' offen' : (r.entries ? 'vollständig' : '–') }), h('td', { text: dateCh(r.planned) }),
-      h('td', null, pdfLink(r)))));
-    if (!body.children.length) body.append(h('tr', null, h('td', { colspan: '9', class: 'muted', text: rels.length ? 'Keine Releases mit diesem Status.' : 'Noch keine Releases. Legen Sie unten das erste an.' })));
+      h('td', null, pdfLink(r)), h('td', null, dBtn)), dRow].filter(Boolean); }));
+    if (!body.children.length) body.append(h('tr', null, h('td', { colspan: '10', class: 'muted', text: rels.length ? 'Keine Releases mit diesem Status.' : 'Noch keine Releases. Legen Sie unten das erste an.' })));
     chips.replaceChildren(...filters.map(f => h('button', { type: 'button', class: 'chip' + (f === overviewFilter ? ' on' : ''), text: f, 'aria-pressed': String(f === overviewFilter), onclick: () => { overviewFilter = f; draw(); } })));
   };
   const chips = h('div', { class: 'chips' });
@@ -406,7 +423,7 @@ async function overview() {
       tasks.length ? 'Ein Klick öffnet die Stelle, an der es weitergeht.' : 'Alles erledigt. Unten finden Sie alle Releases.', can('Autor') ? link('#/import', 'Dateien einspielen') : null),
     myDay(tasks),
     h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Releases' }), chips),
-      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Release', 'Kunde', 'Version', 'Status', 'Risiko', 'Einträge', 'Vollständigkeit', 'Einführung', 'Release Notes'].map(t => h('th', { text: t })))), body))),
+      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Release', 'Kunde', 'Version', 'Status', 'Risiko', 'Einträge', 'Vollständigkeit', 'Einführung', 'Release Notes'].map(t => h('th', { text: t })), h('th', { class: 'sr', text: 'Aktionen' }))), body))),
     form ? h('section', { class: 'card more' }, h('details', { open: !rels.length },
       h('summary', null, h('span', { class: 'grow', text: 'Neues Release anlegen' })), form)) : null);
   draw();
@@ -1031,6 +1048,7 @@ async function cockpitPage(rid) {
   setPage(
     head('Release-Cockpit · ' + (r.customer || 'Ohne Kunde') + ' · ' + r.version, r.name, 'Einführung ' + (r.planned ? r.planned.split('-').reverse().join('.') + (days === null ? '' : days < 0 ? ' · vor ' + (-days) + ' Tagen' : ' · in ' + days + ' Tagen') : 'noch offen'),
       link('#/notes/' + rid, 'Release Notes ansehen'), pdfLink(r, 'btn'),
+      deletable ? h('button', { type: 'button', class: 'btn danger', text: 'Entwurf löschen …', onclick: () => { gateBox.hidden = false; gateBtn.textContent = 'Gates zuklappen'; delForm.hidden = false; delForm.scrollIntoView({ behavior: 'smooth', block: 'center' }); delName.focus(); } }) : null,
       r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go', onclick: () => { nogoForm.hidden = !nogoForm.hidden; reason.focus(); } }) : null),
     releaseFlow(rid, c, detail, { go, archive, review: () => { const f = main().querySelector('form[aria-label="Nachbetrachtung"]'); if (f) { f.scrollIntoView({ behavior: 'smooth' }); const b = f.querySelector('button'); if (b) b.focus(); } } }),
     c.nogo ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'No-Go: ' }), c.nogo) : null,
@@ -3577,7 +3595,7 @@ function helpPage() {
     ['Wie finde ich schnell etwas?', 'Strg K (auf dem Mac Cmd K) öffnet die Suche. Sie findet Releases, Einträge des aktuellen Release und alle Seiten. Pfeiltasten und Enter genügen.'],
     ['Jemand anderes bearbeitet denselben Eintrag.', 'Der Eintrag ist während der Bearbeitung für zwei Minuten gesperrt. Sie sehen, wer daran arbeitet, und können kommentieren. Speichert jemand eine veraltete Fassung, zeigt die App den aktuellen Stand statt ihn zu überschreiben.'],
     ['Wie entferne ich einen Eintrag?', 'Im Board auf der Karte «Entfernen» drücken und bestätigen, als Autor oder Administrator. Das steht im Audit-Trail. Ein Heat-Ticket bleibt dabei im Heat unverändert. War das Release schon freigegeben, braucht es danach eine neue Freigabe.'],
-    ['Wie lösche ich ein Release?', 'Im Cockpit mit «Entwurf löschen …», als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Das geht nur, solange das Release nie versiegelt wurde. Versiegelte Releases bleiben als Nachweis erhalten und lassen sich archivieren.'],
+    ['Wie lösche ich ein Release?', 'In der Release-Liste mit dem Papierkorb oder im Cockpit mit «Entwurf löschen …», als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Das geht nur, solange das Release nie versiegelt wurde. Versiegelte Releases bleiben als Nachweis erhalten und lassen sich archivieren.'],
     ['Kann ich eine freigegebene Fassung korrigieren?', 'Die versiegelte Fassung bleibt unverändert im Archiv. Eine Korrektur öffnet das Release wieder und braucht ein neues Go. «Änderungen seit Freigabe» zeigt den Unterschied.'],
     ['Was geht per E-Mail hinaus?', 'Nur der persönliche Link für die Empfänger, wenn ein SMTP-Server eingerichtet ist. Ohne Mailserver zeigt das Tool die Links zum Kopieren.'],
     ['Verlassen Daten unser Netz?', 'Nur wenn Sie es so einrichten. Die App läuft auf Ihrem Server mit eigener Datenbank. Der Import arbeitet nur in Ihrem Netz. Den Assistenten richtet Ihr Administrator ein: entweder im eigenen Netz oder über das Firmenkonto eines KI-Anbieters wie Claude. Dann gehen die Texte des Eintrags, den Sie formulieren lassen, an diesen Anbieter. Beim Import hilft er nur auf Klick: Dann gehen Spaltenköpfe, höchstens fünf Beispielzeilen mit maskierten Personen sowie Applikationsnamen an den Anbieter, nie die ganze Datei.'],
