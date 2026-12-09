@@ -309,3 +309,44 @@ th.chk,td.chk{width:32px;min-width:32px}tr.sel td{background:#F2F6FF}
 .cleanrow .after{color:#14532D;font-weight:600}
 pre.request{white-space:pre-wrap;word-break:break-word;margin:8px 0 0;padding:12px;background:#F7F9FC;border:1px solid #DDE2EA;border-radius:10px;font:12px/1.5 ui-monospace,Consolas,monospace;max-height:320px;overflow:auto}
 @media (max-width:760px){.cleanrow{grid-template-columns:1fr}}
+/* Geführte Eintragsseite */
+div.f{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;color:#3A4554}
+.lbl{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:var(--ink)}
+.help{margin:0;font-size:12.5px;font-weight:400;color:var(--muted)}
+.need{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600}
+.need.ok{background:#E6F4EA;color:#14532D}.need.bad{background:#FBE0DC;color:#8A1C10}
+.stepnum{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:28px;height:28px;border-radius:50%;background:var(--navy);color:#fff;font-size:13px;font-weight:700}
+.stepnum.soft{background:#E3E8EF;color:#3A4554}
+.estep>.row h2{margin:0}
+.narrow{max-width:340px}
+.riskarea{padding:14px 16px;border-radius:10px;background:#F7F9FC;border:1px solid #E3E8EF}
+.riskrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}.riskrow>.lbl{flex:0 0 220px}
+.riskrow .chip{min-height:36px}
+.checkrow{font-size:14px}.checkrow .mark{display:inline-flex;width:20px;justify-content:center;font-weight:700;color:#B91C1C}
+.checkrow.done .mark{color:#15803D}.checkrow.done{color:var(--muted)}.checkrow:not(.done) .grow{font-weight:600}
+.endcol{align-items:flex-end;max-width:520px}
+.head+.row.muted .bar.big{width:160px}
+.more summary .stack.tight{padding:10px 0}
+/* Ablauf in fünf Schritten */
+.flow{display:flex;flex-direction:column;gap:16px}
+.flowsteps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.stp{width:100%;display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;text-align:left;cursor:pointer;text-decoration:none}
+.stp .sn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:#E3E8EF;color:#3A4554;font-size:13px;font-weight:700}
+.stp .st{display:flex;flex-direction:column;gap:2px;min-width:0}.stp .st strong{font-size:14px}.stp .st span{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stp.done{background:#F1F9F3;border-color:#CFE8D6;color:#14532D}.stp.done .sn{background:#15803D;color:#fff}.stp.done .st span{color:#14532D}
+.stp.cur{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}.stp.cur .sn{background:var(--blue);color:#fff}
+.stp.sel{background:var(--navy);border-color:var(--navy);color:#fff;box-shadow:none}.stp.sel .sn{background:#fff;color:var(--navy)}.stp.sel .st span{color:#D5DCE6}
+.flowpanel{display:flex;flex-wrap:wrap;gap:20px;padding:18px;border-radius:12px;background:#F7F9FC;border:1px solid #E3E8EF}
+.flowpanel>.grow{flex:999 1 420px;min-width:0}.flowpanel h3{margin:0;font-size:19px}.flowpanel p{margin:0;line-height:1.5}
+.flowpanel .next{flex:1 1 260px;justify-content:center;align-items:flex-start}
+.needs{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.needs li{display:flex;gap:8px;align-items:center;font-weight:600}.needs li.done{font-weight:400;color:var(--muted)}
+.needs .mark{display:inline-flex;width:20px;justify-content:center;font-weight:700;color:#B45309}.needs li.done .mark{color:#15803D}
+.btn.l{min-height:50px;padding:0 24px;font-size:15px}
+.linkbtn{background:none;border:0;padding:0;color:var(--blue);font:inherit;font-size:14px;text-decoration:underline;cursor:pointer}
+.flow.compact{padding:12px 14px}.flowrow{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center}
+.flowrow .flowsteps{flex:999 1 640px}.flowrow .next{flex:1 1 260px}.flow.compact .stp{min-height:46px;padding:6px 10px}
+@media (max-width:760px){.flowsteps{grid-template-columns:1fr}}
+/* Mein Tag */
+.daytiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
+.daytile{display:flex;flex-direction:column;gap:8px}.daytile .n{font-size:28px;font-weight:700}
