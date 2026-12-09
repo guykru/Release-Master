@@ -102,6 +102,10 @@ public static class AdminApi
             if (values.Keys.Any(k => k.StartsWith("Auth:", StringComparison.Ordinal)) && AuthChangeProblem(values, db, cfg) is { } problem)
                 return Results.BadRequest(problem);
             if (AssistantProblem(values, db, cfg) is { } assistantProblem) return Results.BadRequest(assistantProblem);
+            // Anzeigenamen wie «Claude Opus 5.5» als genaue Kennung speichern, sonst antwortet der Anbieter mit 404.
+            if (values.TryGetValue("Assistant:Model", out var model))
+                values["Assistant:Model"] = AssistantModels.Normalize(
+                    values.TryGetValue("Assistant:Provider", out var prov) ? prov : Setting(db, cfg, "Assistant:Provider").Trim(), model);
             if (values.TryGetValue("General:BaseUrl", out var baseUrl) && baseUrl.Length > 0
                 && !(Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https"))
                 return Results.BadRequest("Die Adresse muss mit http:// oder https:// beginnen.");

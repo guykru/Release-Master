@@ -2047,6 +2047,50 @@ async function keySection(name) {
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
 }
 
+// Modelle zur Auswahl. Muss zu AssistantModels in Domain/Assistant.cs passen.
+const MODEL_CHOICES = {
+  Claude: [['claude-opus-5-5', 'Claude Opus 5.5, empfohlen'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5, günstiger und schneller'],
+    ['claude-haiku-5-5', 'Claude Haiku 5.5, am günstigsten'], ['claude-fable-5-2', 'Claude Fable 5.2, am stärksten und teuersten']],
+  OpenAI: [['gpt-6.2-astra', 'GPT-6.2 Astra'], ['gpt-6.2-sol', 'GPT-6.2 Sol'], ['gpt-6-luna', 'GPT-6 Luna']],
+};
+const OTHER_MODEL = '__andere';
+
+/** Wie AssistantModels.Normalize: «Claude Opus 5.5» wird «claude-opus-5-5». Azure und eigenes Netz bleiben unverändert. */
+function normalizeModel(provider, m) {
+  m = (m || '').trim();
+  if (!m) return m;
+  if (provider === 'Claude') { m = m.toLowerCase().replace(/[\s._]+/g, '-').replace(/^-+|-+$/g, ''); return !m || m.startsWith('claude-') ? m : 'claude-' + m; }
+  if (provider === 'OpenAI') return m.toLowerCase().replace(/\s+/g, '-');
+  return m;
+}
+
+/** Schritt-für-Schritt-Anleitung je Anbieter, direkt unter der Auswahl. */
+const SETUP_GUIDE = {
+  Claude: [
+    'Melden Sie sich in der Claude Console mit dem Firmenkonto an: platform.claude.com. Private Konten sind nicht erlaubt.',
+    'Als Administrator hier: «Claude (Anthropic)» wählen, ein Modell aus der Liste nehmen (empfohlen: Claude Opus 5.5) und speichern.',
+    'Jede Person erstellt in der Claude Console unter «API Keys» › «Create Key» einen eigenen Schlüssel. Er beginnt mit sk-ant- und wird nur einmal angezeigt.',
+    'Den Schlüssel in Release Master im Menü unter dem eigenen Namen bei «Mein Konto» einfügen und speichern.',
+    'Auf «Mein Konto» «Verbindung testen» klicken. Erscheint «Verbindung klappt», ist alles bereit.'],
+  AzureOpenAI: [
+    'Im Azure-Portal der Firma die Azure-OpenAI-Ressource öffnen (oder in Azure AI Foundry anlegen lassen).',
+    'Unter «Bereitstellungen» (Deployments) ein Modell bereitstellen. Den Namen der Bereitstellung genau so übernehmen, wie er dort steht.',
+    'Als Administrator hier: «Azure OpenAI» wählen, unter «Schlüssel und Endpunkt» die Adresse der Ressource kopieren (z. B. https://firma.openai.azure.com), den Namen der Bereitstellung eintragen und speichern.',
+    'Jede Person holt sich den Schlüssel unter «Schlüssel und Endpunkt» der Ressource oder bekommt ihn zugeteilt und fügt ihn unter «Mein Konto» ein.',
+    'Auf «Mein Konto» «Verbindung testen» klicken.'],
+  OpenAI: [
+    'Auf platform.openai.com mit dem Firmenkonto anmelden und die Organisation der Firma wählen.',
+    'Unter «Settings» › «Organization» › «General» die Organisations-ID kopieren. Sie beginnt mit org-.',
+    'Als Administrator hier: «OpenAI» wählen, ein Modell aus der Liste nehmen, die Organisations-ID eintragen und speichern.',
+    'Jede Person erstellt unter «API keys» › «Create new secret key» in der Organisation der Firma einen eigenen Schlüssel und fügt ihn unter «Mein Konto» ein.',
+    'Auf «Mein Konto» «Verbindung testen» klicken.'],
+  Lokal: [
+    'Auf einem Server im Firmennetz ein Sprachmodell mit OpenAI-kompatibler Schnittstelle betreiben, z. B. Ollama oder vLLM.',
+    'Als Administrator hier: «Sprachmodell im eigenen Netz» wählen und die Adresse des Servers eintragen, z. B. http://llm.intern:11434/v1.',
+    'Den Modellnamen genau so eintragen, wie ihn der Server kennt (bei Ollama zeigt «ollama list» die Namen, z. B. llama3.1). Speichern.',
+    'Es braucht keine Schlüssel. Zum Prüfen im Detail eines Eintrags einen Vorschlag des Assistenten holen.'],
+};
+
 async function assistantSection() {
   const all = await loadSettings();
   let pick = all['Assistant:Provider'].value;
@@ -2054,24 +2098,47 @@ async function assistantSection() {
     ['AzureOpenAI', 'Azure OpenAI', 'Über die Azure-OpenAI-Ressource im Azure-Mandanten der Firma. Jede Person hinterlegt ihren eigenen Schlüssel.'],
     ['OpenAI', 'OpenAI', 'Nur mit der Organisation der Firma (Organisations-ID). Jede Person hinterlegt ihren eigenen Schlüssel.'],
     ['Lokal', 'Sprachmodell im eigenen Netz', 'Eigener Server mit OpenAI-kompatibler Schnittstelle (z. B. Ollama oder vLLM). Es gehen keine Daten ins Internet, es braucht keine Schlüssel.']];
-  const url = h('input', { value: all['Assistant:Url'].value }), model = h('input', { value: all['Assistant:Model'].value }), org = h('input', { value: all['Assistant:OpenAIOrg'].value, placeholder: 'org-…' });
+  const url = h('input', { value: all['Assistant:Url'].value }), org = h('input', { value: all['Assistant:OpenAIOrg'].value, placeholder: 'org-…' });
+  // Freies Feld für Azure (Bereitstellung), eigenes Netz und «Andere Kennung». Alte Anzeigenamen werden gleich umgewandelt.
+  const model = h('input', { value: normalizeModel(pick, all['Assistant:Model'].value), spellcheck: 'false', autocomplete: 'off' });
+  const modelSel = h('select', { onchange: () => draw() });
   const box = h('div', { class: 'stack' }), extra = h('div', { class: 'stack' });
+  const modelValue = () => MODEL_CHOICES[pick] && modelSel.value !== OTHER_MODEL ? modelSel.value : normalizeModel(pick, model.value);
+  const fillModels = () => {
+    const list = MODEL_CHOICES[pick] || [];
+    const cur = normalizeModel(pick, model.value);
+    const known = list.some(([id]) => id === cur);
+    const chosen = known ? cur : cur ? OTHER_MODEL : list[0][0];
+    modelSel.replaceChildren(...list.map(([id, t]) => h('option', { value: id, text: t + ' (' + id + ')', selected: id === chosen })),
+      h('option', { value: OTHER_MODEL, text: 'Andere Kennung eingeben …', selected: chosen === OTHER_MODEL }));
+    if (!known && !cur) model.value = '';
+  };
+  const guide = () => h('details', { class: 'guide' }, h('summary', { text: 'Anleitung: So richten Sie ' + P.find(([k]) => k === pick)[1].replace(', empfohlen', '') + ' ein' }),
+    h('ol', { class: 'plain-ol stack' }, ...SETUP_GUIDE[pick].map(t => h('li', { text: t }))),
+    h('p', { class: 'muted', text: pick === 'AzureOpenAI'
+      ? 'Meldet der Test «Antwort 404», stimmt der Name der Bereitstellung oder die Adresse nicht. Meldet er 401, stimmt der Schlüssel nicht.'
+      : 'Meldet der Test «Antwort 404», kennt der Anbieter den Modellnamen nicht: Tragen Sie die genaue Kennung ein (z. B. claude-opus-5-5), nicht den Anzeigenamen wie «Claude Opus 5.5». Meldet er 401, stimmt der Schlüssel nicht.' }));
   const draw = () => {
     box.replaceChildren(...P.map(([k, t, d]) => h('label', { class: 'choice' + (k === pick ? ' on' : '') },
-      h('input', { type: 'radio', name: 'prov', value: k, checked: k === pick, onchange: () => { pick = k; draw(); } }), h('span', null, h('strong', { text: t }), h('br'), h('span', { class: 'muted', text: d })))));
+      h('input', { type: 'radio', name: 'prov', value: k, checked: k === pick, onchange: () => { pick = k; if (Object.values(MODEL_CHOICES).flat().some(([id]) => id === model.value)) model.value = ''; if (MODEL_CHOICES[pick]) fillModels(); draw(); } }), h('span', null, h('strong', { text: t }), h('br'), h('span', { class: 'muted', text: d })))));
     url.placeholder = pick === 'Lokal' ? 'http://llm.intern:11434/v1' : 'https://firma.openai.azure.com';
-    model.placeholder = pick === 'Claude' ? 'claude-opus-5-5' : pick === 'Lokal' ? 'llama3.1' : '';
+    model.placeholder = pick === 'Claude' ? 'claude-opus-5-5' : pick === 'Lokal' ? 'llama3.1' : pick === 'AzureOpenAI' ? 'Name wie im Azure-Portal' : '';
+    const list = MODEL_CHOICES[pick];
     extra.replaceChildren(...[
       pick === 'Lokal' || pick === 'AzureOpenAI' ? field(pick === 'Lokal' ? 'Adresse des Sprachmodell-Servers (leer: Assistent aus)' : 'Adresse der Azure-OpenAI-Ressource', url) : null,
-      field(pick === 'AzureOpenAI' ? 'Name der Bereitstellung (Deployment)' : 'Modellname', model),
+      list ? field('Modell', modelSel) : null,
+      !list || modelSel.value === OTHER_MODEL ? field(pick === 'AzureOpenAI' ? 'Name der Bereitstellung (Deployment)' : list ? 'Genaue Kennung des Modells' : 'Modellname', model) : null,
       pick === 'OpenAI' ? field('Organisations-ID der Firma', org) : null,
+      guide(),
       pick !== 'Lokal' ? h('div', { class: 'msg warn' }, h('strong', { text: 'Nur Firmenkonten. ' }),
         'Private Konten bei KI-Anbietern sind nicht erlaubt. Es gibt keinen gemeinsamen Schlüssel: Jede Person hinterlegt unter «Mein Konto» den Schlüssel ihres eigenen Firmenkontos. Niemand, auch kein Administrator, kann den Schlüssel einer anderen Person sehen oder benutzen. ',
         'Die Texte eines Eintrags gehen beim Formulieren an den Anbieter. Klären Sie vorher mit Datenschutz und Compliance, ob das für Ihre Daten zulässig ist.') : null].filter(Boolean));
   };
+  if (MODEL_CHOICES[pick]) fillModels();
   draw();
   return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
-    try { await api('/api/settings', 'PUT', { 'Assistant:Provider': pick, 'Assistant:Url': url.value, 'Assistant:Model': model.value, 'Assistant:OpenAIOrg': org.value }); assistantOn = null; toast('Gespeichert.'); } catch (e) { fail(e); } } },
+    const m = modelValue(); model.value = m;
+    try { await api('/api/settings', 'PUT', { 'Assistant:Provider': pick, 'Assistant:Url': url.value, 'Assistant:Model': m, 'Assistant:OpenAIOrg': org.value }); assistantOn = null; toast(pick === 'Lokal' ? 'Gespeichert.' : 'Gespeichert. Jetzt unter «Mein Konto» den eigenen Schlüssel hinterlegen und die Verbindung testen.'); } catch (e) { fail(e); } } },
     h('h2', { text: 'Assistent' }), h('p', { class: 'muted', text: 'Der Assistent schlägt Texte für Fachbereich und Management vor. Nichts wird ohne «Übernehmen» gespeichert.' }),
     h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Welches Sprachmodell formuliert?' }), box), extra,
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
