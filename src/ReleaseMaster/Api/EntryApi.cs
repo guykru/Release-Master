@@ -17,6 +17,7 @@ public static class EntryApi
         {
             e.Id, e.ReleaseId, e.Status, e.Category, e.Title, e.Description, e.TextBusiness, e.TextTech, e.Impact, e.Reference,
             e.Owner, e.TestEvidence, e.Rollback, e.ImpactLevel, e.Downtime, e.Rev, e.Risk, e.TextMgmt,
+            e.CabException, e.CabExceptionBy, e.CabExceptionAt,
             gaps = Completeness.Gaps(e), comments, lockedBy = locked,
         };
     }
@@ -57,10 +58,24 @@ public static class EntryApi
             """, releaseId, e.Category ?? Limits.Categories[0], e.Title ?? "", e.Description ?? "", e.Impact ?? "", e.Reference ?? "",
             e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "", e.TextMgmt ?? "");
         Author(tx, releaseId, eid, user);
+        SetCabException(tx, eid, "", e.CabException, user);
         Snapshot(tx, eid, user);
         Reopen(tx, releaseId, user);
         tx.Audit(user, "Eintrag hinzugefügt", $"{auditDetail}, Eintrag #{eid}");
         return eid;
+    }
+
+    /// <summary>Setzt oder entfernt die Ausnahme «ohne CAB-Freigabe» mit Begründung, Person und Zeit, und schreibt sie in den Audit-Trail.
+    /// <paramref name="reason"/> null lässt alles unverändert.</summary>
+    internal static void SetCabException(Db.Tx tx, long entryId, string current, string? reason, string user)
+    {
+        if (reason is null) return;
+        reason = reason.Trim();
+        if (reason == current.Trim()) return;
+        tx.Exec("UPDATE entries SET cab_exception=$a, cab_exception_by=$b, cab_exception_at=$c WHERE id=$d",
+            reason, reason.Length > 0 ? user : "", reason.Length > 0 ? DateTime.UtcNow.ToString("o") : "", entryId);
+        tx.Audit(user, reason.Length > 0 ? "Ausnahme ohne CAB-Freigabe gesetzt" : "Ausnahme ohne CAB-Freigabe aufgehoben",
+            $"Eintrag #{entryId}" + (reason.Length > 0 ? $", Begründung: {reason}" : ""));
     }
 
     public static void Map(WebApplication app)
@@ -95,6 +110,7 @@ public static class EntryApi
                     e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "",
                     e.TextMgmt ?? cur.TextMgmt, id, Statuses.Approved, Statuses.Review);
                 Author(tx, cur.ReleaseId, id, user);
+                SetCabException(tx, id, cur.CabException, e.CabException, user);
                 Snapshot(tx, id, user);
                 Reopen(tx, cur.ReleaseId, user);
                 // Was geprüft wurde, ist nicht mehr das, was jetzt dasteht: der Eintrag geht zurück in die Prüfung.

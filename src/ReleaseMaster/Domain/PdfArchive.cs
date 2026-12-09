@@ -86,7 +86,8 @@ public static class PdfArchive
                 else y += 9;
             }
             else Block(PdfBlockLevelElementTag.Paragraph,
-                $"Heat: {Or(e.Reference)} · Risiko: {e.Risk} · Verantwortlich: {Or(e.Owner)} · Betroffen: {Or(e.Impact)} · Test: {Or(e.TestEvidence)} · Rollback: {Or(e.Rollback)}",
+                $"Heat: {Or(e.Reference)} · Risiko: {e.Risk} · Verantwortlich: {Or(e.Owner)} · Betroffen: {Or(e.Impact)} · Test: {Or(e.TestEvidence)} · Rollback: {Or(e.Rollback)}"
+                + (e.CabException is { Length: > 0 } cab ? $" · Ohne CAB-Freigabe: {cab}" : ""),
                 small, 12);
         }
         if (y + 40 > Bottom) NewPage();

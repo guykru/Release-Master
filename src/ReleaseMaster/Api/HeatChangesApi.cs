@@ -5,8 +5,8 @@ using ReleaseMaster.Domain;
 
 namespace ReleaseMaster.Api;
 
-public sealed record HeatEntryIn(long? ReleaseId, string? Category);
-public sealed record HeatEntriesIn(long? ReleaseId, string? Category, string[]? Numbers);
+public sealed record HeatEntryIn(long? ReleaseId, string? Category, string? CabException = null);
+public sealed record HeatEntriesIn(long? ReleaseId, string? Category, string[]? Numbers, string? CabException = null);
 
 /// <summary>
 /// Gespeicherte Heat-Changes und -Incidents ansehen (alle angemeldeten Personen) und einzeln oder mehrere als Einträge
@@ -24,7 +24,7 @@ public static class HeatChangesApi
     private static readonly Kind IncidentKind = new("incidents", "Incident", "INC ", HeatSettings.IncidentNumbers, "Fehlerbehebung");
 
     private sealed record Row(string Number, string Status, string Subject, string Source, string FetchedAt, Dictionary<string, string> Extra);
-    private sealed record Use(long EntryId, long ReleaseId, string Release, string Title, bool Archived, string Reference);
+    private sealed record Use(long EntryId, long ReleaseId, string Release, string Title, bool Archived, string Reference, bool NoCab = false);
 
     private static Dictionary<string, string> Parse(string json)
     {
@@ -40,9 +40,9 @@ public static class HeatChangesApi
     /// <summary>Welche Einträge welche Nummer im Feld «Heat-Ticket» nennen.</summary>
     private static ILookup<string, Use> Uses(Db db, Kind k) =>
         db.Query("""
-            SELECT e.id, e.release_id, r.name, e.title, r.archived_at, e.reference FROM entries e JOIN releases r ON r.id=e.release_id
+            SELECT e.id, e.release_id, r.name, e.title, r.archived_at, e.reference, e.cab_exception FROM entries e JOIN releases r ON r.id=e.release_id
             WHERE e.reference<>'' ORDER BY r.planned DESC, e.id
-            """, r => new Use(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4).Length > 0, r.GetString(5)))
+            """, r => new Use(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4).Length > 0, r.GetString(5), r.GetString(6).Trim().Length > 0))
             .SelectMany(u => k.NumbersOf(u.Reference).Select(n => (n, u)))
             .ToLookup(x => x.n, x => x.u);
 
@@ -63,9 +63,10 @@ public static class HeatChangesApi
     private static AttachResult Failed(int code, string msg) => new(Http.Fail(code, msg), [], []);
 
     /// <summary>Legt pro Ticket einen Eintrag im Release an, alles in einer Änderung. Unbekannte oder schon verwendete werden übersprungen.</summary>
-    private static AttachResult Attach(Db db, Kind k, long? releaseId, string? category, string[] numbers, string user)
+    private static AttachResult Attach(Db db, Kind k, long? releaseId, string? category, string[] numbers, string user, string? cabException = null)
     {
         if (releaseId is not { } rid) return Failed(400, "Bitte ein Release wählen.");
+        if (cabException?.Length > Limits.CabReason) return Failed(400, $"Begründung für die Ausnahme ohne CAB ist länger als {Limits.CabReason} Zeichen");
         if (category is not null && !Limits.Categories.Contains(category)) return Failed(400, "Unbekannte Kategorie");
         var rows = Rows(db, k).Where(c => numbers.Contains(c.Number)).ToDictionary(c => c.Number);
         if (numbers.Length == 1 && rows.Count == 0) return Failed(404, $"{k.Label} {numbers[0]} ist nicht gespeichert. Zuerst den Heat-Export importieren.");
@@ -83,7 +84,8 @@ public static class HeatChangesApi
                 if (!rows.TryGetValue(n, out var c)) { skipped.Add((n, $"{k.Label} {n} ist nicht gespeichert.")); continue; }
                 if (existing.TryGetValue(n, out var title)) { skipped.Add((n, $"{k.Label} {n} steht in diesem Release schon im Eintrag «{title}».")); continue; }
                 var entry = new EntryIn(category ?? k.DefaultCategory, Cut(c.Subject.Length > 0 ? c.Subject : $"{k.Label} {c.Number}", Limits.Title),
-                    Cut(Pick(c.Extra, DescriptionCols), Limits.Text), "", k.RefPrefix + c.Number, Owner: Cut(Pick(c.Extra, OwnerCols), Limits.Reference));
+                    Cut(Pick(c.Extra, DescriptionCols), Limits.Text), "", k.RefPrefix + c.Number, Owner: Cut(Pick(c.Extra, OwnerCols), Limits.Reference))
+                    { CabException = string.IsNullOrWhiteSpace(cabException) ? null : cabException };
                 created.Add(EntryApi.Create(tx, rid, entry, user, $"Release #{rid}, aus Heat-{k.Label} {c.Number}")!.Value);
                 existing[n] = entry.Title!;
             }
@@ -121,14 +123,14 @@ public static class HeatChangesApi
                 changes = rows.OrderByDescending(r => long.TryParse(r.Number, out var n) ? n : 0).Select(r => new
                 {
                     r.Number, r.Status, r.Subject, r.Source, r.FetchedAt, approved = isChange && state.IsApproved(r.Number), extra = r.Extra,
-                    uses = uses[r.Number].Select(x => new { x.EntryId, x.ReleaseId, release = x.Release, x.Title, x.Archived }),
+                    uses = uses[r.Number].Select(x => new { x.EntryId, x.ReleaseId, release = x.Release, x.Title, x.Archived, noCab = x.NoCab }),
                 }),
             };
         });
 
         app.MapPost($"/api/heat/{k.Path}/{{number}}/entry", (string number, HeatEntryIn input, ClaimsPrincipal u, Db db) =>
         {
-            var r = Attach(db, k, input.ReleaseId, input.Category, [number], u.Login());
+            var r = Attach(db, k, input.ReleaseId, input.Category, [number], u.Login(), input.CabException);
             if (r.Error is { } err) return err;
             if (r.Skipped.Count > 0) return Http.Fail(409, r.Skipped[0].Reason);
             return Results.Ok(new { id = r.Created[0], releaseId = input.ReleaseId });
@@ -140,7 +142,7 @@ public static class HeatChangesApi
             var numbers = (input.Numbers ?? []).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().ToArray();
             if (numbers.Length == 0) return Http.Fail(400, "Bitte mindestens einen Eintrag wählen.");
             if (numbers.Length > MaxAttach) return Http.Fail(400, $"Höchstens {MaxAttach} auf einmal.");
-            var r = Attach(db, k, input.ReleaseId, input.Category, numbers, u.Login());
+            var r = Attach(db, k, input.ReleaseId, input.Category, numbers, u.Login(), input.CabException);
             if (r.Error is { } err) return err;
             return Results.Ok(new { created = r.Created, skipped = r.Skipped.Select(x => new { number = x.Number, reason = x.Reason }), releaseId = input.ReleaseId });
         }).RequireAuthorization(Roles.Author);

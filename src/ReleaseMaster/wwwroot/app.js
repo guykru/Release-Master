@@ -647,6 +647,23 @@ async function entryPage(eid) {
     impactLevel: select(IMPACT, e.impactLevel), downtime: select(DOWNTIME, e.downtime), rollback: select(ROLLBACK, e.rollback),
   };
   Object.values(inp).forEach(i => { i.disabled = !editable; });
+  // Ausnahme «ohne CAB-Freigabe»: nur im vollen Ablauf sichtbar; nur dann sendet Speichern den Wert mit.
+  const cabOn = h('input', { type: 'checkbox', checked: !!e.cabException, disabled: !editable });
+  const cabWhy = h('input', { value: e.cabException || '', maxlength: '1000', disabled: !editable, 'aria-label': 'Begründung für die Ausnahme ohne CAB-Freigabe',
+    placeholder: 'Begründung, z. B. Notfall-Fix, CAB-Nachgenehmigung am 12.12.' });
+  let cabShown = false;
+  const cabBox = () => {
+    cabShown = true;
+    const who = h('p', { class: 'muted mt0' });
+    const wrap = h('div', { class: 'stack' }, cabWhy, who);
+    const draw = () => { wrap.hidden = !cabOn.checked;
+      who.textContent = e.cabExceptionBy && cabOn.checked ? 'Gesetzt von ' + e.cabExceptionBy + ' am ' + dt(e.cabExceptionAt) + '.' : ''; };
+    cabOn.addEventListener('change', () => { draw(); if (cabOn.checked) cabWhy.focus(); });
+    draw();
+    return h('div', { class: 'cabx' }, h('label', { class: 'row cabx-head' }, cabOn, h('strong', { text: 'Ohne CAB-Freigabe ins Release nehmen' })),
+      h('p', { class: 'muted mt0', text: 'Ausnahme: Das Gate «Heat-Changes vom CAB genehmigt» zählt diesen Eintrag als erledigt. Die Begründung ist Pflicht und steht im Audit-Trail, im Cockpit und in der versiegelten Fassung.' }),
+      wrap);
+  };
   const riskBox = h('div', { class: 'riskbox' });
   const checks = h('div', { class: 'stack' });
   const LEVEL = (i, d, r) => { const a = IMPACT.indexOf(i), b = DOWNTIME.indexOf(d), c = ROLLBACK.indexOf(r); if (a < 0 || b < 0 || c < 0) return 'Offen';
@@ -665,10 +682,17 @@ async function entryPage(eid) {
   Object.values(inp).forEach(i => i.addEventListener('input', refresh));
   const persist = async () => {
     const body = Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, v.value])); body.rev = e.rev;
-    try { const r = await api('/api/entries/' + eid, 'PUT', body); e.rev = r.rev; toast(savedText(e, r)); return true; }
+    if (cabShown) {
+      if (cabOn.checked && !cabWhy.value.trim()) { toast('Bitte begründen, warum der Eintrag ohne CAB-Freigabe ins Release darf.', 'bad'); cabWhy.focus(); return false; }
+      body.cabException = cabOn.checked ? cabWhy.value.trim() : '';
+    }
+    try { const r = await api('/api/entries/' + eid, 'PUT', body); e.rev = r.rev;
+      if (cabShown && (e.cabException || '') !== body.cabException) { e.cabException = body.cabException; e.cabExceptionBy = body.cabException ? me.login : ''; e.cabExceptionAt = new Date().toISOString(); }
+      toast(savedText(e, r)); return true; }
     catch (x) {
       if (x.status === 409) { e = x.body.current; toast('Jemand hat den Eintrag inzwischen geändert. Sie sehen jetzt den aktuellen Stand, Ihre Änderung ist nicht gespeichert.', 'warn');
-        for (const k of Object.keys(inp)) { inp[k].value = e[k] || ''; inp[k].dispatchEvent(new Event('input')); } refresh(); }
+        for (const k of Object.keys(inp)) { inp[k].value = e[k] || ''; inp[k].dispatchEvent(new Event('input')); }
+        cabOn.checked = !!e.cabException; cabWhy.value = e.cabException || ''; cabOn.dispatchEvent(new Event('change')); refresh(); }
       else fail(x);
       return false;
     }
@@ -770,7 +794,8 @@ async function entryPage(eid) {
         lf('Titel', inp.title, 'Kurz und verständlich, so erscheint er in den Release Notes.'),
         h('div', { class: 'f' }, h('span', { class: 'lbl', text: 'Art der Änderung' }), chipSelect(inp.category, CATS, 'Art der Änderung')),
         lf('Beschreibung für den Kunden', inp.description, 'Was ändert sich für den Kunden? Gilt für alle Zielgruppen, solange Sie unten nichts anderes eintragen.'),
-        h('div', { class: 'narrow' }, lf('Heat-Ticket', heatPick(inp.reference), 'Change oder Incident aus Heat: tippen zum Suchen oder aus der Liste wählen. Damit sind CAB-Status und Eintrag verbunden.', badge['Heat-Ticket']))),
+        h('div', { class: 'narrow' }, lf('Heat-Ticket', heatPick(inp.reference), 'Change oder Incident aus Heat: tippen zum Suchen oder aus der Liste wählen. Damit sind CAB-Status und Eintrag verbunden.', badge['Heat-Ticket'])),
+        cabBox()),
       step(2, 'Ist die Änderung sicher?', 'Diese Angaben braucht die zweite Person, um den Eintrag freizugeben.',
         editable && helperOn('fields') ? fieldsAssist(inp, eid) : null,
         h('div', { class: 'grid2' }, lf('Verantwortliche Person', inp.owner, 'Wer bei Fragen am Go-Live-Tag erreichbar ist.', badge['Verantwortliche Person']),
@@ -2157,17 +2182,23 @@ async function heatChangesPage(kindArg) {
   const catSel = h('select', { 'aria-label': 'Kategorie' }, ...['Neu', 'Fehlerbehebung', 'Sicherheit', 'Breaking Change'].map(k => h('option', { value: k, text: k })));
   catSel.value = K.cat;
   const selInfo = h('strong');
+  // Ausnahme ohne CAB-Freigabe für alle gewählten: Begründung Pflicht, gilt pro angelegtem Eintrag.
+  const cabWhy = h('input', { 'aria-label': 'Begründung ohne CAB-Freigabe', maxlength: '1000', placeholder: 'Begründung, z. B. Hotfix, CAB nachträglich', hidden: true });
+  const cabOn = h('input', { type: 'checkbox', onchange: () => { cabWhy.hidden = !cabOn.checked; if (cabOn.checked) cabWhy.focus(); } });
   const attachBtn = h('button', { type: 'button', class: 'btn p', text: 'An Release anhängen', onclick: async () => {
     const numbers = [...st.sel]; if (!numbers.length) return;
+    if (cabOn.checked && !cabWhy.value.trim()) { toast('Bitte begründen, warum die Einträge ohne CAB-Freigabe ins Release dürfen.', 'bad'); cabWhy.focus(); return; }
     attachBtn.disabled = true;
     try {
-      const x = await api('/api/heat/' + kind + '/entries', 'POST', { releaseId: Number(relSel.value), category: catSel.value, numbers });
+      const x = await api('/api/heat/' + kind + '/entries', 'POST', { releaseId: Number(relSel.value), category: catSel.value, numbers,
+        cabException: cabOn.checked ? cabWhy.value.trim() : null });
       const rel = d.releases.find(r => r.id === Number(relSel.value));
       toast(x.created.length + ' ' + (x.created.length === 1 ? 'Eintrag' : 'Einträge') + ' in «' + (rel ? rel.name : '') + '» angelegt' + (x.skipped.length ? '. Übersprungen: ' + x.skipped.map(s => s.reason).join(' ') : '.'), x.skipped.length ? 'warn' : 'ok');
       route();
     } catch (e) { attachBtn.disabled = false; fail(e); }
   } });
-  const bar = author ? h('div', { class: 'row heat-bar' }, selInfo, h('span', { class: 'grow' }), field('Release', relSel), field('Kategorie', catSel), attachBtn,
+  const bar = author ? h('div', { class: 'row heat-bar' }, selInfo, h('span', { class: 'grow' }), field('Release', relSel), field('Kategorie', catSel),
+    h('label', { class: 'row cabx-bar', title: 'Das Gate «Heat-Changes vom CAB genehmigt» zählt diese Einträge als erledigt. Steht im Audit-Trail.' }, cabOn, h('span', { text: 'ohne CAB-Freigabe' })), cabWhy, attachBtn,
     h('button', { type: 'button', class: 'btn', text: 'Auswahl aufheben', onclick: () => { st.sel.clear(); draw(); } })) : null;
   const allBox = h('input', { type: 'checkbox', 'aria-label': 'Alle angezeigten wählen', onchange: (ev) => { visible.slice(0, 1000).forEach(c => ev.target.checked ? st.sel.add(c.number) : st.sel.delete(c.number)); draw(); } });
   const syncBar = () => {
@@ -2252,16 +2283,19 @@ function heatCard(rid, kind, todos) {
     const d = await api('/api/heat/' + kind + '?release=' + Number(rid));
     const rows = d.changes.filter(x => x.uses.some(u => u.releaseId === Number(rid)));
     const missing = (x) => todos.filter(t => x.uses.some(u => u.entryId === t.entryId && u.releaseId === Number(rid))).map(t => t.what.replace(/^«[^»]*»: /, ''));
-    const done = (x) => isCh ? x.approved && !missing(x).length : /gelöst|geschlossen|resolved|closed/i.test(x.status) && !missing(x).length;
+    const noCab = (x) => x.uses.some(u => u.releaseId === Number(rid) && u.noCab);
+    const done = (x) => isCh ? (x.approved || noCab(x)) && !missing(x).length : /gelöst|geschlossen|resolved|closed/i.test(x.status) && !missing(x).length;
     card.replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow mt0', text: label }), h('span', { class: 'bigcount', text: String(rows.length) }), h('a', { href: isCh ? '#/heat' : '#/heat/incidents', text: 'Alle' })),
       rows.length ? h('ul', { class: 'applist' }, ...rows.map(x => { const m = missing(x); const li = h('li', { class: 'heatrow' },
         h('span', { class: 'mono muted', text: x.number }),
         h('div', { class: 'grow' }, h('strong', { text: x.subject || (isCh ? 'Change ' : 'Incident ') + x.number }), m.length ? h('div', { class: 'muted', text: 'Fehlt: ' + m.join('; ') }) : null),
-        isCh ? pill(x.approved ? '✓ genehmigt' : 'CAB offen', x.approved ? 'ok' : '') : pill(x.status || '–', done(x) ? 'ok' : ''));
+        isCh ? pill(x.approved ? '✓ genehmigt' : noCab(x) ? 'Ausnahme ohne CAB' : 'CAB offen', x.approved ? 'ok' : noCab(x) ? 'ex' : '')
+          : noCab(x) ? pill('Ausnahme ohne CAB', 'ex') : pill(x.status || '–', done(x) ? 'ok' : ''));
         if (done(x)) li.dataset.done = '1';
         return li; }))
         : h('p', { class: 'muted mt0', text: (d.total ? 'Noch kein ' : 'Noch keine Heat-Daten gespeichert. Noch kein ') + (isCh ? 'Change' : 'Incident') + ' in diesem Release.' }),
-      isCh && rows.length ? h('p', { class: 'muted', text: rows.filter(x => x.approved).length + ' von ' + rows.length + ' vom CAB genehmigt' }) : null,
+      isCh && rows.length ? h('p', { class: 'muted', text: rows.filter(x => x.approved).length + ' von ' + rows.length + ' vom CAB genehmigt'
+        + (rows.some(x => !x.approved && noCab(x)) ? ', ' + rows.filter(x => !x.approved && noCab(x)).length + ' als Ausnahme ohne CAB' : '') }) : null,
       can('Autor') ? link(isCh ? '#/heat' : '#/heat/incidents', '+ ' + (isCh ? 'Change' : 'Incident') + ' aus Heat') : null);
   })().catch(fail);
   return card;
@@ -3365,6 +3399,7 @@ function helpPage() {
     ['Nachbetrachtung', 'Am Tag nach der Einführung erscheint im Cockpit die Nachbetrachtung: Ergebnis, was nicht wie geplant lief, und eine Lehre. Erst danach lässt sich das Release archivieren. Die Lehre zeigt das Cockpit bei späteren Releases derselben Applikation.'],
     ['Nachweisen', 'Im Prüfer-Modus prüfen Sie Siegel und Audit-Kette, laden das Nachweis-Paket als ZIP und sehen mit der Zeitreise jeden früheren Stand. Externe Prüfer erhalten einen befristeten Lese-Link.']];
   const faq = [['Gibt es eine einfachere Arbeitsweise ohne Prüfung?', 'Ja. Unter Einstellungen › Arbeitsweise schaltet ein Administrator den «Einfachen Modus» ein. Dann gibt es nur Entwurf und Veröffentlicht: Einträge mit Titel und Beschreibung erfassen und mit «Als PDF veröffentlichen» eine versiegelte Fassung ins Archiv legen. Gates, Vier-Augen-Freigabe, Go-Live, Verteilen und Prüfer-Modus sind ausgeblendet, aber nicht gelöscht. Zurückschalten geht jederzeit.'],
+    ['Kann ein Change oder Incident ohne CAB-Freigabe ins Release?', 'Ja, als Ausnahme. Im Eintrag «Ohne CAB-Freigabe ins Release nehmen» ankreuzen und begründen, oder beim Anhängen aus Bibliothek › Heat «ohne CAB-Freigabe» wählen. Das Gate «Heat-Changes vom CAB genehmigt» zählt den Eintrag dann als erledigt und nennt ihn im Cockpit. Begründung, Person und Zeit stehen im Audit-Trail und in der versiegelten Fassung.'],
     ['Warum ist «Go erteilen» gesperrt?', 'Neben dem Knopf steht der Grund: offene Gates, fehlende Rolle Freigeber oder Sie haben selbst an diesem Release geschrieben.'],
     ['Wie übernehme ich unsere Applikationsliste?', 'Unter «Bibliothek», Tab «Applikationen», auf «Aus Excel oder Word importieren» klicken. Sie wählen das Tabellenblatt oder die Tabelle im Word-Dokument, ordnen die Spalten zu und sehen vor dem Speichern, was neu ist und was sich ändert. Name und Kunde erkennen eine Applikation wieder, ein zweiter Import aktualisiert also statt doppelt anzulegen. Im Cockpit verknüpfen Sie ein Release mit den betroffenen Applikationen.'],
     ['Kann ich eine ganze Datei mit allen Blättern übernehmen?', 'Ja. Beim Import wählen Sie je Blatt oder Word-Tabelle das Ziel: Applikationsliste, eigene Liste (z. B. Server, alle Spalten), Formular (Tabellen mit nur einer Zeile, etwa Unterzeichnungen) oder überspringen. Alles wird in einem Schritt gespeichert und steht danach unter «Listen».'],
