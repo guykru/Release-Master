@@ -45,6 +45,24 @@ public static class EntryApi
             tx.Audit(user, "Release wieder geöffnet", $"Release #{releaseId}, die Änderung braucht eine neue Freigabe");
     }
 
+    /// <summary>Legt einen Eintrag an, mit Autor, Momentaufnahme und Audit. <c>null</c>, wenn es das Release nicht gibt.
+    /// Die Eingabe muss vorher mit <see cref="Limits.Check"/> geprüft sein.</summary>
+    internal static long? Create(Db.Tx tx, long releaseId, EntryIn e, string user, string auditDetail)
+    {
+        if (tx.Scalar("SELECT 1 FROM releases WHERE id=$a", releaseId) is null) return null;
+        var eid = tx.Insert("""
+            INSERT INTO entries(release_id, category, title, description, impact, reference, owner, test_evidence, rollback,
+              impact_level, downtime, text_business, text_tech, text_mgmt)
+            VALUES($a,$b,$c,$d,$e,$f,$g,$h,$i,$j,$k,$l,$m,$n)
+            """, releaseId, e.Category ?? Limits.Categories[0], e.Title ?? "", e.Description ?? "", e.Impact ?? "", e.Reference ?? "",
+            e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "", e.TextMgmt ?? "");
+        Author(tx, releaseId, eid, user);
+        Snapshot(tx, eid, user);
+        Reopen(tx, releaseId, user);
+        tx.Audit(user, "Eintrag hinzugefügt", $"{auditDetail}, Eintrag #{eid}");
+        return eid;
+    }
+
     public static void Map(WebApplication app)
     {
         app.MapGet("/api/releases/{id:long}/entries", (long id, Db d) =>
@@ -53,22 +71,7 @@ public static class EntryApi
         app.MapPost("/api/releases/{id:long}/entries", (long id, EntryIn e, ClaimsPrincipal u, Db d) =>
         {
             if (Limits.Check(e) is { } error) return Results.BadRequest(error);
-            var user = u.Login();
-            var eid = d.Write(tx =>
-            {
-                if (tx.Scalar("SELECT 1 FROM releases WHERE id=$a", id) is null) return (long?)null;
-                var eid = tx.Insert("""
-                    INSERT INTO entries(release_id, category, title, description, impact, reference, owner, test_evidence, rollback,
-                      impact_level, downtime, text_business, text_tech, text_mgmt)
-                    VALUES($a,$b,$c,$d,$e,$f,$g,$h,$i,$j,$k,$l,$m,$n)
-                    """, id, e.Category ?? Limits.Categories[0], e.Title ?? "", e.Description ?? "", e.Impact ?? "", e.Reference ?? "",
-                    e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "", e.TextMgmt ?? "");
-                Author(tx, id, eid, user);
-                Snapshot(tx, eid, user);
-                Reopen(tx, id, user);
-                tx.Audit(user, "Eintrag hinzugefügt", $"Release #{id}, Eintrag #{eid}");
-                return eid;
-            });
+            var eid = d.Write(tx => Create(tx, id, e, u.Login(), $"Release #{id}"));
             return eid is null ? Results.NotFound() : Results.Ok(new { id = eid });
         }).RequireAuthorization(Roles.Author);
 

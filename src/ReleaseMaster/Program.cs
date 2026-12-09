@@ -173,6 +173,7 @@ AssistantApi.Map(app);
 AdminApi.Map(app, dataDir);
 BackupApi.Map(app, dataDir);
 HeatApi.Map(app);
+HeatChangesApi.Map(app);
 UpdateApi.Map(app);
 
 app.MapGet("/api/audit", (Db d) => d.Query(
