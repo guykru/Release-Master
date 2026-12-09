@@ -75,7 +75,11 @@ db.Init();
 db.UseWal();
 builder.Services.AddSingleton(db);
 builder.Services.AddSingleton<ReleaseMaster.Domain.Mailer>();
-builder.Services.AddHttpClient<ReleaseMaster.Domain.Assistant>(c => c.Timeout = TimeSpan.FromSeconds(90));
+// Keine Weiterleitungen: Schlüssel in Kopfzeilen (api-key, x-api-key) gingen sonst an die neue Adresse mit.
+builder.Services.AddHttpClient<ReleaseMaster.Domain.Assistant>(c => c.Timeout = TimeSpan.FromSeconds(90))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+// Nur Skripte und Stylesheets komprimieren: sie enthalten nichts Geheimes (kein BREACH-Risiko wie bei API-Antworten).
+builder.Services.AddResponseCompression(o => { o.EnableForHttps = true; o.MimeTypes = ["text/javascript", "application/javascript", "text/css"]; });
 // Schlüssel für die Anmelde-Cookies im Datenverzeichnis, damit Anmeldungen einen Neustart überstehen.
 var keys = builder.Services.AddDataProtection().SetApplicationName("ReleaseMaster")
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")));
@@ -86,7 +90,8 @@ builder.Configuration.AddInMemoryCollection(db.Query(
     r => new KeyValuePair<string, string?>(r.GetString(0), r.GetString(1))));
 AuthSetup.Add(builder, db);
 builder.Services.AddHostedService<ReleaseMaster.Backup.BackupScheduler>();
-builder.Services.AddHttpClient<ReleaseMaster.Domain.HeatClient>(c => c.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddHttpClient<ReleaseMaster.Domain.HeatClient>(c => c.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 builder.Services.AddHostedService<ReleaseMaster.Domain.HeatScheduler>();
 builder.Services.AddHostedService<ReleaseMaster.Api.AnnounceScheduler>();
 builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, dataDir, ReleaseMaster.Update.UpdateHttp.Create,
@@ -149,6 +154,7 @@ app.Use(async (ctx, next) =>
     }
     await next();
 });
+app.UseResponseCompression();
 app.UseDefaultFiles();
 // Der Browser fragt bei jedem Aufruf nach, ob sich die Oberfläche geändert hat (wichtig nach einem Update).
 app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "no-cache" });

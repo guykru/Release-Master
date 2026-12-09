@@ -122,6 +122,21 @@ public sealed class HeatUnitTests
     }
 
     [Fact]
+    public void Gate_offen_wenn_ein_genehmigter_Change_seit_ueber_24_Stunden_nicht_mehr_gelesen_wurde()
+    {
+        // Ein frischer Lauf (z. B. Import einer Datei ohne diesen Change) macht einen alten Stand nicht frisch.
+        var now = DateTime.UtcNow;
+        var state = S(now, ("4711", "Approved"), ("4712", "Approved")) with
+        {
+            FetchedAt = new Dictionary<string, DateTime> { ["4711"] = now.AddHours(-30), ["4712"] = now },
+        };
+        var g = Gates.HeatGate([E("4711"), E("4712")], state, now);
+        Assert.False(g.Ok);
+        Assert.Contains("Stand älter als 24 Stunden: 4711", g.Detail);
+        Assert.True(Gates.HeatGate([E("4712")], state, now).Ok);
+    }
+
+    [Fact]
     public void Export_wird_gelesen()
     {
         var t = new SourceTable("Changes", ["ChangeNumber", "Subject", "Status"], [["4711", "TLS", "Approved"], ["", "leer", "x"], ["CHG 4712", "", "Requested"]], [2, 3, 4], []);
@@ -274,6 +289,10 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
 
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Cloud", host = "https://firma.ivanticloud.com" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Cloud", host = "heat.firma.ch" })).StatusCode);
+        // Der gespeicherte Schlüssel geht nie an eine andere Adresse: weder beim Test noch beim Speichern.
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/heat/test", new { variant = "Server", host = "angreifer.example:8443" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Server", host = "angreifer.example" })).StatusCode);
+        Assert.Equal("firma.ivanticloud.com", (await admin.GetFromJsonAsync<JsonElement>("/api/heat")).GetProperty("host").GetString());
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Server", host = "heat.firma.ch", removeKey = true })).StatusCode);
         Assert.False((await admin.GetFromJsonAsync<JsonElement>("/api/heat")).GetProperty("hasKey").GetBoolean());
 

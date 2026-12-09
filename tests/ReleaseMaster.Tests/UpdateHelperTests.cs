@@ -49,6 +49,45 @@ public sealed class UpdateHelperTests : IDisposable
 
     private static string Exit(string log) => File.ReadAllText(UpdateService.ExitFile(log)).Trim();
 
+    [Theory]
+    [InlineData("../../ausserhalb", null)]
+    [InlineData("0.1.150", "ABSOLUT")]
+    [InlineData("0.1.150", "../ReleaseMaster-0.1.150.msi")]
+    public void Angaben_im_Auftrag_werden_nie_zu_fremden_Pfaden(string version, string? file)
+    {
+        // Das Dienstkonto schreibt den Auftrag. Version und Dateiname sind ungeprüft und dürfen den Helfer
+        // (SYSTEM/root) weder ausserhalb seiner Ordner löschen noch schreiben lassen.
+        var victim = Path.Combine(_dir, "opfer.txt");
+        File.WriteAllText(victim, "bleibt");
+        var name = file == "ABSOLUT" ? victim : file ?? "ReleaseMaster-0.1.150.msi";
+        var sig = JsonSerializer.Serialize(new { file = name, version, sha256 = "00", signature = "AAAA" });
+        Directory.CreateDirectory(UpdateHelperPaths.OrderDir(Data));
+        File.WriteAllText(UpdateHelperPaths.OrderFile(Data),
+            JsonSerializer.Serialize(new UpdateOrder(name, sig, "admin"), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var installer = new FakeInstaller();
+        Assert.NotEqual(0, Helper(installer).Run());
+        Assert.Empty(installer.Runs);
+        Assert.Equal("bleibt", File.ReadAllText(victim));
+        var outside = Directory.GetFiles(_dir, "*", SearchOption.AllDirectories)
+            .Where(f => !f.StartsWith(Root, StringComparison.Ordinal) && !f.StartsWith(Data, StringComparison.Ordinal) && f != victim);
+        Assert.Empty(outside);
+        Assert.Equal(["update-unbekannt.log", "update-unbekannt.log.exit"],
+            Directory.GetFiles(UpdateHelperPaths.StatusDir(Root)).Select(f => Path.GetFileName(f)!).Order().ToArray());
+    }
+
+    [Fact]
+    public void Protokoll_wird_nie_ueber_einen_Verweis_geschrieben()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var victim = Path.Combine(_dir, "opfer.txt");
+        File.WriteAllText(victim, "bleibt");
+        var log = Order(tamper: f => File.AppendAllText(f, "x"));
+        Directory.CreateDirectory(UpdateHelperPaths.StatusDir(Root));
+        File.CreateSymbolicLink(UpdateService.ExitFile(log), victim);
+        Assert.NotEqual(0, Helper(new FakeInstaller()).Run());
+        Assert.Equal("bleibt", File.ReadAllText(victim));
+    }
+
     [Fact]
     public void Ohne_Auftrag_passiert_nichts()
     {

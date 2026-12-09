@@ -116,6 +116,7 @@ public static class AppImport
 
         var byKey = existing.ToDictionary(a => a.Key);
         var seen = new Dictionary<string, int>();
+        var named = new HashSet<string>();
         var plan = new List<Planned>();
         var crit = new Dictionary<string, int>();
         var customers = new HashSet<string>();
@@ -157,6 +158,8 @@ public static class AppImport
                 else error ??= $"Status «{rawStatus}» ist unbekannt. Möglich sind Aktiv und Ausser Betrieb.";
             }
             var key = Apps.Key(name, customer);
+            // Auch eine Zeile mit Fehler nennt die Applikation: sie «fehlt» dann nicht in der Datei.
+            if (name.Length > 0) named.Add(key);
             if (error is null && seen.TryGetValue(key, out var first)) error = $"Diese Applikation steht doppelt in der Datei (zuerst in Zeile {first}).";
             if (error is null && Apps.Check(new Dictionary<string, string>(f) { ["status"] = f.GetValueOrDefault("status") is { Length: > 0 } s ? s : "Aktiv" }, extra) is { } bad)
                 error = bad + ".";
@@ -201,7 +204,7 @@ public static class AppImport
         }
 
         // Fehlende nur bei den Kunden, die in der Datei vorkommen: eine Liste des einen Kunden setzt keine Applikationen anderer ausser Betrieb.
-        var missing = existing.Where(a => customers.Contains(a.Customer.ToLowerInvariant()) && !seen.ContainsKey(a.Key) && a.F["status"] == "Aktiv").ToList();
+        var missing = existing.Where(a => customers.Contains(a.Customer.ToLowerInvariant()) && !named.Contains(a.Key) && a.F["status"] == "Aktiv").ToList();
         var rows = plan.Select(p => p.Row).ToList();
         var preview = new ImportPreview(rows, rows.Count(x => x.Status == StatusNew), rows.Count(x => x.Status == StatusChanged),
             rows.Count(x => x.Status == StatusSame), rows.Count(x => x.Status == StatusError), missing.Select(a => a.Name).ToList(),

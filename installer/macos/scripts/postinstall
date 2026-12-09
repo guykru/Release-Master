@@ -43,7 +43,8 @@ fi
 chown -h root:$USER_NAME "$DATA"
 chmod 1770 "$DATA"
 for f in config.json selfsigned.pfx; do
-  if [ -f "$DATA/$f" ] && [ ! -L "$DATA/$f" ]; then chown -h root:$USER_NAME "$DATA/$f"; chmod 640 "$DATA/$f"; fi
+  # Nur echte Einzeldateien: ein harter Verweis des Dienstes auf eine fremde Datei bekäme sonst deren Rechte geändert.
+  if [ -f "$DATA/$f" ] && [ ! -L "$DATA/$f" ] && [ "$(stat -f %l "$DATA/$f")" = "1" ]; then chown -h root:$USER_NAME "$DATA/$f"; chmod 640 "$DATA/$f"; fi
 done
 
 for plist in ch.releasemaster.service ch.releasemaster.updater; do

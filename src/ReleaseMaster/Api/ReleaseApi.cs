@@ -107,6 +107,7 @@ public static class ReleaseApi
             {
                 var r = Get(db, id);
                 if (r is null) return Results.NotFound();
+                if (r.Status == Statuses.Approved) return Http.Fail(409, "Dieses Release ist bereits freigegeben. Eine neue Fassung entsteht erst nach einer Änderung.");
                 var entries = Entries(db, id);
                 if (entries.Count == 0) return Http.Fail(409, "Ein Release ohne Einträge kann nicht freigegeben werden.");
                 var authors = Authors(db, id);
@@ -150,6 +151,7 @@ public static class ReleaseApi
                 if (!Workflow.IsSimple(db)) return Http.Fail(409, "Veröffentlichen ohne Prüfung gibt es nur im einfachen Modus.");
                 var r = Get(db, id);
                 if (r is null) return Results.NotFound();
+                if (r.Status == Statuses.Approved) return Http.Fail(409, "Dieses Release ist bereits veröffentlicht. Eine neue Fassung entsteht erst nach einer Änderung.");
                 var entries = Entries(db, id);
                 if (entries.Count == 0) return Http.Fail(409, "Ein Release ohne Einträge kann nicht veröffentlicht werden.");
                 var gaps = entries.Where(e => Workflow.Gaps(e).Length > 0)

@@ -29,6 +29,13 @@ async function api(url, method, body, raw) {
 for (const P of [Element.prototype, DocumentFragment.prototype]) for (const m of ['replaceChildren', 'append']) {
   const orig = P[m]; P[m] = function (...n) { return orig.apply(this, n.filter(x => x !== null && x !== undefined && x !== false)); };
 }
+// Dateiname aus der Antwort; filename*= trägt Umlaute, filename= nur ASCII.
+function fileNameOf(r) {
+  const cd = r.headers.get('Content-Disposition') || '';
+  const star = cd.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  if (star) { try { return decodeURIComponent(star); } catch { /* unten weiter */ } }
+  return cd.match(/filename="?([^";]+)/)?.[1] || '';
+}
 function h(tag, attrs, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -37,6 +44,8 @@ function h(tag, attrs, ...kids) {
     else if (k === 'text') e.textContent = v;
     else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (k === 'value') e.value = v;
+    // Die CSP verbietet style-Attribute; über das Objekt ist es erlaubt.
+    else if (k === 'style') e.style.cssText = v;
     else if (k === 'checked' || k === 'disabled' || k === 'selected') e[k] = !!v;
     else e.setAttribute(k, v === true ? '' : v);
   }
@@ -1274,7 +1283,7 @@ function exportMenu() {
       const p = new URLSearchParams({ format, q: appsFilter.q, customer: appsFilter.customer, retired: String(appsFilter.retired) });
       const r = await fetch('/api/apps/export?' + p);
       if (!r.ok) throw new ApiError(r.status, await r.json().catch(() => 'Fehler ' + r.status));
-      const name = (r.headers.get('Content-Disposition') || '').match(/filename="?([^";]+)/)?.[1] || 'Applikationsliste.' + format;
+      const name = fileNameOf(r) || 'Applikationsliste.' + format;
       const a = h('a', { href: URL.createObjectURL(await r.blob()), download: name });
       document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
       toast(name + ' heruntergeladen.');
@@ -1827,7 +1836,7 @@ async function heatChangesPage(kindArg) {
   };
 
   const detail = (c) => h('tr', { class: 'detail' }, h('td', { colspan: String(6 + cols.length) }, h('div', { class: 'stack' },
-    h('dl', { class: 'facts pre' }, h('dt', { text: 'Gespeichert' }), h('dd', { text: dt(c.fetchedAt) + ' · ' + (c.source === 'API' ? 'Abgleich über API' : 'aus Export') }),
+    h('dl', { class: 'facts pre' }, h('dt', { text: 'Gespeichert' }), h('dd', { text: dt(c.fetchedAt) + ' · ' + (c.source === 'Heat' ? 'Abgleich über API' : 'aus Export') }),
       ...d.columns.filter(k => c.extra[k]).flatMap(k => [h('dt', { text: k }), h('dd', { text: c.extra[k] })])),
     author ? h('p', { class: 'muted', text: 'Zum Anhängen das Kästchen links wählen. Übernommen werden Betreff als Titel, Beschreibung und Verantwortlich, soweit im Export vorhanden; die Nummer kommt ins Feld ' + K.ref + '.' + (kind === 'incidents' ? ' Für das Gate «Heat-Changes vom CAB genehmigt» braucht der Eintrag zusätzlich eine Change-Nummer.' : '') }) : null)));
 
@@ -1858,7 +1867,7 @@ async function heatChangesPage(kindArg) {
         cols = ev.target.checked ? d.columns.filter(x => x === k || cols.includes(x)) : cols.filter(x => x !== k);
         localStorage.setItem(colsKey, JSON.stringify(cols)); drawHead(); draw(); } }), h('span', { text: k }))))) : null;
   const filter = h('select', { 'aria-label': 'Filter', onchange: (ev) => { st.filter = ev.target.value; draw(); } }, ...Object.keys(FILTERS).map(k => h('option', { value: k, text: k })));
-  const stand = d.dataAt ? 'Stand ' + dt(d.dataAt) + ' · ' + (d.source === 'API' ? 'Abgleich über API' : 'aus Export') : 'Noch kein erfolgreicher Abgleich';
+  const stand = d.dataAt ? 'Stand ' + dt(d.dataAt) + ' · ' + (d.source === 'Heat' ? 'Abgleich über API' : 'aus Export') : 'Noch kein erfolgreicher Abgleich';
   setPage(head('Bibliothek', 'Heat', sub, ...actions), tabs,
     h('section', { class: 'card stack' },
       h('div', { class: 'row' }, h('input', { type: 'search', placeholder: 'Nummer, Betreff, Release oder beliebige Spalte', 'aria-label': K.label + ' durchsuchen', oninput: (ev) => { st.q = ev.target.value; draw(); } }),
@@ -1994,7 +2003,7 @@ function backupNow() {
       if (pw.encrypt && !password) throw new Error('Bitte ein Passwort eingeben oder die Verschlüsselung ausschalten.');
       const r = await fetch('/api/backup/download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: password || null }) });
       if (!r.ok) throw new ApiError(r.status, await r.json().catch(() => 'Fehler ' + r.status));
-      const name = (r.headers.get('Content-Disposition') || '').match(/filename="?([^";]+)/)?.[1] || 'ReleaseMaster.rmbackup';
+      const name = fileNameOf(r) || 'ReleaseMaster.rmbackup';
       const blob = await r.blob();
       const a = h('a', { href: URL.createObjectURL(blob), download: name });
       document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);

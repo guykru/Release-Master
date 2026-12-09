@@ -17,6 +17,7 @@ public sealed record SourceTable(string Name, string[] Header, List<string[]> Ro
 public static class TableReader
 {
     public const int MaxRows = 5000;
+    public const int MaxMerges = 10000;
 
     private static readonly XNamespace S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private static readonly XNamespace R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -112,13 +113,19 @@ public static class TableReader
                 if (cells.Count > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
             }
             // Verbundene Zellen: der Wert oben links gilt für den ganzen Bereich.
+            // Obergrenzen: sonst beschäftigt eine kleine Datei mit Millionen überlappender Bereiche den Server stundenlang.
+            var merges = 0; long mergedCells = 0;
             foreach (var m in doc.Descendants(S + "mergeCell"))
             {
+                if (++merges > MaxMerges) throw OfficeXml.TooLarge();
                 var parts = ((string?)m.Attribute("ref") ?? "").Split(':');
                 if (parts.Length != 2) continue;
                 var (r1, c1) = Ref(parts[0]); var (r2, c2) = Ref(parts[1]);
                 if (r1 < 1 || c1 < 0 || c2 < 0 || r2 - r1 > MaxRows || c2 - c1 > 200) continue;
                 if (cells.Count > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
+                if (r2 < r1 || c2 < c1) continue;
+                mergedCells += (long)(r2 - r1 + 1) * (c2 - c1 + 1);
+                if (mergedCells > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
                 var value = cells.GetValueOrDefault((r1, c1), "");
                 for (var r = r1; r <= r2; r++)
                     for (var c = c1; c <= c2; c++)

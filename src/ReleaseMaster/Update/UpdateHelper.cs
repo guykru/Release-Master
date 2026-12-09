@@ -60,7 +60,9 @@ public sealed class UpdateHelper(string dataDir, string root, UpdateEnvironment 
     /// <summary>Arbeitet einen Auftrag ab. Gibt den Rückgabewert des Setups zurück, ohne Auftrag 0.</summary>
     public int Run()
     {
-        PrepareDirs();
+        // Ohne sichere eigene Ordner wird nichts angefasst, auch kein Protokoll geschrieben.
+        try { PrepareDirs(); }
+        catch (UpdateException) { return Rejected; }
         var orderFile = UpdateHelperPaths.OrderFile(dataDir);
         // Der Dienst kann im Datenverzeichnis Ordner ersetzen. Über einen Verweis wird weder gelesen noch gelöscht.
         if (IsLink(UpdateHelperPaths.OrderDir(dataDir)) || IsLink(Path.Combine(dataDir, "updates")))
@@ -88,6 +90,11 @@ public sealed class UpdateHelper(string dataDir, string root, UpdateEnvironment 
         {
             if (order is null || order.Kind is not null || string.IsNullOrEmpty(order.File) || string.IsNullOrEmpty(order.Sig)) throw new UpdateException("Auftrag unvollständig.");
             info = UpdateSignature.Read(order.Sig);
+            // Die Angaben sind noch ungeprüft und stammen vom Dienstkonto. Bevor daraus ein Pfad wird,
+            // müssen Version (drei Zahlen) und Dateiname (festes Muster, kein Pfad) stimmen.
+            if (!UpdatePlatform.IsValidVersion(info.Version) || info.File != Path.GetFileName(info.File)
+                || order.File != info.File || !UpdatePlatform.Matches(env.Os, env.Arch, info.File, info.Version))
+                throw new UpdateException("Die Datei passt nicht zu diesem System.");
         }
         catch (UpdateException e)
         {
@@ -102,8 +109,6 @@ public sealed class UpdateHelper(string dataDir, string root, UpdateEnvironment 
         var work = Path.Combine(UpdateHelperPaths.WorkDir(root), info.File);
         try
         {
-            if (order.File != info.File || !UpdatePlatform.Matches(env.Os, env.Arch, info.File, info.Version))
-                throw new UpdateException($"Die Datei «{order.File}» passt nicht zu diesem System.");
             var source = Path.Combine(dataDir, "updates", info.File);
             if (IsLink(source) || !File.Exists(source)) throw new UpdateException($"Setup-Datei {info.File} fehlt.");
             CopyLimited(source, work);
@@ -153,6 +158,9 @@ public sealed class UpdateHelper(string dataDir, string root, UpdateEnvironment 
     {
         var workDir = UpdateHelperPaths.WorkDir(root);
         var statusDir = UpdateHelperPaths.StatusDir(root);
+        // Ein vorab angelegter Verweis (Junction, Symlink) würde Löschen und Installieren in einen fremden Ordner lenken.
+        foreach (var d in new[] { root, workDir, statusDir })
+            if (IsDirLink(d)) throw new UpdateException($"Der Ordner {d} ist ein Verweis. Bitte entfernen und das Setup erneut ausführen.");
         if (OperatingSystem.IsWindows()) ServiceAccount.PrepareHelperDir(root, new System.Security.Principal.SecurityIdentifier(ServiceAccount.Sid));
         Directory.CreateDirectory(root);
         Directory.CreateDirectory(workDir);
@@ -188,6 +196,16 @@ public sealed class UpdateHelper(string dataDir, string root, UpdateEnvironment 
         catch (IOException) { return true; }
     }
 
+    private static bool IsDirLink(string path)
+    {
+        try
+        {
+            var di = new DirectoryInfo(path);
+            return di.LinkTarget is not null || (di.Exists && di.Attributes.HasFlag(FileAttributes.ReparsePoint));
+        }
+        catch (IOException) { return true; }
+    }
+
     private static void CopyLimited(string source, string target)
     {
         using var s = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -209,13 +227,23 @@ public sealed class UpdateHelper(string dataDir, string root, UpdateEnvironment 
     private static void WriteResult(string log, int code, string message)
     {
         Append(log, message);
-        try { File.WriteAllText(UpdateService.ExitFile(log), code.ToString(CultureInfo.InvariantCulture)); }
+        try
+        {
+            var exit = UpdateService.ExitFile(log);
+            if (IsLink(exit)) return;
+            File.WriteAllText(exit, code.ToString(CultureInfo.InvariantCulture));
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     private static void Append(string log, string line)
     {
-        try { File.AppendAllText(log, line + System.Environment.NewLine); }
+        try
+        {
+            // Nie über einen Verweis schreiben: das Protokoll liegt in einem Ordner, den alle lesen.
+            if (IsLink(log)) return;
+            File.AppendAllText(log, line + System.Environment.NewLine);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
