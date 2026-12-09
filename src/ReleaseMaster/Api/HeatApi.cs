@@ -195,6 +195,21 @@ public static class HeatImport
         return runs.Count == 1 && runs[0].Length <= 10;
     }
 
+    /// <summary>Spalte mit den meisten verschiedenen Ticketnummern, unabhängig vom Namen. Für Exporte, in denen die
+    /// Kopfzelle der Nummernspalte anders gelesen wird (z. B. als «0»). Bei Gleichstand gewinnt die Spalte weiter links.</summary>
+    private static (int Index, int Score) AnyNumberColumn(string[] header, List<string[]> rows, int exclude)
+    {
+        var best = (Index: -1, Score: 0);
+        var width = Math.Max(header.Length, rows.Count == 0 ? 0 : rows.Max(r => r.Length));
+        for (var i = 0; i < width; i++)
+        {
+            if (i == exclude) continue;
+            var score = rows.Select(r => i < r.Length ? r[i].Trim() : "").Where(IsTicket).Distinct().Count();
+            if (score > best.Score) best = (i, score);
+        }
+        return best;
+    }
+
     /// <summary>Spalte für die Ticketnummer: unter allen Spalten, deren Name passt, die mit den meisten verschiedenen
     /// gültigen Nummern. So gewinnt nicht eine frühere Spalte wie «RecId», in der nur zufällig Ziffern stehen.</summary>
     private static (int Index, int Score) NumberColumn(string[] header, List<string[]> rows, string[] names, int exclude)
@@ -234,7 +249,13 @@ public static class HeatImport
                 // verschiedene Werte. Darum gewinnt die Art mit mehr verschiedenen Nummern, bei Gleichstand Changes.
                 var kind = incident.Score > change.Score ? Incidents : Changes;
                 var num = kind == Changes ? change.Index : incident.Index;
-                if (num < 0) num = NumberColumn(header, data, NumberCols, st).Index;
+                var named = kind == Changes ? change.Score : incident.Score;
+                if (num < 0) (num, named) = NumberColumn(header, data, NumberCols, st);
+                // Passt der Name nicht oder hat die gefundene Spalte kaum Nummern, entscheidet der Inhalt: die Spalte, in der
+                // in mindestens einem Viertel der Zeilen eine eigene Nummer steht und die doppelt so viele hat wie die per Name gefundene.
+                var any = AnyNumberColumn(header, data, st);
+                var byContent = any.Index >= 0 && any.Index != num && any.Score >= Math.Max(3, data.Count / 4) && any.Score > 2 * named;
+                if (byContent) num = any.Index;
                 if (force is not null) kind = force;
                 if (num < 0)
                 {
@@ -247,7 +268,9 @@ public static class HeatImport
                 if (info is not null)
                 {
                     info.Sheet = t.Name; info.HeaderRow = skip < 0 ? 1 : skip + 2;
-                    info.NumberColumn = TableReader.OneLine(header[num]); info.StatusColumn = TableReader.OneLine(header[st]);
+                    var nn = num < header.Length ? TableReader.OneLine(header[num]) : "";
+                    info.NumberColumn = byContent ? $"{(nn.Length > 0 ? nn : "ohne Namen")}, Spalte {num + 1}, nach Inhalt erkannt" : nn;
+                    info.StatusColumn = TableReader.OneLine(header[st]);
                 }
                 return (kind, ReadRows(header, data, num, st, info));
             }

@@ -320,6 +320,24 @@ public sealed class HeatUnitTests
         var e = Assert.Throws<ImportException>(() => HeatImport.ReadAny([t]));
         Assert.Contains("«Change»: «offen»", e.Message);
     }
+
+    [Fact]
+    public void Nummernspalte_nach_Inhalt_wenn_Kopfzelle_falsch_gelesen()
+    {
+        // Wie bei Guy: Die Kopfzelle der Spalte «Change» kommt als «0» an, «PACC Number» hat nur zwei Werte.
+        var rows = new List<string[]>();
+        for (var i = 0; i < 20; i++)
+            rows.Add([(6000 + i).ToString(), "Change " + i, i % 2 == 0 ? "Approved" : "Pending Approval", i == 3 ? "5200" : i == 7 ? "212" : "", "02.09.2026 10:00"]);
+        rows.Add(["6000", "Change 0", "Approved", "", "03.09.2026 11:00"]); // zweite Abstimmung zum gleichen Change
+        var t = new SourceTable("Data", ["0", "Summary", "Status", "PACC Number", "Created On"], rows, Enumerable.Range(2, rows.Count).ToArray(), []);
+        var info = new HeatReadInfo();
+        var (kind, list) = HeatImport.ReadAny([t], null, info);
+        Assert.Equal(HeatImport.Changes, kind);
+        Assert.Equal(20, list.Count);
+        Assert.Contains("nach Inhalt erkannt", info.NumberColumn);
+        Assert.Contains(list, c => c.Number == "6019" && c.Subject == "Change 19");
+        Assert.False(list.Single(c => c.Number == "6003").Extra!.ContainsKey("0"));
+    }
 }
 
 public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
