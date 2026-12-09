@@ -187,8 +187,9 @@ Die Bilder erzeugt der Bau auf GitHub bei jedem Stand von `main` neu aus der lau
 ## Installieren
 
 Die Installer liegen auf GitHub unter Actions im letzten Lauf «Build Installer» auf `main` als Artefakte.
-Jeder Lauf installiert alle Pakete testweise: das Windows-MSI als Einzelplatz und als Server, das
-macOS-Paket auf Apple Silicon. Geprüft werden jeweils Dienst, Anmeldung, Update auf eine höhere
+Jeder Lauf installiert das Windows-MSI testweise, als Einzelplatz und als Server. Das macOS-Paket (nur Apple Silicon)
+wird gebaut und auf die Architektur geprüft, aber nicht installiert, weil GitHubs Apple-Silicon-Runner zu knapp sind.
+Bei Windows geprüft werden jeweils Dienst, Anmeldung, Update auf eine höhere
 Version mit Datenerhalt, Sicherung, Deinstallation (Daten bleiben) und Neuinstallation (Daten wieder da).
 
 **Windows:** MSI ausführen (Administratorrechte nötig). Das Setup bringt alles mit: .NET-Laufzeit,

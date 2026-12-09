@@ -298,15 +298,19 @@ jobs:
   macos:
     # Auf main baut der Versions-Tag-Lauf die Setups (siehe version-tag); Pull Requests haben sie schon geprüft.
     if: github.event_name != 'push' || github.ref != 'refs/heads/main'
-    # Das Paket wird auf Apple Silicon (arm64) installiert und geprüft. Es gibt kein Paket für Intel-Macs.
+    # Es gibt nur noch das arm64-Paket (kein Intel-Paket mehr). Es entsteht auf dem Intel-Runner: GitHubs Apple-Silicon-Runner sind seit Dezember 2026 so knapp,
+    # dass Jobs dort nach 15 Minuten ohne Runner abbrechen (Entscheid Guy, 9.12.2026). Das arm64-Paket wird darum
+    # nur gebaut, signiert und auf die Architektur geprüft, aber nicht auf echter Hardware installiert.
+    # Sobald die Runner wieder verfügbar sind: os: macos-latest und install: true zurück.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - rid: osx-arm64
-            os: macos-15
+            os: macos-15-intel
             arch: arm64
+            install: false
     env:
       RUN_VERSION: 0.1.${{ github.run_number }}
       TEST_UPDATE_VERSION: 99.0.${{ github.run_number }}
@@ -384,7 +388,15 @@ jobs:
             mv out/unsigned.pkg "$PKG"
           fi
 
+      - name: Architektur prüfen (ohne Installation)
+        if: ${{ !matrix.install }}
+        run: |
+          file publish/ReleaseMaster | grep -q "${{ matrix.arch }}" || { file publish/ReleaseMaster; exit 1; }
+          pkgutil --expand-full out/*.pkg "$RUNNER_TEMP/pkgcheck"
+          file "$RUNNER_TEMP/pkgcheck/Payload/Library/ReleaseMaster/ReleaseMaster" | grep -q "${{ matrix.arch }}" || { echo "Paket enthält nicht ${{ matrix.arch }}"; exit 1; }
+
       - name: Installieren, Update und Deinstallation prüfen
+        if: ${{ matrix.install }}
         run: |
           set -e
           PKG=$(ls out/*.pkg)
