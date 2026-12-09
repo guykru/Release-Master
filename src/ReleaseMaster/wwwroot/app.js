@@ -598,59 +598,66 @@ async function cockpitPage(rid) {
     h('div', null, h('button', { class: 'btn danger', text: 'Endgültig löschen' })));
   const archive = async () => { try { await api('/api/releases/' + rid + '/archive', 'POST'); toast('Archiviert.'); cockpitPage(rid); } catch (e) { fail(e); } };
   const maxRisk = (x) => ({ Hoch: 'w4', Mittel: 'w2', Niedrig: 'w1' })[x] || 'w0';
+  const activeGates = c.gates.filter(g => g.active);
+  const GATE_SHORT = { 'Alle Einträge vollständig': 'Vollständig', 'Rollback getestet bei hohem Risiko': 'Rollback', 'Vier-Augen-Freigabe aller Einträge': 'Vier-Augen',
+    'Kein Konflikt mit Freeze-Fenster': 'Freeze', 'Heat-Changes vom CAB genehmigt': 'CAB', 'Texte für alle Zielgruppen': 'Zielgruppen' };
+  let onlyOpen = false;
+  const gateBtn = h('button', { type: 'button', class: 'btn s', text: 'Gates im Detail', onclick: () => { gateBox.hidden = !gateBox.hidden; gateBtn.textContent = gateBox.hidden ? 'Gates im Detail' : 'Gates zuklappen'; } });
+  const onlyOpenBtn = h('button', { type: 'button', class: 'btn s', text: 'Nur mit offenen Punkten', 'aria-pressed': 'false', onclick: () => {
+    onlyOpen = !onlyOpen; onlyOpenBtn.setAttribute('aria-pressed', String(onlyOpen)); onlyOpenBtn.classList.toggle('p', onlyOpen); document.querySelectorAll('.focus [data-done]').forEach(x => x.hidden = onlyOpen); } });
+  const gateBox = h('div', { class: 'stack', hidden: true },
+    h('ul', { class: 'gates grid' }, ...c.gates.map(g => h('li', { class: g.active ? (g.ok ? 'ok' : 'open') : 'inactive' },
+      h('span', { class: 'gi' }, g.ok ? OK_ICON() : OPEN_ICON()),
+      h('div', { class: 'grow' }, h('strong', { text: g.title }), h('div', { class: 'muted', text: g.detail })),
+      g.active ? null : pill('nicht aktiv')))),
+    authorReason,
+    h('div', { class: 'row' },
+      r.status === 'Freigegeben' && !c.archived && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'Archivieren', onclick: archive, disabled: !c.review.result, title: c.review.result ? '' : 'Erst die Nachbetrachtung ausfüllen' }) : null,
+      link('#/pruefung/' + rid, 'Vollständigkeit im Detail'), deletable ? h('button', { type: 'button', class: 'btn s', text: 'Entwurf löschen …', onclick: () => { delForm.hidden = !delForm.hidden; delName.focus(); } }) : null),
+    delForm);
   setPage(
-    head('Release-Cockpit · ' + (r.customer || 'Ohne Kunde') + ' · ' + r.version, r.name, 'Eine Frage zählt: Dürfen wir live gehen? Die Gates unten beantworten sie.',
-      canWork() && r.status === 'Freigegeben' ? link('#/verteilen/' + rid, 'Jetzt verteilen', true) : null),
-    h('ol', { class: 'phases', 'aria-label': 'Ablauf des Release' }, ...c.stages.map((s, i) => h('li', { class: i < stageIdx ? 'done' : i === stageIdx ? 'now' : '', 'aria-current': i === stageIdx ? 'step' : null },
-      h('span', { class: 'n', text: String(i + 1).padStart(2, '0') }), s))),
+    head('Release-Cockpit · ' + (r.customer || 'Ohne Kunde') + ' · ' + r.version, r.name, 'Einführung ' + (r.planned ? r.planned.split('-').reverse().join('.') + (days === null ? '' : days < 0 ? ' · vor ' + (-days) + ' Tagen' : ' · in ' + days + ' Tagen') : 'noch offen') + (why && r.status !== 'Freigegeben' ? ' · ' + why : ''),
+      canWork() && r.status === 'Freigegeben' ? link('#/verteilen/' + rid, 'Jetzt verteilen', true) : null,
+      r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go', onclick: () => { nogoForm.hidden = !nogoForm.hidden; reason.focus(); } }) : null,
+      r.status !== 'Freigegeben' ? h('button', { type: 'button', class: 'btn go', text: 'Go erteilen und versiegeln', disabled: !!why, title: why, onclick: go }) : null),
+    h('p', { class: 'phaseline', 'aria-label': 'Ablauf des Release' }, 'Phase ', h('strong', { text: c.stage }), ' (' + (stageIdx + 1) + ' von ' + c.stages.length + ': ',
+      ...c.stages.flatMap((s, i) => [i ? ' › ' : '', i === stageIdx ? h('strong', { text: s }) : s]), ')'),
     c.nogo ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'No-Go: ' }), c.nogo) : null,
     r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
       c.sent ? c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Nächster Schritt: verteilen.') : null,
-    msg,
+    msg, nogoForm,
     c.live.live === 'Läuft' ? h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Go-Live läuft. ' }), 'Seit ' + dt(c.live.startedAt) + '. ', h('a', { href: '#/golive/' + rid, text: 'Zum Ablauf' })) : null,
     c.live.live === 'Zurückgerollt' ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'Zurückgerollt. ' }), c.live.rollbackReason) : null,
     c.lessons.length ? h('section', { class: 'card stack', 'aria-label': 'Lehren aus früheren Releases' }, h('h2', { text: 'Aus früheren Releases' }),
       ...c.lessons.map(l => h('div', { class: 'lesson' }, l.text, h('div', { class: 'muted', text: l.release + ' · ' + l.apps + ' · ' + l.by }))))
       : null,
     r.status === 'Freigegeben' && (c.stage === 'Nachbetrachtung' || c.review.result || c.archived) ? reviewCard(rid, c) : null,
-    h('div', { class: 'cockpit' },
-      h('section', { class: 'card stack center' }, h('h2', { text: 'Bereitschaft' }), ring(c.readiness, !openGates.length),
-        h('strong', { text: openGates.length ? 'Noch ' + openGates.length + ' offene Gates' : 'Alle Gates erfüllt' }),
-        h('div', { class: 'tiles mini' },
-          h('div', { class: 'tile' }, h('div', { class: 'n', text: days === null ? '–' : days }), h('div', { class: 'muted', text: days === null ? 'Einführung offen' : days < 0 ? 'Tage seit Einführung' : 'Tage bis Einführung' })),
-          h('div', { class: 'tile' }, h('div', { class: 'n', text: c.entries }), h('div', { class: 'muted', text: 'Einträge' })))),
-      h('section', { class: 'card stack wide' },
-        h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Release-Gates' }), h('span', { class: 'muted', text: 'Regeln, die vor dem Go erfüllt sein müssen' })),
-        h('ul', { class: 'gates' }, ...c.gates.map(g => h('li', { class: g.active ? (g.ok ? 'ok' : 'open') : 'inactive' },
-          h('span', { class: 'gi' }, g.ok ? OK_ICON() : OPEN_ICON()),
-          h('div', { class: 'grow' }, h('strong', { text: g.title }), h('div', { class: 'muted', text: g.detail })),
-          g.active ? null : pill('nicht aktiv')))),
-        authorReason,
-        h('div', { class: 'row' },
-          r.status !== 'Freigegeben' ? h('button', { type: 'button', class: 'btn go', text: 'Go erteilen und versiegeln', disabled: !!why, onclick: go }) : null,
-          r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go', onclick: () => { nogoForm.hidden = !nogoForm.hidden; reason.focus(); } }) : null,
-          r.status === 'Freigegeben' && !c.archived && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'Archivieren', onclick: archive, disabled: !c.review.result, title: c.review.result ? '' : 'Erst die Nachbetrachtung ausfüllen' }) : null,
-          link('#/pruefung/' + rid, 'Vollständigkeit im Detail'),
-          h('span', { class: 'muted grow', text: why })),
-        nogoForm,
-        deletable ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s', text: 'Entwurf löschen …', onclick: () => { delForm.hidden = !delForm.hidden; delName.focus(); } })) : null,
-        delForm)),
-    h('div', { class: 'cockpit three' },
-      h('section', { class: 'card stack' }, h('h2', { text: 'Was jetzt zu tun ist' }),
+    r.status === 'Freigegeben' && !c.archived && can('Freigeber') ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Archivieren', onclick: archive, disabled: !c.review.result, title: c.review.result ? '' : 'Erst die Nachbetrachtung ausfüllen' })) : null,
+    h('section', { class: 'card stack readiness', 'aria-label': 'Bereitschaft und Gates' },
+      h('div', { class: 'row wrap' },
+        h('div', { class: 'row' }, h('span', { class: 'bigpct', text: c.readiness + ' %' }),
+          h('div', { class: 'stack tight' }, h('strong', { text: 'bereit · ' + (activeGates.length - openGates.length) + ' von ' + activeGates.length + ' Gates' }),
+            h('span', { class: 'bar big' }, h('span', { class: 'fill', style: 'width:' + c.readiness + '%' })))),
+        h('div', { class: 'row wrap grow chips' }, ...activeGates.map(g => h('button', { type: 'button', class: 'chip ' + (g.ok ? 'ok' : 'open'), title: g.title, onclick: () => { gateBox.hidden = false; gateBtn.textContent = 'Gates zuklappen'; } }, h('span', { 'aria-hidden': 'true', text: g.ok ? '✓' : '!' }), GATE_SHORT[g.title] || g.title))),
+        gateBtn),
+      gateBox),
+    h('div', { class: 'row wrap' }, h('h2', { class: 'grow', text: 'Was zu diesem Release gehört' }), onlyOpenBtn),
+    h('div', { class: 'cockpit three focus' }, releaseAppsCard(rid), heatCard(rid, 'changes', c.todos), heatCard(rid, 'incidents', c.todos)),
+    h('section', { class: 'card more' },
+      h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Was jetzt zu tun ist' }), h('span', { class: 'muted', text: c.todos.length + (c.todos.length === 1 ? ' Aufgabe' : ' Aufgaben') })),
         c.todos.length ? h('ul', { class: 'todos' }, ...c.todos.slice(0, 6).map(t => h('li', null, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(t.who) }),
           h('div', { class: 'grow' }, h('strong', { text: t.who }), h('div', { text: t.what })),
           t.entryId ? h('a', { class: 'btn s', href: '#/board/' + rid + '/' + t.entryId, text: 'Öffnen' }) : null)))
           : h('p', { class: 'muted', text: 'Nichts offen.' }),
         c.todos.length > 6 ? link('#/pruefung/' + rid, 'Alle ' + c.todos.length + ' Aufgaben ansehen') : null),
-      h('section', { class: 'card stack' }, h('h2', { text: 'Risiko nach System' }),
+      h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Risiko nach System' }), h('span', { class: 'muted', text: c.systems.length ? 'höchstes: ' + c.risk : 'keine Systeme' })),
         c.systems.length ? h('div', { class: 'stack' }, ...c.systems.map(s => h('div', { class: 'sysrow' },
           h('div', { class: 'row' }, h('strong', { class: 'grow', text: s.name }), h('span', { class: 'muted', text: s.risk + ' · ' + s.entries + (s.entries === 1 ? ' Eintrag' : ' Einträge') })),
           h('span', { class: 'bar big' }, h('span', { class: 'fill ' + maxRisk(s.risk) + ' r' + s.risk })))))
           : h('p', { class: 'muted', text: 'Noch keine betroffenen Systeme erfasst.' }),
         h('p', { class: 'muted', text: 'Quelle: Feld «Betroffene Systeme» und Risiko-Ampel der Einträge.' })),
-      h('section', { class: 'card stack' }, h('h2', { text: 'Gerade aktiv' }), h('div', { id: 'pres', class: 'muted' }),
-        h('div', { class: 'stack' }, link('#/kalender', 'Kalender und Freeze-Fenster')))),
-    releaseAppsCard(rid));
+      h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Gerade aktiv' })), h('div', { id: 'pres', class: 'muted' }),
+        h('div', { class: 'stack' }, link('#/kalender', 'Kalender und Freeze-Fenster')))));
   pollPresence('Cockpit ' + r.name, document.getElementById('pres'));
 }
 
@@ -1684,7 +1691,7 @@ async function heatChangesPage(kindArg) {
 
 /** Karte im Cockpit: welche Applikationen das Release betrifft. */
 function releaseAppsCard(rid) {
-  const card = h('section', { class: 'card stack' }, h('h2', { class: 'mt0', text: 'Betroffene Applikationen' }), h('p', { class: 'muted', text: 'Wird geladen …' }));
+  const card = h('section', { class: 'card stack focuscard' }, h('h2', { class: 'mt0', text: 'Applikationen' }), h('p', { class: 'muted', text: 'Wird geladen …' }));
   (async () => {
     const [linked, all] = await Promise.all([api('/api/releases/' + rid + '/apps'), api('/api/apps')]);
     const ids = new Set(linked.map(a => a.id));
@@ -1694,12 +1701,35 @@ function releaseAppsCard(rid) {
     const add = h('select', { 'aria-label': 'Applikation hinzufügen' }, h('option', { value: '', text: 'Applikation hinzufügen …' }),
       ...options.map(a => h('option', { value: a.id, text: a.name + (a.customer ? ' · ' + a.customer : '') })));
     add.addEventListener('change', () => { if (add.value) save(new Set([...ids, Number(add.value)])); });
-    card.replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow mt0', text: 'Betroffene Applikationen' }), link('#/applikationen', 'Applikationsliste')),
+    card.replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow mt0', text: 'Applikationen' }), h('span', { class: 'bigcount', text: String(linked.length) }), h('a', { href: '#/applikationen', text: 'Liste' })),
       linked.length ? h('ul', { class: 'applist' }, ...linked.map(a => h('li', null, h('a', { class: 'grow', href: '#/applikationen/' + a.id, text: a.name }),
         critPill(a.criticality), h('span', { class: 'muted', text: a.owner || '' }),
         can('Autor') ? h('button', { type: 'button', class: 'btn s', 'aria-label': a.name + ' entfernen', text: '×', onclick: () => { const n = new Set(ids); n.delete(a.id); save(n); } }) : null)))
         : h('p', { class: 'muted mt0', text: all.length ? 'Noch keine Applikation verknüpft.' : 'Die Applikationsliste ist noch leer. Zuerst Applikationen erfassen oder importieren.' }),
       can('Autor') && options.length ? add : null);
+  })().catch(fail);
+  return card;
+}
+
+/** Spalte im Cockpit: die Heat-Changes oder -Incidents, die in diesem Release stehen, mit Status und was noch fehlt. */
+function heatCard(rid, kind, todos) {
+  const isCh = kind === 'changes', label = isCh ? 'Heat-Changes' : 'Incidents';
+  const card = h('section', { class: 'card stack focuscard' }, h('h2', { class: 'mt0', text: label }), h('p', { class: 'muted', text: 'Wird geladen …' }));
+  (async () => {
+    const d = await api('/api/heat/' + kind);
+    const rows = d.changes.filter(x => x.uses.some(u => u.releaseId === Number(rid)));
+    const missing = (x) => todos.filter(t => x.uses.some(u => u.entryId === t.entryId && u.releaseId === Number(rid))).map(t => t.what.replace(/^«[^»]*»: /, ''));
+    const done = (x) => isCh ? x.approved && !missing(x).length : /gelöst|geschlossen|resolved|closed/i.test(x.status) && !missing(x).length;
+    card.replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow mt0', text: label }), h('span', { class: 'bigcount', text: String(rows.length) }), h('a', { href: isCh ? '#/heat' : '#/heat/incidents', text: 'Alle' })),
+      rows.length ? h('ul', { class: 'applist' }, ...rows.map(x => { const m = missing(x); const li = h('li', { class: 'heatrow' },
+        h('span', { class: 'mono muted', text: x.number }),
+        h('div', { class: 'grow' }, h('strong', { text: x.subject || (isCh ? 'Change ' : 'Incident ') + x.number }), m.length ? h('div', { class: 'muted', text: 'Fehlt: ' + m.join('; ') }) : null),
+        isCh ? pill(x.approved ? '✓ genehmigt' : 'CAB offen', x.approved ? 'ok' : '') : pill(x.status || '–', done(x) ? 'ok' : ''));
+        if (done(x)) li.dataset.done = '1';
+        return li; }))
+        : h('p', { class: 'muted mt0', text: (d.changes.length ? 'Noch kein ' : 'Noch keine Heat-Daten gespeichert. Noch kein ') + (isCh ? 'Change' : 'Incident') + ' in diesem Release.' }),
+      isCh && rows.length ? h('p', { class: 'muted', text: rows.filter(x => x.approved).length + ' von ' + rows.length + ' vom CAB genehmigt' }) : null,
+      can('Autor') ? link(isCh ? '#/heat' : '#/heat/incidents', '+ ' + (isCh ? 'Change' : 'Incident') + ' aus Heat') : null);
   })().catch(fail);
   return card;
 }
