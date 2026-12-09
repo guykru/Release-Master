@@ -117,6 +117,23 @@ public static class AppApi
             return Results.Ok();
         })).RequireAuthorization(Roles.Admin);
 
+        // Löscht mehrere Applikationen auf einmal (Aufräumen nach einem Import). Ein Audit-Eintrag für alle.
+        app.MapPost("/api/apps/delete", (AppLinksIn body, ClaimsPrincipal u, Db db) => db.Write(tx =>
+        {
+            var ids = (body.AppIds ?? []).Distinct().ToList();
+            if (ids.Count == 0) return Results.BadRequest(new { error = "Keine Applikation ausgewählt." });
+            var names = new List<string>();
+            foreach (var id in ids)
+            {
+                if (tx.Scalar("SELECT name FROM applications WHERE id=$a", id) is not string name) continue;
+                tx.Exec("DELETE FROM applications WHERE id=$a", id);
+                names.Add($"#{id} {name}");
+            }
+            if (names.Count > 0)
+                tx.Audit(u.Login(), "Applikationen gelöscht", $"{names.Count}: " + string.Join(", ", names));
+            return Results.Ok(new { deleted = names.Count });
+        })).RequireAuthorization(Roles.Admin);
+
         // Liest alle Tabellen einer Datei und schlägt je Tabelle eine Zuordnung vor (gemerkte Vorlage zuerst).
         app.MapPost("/api/apps/import/read", async (string? name, HttpContext ctx, Db db) =>
         {
