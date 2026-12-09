@@ -239,7 +239,7 @@ public static class SameSite
     }
 }
 
-public record ReleaseIn(string? Name, string? Customer, string? Planned);
+public record ReleaseIn(string? Name, string? Customer, string? Planned, long[]? AppIds = null);
 public record EntryIn(string? Category, string? Title, string? Description, string? Impact, string? Reference,
     string? Owner = null, string? TestEvidence = null, string? Rollback = null, string? ImpactLevel = null, string? Downtime = null,
     string? TextBusiness = null, string? TextTech = null, long? Rev = null, string? TextMgmt = null);

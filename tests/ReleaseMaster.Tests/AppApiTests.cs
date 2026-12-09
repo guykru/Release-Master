@@ -33,6 +33,42 @@ public sealed class AppApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Immer_dabei_verknuepft_Applikationen_automatisch_mit_neuen_Releases_des_Kunden()
+    {
+        var a = _app.Admin();
+        var crm = await Id(await a.PostAsJsonAsync("/api/apps", App("CRM")));
+        var portal = await Id(await a.PostAsJsonAsync("/api/apps", App("Portal")));
+        var fremd = await Id(await a.PostAsJsonAsync("/api/apps", App("SIC", "Andere Bank")));
+        var alt = await Id(await a.PostAsJsonAsync("/api/apps", App("Alt")));
+        (await a.PutAsJsonAsync($"/api/apps/{crm}/recurring", new { recurring = true })).EnsureSuccessStatusCode();
+        (await a.PutAsJsonAsync($"/api/apps/{fremd}/recurring", new { recurring = true })).EnsureSuccessStatusCode();
+        (await a.PutAsJsonAsync($"/api/apps/{alt}/recurring", new { recurring = true })).EnsureSuccessStatusCode();
+        var oldAlt = await a.GetFromJsonAsync<JsonElement>($"/api/apps/{alt}");
+        Assert.True(oldAlt.GetProperty("recurring").GetBoolean());
+        await a.PutAsJsonAsync($"/api/apps/{alt}", new { name = "Alt", customer = "Musterbank AG", version = "1", owner = "x", criticality = "hoch", status = "Ausser Betrieb" });
+
+        // Ohne Auswahl: nur aktive «Immer dabei»-Applikationen dieses Kunden
+        var r1 = await Id(await a.PostAsJsonAsync("/api/releases", new { name = "R1", customer = "musterbank ag", planned = "2027-01-15" }));
+        var linked = await a.GetFromJsonAsync<JsonElement>($"/api/releases/{r1}/apps");
+        Assert.Equal(new[] { "CRM" }, linked.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).ToArray());
+
+        // Mit Auswahl: genau diese, fremde Kunden werden ignoriert
+        var r2 = await Id(await a.PostAsJsonAsync("/api/releases", new { name = "R2", customer = "Musterbank AG", planned = "", appIds = new[] { portal, fremd } }));
+        var linked2 = await a.GetFromJsonAsync<JsonElement>($"/api/releases/{r2}/apps");
+        Assert.Equal(new[] { "Portal" }, linked2.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).ToArray());
+
+        // Zurücknehmen, ohne Kunde nicht möglich, Leser darf nicht
+        (await a.PutAsJsonAsync($"/api/apps/{crm}/recurring", new { recurring = false })).EnsureSuccessStatusCode();
+        var r3 = await Id(await a.PostAsJsonAsync("/api/releases", new { name = "R3", customer = "Musterbank AG", planned = "" }));
+        Assert.Empty((await a.GetFromJsonAsync<JsonElement>($"/api/releases/{r3}/apps")).EnumerateArray());
+        var ohne = await Id(await a.PostAsJsonAsync("/api/apps", App("Ohne", customer: "")));
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PutAsJsonAsync($"/api/apps/{ohne}/recurring", new { recurring = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _app.As("leser", "Leser").PutAsJsonAsync($"/api/apps/{crm}/recurring", new { recurring = true })).StatusCode);
+        var audit = await a.GetFromJsonAsync<JsonElement>("/api/audit");
+        Assert.Contains(audit.EnumerateArray(), x => x.GetProperty("action").GetString() == "Applikation «Immer dabei» gesetzt");
+    }
+
+    [Fact]
     public async Task Rollen_Leser_liest_Autor_importiert_nur_Admin_loescht()
     {
         var a = _app.Admin();
