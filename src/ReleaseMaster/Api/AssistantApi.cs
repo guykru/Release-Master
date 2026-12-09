@@ -4,7 +4,8 @@ using ReleaseMaster.Domain;
 
 namespace ReleaseMaster.Api;
 
-public sealed record SuggestIn(string? Audience);
+/// <summary>Zielgruppe und, auf Wunsch, Werte aus dem Formular, die noch nicht gespeichert sind (z. B. nach dem Vorfüllen).</summary>
+public sealed record SuggestIn(string? Audience, string? Title = null, string? Description = null, string? TextTech = null);
 public sealed record MyKeyIn(string? Key);
 
 public static class AssistantApi
@@ -33,6 +34,8 @@ public static class AssistantApi
             if (!a.Helpers.Contains(AiHelp.Text)) return Http.Fail(403, TipsApi.Off);
             var e = db.Query($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
             if (e is null) return Results.NotFound();
+            static string Lim(string v) => v.Length > Limits.Text ? v[..Limits.Text] : v;
+            e = e with { Title = input.Title is { } t ? Lim(t) : e.Title, Description = input.Description is { } d ? Lim(d) : e.Description, TextTech = input.TextTech is { } tt ? Lim(tt) : e.TextTech };
             if (Users.Find(db, u.Login()) is not { } me) return Results.Forbid();
             try
             {

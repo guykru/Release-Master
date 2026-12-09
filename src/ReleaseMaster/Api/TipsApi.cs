@@ -8,6 +8,7 @@ public sealed record TipPrefsIn(string? Mode, string? Mute, string? Unmute);
 public sealed record CheckIn(long? EntryId, string? Text, bool Ai, bool DryRun);
 public sealed record FieldsIn(long? EntryId, string? Title, string? Description, string? Tech, bool DryRun);
 public sealed record ReleaseAssistIn(long ReleaseId, bool DryRun);
+public sealed record PrefillIn(Dictionary<string, string?>? Fields, string? Heat);
 
 /// <summary>
 /// Tipps des Assistenten überall in der App und die KI-Hilfen, die sie anbieten. Tipps erkennt der Server nach festen Regeln,
@@ -49,6 +50,22 @@ public static class TipsApi
             var (mo, mu) = TipPrefs.Get(db, me.Id);
             return Results.Ok(new { mode = mo, muted = mu });
         });
+
+        // Pflichtfelder vorfüllen: aus Heat, Applikationsliste und früheren Einträgen, ohne Sprachmodell. Nur Vorschläge
+        // für leere Felder; die Oberfläche füllt damit das Formular, gespeichert wird wie immer.
+        app.MapPost("/api/entries/{id:long}/prefill", (long id, PrefillIn input, Db db) =>
+        {
+            if (db.Query("SELECT release_id FROM entries WHERE id=$a", r => r.GetInt64(0), id).FirstOrDefault() is not (> 0 and var rid)) return Results.NotFound();
+            var fields = (input.Fields ?? []).Where(x => x.Key.Length <= 40).ToDictionary(x => x.Key, x => x.Value ?? "");
+            return Results.Ok(new { proposals = Prefill.ForEntry(db, id, rid, fields, input.Heat) });
+        }).RequireAuthorization(Roles.Author);
+
+        // Vorschlag für ein neues Release: Name und Datum nach Regeln.
+        app.MapGet("/api/releases/prefill", (string? customer, Db db, IConfiguration cfg) =>
+        {
+            var (name, planned, why) = Prefill.ForRelease(db, cfg, (customer ?? "").Trim(), DateOnly.FromDateTime(DateTime.Now));
+            return Results.Ok(new { name, planned, why });
+        }).RequireAuthorization(Roles.Author);
 
         // Text prüfen: Regeln immer (auf diesem Server), dazu auf Wunsch der Assistent für Fachjargon und interne Namen.
         // Der Text kommt aus dem Formular, auch wenn er noch nicht gespeichert ist; gesendet wird er nur maskiert.

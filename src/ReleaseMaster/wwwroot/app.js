@@ -380,6 +380,7 @@ async function overview() {
     drawApps();
   };
   let allApps = [];
+  const relWhy = h('span', { class: 'help', text: 'Zuerst den Kunden eintragen: dann zählen auch seine anderen Releases.' });
   const form = can('Autor') ? h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); const f = new FormData(ev.target);
     try { const body = { name: f.get('name'), customer: f.get('customer'), planned: f.get('planned') };
       if (custApps.length) body.appIds = f.getAll('app').map(Number);
@@ -388,6 +389,12 @@ async function overview() {
       h('div', { class: 'grow' }, field('Neues Release', h('input', { name: 'name', placeholder: 'z. B. Kernbankenplattform 2027.01', required: true }))),
       h('div', { class: 'grow' }, field('Kunde', h('input', { name: 'customer', placeholder: 'z. B. Musterbank AG', oninput: loadApps, onchange: loadApps }))),
       field('Einführung', h('input', { name: 'planned', type: 'date' })), h('button', { class: 'btn p', text: 'Release anlegen' })),
+    h('div', { class: 'row wrap' }, h('button', { type: 'button', class: 'btn s', text: 'Name und Datum vorschlagen', onclick: async () => {
+      try { const p = await api('/api/releases/prefill?customer=' + encodeURIComponent(form.elements.customer.value || ''));
+        if (!form.elements.name.value.trim()) form.elements.name.value = p.name;
+        if (p.planned) form.elements.planned.value = p.planned;
+        relWhy.textContent = 'Vorschlag nach Regeln: ' + p.why + ' Sie können alles ändern.'; } catch (e) { fail(e); } } }),
+      relWhy),
     appBox) : null;
   if (form) api('/api/apps').then(l => { allApps = l; loadApps(); }).catch(() => {});
   const tasks = await api('/api/me/tasks').catch(() => []);
@@ -758,6 +765,7 @@ async function entryPage(eid) {
     const needs = [['Heat-Ticket', inp.reference], ['Verantwortliche Person', inp.owner], ['Testnachweis', inp.testEvidence], ['Rollback', inp.rollback]];
     const badge = Object.fromEntries(needs.map(([n]) => [n, h('span', { class: 'need' })]));
     form.append(
+      editable && e.status === 'Entwurf' ? prefillCard(inp, eid) : null,
       step(1, 'Worum geht es?', null,
         lf('Titel', inp.title, 'Kurz und verständlich, so erscheint er in den Release Notes.'),
         h('div', { class: 'f' }, h('span', { class: 'lbl', text: 'Art der Änderung' }), chipSelect(inp.category, CATS, 'Art der Änderung')),
@@ -3287,6 +3295,61 @@ async function tipsCard() {
   if (d.muted.length) card.append(h('h3', { text: 'Ausgeblendet' }), ...d.muted.map(k => h('div', { class: 'row' }, h('span', { class: 'grow', text: labels[k] || k }),
     h('button', { type: 'button', class: 'btn s', text: 'Wieder zeigen', onclick: async () => { try { await api('/api/tips/prefs', 'PUT', { unmute: k }); await loadTips(true); accountPage(); } catch (e) { fail(e); } } }))));
   return card;
+}
+
+/** Pflichtfelder vorfüllen: aus Heat, Applikationsliste und früheren Einträgen nach Regeln, auf Wunsch die Texte mit KI.
+ * «Übernehmen» füllt nur das Formular; gespeichert wird wie immer. Testnachweis, Rollback und Person kommen nie aus der KI. */
+function prefillCard(inp, eid) {
+  const out = h('div', { class: 'stack tight' });
+  const KEYS = ['title', 'description', 'category', 'reference', 'owner', 'testEvidence', 'rollback', 'impactLevel', 'downtime', 'impact', 'textBusiness', 'textMgmt', 'textTech'];
+  const current = () => Object.fromEntries(KEYS.map(k => [k, inp[k].value]));
+  let rows = [];
+  const tagOf = (s) => s === 'KI' ? h('span', { class: 'tiptag ai', text: 'Mit KI' }) : s === 'Heat' ? h('span', { class: 'tiptag heat', text: 'Heat' }) : h('span', { class: 'tiptag rule', text: 'Regel' });
+  const draw = (msg) => {
+    const empty = ['textBusiness', 'textMgmt'].filter(k => !inp[k].value.trim() && !rows.some(r => r.field === k));
+    out.replaceChildren(
+      msg ? note(msg, 'info') : null,
+      rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'prefill' },
+        h('thead', null, h('tr', null, ...['Nehmen', 'Feld', 'Vorschlag', 'Quelle'].map(t => h('th', { text: t })))),
+        h('tbody', null, ...rows.map(r => h('tr', null,
+          h('td', null, h('input', { type: 'checkbox', checked: r.on, 'aria-label': r.label + ' übernehmen', onchange: ev => { r.on = ev.target.checked; } })),
+          h('td', null, h('strong', { text: r.label })), h('td', { text: r.value }),
+          h('td', null, tagOf(r.source), h('br'), h('span', { class: 'help', text: r.from }))))))) : null,
+      h('div', { class: 'row wrap' },
+        rows.length ? h('button', { type: 'button', class: 'btn p s', text: 'Ausgewählte übernehmen', onclick: () => {
+          const taken = rows.filter(r => r.on);
+          for (const r of taken) { inp[r.field].value = r.value; inp[r.field].dispatchEvent(new Event('input', { bubbles: true })); }
+          rows = rows.filter(r => !r.on);
+          draw(taken.length + (taken.length === 1 ? ' Feld' : ' Felder') + ' ins Formular übernommen. Bitte prüfen und speichern.');
+          if (taken.some(r => r.field.startsWith('text'))) { const d = inp.textBusiness.closest('details'); if (d) d.open = true; } } }) : null,
+        empty.length && helperOn('text') ? h('button', { type: 'button', class: 'btn s', text: 'Texte mit KI vorschlagen', onclick: ev => askAi(ev.target, empty) }) : null,
+        empty.length && helperOn('text') ? h('span', { class: 'help', text: 'Für Fachtext und Management-Kurzfassung. Es gehen nur Titel, Beschreibung und technische Details an den Assistenten, Personen maskiert.' }) : null));
+  };
+  const askAi = async (btn, fields) => {
+    btn.disabled = true;
+    const pick = (k) => (rows.find(r => r.field === k && r.on) || {}).value || inp[k].value;
+    try {
+      for (const k of fields) {
+        const r = await api('/api/entries/' + eid + '/suggest', 'POST', { audience: k === 'textBusiness' ? 'fach' : 'mgmt', title: pick('title'), description: pick('description'), textTech: pick('textTech') });
+        rows.push({ field: k, label: k === 'textBusiness' ? 'Fachtext für die Bank' : 'Management-Kurzfassung', value: r.text, source: 'KI', from: 'Aus Titel, Beschreibung und technischen Details, Personen maskiert', on: true });
+      }
+      draw();
+    } catch (e) { draw(e.message); }
+  };
+  const run = async (btn) => {
+    btn.disabled = true;
+    try {
+      const r = await api('/api/entries/' + eid + '/prefill', 'POST', { fields: current() });
+      rows = r.proposals.map(p => Object.assign({ on: true }, p));
+      draw(rows.length ? null : 'Keine Vorschläge aus Heat oder früheren Einträgen. Tipp: zuerst das Heat-Ticket wählen, dann nochmals.');
+    } catch (e) { draw(e.message); }
+    btn.disabled = false;
+  };
+  return h('section', { class: 'card stack prefillcard' },
+    h('div', { class: 'row wrap' }, h('span', { class: 'tiptag rule', text: 'Assistent' }), h('strong', { class: 'grow', text: 'Leere Felder vorausfüllen' }),
+      h('button', { type: 'button', class: 'btn s', text: 'Vorschläge holen', onclick: ev => run(ev.target) })),
+    h('p', { class: 'help', text: 'Aus dem Heat-Change, der Applikationsliste und früheren Einträgen, ohne KI. Testnachweis und Rollback kommen nie aus der KI und nie aus alten Releases. Jeder Vorschlag zeigt seine Quelle.' }),
+    out);
 }
 
 function helpPage() {

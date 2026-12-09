@@ -313,6 +313,14 @@ Unter Einstellungen (Administratoren):
   Anfrage vorher. Ergebnisse sind Vorschläge; gespeichert wird erst mit «Übernehmen» und «Speichern». Unter
   **Einstellungen › Assistent** schaltet ein Administrator jede KI-Hilfe einzeln ab.
 
+  **Leere Felder vorausfüllen:** Auf einem Eintrag im Entwurf holt «Vorschläge holen» Werte für leere Felder aus dem
+  Heat-Change (Zusatzspalten wie Beschreibung, Owner, Testnachweis, Rollback, Risiko, Downtime), aus der
+  Applikationsliste und aus früheren Einträgen derselben App, ohne KI. Testnachweis und Rollback kommen nie aus alten
+  Releases und nie aus der KI, Personen nie aus der KI. Jeder Vorschlag zeigt seine Quelle und wird erst mit
+  «Ausgewählte übernehmen» und «Speichern» gespeichert. Fachtext und Management-Kurzfassung schlägt auf Wunsch die KI vor.
+  Beim Anlegen eines Releases schlägt «Name und Datum vorschlagen» den Namen (Kunde und Monat) und den nächsten freien
+  Wartungstag ausserhalb eines Freeze vor.
+
 ## Anmeldung einstellen
 
 Die Anmeldeart steht in `Auth:Mode` (Konfigurationsdatei des Setups oder Umgebungsvariable `Auth__Mode`)
