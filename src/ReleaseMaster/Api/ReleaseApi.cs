@@ -210,13 +210,41 @@ public static class ReleaseApi
         });
 
         // Versiegelte Fassung als PDF/A zum Ablegen und für Revisoren.
-        app.MapGet("/api/archive/{id:long}/pdf", (long id, Db db) =>
+        // ?fassung=it|fach|mgmt liefert die Fassung für eine Zielgruppe, ohne Angabe die vollständige.
+        app.MapGet("/api/archive/{id:long}/pdf", (long id, string? fassung, Db db) =>
         {
             var s = db.Query("SELECT content, hash, version FROM seals WHERE id=$a", x => (Content: x.GetString(0), Hash: x.GetString(1), Version: x.GetString(2)), id).FirstOrDefault();
             if (s.Content is null) return Results.NotFound();
-            var r = Seal.Parse(s.Content);
-            var name = string.Concat($"ReleaseNotes-{r.Name}-{s.Version}".Select(c => char.IsLetterOrDigit(c) || c is '-' or '.' ? c : '_'));
-            return Results.File(PdfArchive.Render(r, s.Hash), "application/pdf", name + ".pdf");
+            return PdfFile(Seal.Parse(s.Content), s.Hash, s.Version, fassung, false);
+        });
+
+        // PDF eines Release, jederzeit: die zuletzt veröffentlichte Fassung, sonst ein Entwurf mit Wasserzeichen.
+        app.MapGet("/api/releases/{id:long}/pdf", (long id, string? fassung, Db db) =>
+        {
+            var n = Notes(db, id);
+            if (n is null) return Results.NotFound();
+            return PdfFile(n.Value.Release, n.Value.Hash, n.Value.Release.Version, fassung, n.Value.Draft);
+        });
+
+        // Daten für die Ansicht «Fertige Release Notes».
+        app.MapGet("/api/releases/{id:long}/notes", (long id, Db db) =>
+        {
+            var n = Notes(db, id);
+            if (n is null) return Results.NotFound();
+            var (rel, hash, sealId, draft) = n.Value;
+            var apps = db.Query("SELECT a.name, a.version FROM release_apps ra JOIN applications a ON a.id=ra.app_id WHERE ra.release_id=$a ORDER BY a.name",
+                x => new { name = x.GetString(0), version = x.GetString(1) }, id);
+            return Results.Ok(new
+            {
+                draft, sealId, hash, release = rel, apps,
+                risk = Risk.Max(rel.Entries.Select(e => e.Risk)),
+                entries = rel.Entries.Select(e => new
+                {
+                    e.Category, e.Title, e.Reference, e.Risk, e.Impact, e.Downtime, e.Rollback,
+                    it = e.Description, techText = e.TextTech,
+                    fach = PdfArchive.TextFor(e, "fach"), mgmt = PdfArchive.TextFor(e, "mgmt"),
+                }),
+            });
         });
 
         app.MapGet("/api/archive/{id:long}/html", (long id, Db db) =>
@@ -236,5 +264,25 @@ public static class ReleaseApi
             h.Append($"<hr><p>Prüfwert (SHA-256): {E(s.Hash)}</p></body></html>");
             return Results.File(Encoding.UTF8.GetBytes(h.ToString()), "text/html; charset=utf-8", $"ReleaseNotes-{id}.html");
         });
+    }
+    /// <summary>Zuletzt versiegelte Fassung eines Release, sonst der aktuelle Stand als Entwurf.</summary>
+    private static (SealedRelease Release, string Hash, long? SealId, bool Draft)? Notes(Db db, long id)
+    {
+        var r = Get(db, id);
+        if (r is null) return null;
+        var s = db.Query("SELECT id, content, hash FROM seals WHERE release_id=$a ORDER BY id DESC LIMIT 1",
+            x => (Id: x.GetInt64(0), Content: x.GetString(1), Hash: x.GetString(2)), id).FirstOrDefault();
+        if (s.Content is not null) return (Seal.Parse(s.Content), s.Hash, s.Id, false);
+        var draft = new SealedRelease(id, r.Name, r.Customer, r.Version, r.Planned, "", Authors(db, id), DateTime.UtcNow.ToString("o"),
+            Entries(db, id).Select(Seal.From).ToArray(), null, Workflow.IsSimple(db) ? Workflow.SealMark : null);
+        return (draft, "", null, true);
+    }
+
+    private static IResult PdfFile(SealedRelease r, string hash, string version, string? fassung, bool draft)
+    {
+        var aud = PdfArchive.NormAudience(fassung);
+        var suffix = (aud == "voll" ? "" : "-" + aud) + (draft ? "-Entwurf" : "");
+        var name = string.Concat($"ReleaseNotes-{r.Name}-{version}{suffix}".Select(c => char.IsLetterOrDigit(c) || c is '-' or '.' ? c : '_'));
+        return Results.File(PdfArchive.Render(r, hash, aud, draft), "application/pdf", name + ".pdf");
     }
 }

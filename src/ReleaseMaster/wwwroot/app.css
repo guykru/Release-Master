@@ -392,3 +392,30 @@ div.f{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;
 .tiptag.heat{background:#E3EAF8;color:#1E3A8A}
 .prefillcard{border-color:#C7D2FE;background:#F8FAFF}
 table.prefill td{vertical-align:top}table.prefill td:nth-child(3){min-width:200px}
+/* Fertige Release Notes */
+.notes{display:grid;grid-template-columns:290px 1fr;gap:18px;align-items:start}
+@media (max-width:900px){.notes{grid-template-columns:1fr}}
+.notes aside h2{margin:0;font-size:16px}
+.nrel{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.nrel.on{border:2px solid var(--blue);background:#FAFBFF}
+.nrel a:not(.btn){font-weight:600;text-decoration:none;color:var(--ink)}
+.seg{display:flex;gap:4px;padding:4px;background:#E6EAF0;border-radius:10px}
+.seg button{min-height:36px;padding:0 14px;border:0;background:transparent;font:600 13px inherit;color:#3A4554;border-radius:8px;cursor:pointer}
+.seg button.on{background:#fff;color:var(--navy);box-shadow:0 1px 2px rgba(15,27,45,.15)}
+.nhero{border-radius:20px;padding:28px 30px;color:#fff;background:linear-gradient(135deg,#0F1B2D 0%,#16294A 60%,#1D3F8F 100%);display:flex;flex-direction:column;gap:22px}
+.nhero.draft{background:linear-gradient(135deg,#3A4554 0%,#4A5668 100%)}
+.nhero h1{margin:0;font-size:38px;letter-spacing:-.02em;color:#fff}
+.nhero .nsub{font-size:14px;color:#B9C6DA}
+.nbadge{display:inline-flex;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:rgba(255,255,255,.12);color:#fff}
+.btn.w{background:#fff;color:var(--navy);border-color:#fff}
+.btn.g{background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.35)}
+.nkpi{display:flex;flex-direction:column;gap:2px;padding:12px 16px;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);min-width:96px}
+.nkpi b{font-size:26px;color:#fff}.nkpi span{font-size:12.5px;color:#B9C6DA}
+.nkpi.warn{background:#FFFAF1;border-color:#F3D7A8}.nkpi.warn b,.nkpi.warn span{color:#8A4B08}
+.ntodo{border-left:5px solid #C77A12}.ntodo h2{margin:0;font-size:17px}
+.nlist{padding:8px 22px 14px}
+.nsect h3{margin:16px 0 4px;padding-bottom:6px;border-bottom:2px solid var(--navy);font-size:17px}
+.nentry{display:grid;grid-template-columns:110px 1fr;gap:14px;padding:12px 0;border-bottom:1px solid var(--soft)}
+.nentry p{margin:0;color:#3A4554;line-height:1.5}
+.ntag{display:inline-flex;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.t-neu{background:#E8EEFD;color:#1D4ED8}.t-sich{background:#E3F4F7;color:#0E5F73}.t-fix{background:#EEF1F5;color:#3A4554}.t-akt{background:#FEF3E2;color:#8A4B08}

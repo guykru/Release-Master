@@ -45,6 +45,8 @@ und läuft on-premise.
 <td><img src="docs/screenshots/kalender.png" alt="Change-Kalender mit Freeze-Fenster und Konfliktprüfung"><br><sub>Change-Kalender mit Freeze-Fenster</sub></td></tr>
 <tr><td><img src="docs/screenshots/verteilen.png" alt="Verteilen mit Stand der Kenntnisnahme je Zielgruppe"><br><sub>Verteilen und Kenntnisnahme</sub></td>
 <td><img src="docs/screenshots/empfang.png" alt="Seite für Empfänger mit Bestätigung"><br><sub>Was der Empfänger sieht (ohne Anmeldung)</sub></td></tr>
+<tr><td><img src="docs/screenshots/release-notes.png" alt="Fertige Release Notes mit PDF-Knopf bei jedem Release"><br><sub>Fertige Release Notes</sub></td>
+<td><img src="docs/screenshots/release-notes-pdf.png" alt="Erste Seite des PDF im neuen Design"><br><sub>So sieht das PDF aus</sub></td></tr>
 <tr><td><img src="docs/screenshots/pruefer.png" alt="Prüfer-Modus mit Zeitreise und Nachweis-Paket"><br><sub>Prüfer-Modus</sub></td>
 <td><img src="docs/screenshots/befehlspalette.png" alt="Suche mit Strg K"><br><sub>Suchen mit Strg K</sub></td></tr>
 </table>
@@ -107,6 +109,7 @@ und läuft on-premise.
 | **Fassungen je Zielgruppe** | IT-Fassung mit technischen Details, Fachfassung für die Bank, Management-Kurzfassung mit den Einträgen ab mittlerem Risiko und allen Breaking Changes. |
 | **Kenntnisnahme** | Empfänger je Zielgruppe erfassen, nach dem Go verteilen. Jeder Link ist persönlich und wird nur als Prüfwert gespeichert. Erinnern erzeugt einen neuen Link, der alte wird ungültig. Eine neue Fassung wird neu verteilt; frühere Bestätigungen zählen dann nicht mehr. Versand über Ihren Mailserver oder einen Ablageordner, sonst zeigt die App die Links zum Kopieren. |
 | **Versiegeltes Archiv** | Jede Fassung wird mit SHA-256 versiegelt und mit der vorherigen verkettet. Download als PDF/A (geprüft mit veraPDF) oder HTML. |
+| **Fertige Release Notes und PDF** | Ansicht im neuen Design mit Kennzahlen, «Was Sie tun müssen» und Einträgen nach Art (Neu, Sicherheit, Behoben, Aktion nötig), umschaltbar für Fachbereich, IT und Management. Jedes Release hat immer einen PDF-Knopf (Übersicht, Cockpit, Zeitleiste, Ansicht): veröffentlicht die versiegelte Fassung als PDF/A, vorher ein Entwurf mit Wasserzeichen. Das PDF gibt es vollständig oder pro Zielgruppe. |
 | **Audit-Trail** | Jede Änderung mit Person und Zeit, als Hash-Kette, die sich nur ergänzen lässt. |
 | **Prüfer-Modus** | Siegel und Kette prüfen, Nachweis-Paket als ZIP (versiegelter Stand, Fassungen je Zielgruppe, Audit-Trail, Freigaben, Kenntnisnahmen, Verlauf, `SHA256SUMS.txt`), Zeitreise zu jedem früheren Stand. |
 | **Zugang für externe Prüfer** | Administratoren erstellen einen Lese-Link für einen Kunden, gültig höchstens 90 Tage und jederzeit widerrufbar. Der Prüfer sieht nur die versiegelten Releases dieses Kunden; jeder Aufruf steht im Audit-Trail. |

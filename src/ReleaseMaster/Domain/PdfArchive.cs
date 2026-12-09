@@ -16,88 +16,317 @@ public static class PdfArchive
     private static readonly object Init = new();
     private static bool _ready;
 
-    private const double Margin = 56, Width = 595 - 2 * Margin, Bottom = 842 - 56;
+    private const double PageW = 595, PageH = 842, Margin = 48, Width = PageW - 2 * Margin, Bottom = PageH - 64;
 
-    public static byte[] Render(SealedRelease r, string hash)
+    /// <summary>Fassungen für die Zielgruppen. «voll» ist die vollständige Fassung fürs Archiv und für Revisoren.</summary>
+    public static readonly string[] Audiences = ["voll", "it", "fach", "mgmt"];
+
+    public static string AudienceLabel(string a) => a switch
+    {
+        "it" => "IT-Fassung", "fach" => "Fassung für den Fachbereich", "mgmt" => "Management-Kurzfassung", _ => "Vollständige Fassung",
+    };
+
+    public static string NormAudience(string? a) => Audiences.Contains(a ?? "") ? a! : "voll";
+
+    // Farben aus dem Logo und der App. Nur Volltöne: PDF/A erlaubt keine Transparenz.
+    private static readonly XColor Navy = XColor.FromArgb(0x0F, 0x1B, 0x2D), Slate = XColor.FromArgb(0x3A, 0x45, 0x54),
+        Ink = XColor.FromArgb(0x17, 0x21, 0x2F), Grey = XColor.FromArgb(0x56, 0x62, 0x73), Pale = XColor.FromArgb(0xB9, 0xC6, 0xDA),
+        Line = XColor.FromArgb(0xDD, 0xE2, 0xEA), Sep = XColor.FromArgb(0xEE, 0xF1, 0xF5), Amber = XColor.FromArgb(0xC7, 0x7A, 0x12),
+        AmberBg = XColor.FromArgb(0xFF, 0xFA, 0xF1), Mark = XColor.FromArgb(0xEC, 0xEF, 0xF4);
+
+    /// <summary>Marke pro Kategorie: Beschriftung, Hintergrund, Schrift.</summary>
+    internal static (string Label, XColor Bg, XColor Fg) Tag(string category) => category switch
+    {
+        "Neu" => ("Neu", XColor.FromArgb(0xE8, 0xEE, 0xFD), XColor.FromArgb(0x1D, 0x4E, 0xD8)),
+        "Sicherheit" => ("Sicherheit", XColor.FromArgb(0xE3, 0xF4, 0xF7), XColor.FromArgb(0x0E, 0x5F, 0x73)),
+        "Fehlerbehebung" => ("Behoben", Sep, Slate),
+        "Breaking Change" => ("Aktion nötig", XColor.FromArgb(0xFE, 0xF3, 0xE2), XColor.FromArgb(0x8A, 0x4B, 0x08)),
+        _ => (category, Sep, Slate),
+    };
+
+    private static readonly string[] Order = ["Breaking Change", "Sicherheit", "Neu", "Fehlerbehebung"];
+
+    private static string SectionTitle(string category) => category switch
+    {
+        "Breaking Change" => "Aktion nötig", "Sicherheit" => "Sicherheit", "Neu" => "Neue Funktionen", "Fehlerbehebung" => "Behobene Fehler", _ => category,
+    };
+
+    /// <summary>Text eines Eintrags für die Zielgruppe.</summary>
+    public static string TextFor(SealedEntry e, string audience) => audience switch
+    {
+        "fach" => First(e.TextBusiness, e.Description),
+        "mgmt" => First(e.TextMgmt, e.TextBusiness, e.Description),
+        _ => e.Description,
+    };
+
+    /// <summary>Einträge der Fassung: Management sieht nur Mittel/Hoch und Breaking Changes, wie in der App.</summary>
+    public static IEnumerable<SealedEntry> EntriesFor(SealedRelease r, string audience) => audience == "mgmt"
+        ? r.Entries.Where(e => e.Risk is "Mittel" or "Hoch" || e.Category == "Breaking Change")
+        : r.Entries;
+
+    private static string First(params string?[] v) => v.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)) ?? "";
+
+    /// <summary>Versiegelte Fassung als PDF/A. Mit draft ein Entwurf mit Wasserzeichen, ohne Prüfwert.</summary>
+    public static byte[] Render(SealedRelease r, string hash, string? audience = null, bool draft = false)
+    {
+        var aud = NormAudience(audience);
+        var (_, pages) = Build(r, hash, aud, draft, 0);
+        return Build(r, hash, aud, draft, pages).Bytes;
+    }
+
+    private static (byte[] Bytes, int Pages) Build(SealedRelease r, string hash, string aud, bool draft, int total)
     {
         EnsureFonts();
         var doc = new PdfDocument();
-        doc.Info.Title = $"Release Notes {r.Name} {r.Version}";
+        doc.Info.Title = $"Release Notes {r.Name} {r.Version}" + (draft ? " (Entwurf)" : "");
         doc.Info.Author = r.ApprovedBy;
-        doc.Info.Subject = $"Versiegelte Fassung, Prüfwert {hash}";
+        doc.Info.Subject = draft ? "Entwurf, nicht freigegeben" : $"Versiegelte Fassung, Prüfwert {hash}";
         doc.Info.Creator = "Release Master";
         doc.SetPdfA();
         var ua = UAManager.ForDocument(doc);
         var sb = ua.StructureBuilder;
 
-        var title = new XFont(Family, 18, XFontStyleEx.Bold);
+        var title = new XFont(Family, 24, XFontStyleEx.Bold);
         var h2 = new XFont(Family, 12, XFontStyleEx.Bold);
-        var body = new XFont(Family, 10, XFontStyleEx.Regular);
-        var small = new XFont(Family, 8, XFontStyleEx.Regular);
+        var bold = new XFont(Family, 9.5, XFontStyleEx.Bold);
+        var body = new XFont(Family, 9.5, XFontStyleEx.Regular);
+        var small = new XFont(Family, 7.5, XFontStyleEx.Regular);
+        var tagFont = new XFont(Family, 7, XFontStyleEx.Bold);
+        var kpiFont = new XFont(Family, 16, XFontStyleEx.Bold);
+        var markFont = new XFont(Family, 90, XFontStyleEx.Bold);
 
         PdfPage page = null!;
         XGraphics g = null!;
         double y = 0;
+        var pageNo = 0;
+        var foot = draft ? $"Entwurf vom {DateTime.UtcNow:dd.MM.yyyy HH:mm} UTC · nicht freigegeben"
+            : $"{(r.Simple ? "Veröffentlicht" : "Versiegelt")} am {TimeCh(r.Ts)} · Prüfwert {Short(hash)}";
+
+        void Artifact(Action draw) { sb.BeginArtifact(); draw(); sb.End(); }
+        PdfBlockLevelElementTag? open = null;
+        void Open(PdfBlockLevelElementTag tag) { sb.BeginElement(tag); open = tag; }
+        void Close() { sb.End(); open = null; }
+        // Seitenwechsel mitten in einem Element: Element schliessen und auf der neuen Seite weiterführen.
+        void Break() { var t = open; if (t is { } tt) sb.End(); NewPage(); if (t is { } t2) sb.BeginElement(t2); }
+
         void NewPage()
         {
             g?.Dispose();
             page = doc.AddPage();
-            page.Width = XUnit.FromPoint(595);
-            page.Height = XUnit.FromPoint(842);
+            page.Width = XUnit.FromPoint(PageW);
+            page.Height = XUnit.FromPoint(PageH);
             g = XGraphics.FromPdfPage(page);
+            pageNo++;
             y = Margin;
+            Artifact(() =>
+            {
+                if (draft)
+                {
+                    var st = g.Save();
+                    g.RotateAtTransform(-35, new XPoint(PageW / 2, PageH / 2));
+                    g.DrawString("ENTWURF", markFont, new XSolidBrush(Mark), new XRect(0, PageH / 2 - 60, PageW, 120), XStringFormats.Center);
+                    g.Restore(st);
+                }
+                var pen = new XPen(Line, 0.6);
+                g.DrawLine(pen, Margin, PageH - 46, PageW - Margin, PageH - 46);
+                var fb = new XSolidBrush(Grey);
+                g.DrawString(foot, small, fb, new XRect(Margin, PageH - 40, Width - 90, 10), XStringFormats.TopLeft);
+                g.DrawString(total > 0 ? $"Seite {pageNo} von {total}" : $"Seite {pageNo}", small, fb, new XRect(Margin, PageH - 40, Width, 10), XStringFormats.TopRight);
+                if (pageNo > 1)
+                {
+                    g.DrawString($"{r.Name} · {r.Version}", small, fb, new XRect(Margin, 26, Width, 10), XStringFormats.TopLeft);
+                    g.DrawString(Or(r.Customer), small, fb, new XRect(Margin, 26, Width, 10), XStringFormats.TopRight);
+                }
+            });
         }
 
-        void Block(PdfBlockLevelElementTag tag, string text, XFont font, double after)
+        // Schreibt umbrochenen Text an x mit Breite w; neue Seite, wenn es nicht mehr passt.
+        void Text(string text, XFont font, XColor color, double x, double w, double after = 0)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
-            var lines = Wrap(g, text, font, Width);
-            var lh = font.Size * 1.35;
-            sb.BeginElement(tag);
-            foreach (var line in lines)
+            var lh = font.Size * 1.4;
+            var brush = new XSolidBrush(color);
+            foreach (var line in Wrap(g, text, font, w))
             {
-                if (y + lh > Bottom) { sb.End(); NewPage(); sb.BeginElement(tag); }
-                g.DrawString(line, font, XBrushes.Black, new XRect(Margin, y, Width, lh), XStringFormats.TopLeft);
+                if (y + lh > Bottom) Break();
+                g.DrawString(line, font, brush, new XRect(x, y, w, lh), XStringFormats.TopLeft);
                 y += lh;
             }
-            sb.End();
             y += after;
+        }
+
+        void Block(PdfBlockLevelElementTag tag, string text, XFont font, XColor color, double after)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            sb.BeginElement(tag);
+            Text(text, font, color, Margin, Width, after);
+            Close();
         }
 
         NewPage();
         sb.BeginElement(PdfGroupingElementTag.Document);
-        Block(PdfBlockLevelElementTag.Heading1, $"Release Notes {r.Name} {r.Version}", title, 6);
-        Block(PdfBlockLevelElementTag.Paragraph, $"Kunde: {Or(r.Customer)} · Einführung: {Or(DateCh(r.Planned))}", body, 2);
-        Block(PdfBlockLevelElementTag.Paragraph, $"{r.ByLine} am {TimeCh(r.Ts)} · Autoren: {string.Join(", ", r.Authors)}", body, r.Simple ? 2 : 14);
-        if (r.Simple)
-            Block(PdfBlockLevelElementTag.Paragraph, "Im einfachen Modus ohne Prüfung veröffentlicht.", body, 14);
-        if (!string.IsNullOrEmpty(r.AuthorException))
-            Block(PdfBlockLevelElementTag.Paragraph, $"Ausnahme vom Vier-Augen-Prinzip: {r.AuthorException}", h2, 14);
-        foreach (var e in r.Entries)
+
+        // Kopf: dunkelblaues Band über die ganze Breite.
+        const double BandH = 176;
+        Artifact(() =>
         {
-            if (y + 60 > Bottom) NewPage();
-            Block(PdfBlockLevelElementTag.Heading2, $"{e.Category}: {e.Title}", h2, 4);
-            Block(PdfBlockLevelElementTag.Paragraph, e.Description, body, 3);
-            Block(PdfBlockLevelElementTag.Paragraph, e.TextBusiness.Length > 0 ? "Fachtext: " + e.TextBusiness : "", body, 3);
-            Block(PdfBlockLevelElementTag.Paragraph, e.TextTech.Length > 0 ? "Technik: " + e.TextTech : "", body, 3);
-            if (r.Simple)
+            g.DrawRectangle(new XSolidBrush(draft ? Slate : Navy), 0, 0, PageW, BandH);
+            g.DrawRectangle(new XSolidBrush(XColor.FromArgb(0x1D, 0x4E, 0xD8)), 0, BandH - 4, PageW, 4);
+            g.DrawString("Release Master", new XFont(Family, 9, XFontStyleEx.Bold), new XSolidBrush(Pale), new XRect(Margin, 30, Width, 12), XStringFormats.TopLeft);
+            g.DrawString(AudienceLabel(aud), small, new XSolidBrush(Pale), new XRect(Margin, 31, Width, 12), XStringFormats.TopRight);
+        });
+        y = 70;
+        Open(PdfBlockLevelElementTag.Paragraph);
+        Text(("Release Notes · " + Or(r.Customer)).ToUpperInvariant(), new XFont(Family, 8, XFontStyleEx.Bold), Pale, Margin, Width, 2);
+        Close();
+        Open(PdfBlockLevelElementTag.Heading1);
+        Text(r.Name, title, XColors.White, Margin, Width, 2);
+        Close();
+        Open(PdfBlockLevelElementTag.Paragraph);
+        Text($"Version {r.Version} · Einführung {Or(DateCh(r.Planned))}" + (draft ? " · Entwurf, nicht freigegeben" : ""), body, XColor.FromArgb(0xDC, 0xE4, 0xF0), Margin, Width);
+        Close();
+        y = BandH + 18;
+
+        // Kennzahlen.
+        var all = r.Entries;
+        var kpis = new List<(string N, string L, bool Warn)>
+        {
+            (all.Length.ToString(), "Einträge", false),
+            (all.Count(e => e.Category == "Neu").ToString(), "Neue Funktionen", false),
+            (all.Count(e => e.Category == "Fehlerbehebung").ToString(), "Fehler behoben", false),
+            (all.Count(e => e.Category == "Sicherheit").ToString(), "Sicherheit", false),
+            (all.Count(e => e.Category == "Breaking Change").ToString(), "Aktion nötig", all.Any(e => e.Category == "Breaking Change")),
+        };
+        const double Gap = 8, KpiH = 44;
+        var kw = (Width - Gap * (kpis.Count - 1)) / kpis.Count;
+        Artifact(() =>
+        {
+            for (var i = 0; i < kpis.Count; i++)
             {
-                if (e.Reference.Length > 0) Block(PdfBlockLevelElementTag.Paragraph, "Ticket: " + e.Reference, small, 12);
-                else y += 9;
+                var x = Margin + i * (kw + Gap);
+                g.DrawRoundedRectangle(new XPen(kpis[i].Warn ? XColor.FromArgb(0xF3, 0xD7, 0xA8) : Line, 0.8),
+                    new XSolidBrush(kpis[i].Warn ? AmberBg : XColors.White), x, y, kw, KpiH, 10, 10);
             }
-            else Block(PdfBlockLevelElementTag.Paragraph,
-                $"Heat: {Or(e.Reference)} · Risiko: {e.Risk} · Verantwortlich: {Or(e.Owner)} · Betroffen: {Or(e.Impact)} · Test: {Or(e.TestEvidence)} · Rollback: {Or(e.Rollback)}",
-                small, 12);
+        });
+        Open(PdfBlockLevelElementTag.Paragraph);
+        for (var i = 0; i < kpis.Count; i++)
+        {
+            var x = Margin + i * (kw + Gap) + 9;
+            var c = kpis[i].Warn ? XColor.FromArgb(0x8A, 0x4B, 0x08) : Ink;
+            g.DrawString(kpis[i].N, kpiFont, new XSolidBrush(c), new XRect(x, y + 6, kw - 18, 20), XStringFormats.TopLeft);
+            g.DrawString(kpis[i].L, small, new XSolidBrush(kpis[i].Warn ? c : Grey), new XRect(x, y + 28, kw - 18, 10), XStringFormats.TopLeft);
         }
-        if (y + 40 > Bottom) NewPage();
-        Block(PdfBlockLevelElementTag.Paragraph, $"Prüfwert der versiegelten Fassung (SHA-256): {hash}", small, 0);
+        Close();
+        y += KpiH + 16;
+
+        // Was Sie tun müssen: alle Breaking Changes, oben und auffällig.
+        var todo = all.Where(e => e.Category == "Breaking Change").ToList();
+        if (todo.Count > 0)
+        {
+            var lines = todo.Select((e, i) => $"{i + 1}. {e.Title}" + (TextFor(e, aud).Length > 0 ? ": " + TextFor(e, aud) : "")).ToList();
+            var boxLines = lines.Sum(l => Wrap(g, l, body, Width - 26).Count);
+            var boxH = 24 + boxLines * body.Size * 1.4 + 8;
+            if (y + Math.Min(boxH, 200) > Bottom) NewPage();
+            var top = y;
+            Artifact(() =>
+            {
+                g.DrawRectangle(new XSolidBrush(AmberBg), Margin, top, Width, Math.Min(boxH, Bottom - top));
+                g.DrawRectangle(new XSolidBrush(Amber), Margin, top, 4, Math.Min(boxH, Bottom - top));
+            });
+            y += 8;
+            Open(PdfBlockLevelElementTag.Heading2);
+            Text("Was Sie tun müssen", bold, Ink, Margin + 14, Width - 26, 3);
+            Close();
+            foreach (var l in lines) { Open(PdfBlockLevelElementTag.Paragraph); Text(l, body, Ink, Margin + 14, Width - 26); Close(); }
+            y = Math.Max(y, top + boxH) + 14;
+        }
+
+        if (r.Simple) Block(PdfBlockLevelElementTag.Paragraph, "Im einfachen Modus ohne Prüfung veröffentlicht.", small, Grey, 4);
+        if (!string.IsNullOrEmpty(r.AuthorException))
+            Block(PdfBlockLevelElementTag.Paragraph, $"Ausnahme vom Vier-Augen-Prinzip: {r.AuthorException}", bold, Ink, 8);
+
+        // Einträge nach Kategorie, wichtigste zuerst.
+        var list = EntriesFor(r, aud).ToList();
+        var cats = Order.Where(c => list.Any(e => e.Category == c)).Concat(list.Select(e => e.Category).Where(c => !Order.Contains(c)).Distinct()).ToList();
+        const double TagW = 72;
+        foreach (var cat in cats)
+        {
+            if (y + 70 > Bottom) NewPage();
+            y += 6;
+            Open(PdfBlockLevelElementTag.Heading2);
+            Text(SectionTitle(cat), h2, Ink, Margin, Width);
+            Close();
+            var ly = y + 2;
+            Artifact(() => g.DrawRectangle(new XSolidBrush(Navy), Margin, ly, Width, 1.5));
+            y += 8;
+            foreach (var e in list.Where(x => x.Category == cat))
+            {
+                if (y + 40 > Bottom) NewPage();
+                var (label, bg, fg) = Tag(e.Category);
+                var ty = y;
+                Artifact(() =>
+                {
+                    var tw = g.MeasureString(label, tagFont).Width + 12;
+                    g.DrawRoundedRectangle(new XSolidBrush(bg), Margin, ty + 1, tw, 12, 12, 12);
+                    g.DrawString(label, tagFont, new XSolidBrush(fg), new XRect(Margin + 6, ty + 1, tw, 12), XStringFormats.CenterLeft);
+                });
+                var x = Margin + TagW; var w = Width - TagW;
+                Open(PdfBlockLevelElementTag.Heading3);
+                Text(e.Title, bold, Ink, x, w, 1);
+                Close();
+                Open(PdfBlockLevelElementTag.Paragraph);
+                Text(TextFor(e, aud), body, Slate, x, w, 2);
+                if (aud == "voll" && e.TextBusiness.Length > 0) Text("Fachtext: " + e.TextBusiness, body, Slate, x, w, 2);
+                if (aud is "voll" or "it" && e.TextTech.Length > 0) Text("Technik: " + e.TextTech, body, Slate, x, w, 2);
+                Close();
+                var detail = aud switch
+                {
+                    "voll" when r.Simple => e.Reference.Length > 0 ? "Ticket: " + e.Reference : "",
+                    "voll" => $"Heat: {Or(e.Reference)} · Risiko: {e.Risk} · Verantwortlich: {Or(e.Owner)} · Betroffen: {Or(e.Impact)} · Test: {Or(e.TestEvidence)} · Rollback: {Or(e.Rollback)}",
+                    "it" => $"Heat: {Or(e.Reference)} · Risiko: {e.Risk} · Betroffen: {Or(e.Impact)} · Ausfall: {Or(e.Downtime)} · Rollback: {Or(e.Rollback)}",
+                    "mgmt" => $"Risiko: {e.Risk}",
+                    _ => "",
+                };
+                Block2(detail);
+                y += 5;
+                var sy = y;
+                Artifact(() => g.DrawLine(new XPen(Sep, 0.8), x, sy, Margin + Width, sy));
+                y += 7;
+            }
+        }
+        if (list.Count == 0) Block(PdfBlockLevelElementTag.Paragraph, "Keine Einträge für diese Fassung.", body, Grey, 8);
+
+        void Block2(string detail)
+        {
+            if (detail.Length == 0) return;
+            Open(PdfBlockLevelElementTag.Paragraph);
+            Text(detail, small, Grey, Margin + TagW, Width - TagW);
+            Close();
+        }
+
+        // Freigabe und Prüfwert.
+        if (y + 70 > Bottom) NewPage();
+        y += 10;
+        Open(PdfBlockLevelElementTag.Heading2);
+        Text(draft ? "Stand" : r.Simple ? "Veröffentlichung" : "Freigabe", h2, Ink, Margin, Width, 2);
+        Close();
+        if (draft) Block(PdfBlockLevelElementTag.Paragraph, "Dieser Entwurf ist nicht freigegeben und nicht versiegelt. Massgebend ist nur die veröffentlichte Fassung.", body, Slate, 2);
+        else
+        {
+            Block(PdfBlockLevelElementTag.Paragraph, $"{r.ByLine} am {TimeCh(r.Ts)}", body, Slate, 1);
+            if (r.Authors.Length > 0) Block(PdfBlockLevelElementTag.Paragraph, "Autoren: " + string.Join(", ", r.Authors), body, Slate, 4);
+            Block(PdfBlockLevelElementTag.Paragraph, $"Prüfwert der versiegelten Fassung (SHA-256): {hash}", small, Grey, 1);
+            Block(PdfBlockLevelElementTag.Paragraph, "Echtheit prüfen: im Archiv von Release Master auf «Prüfen» klicken.", small, Grey, 0);
+        }
         sb.End();
         g.Dispose();
 
         using var ms = new MemoryStream();
         doc.Save(ms, false);
-        return ms.ToArray();
+        return (ms.ToArray(), pageNo);
     }
+
+    private static string Short(string hash) => hash.Length > 16 ? hash[..8].ToLowerInvariant() + "…" + hash[^8..].ToLowerInvariant() : hash;
 
     private static string DateCh(string iso) => DateOnly.TryParseExact(iso, "yyyy-MM-dd", out var d) ? d.ToString("dd.MM.yyyy") : iso;
     private static string TimeCh(string iso) => DateTime.TryParse(iso, null, System.Globalization.DateTimeStyles.RoundtripKind, out var t)
