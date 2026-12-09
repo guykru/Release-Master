@@ -392,6 +392,10 @@ div.f{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;
 .tiptag.heat{background:#E3EAF8;color:#1E3A8A}
 .prefillcard{border-color:#C7D2FE;background:#F8FAFF}
 table.prefill td{vertical-align:top}table.prefill td:nth-child(3){min-width:200px}
+.cabx{border:1px solid #C4B5FD;background:#F5F3FF;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px}
+.cabx-head{gap:10px;align-items:center}.cabx [hidden]{display:none}
+.cabx-bar{gap:6px;align-items:center;white-space:nowrap}.heat-bar input[hidden]{display:none}
+.pill.ex{background:#EDE9FE;color:#5B21B6}
 /* Fertige Release Notes */
 .notes{display:grid;grid-template-columns:290px 1fr;gap:18px;align-items:start}
 @media (max-width:900px){.notes{grid-template-columns:1fr}}

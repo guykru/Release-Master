@@ -141,6 +141,9 @@ public static class ReleaseApi
                     id, version, ts, user, content, hash, prev);
                 tx.Exec("UPDATE releases SET status=$a, version=$b, nogo_reason='' WHERE id=$c", Statuses.Approved, version, id);
                 if (exception is not null) tx.Audit(user, "Vier-Augen-Ausnahme", $"Release #{id} {version}: {exception}");
+                var noCab = entries.Where(e => e.CabExempt).ToArray();
+                if (noCab.Length > 0) tx.Audit(user, "Go mit Ausnahmen ohne CAB-Freigabe", $"Release #{id} {version}: "
+                    + string.Join("; ", noCab.Select(e => $"Eintrag #{e.Id} {e.Reference} «{e.Title}»: {e.CabException.Trim()} (gesetzt von {e.CabExceptionBy})")));
                 tx.Audit(user, "Release freigegeben und versiegelt", $"Release #{id} {version}, Fassung #{sid}, Prüfwert {hash}");
                 return Results.Ok(new { id = sid, version, hash });
             });

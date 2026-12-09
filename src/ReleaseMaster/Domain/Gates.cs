@@ -57,10 +57,17 @@ public static class Gates
 
     /// <summary>Jeder Eintrag braucht mindestens einen Heat-Change, und alle seine Changes müssen einen genehmigten Status haben.
     /// Inaktiv, solange weder ein Schlüssel hinterlegt noch ein Export importiert ist.</summary>
-    public static Gate HeatGate(IReadOnlyList<Entry> entries, HeatState h, DateTime now)
+    public static Gate HeatGate(IReadOnlyList<Entry> all, HeatState h, DateTime now)
     {
         if (!h.Active) return new Gate("heat", HeatTitle, false, false, "Inaktiv: Heat-Anbindung unter Einstellungen einrichten oder einen Export importieren.");
-        if (entries.Count == 0) return new Gate("heat", HeatTitle, true, false, "Noch keine Einträge");
+        if (all.Count == 0) return new Gate("heat", HeatTitle, true, false, "Noch keine Einträge");
+        // Einträge, die bewusst ohne CAB-Freigabe im Release sind, zählen als erledigt; der Text nennt sie immer.
+        var exempt = all.Where(e => e.CabExempt).ToList();
+        var entries = all.Where(e => !e.CabExempt).ToList();
+        var ex = exempt.Count == 0 ? "" : $"{exempt.Count} {(exempt.Count == 1 ? "Ausnahme" : "Ausnahmen")} ohne CAB: "
+            + string.Join(", ", exempt.Take(5).Select(e => (e.Reference.Length > 0 ? e.Reference : "«" + e.Title + "»") + " (" + e.CabException.Trim() + ")"))
+            + (exempt.Count > 5 ? " …" : "");
+        if (entries.Count == 0) return new Gate("heat", HeatTitle, true, true, ex);
         if (h.DataAt is null) return new Gate("heat", HeatTitle, true, false, "Noch kein erfolgreicher Abgleich mit Heat.");
         if (now - h.DataAt.Value > HeatState.MaxAge)
             return new Gate("heat", HeatTitle, true, false, $"Stand aus Heat ist älter als 24 Stunden ({h.DataAt.Value.ToLocalTime():dd.MM.yyyy HH:mm}). Abgleich oder Export erneuern.");
@@ -74,9 +81,10 @@ public static class Gates
         if (noTicket.Count > 0) problems.Add("ohne Ticketnummer: " + string.Join(", ", noTicket.Select(T).Take(3)));
         if (unknown.Count > 0) problems.Add("nicht in Heat gefunden: " + string.Join(", ", unknown.Take(5)));
         if (open.Count > 0) problems.Add("nicht genehmigt: " + string.Join(", ", open.Take(5).Select(n => $"{n} ({h.Status[n]})")));
-        var all = entries.SelectMany(e => HeatSettings.Numbers(e.Reference)).Distinct().Count();
-        return problems.Count == 0
-            ? new Gate("heat", HeatTitle, true, true, $"{all} von {all} Changes genehmigt · Stand {h.DataAt.Value.ToLocalTime():dd.MM. HH:mm}, Quelle {h.Source}")
+        var count = entries.SelectMany(e => HeatSettings.Numbers(e.Reference)).Distinct().Count();
+        if (ex.Length > 0) problems.Add(ex);
+        return problems.Count == (ex.Length > 0 ? 1 : 0)
+            ? new Gate("heat", HeatTitle, true, true, $"{count} von {count} Changes genehmigt · " + (ex.Length > 0 ? ex + " · " : "") + $"Stand {h.DataAt.Value.ToLocalTime():dd.MM. HH:mm}, Quelle {h.Source}")
             : new Gate("heat", HeatTitle, true, false, string.Join(" · ", problems));
     }
 

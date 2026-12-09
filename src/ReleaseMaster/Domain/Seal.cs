@@ -7,7 +7,9 @@ namespace ReleaseMaster.Domain;
 /// <summary>Inhalt einer versiegelten Fassung. Wird als JSON gespeichert und so auch geprüft.</summary>
 public sealed record SealedEntry(string Reference, string Category, string Title, string Description, string TextBusiness,
     string TextTech, string Impact, string Owner, string TestEvidence, string Rollback, string ImpactLevel, string Downtime, string Risk,
-    string? TextMgmt = null);
+    string? TextMgmt = null,
+    // Nur geschrieben, wenn gesetzt: ältere Fassungen bleiben Zeichen für Zeichen gleich.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? CabException = null);
 
 public sealed record SealedRelease(long ReleaseId, string Name, string Customer, string Version, string Planned,
     string ApprovedBy, string[] Authors, string Ts, SealedEntry[] Entries, string? AuthorException = null,
@@ -25,7 +27,8 @@ public static class Seal
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     public static SealedEntry From(Entry e) => new(e.Reference, e.Category, e.Title, e.Description, e.TextBusiness, e.TextTech,
-        e.Impact, e.Owner, e.TestEvidence, e.Rollback, e.ImpactLevel, e.Downtime, e.Risk, e.TextMgmt);
+        e.Impact, e.Owner, e.TestEvidence, e.Rollback, e.ImpactLevel, e.Downtime, e.Risk, e.TextMgmt,
+        e.CabExempt ? $"{e.CabException.Trim()} (gesetzt von {e.CabExceptionBy}, {e.CabExceptionAt})" : null);
 
     public static string Serialize(SealedRelease r) => JsonSerializer.Serialize(r, Json);
     public static SealedRelease Parse(string content) => JsonSerializer.Deserialize<SealedRelease>(content, Json)!;
@@ -71,6 +74,7 @@ public static class ReleaseDiff
         if ((a.TextMgmt ?? "") != (b.TextMgmt ?? "")) f.Add("Management-Text");
         if (a.Impact != b.Impact) f.Add("Betroffene Systeme");
         if (a.Risk != b.Risk) f.Add($"Risiko {a.Risk} → {b.Risk}");
+        if ((a.CabException ?? "") != (b.CabException ?? "")) f.Add(b.CabException is null ? "Ausnahme ohne CAB aufgehoben" : "Ausnahme ohne CAB");
         return f.ToArray();
     }
 }

@@ -135,7 +135,7 @@ public static class Prefill
             var prev = db.Query($"""
                 SELECT {string.Join(", ", Entry.Columns.Split(", ").Select(c => "e." + c))}, r.name FROM entries e JOIN releases r ON r.id=e.release_id
                 WHERE e.id<>$a AND e.release_id<>$b AND lower(trim(e.impact))=lower($c) ORDER BY r.planned DESC, e.id DESC LIMIT 5
-                """, r => (E: Entry.Read(r), Release: r.GetString(19)), entryId, releaseId, impact);
+                """, r => (E: Entry.Read(r), Release: r.GetString(Entry.ColumnCount)), entryId, releaseId, impact);
             foreach (var (e, rel) in prev)
             {
                 var from = $"Früherer Eintrag «{Cut(e.Title, 40)}», Release {rel}";

@@ -158,7 +158,7 @@ public static class PdfArchive
         void Block(PdfBlockLevelElementTag tag, string text, XFont font, XColor color, double after)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
-            sb.BeginElement(tag);
+            Open(tag);
             Text(text, font, color, Margin, Width, after);
             Close();
         }
@@ -282,7 +282,8 @@ public static class PdfArchive
                 var detail = aud switch
                 {
                     "voll" when r.Simple => e.Reference.Length > 0 ? "Ticket: " + e.Reference : "",
-                    "voll" => $"Heat: {Or(e.Reference)} · Risiko: {e.Risk} · Verantwortlich: {Or(e.Owner)} · Betroffen: {Or(e.Impact)} · Test: {Or(e.TestEvidence)} · Rollback: {Or(e.Rollback)}",
+                    "voll" => $"Heat: {Or(e.Reference)} · Risiko: {e.Risk} · Verantwortlich: {Or(e.Owner)} · Betroffen: {Or(e.Impact)} · Test: {Or(e.TestEvidence)} · Rollback: {Or(e.Rollback)}"
+                        + (e.CabException is { Length: > 0 } cab ? $" · Ohne CAB-Freigabe: {cab}" : ""),
                     "it" => $"Heat: {Or(e.Reference)} · Risiko: {e.Risk} · Betroffen: {Or(e.Impact)} · Ausfall: {Or(e.Downtime)} · Rollback: {Or(e.Rollback)}",
                     "mgmt" => $"Risiko: {e.Risk}",
                     _ => "",
