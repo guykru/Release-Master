@@ -17,6 +17,9 @@ public sealed record Entry(
         "id, release_id, status, category, title, description, text_business, text_tech, impact, reference, owner, " +
         "test_evidence, rollback, impact_level, downtime, rev, locked_by, locked_until, text_mgmt, cab_exception, cab_exception_by, cab_exception_at";
 
+    /// <summary>Anzahl Spalten in <see cref="Columns"/>: weitere Spalten einer Abfrage beginnen bei diesem Index.</summary>
+    public static readonly int ColumnCount = Columns.Split(", ").Length;
+
     public static Entry Read(Microsoft.Data.Sqlite.SqliteDataReader r) => new(
         r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6),
         r.GetString(7), r.GetString(8), r.GetString(9), r.GetString(10), r.GetString(11), r.GetString(12),

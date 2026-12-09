@@ -287,11 +287,13 @@ public sealed class Db(string path, bool pooling = true)
         tx.Exec("ALTER TABLE applications ADD COLUMN recurring INTEGER NOT NULL DEFAULT 0");
 
     /// <summary>Schema 10: Eintrag bewusst ohne CAB-Freigabe im Release (Begründung, wer, wann).</summary>
-    private static void MigrateV10(Tx tx) => tx.Exec("""
-        ALTER TABLE entries ADD COLUMN cab_exception TEXT NOT NULL DEFAULT '';
-        ALTER TABLE entries ADD COLUMN cab_exception_by TEXT NOT NULL DEFAULT '';
-        ALTER TABLE entries ADD COLUMN cab_exception_at TEXT NOT NULL DEFAULT '';
-        """);
+    private static void MigrateV10(Tx tx)
+    {
+        // Nur ergänzen, was fehlt: so übersteht die Migration auch eine teilweise angehobene Datei.
+        foreach (var col in new[] { "cab_exception", "cab_exception_by", "cab_exception_at" })
+            if (Convert.ToInt64(tx.Scalar($"SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name='{col}'")) == 0)
+                tx.Exec($"ALTER TABLE entries ADD COLUMN {col} TEXT NOT NULL DEFAULT ''");
+    }
 
     private static void Bind(SqliteCommand cmd, object[] args)
     {
