@@ -1167,6 +1167,24 @@ async function importPage() {
 }
 
 // ---------- Applikationen ----------
+/** Excel und PDF der angezeigten Liste (Suche, Kunde, ausser Betrieb), so wie der Filter gerade steht. */
+function exportMenu() {
+  const get = async (format) => {
+    try {
+      const p = new URLSearchParams({ format, q: appsFilter.q, customer: appsFilter.customer, retired: String(appsFilter.retired) });
+      const r = await fetch('/api/apps/export?' + p);
+      if (!r.ok) throw new ApiError(r.status, await r.json().catch(() => 'Fehler ' + r.status));
+      const name = (r.headers.get('Content-Disposition') || '').match(/filename="?([^";]+)/)?.[1] || 'Applikationsliste.' + format;
+      const a = h('a', { href: URL.createObjectURL(await r.blob()), download: name });
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      toast(name + ' heruntergeladen.');
+    } catch (e) { fail(e); }
+  };
+  return h('span', { class: 'row', role: 'group', 'aria-label': 'Angezeigte Liste exportieren' },
+    h('button', { type: 'button', class: 'btn s', text: 'Excel', title: 'Angezeigte Liste als Excel (.xlsx) herunterladen. Lässt sich wieder importieren.', onclick: () => get('xlsx') }),
+    h('button', { type: 'button', class: 'btn s', text: 'PDF', title: 'Angezeigte Liste als PDF im Querformat herunterladen', onclick: () => get('pdf') }));
+}
+
 const CRIT = ['sehr hoch', 'hoch', 'mittel', 'tief'];
 const APP_STATUS = ['Aktiv', 'Ausser Betrieb'];
 const critPill = (c) => c ? pill(c, 'crit crit-' + (CRIT.indexOf(c) + 1)) : h('span', { class: 'muted', text: '–' });
@@ -1218,7 +1236,8 @@ async function appsPage(selId) {
   setPage(
     head('Stammdaten', 'Applikationen', 'Eine Liste für alle: gepflegt in der App oder per Import aus Excel und Word. Releases verweisen auf diese Einträge.',
       can('Autor') ? h('button', { type: 'button', class: 'btn', text: 'Neue Applikation', onclick: () => { appEditing = 'neu'; appsPage(selId); } }) : null,
-      can('Autor') ? link('#/applikationen/import', 'Aus Excel oder Word importieren', true) : null),
+      can('Autor') ? link('#/applikationen/import', 'Aus Excel oder Word importieren', true) : null,
+      exportMenu()),
     h('div', { class: 'tiles' }, tile(active.length, 'Applikationen in Betrieb'), tile(active.filter(a => a.criticality === 'sehr hoch' || a.criticality === 'hoch').length, 'Kritikalität hoch oder sehr hoch'),
       tile(active.filter(a => !a.owner).length, 'Ohne Verantwortliche'), tile(active.filter(a => a.nextRelease && a.nextRelease <= soon).length, 'Mit Release in den nächsten 30 Tagen')),
     h('div', { class: 'boardwrap' + (panel ? ' withpanel' : '') },
