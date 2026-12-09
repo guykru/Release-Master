@@ -21,7 +21,7 @@ public static class AdminApi
         ("Archive:Years", "10"), ("Archive:Format", "PDF/A mit eingebetteter Schrift, zusätzlich JSON und HTML"),
         ("Calendar:MaintenanceDays", "Sa"), ("General:BaseUrl", ""),
         ("Mail:Host", ""), ("Mail:Port", "25"), ("Mail:Ssl", "nein"), ("Mail:From", ""), ("Mail:PickupDirectory", ""),
-        ("Assistant:Provider", AssistantProviders.Local), ("Assistant:Url", ""), ("Assistant:Model", ""), ("Assistant:OpenAIOrg", ""),
+        ("Assistant:Provider", AssistantProviders.Local), ("Assistant:Url", ""), ("Assistant:Model", ""), ("Assistant:OpenAIOrg", ""), ("Assistant:Import", "an"),
     ];
 
     /// <summary>Aktueller Wert einer Einstellung: zuerst Datenbank, dann Konfiguration, dann Vorgabe.</summary>
@@ -96,6 +96,7 @@ public static class AdminApi
                 if (!Settings.Any(s => s.Key == k)) return Results.BadRequest($"Unbekannte Einstellung {k}");
                 if (v.Length > Limits.Reference) return Results.BadRequest($"Wert für {k} ist zu lang");
                 if (k == "Auth:Mode" && !AuthModes.All.Contains(v)) return Results.BadRequest("Unbekannte Anmeldeart");
+                if (k == "Assistant:Import" && v is not ("an" or "aus")) return Results.BadRequest("Assistant:Import ist an oder aus");
                 if (k is "Import:Sure" or "Import:Check" or "Archive:Years" or "Mail:Port" && !int.TryParse(v, out _))
                     return Results.BadRequest($"{k} muss eine Zahl sein");
             }

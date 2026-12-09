@@ -7,7 +7,7 @@ namespace ReleaseMaster.Domain;
 /// <see cref="AppImport.Choices"/>) und die Übersetzung von Werten der Kritikalität.
 /// </summary>
 public sealed record ImportRequest(string File, string Table, string[] Header, List<string[]> Rows, int[] Lines, string[] Mapping,
-    string DefaultCustomer, Dictionary<string, string>? Values, bool RetireMissing, string FileHash, bool SaveTemplate);
+    string DefaultCustomer, Dictionary<string, string>? Values, bool RetireMissing, string FileHash, bool SaveTemplate, int Cleaned = 0);
 
 public sealed record ImportRow(int Line, string Status, string Name, string Customer, string[] Changes, string Message);
 public sealed record CriticalityValue(string Raw, string Suggested, int Count);
@@ -235,7 +235,8 @@ public static class AppImport
             tx.Exec("INSERT INTO import_templates(signature, name, mapping, updated_at) VALUES($a,$b,$c,$d) ON CONFLICT(signature) DO UPDATE SET name=excluded.name, mapping=excluded.mapping, updated_at=excluded.updated_at",
                 Signature(r.Header), r.File, JsonSerializer.Serialize(r.Mapping), DateTime.UtcNow.ToString("o"));
         tx.Audit(user, "Applikationen importiert",
-            $"Datei {r.File}, {r.Table}: {preview.New} neu, {preview.Changed} geändert, {preview.Errors} übersprungen, {retired} ausser Betrieb. SHA-256 {r.FileHash}");
+            $"Datei {r.File}, {r.Table}: {preview.New} neu, {preview.Changed} geändert, {preview.Errors} übersprungen, {retired} ausser Betrieb" +
+            (r.Cleaned > 0 ? $", {Math.Min(r.Cleaned, 100000)} Bereinigungen vor dem Import übernommen" : "") + $". SHA-256 {r.FileHash}");
         return preview with { Retired = retired };
     }
 

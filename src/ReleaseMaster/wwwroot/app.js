@@ -1428,9 +1428,42 @@ function sheetState(read, t) {
 
 const rowsText = (t) => t.rows.length === 0 ? 'nur eine Zeile' : t.rows.length + (t.rows.length === 1 ? ' Zeile' : ' Zeilen');
 
+// ---------- Hilfe beim Import: Spalten zuordnen, Daten bereinigen ----------
+// Alles sind Vorschläge. «Übernehmen» ändert nur die gelesene Tabelle im Browser; gespeichert wird wie immer im letzten Schritt.
+const oneLine = (v) => String(v == null ? '' : v).split(/[\n\r \t]+/).filter(Boolean).join(' ');
+
+function aiState(x) { return x.ai || (x.ai = { samples: true, cols: null, rules: null, extra: [], decided: {}, cleaned: 0, original: null }); }
+
+/** Wendet einen Bereinigungs-Vorschlag auf die gelesene Tabelle an: Werte ersetzen, leere Zellen füllen, Zeilen weglassen. */
+function applyClean(t, x, hint) {
+  const ai = aiState(x);
+  if (!ai.original) ai.original = { rows: t.rows.map(r => r.slice()), lines: t.lines.slice() };
+  hint.replace.forEach(r => { const from = new Set(r.from);
+    t.rows.forEach(row => { if (from.has(oneLine(row[r.column]))) { while (row.length <= r.column) row.push(''); row[r.column] = r.to; } }); });
+  hint.fill.forEach(f => { const k = t.lines.indexOf(f.line); if (k < 0) return; const row = t.rows[k];
+    while (row.length <= f.column) row.push(''); if (!oneLine(row[f.column])) row[f.column] = f.value; });
+  if (hint.drop.length) { const d = new Set(hint.drop), keep = t.lines.map(l => !d.has(l));
+    t.rows = t.rows.filter((_, k) => keep[k]); t.lines = t.lines.filter((_, k) => keep[k]); }
+  ai.decided[hint.id] = 'ok'; ai.cleaned++;
+}
+
+/** Vorschlag des Assistenten passt noch zur Tabelle (Werte nach anderen Übernahmen noch vorhanden). */
+function hintStillFits(t, hint) {
+  return hint.replace.every(r => t.rows.some(row => r.from.includes(oneLine(row[r.column]))));
+}
+
+/** Zeigt, was genau an den Anbieter ginge, ohne etwas zu senden. */
+async function showRequest(url, body, box) {
+  try { const r = await api(url, 'POST', Object.assign({}, body, { dryRun: true }));
+    box.replaceChildren(h('details', { class: 'guide', open: true }, h('summary', { text: r.local ? 'Anfrage an das Sprachmodell im eigenen Netz' : 'Genau das geht an ' + (PROVIDER_NAMES[r.provider] || r.provider) }),
+      h('pre', { class: 'request', text: r.request || 'Nichts: dafür braucht es den Assistenten nicht.' }))); }
+  catch (e) { box.replaceChildren(note(e.message, 'bad')); }
+}
+
 async function appImportPage() {
   if (!can('Autor')) return setPage(note('Importieren dürfen Personen mit der Rolle Autor.'));
   const s = appImport || (appImport = { step: 1 });
+  if (s.step === 2 && (assistantOn === null || !assistantInfo)) { try { assistantInfo = await api('/api/assistant'); assistantOn = assistantInfo.configured; } catch { assistantInfo = null; assistantOn = false; } }
   const box = h('div', { class: 'stack' });
   const go = (n) => { s.step = n; appImportPage(); };
   const remove = () => { appImport = null; appImportPage(); };
@@ -1439,7 +1472,7 @@ async function appImportPage() {
   if (s.read && !chosen.includes(s.cur)) s.cur = chosen[0];
   const appReq = (i) => { const t = T(i), x = s.sheets[i];
     return { file: s.read.file, table: t.name, header: t.header, rows: t.rows, lines: t.lines, mapping: x.mapping, defaultCustomer: x.customer || '',
-      values: x.values, retireMissing: !!x.retire, fileHash: s.read.hash, saveTemplate: x.saveTemplate !== false }; };
+      values: x.values, retireMissing: !!x.retire, fileHash: s.read.hash, saveTemplate: x.saveTemplate !== false, cleaned: x.ai ? x.ai.cleaned : 0 }; };
   const listReq = (i) => { const t = T(i), x = s.sheets[i], form = x.target === 'form';
     return { file: s.read.file, table: t.name, name: x.name, kind: form ? 'Formular' : 'Tabelle', header: t.header,
       rows: form ? [t.headerCells].concat(t.rows) : t.rows, lines: form ? [Math.max(1, (t.lines[0] || 2) - 1)].concat(t.lines) : t.lines,
@@ -1508,15 +1541,70 @@ async function appImportPage() {
         } catch (e) { vals.replaceChildren(note(e.message, 'warn')); }
       };
       const examples = (c) => t.rows.map(r => r[c]).filter(Boolean).slice(0, 2).join(', ');
-      const cust = h('input', { list: 'custlist2', value: x.customer, placeholder: 'z. B. Musterbank AG', 'aria-label': 'Kunde für Zeilen ohne Kunden-Spalte', oninput: e => { x.customer = e.target.value; } });
+      const cust = h('input', { list: 'custlist2', value: x.customer, placeholder: 'z. B. Musterbank AG', 'aria-label': 'Kunde für Zeilen ohne Kunden-Spalte', oninput: e => { x.customer = e.target.value; }, onchange: () => loadRules() });
+      const ai = aiState(x), A = assistantInfo;
+      const canAi = !!(A && A.configured && A.import), aiHint = A && A.setup && A.import && !A.local && A.key !== 'ok';
+      const colHint = (c) => ai.cols && ai.cols.find(k => k.column === c);
+      const takeCol = (k) => { x.mapping[k.column] = k.field; x.sure[k.column] = true; ai.decided['col' + k.column] = 'ok'; ai.rules = null; appImportPage(); };
+      const cleanBody = () => ({ table: t.name, header: t.header, rows: t.rows, lines: t.lines, mapping: x.mapping, defaultCustomer: x.customer || '' });
+      const cleanBox = h('div', { class: 'stack tight' }), cleanMsg = h('div'), colMsg = h('div');
+      const drawClean = () => {
+        const list = (Array.isArray(ai.rules) ? ai.rules : []).concat(ai.extra.filter(k => !ai.decided[k.id] && hintStillFits(t, k))).filter(k => ai.decided[k.id] !== 'no' && ai.decided[k.id] !== 'ok');
+        cleanBox.replaceChildren(...(ai.rules === 'loading' ? [h('p', { class: 'muted mt0', text: 'Daten werden geprüft …' })]
+          : list.length ? list.map(k => h('div', { class: 'cleanrow' + (k.info ? ' info' : '') },
+              h('div', { class: 'stack tight' }, h('div', { class: 'row' }, h('strong', { text: k.title }), pill(k.source === 'Assistent' ? 'Assistent' : k.info ? 'Hinweis' : 'Regel', k.source === 'Assistent' ? 'ai' : k.info ? 'warn' : 'tgt')),
+                h('span', { class: 'mono small', text: k.before }), h('span', { class: 'mono small after', text: '→ ' + k.after }), h('span', { class: 'muted small', text: k.why })),
+              k.info ? h('button', { type: 'button', class: 'btn s', text: 'Verstanden', onclick: () => { ai.decided[k.id] = 'no'; drawClean(); } })
+                : h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s p', text: 'Übernehmen', onclick: () => { applyClean(t, x, k); ai.rules = null; appImportPage(); } }),
+                    h('button', { type: 'button', class: 'btn s', text: 'Ablehnen', onclick: () => { ai.decided[k.id] = 'no'; drawClean(); } }))))
+          : [h('p', { class: 'muted mt0', text: 'Nichts gefunden: keine abweichenden Schreibweisen, keine doppelten Zeilen, keine leeren Pflichtfelder.' })]),
+          ai.cleaned ? h('div', { class: 'row' }, h('span', { class: 'muted grow', text: ai.cleaned + (ai.cleaned === 1 ? ' Bereinigung übernommen.' : ' Bereinigungen übernommen.') + ' Die Vorschau zeigt das Ergebnis; gespeichert wird erst im letzten Schritt.' }),
+            h('button', { type: 'button', class: 'btn s', text: 'Alle Bereinigungen zurücksetzen', onclick: () => { t.rows = ai.original.rows; t.lines = ai.original.lines;
+              Object.assign(ai, { original: null, cleaned: 0, decided: {}, rules: null }); appImportPage(); } })) : null);
+      };
+      const loadRules = async () => { ai.rules = 'loading'; drawClean();
+        try { ai.rules = (await api('/api/apps/import/assist/clean', 'POST', cleanBody())).hints; } catch (e) { ai.rules = []; cleanMsg.replaceChildren(note(e.message, 'warn')); }
+        drawClean(); };
+      const askCols = async (ev) => { ev.target.disabled = true; colMsg.replaceChildren(note('Der Assistent prüft die Spalten …', 'ok'));
+        try { ai.cols = (await api('/api/apps/import/assist/columns', 'POST', { table: t.name, header: t.header, rows: t.rows.slice(0, 20), samples: ai.samples })).hints;
+          appImportPage(); } catch (e) { colMsg.replaceChildren(note(e.message, 'bad')); ev.target.disabled = false; } };
+      const askClean = async (ev) => { ev.target.disabled = true; cleanMsg.replaceChildren(note('Der Assistent gleicht Namen und Werte ab …', 'ok'));
+        try { const r = await api('/api/apps/import/assist/clean-ai', 'POST', cleanBody());
+          ai.extra = r.hints; cleanMsg.replaceChildren(note(r.nothing ? 'Es gibt nichts abzugleichen: keine bereits erfassten Namen und keine unbekannten Werte.'
+            : r.hints.length ? r.hints.length + ' Vorschläge des Assistenten, unten eingereiht.' : 'Der Assistent hat nichts gefunden.', 'ok')); drawClean(); }
+        catch (e) { cleanMsg.replaceChildren(note(e.message, 'bad')); } ev.target.disabled = false; };
+      const sends = A && A.local ? 'Sprachmodell im eigenen Netz, nichts verlässt das Haus.'
+        : A ? 'Mit Ihrem Firmenkonto bei ' + (PROVIDER_NAMES[A.provider] || A.provider) + '. Gesendet werden nur Spaltenköpfe und höchstens fünf Beispielzeilen, Personen, E-Mail-Adressen und Telefonnummern maskiert. Nie die ganze Datei. Banken und Spitäler: vorher mit Compliance und Datenschutz klären.' : '';
+      const reqBox = h('div'), reqBox2 = h('div');
+      const strong90 = ai.cols ? ai.cols.filter(k => k.confidence >= 90 && x.mapping[k.column] !== k.field) : [];
+      const aiCard = canAi ? h('section', { class: 'card stack aicard' }, h('div', { class: 'row' }, h('h2', { class: 'mt0 grow', text: '✦ Assistent: Spalten zuordnen' }),
+          strong90.length ? h('button', { type: 'button', class: 'btn s', text: 'Alle ab 90 % übernehmen (' + strong90.length + ')', onclick: () => { strong90.forEach(k => { x.mapping[k.column] = k.field; x.sure[k.column] = true; }); ai.rules = null; appImportPage(); } }) : null,
+          h('button', { type: 'button', class: 'btn s' + (ai.cols ? '' : ' p'), text: ai.cols ? 'Nochmals vorschlagen' : 'Spalten vorschlagen lassen', onclick: askCols })),
+        h('p', { class: 'muted mt0', text: 'Der Assistent schlägt pro Spalte ein Feld vor, mit Sicherheit und Begründung. Übernommen wird nur, was Sie anklicken. Ihre Vorlagen haben Vorrang.' }),
+        h('div', { class: 'row' }, h('label', { class: 'checkline grow' }, h('input', { type: 'checkbox', checked: ai.samples, onchange: e => { ai.samples = e.target.checked; } }), 'Bis zu fünf Beispielzeilen mitsenden (Trefferquote besser)'),
+          h('button', { type: 'button', class: 'btn s', text: 'Anfrage ansehen', onclick: () => showRequest('/api/apps/import/assist/columns', { table: t.name, header: t.header, rows: t.rows.slice(0, 20), samples: ai.samples }, reqBox) })),
+        h('p', { class: 'muted small mt0', text: sends }), colMsg, reqBox)
+        : aiHint ? h('p', { class: 'muted' }, 'Der Assistent kann beim Zuordnen helfen: ', h('a', { href: '#/konto', text: 'eigenen Schlüssel unter «Mein Konto» hinterlegen' }), '.') : null;
+      const cleanCard = h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'mt0 grow', text: 'Daten bereinigen' }),
+          canAi ? h('button', { type: 'button', class: 'btn s', text: '✦ Namen und Werte mit dem Assistenten abgleichen', onclick: askClean }) : null,
+          canAi ? h('button', { type: 'button', class: 'btn s', text: 'Anfrage ansehen', onclick: () => showRequest('/api/apps/import/assist/clean-ai', cleanBody(), reqBox2) }) : null),
+        h('p', { class: 'muted mt0', text: 'Die Regeln (Schreibweisen, doppelte Zeilen, leere Felder) laufen nur auf diesem Server.' + (canAi ? ' Der Assistent bekommt für den Abgleich nur Applikationsnamen und unbekannte Werte von Kritikalität und Status.' : '') + ' Fehlendes wird nie geraten.' }),
+        cleanMsg, reqBox2, cleanBox);
       content = h('div', { class: 'two' },
         h('section', { class: 'card stack' }, h('h2', { class: 'mt0', text: 'Spalten zuordnen' }),
           h('p', { class: 'muted mt0', text: x.template ? 'Diese Spalten kennt Release Master schon: die gemerkte Zuordnung ist eingesetzt.' : 'Vorschlag aus den Spaltenköpfen. Name und Kunde zusammen erkennen eine Applikation wieder, damit beim nächsten Import nichts doppelt entsteht.' }),
-          h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Spalte in der Datei', 'Beispielwerte', 'Feld in Release Master', 'Erkennung'].map(c => h('th', { text: c })))),
-            h('tbody', null, ...t.header.map((col, c) => h('tr', null, h('td', null, h('strong', { text: col })), h('td', { class: 'muted', text: examples(c) || '–' }),
-              h('td', null, h('select', { 'aria-label': 'Feld für ' + col, onchange: e => { x.mapping[c] = e.target.value; x.sure[c] = true; e.target.closest('tr').lastChild.replaceChildren(pill('Gewählt', 'ok')); loadValues(); } },
+          h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Spalte in der Datei', 'Beispielwerte', 'Feld in Release Master', 'Erkennung'].concat(ai.cols ? ['Vorschlag des Assistenten'] : []).map(c => h('th', { text: c })))),
+            h('tbody', null, ...t.header.map((col, c) => { const k = colHint(c);
+              return h('tr', null, h('td', null, h('strong', { text: col })), h('td', { class: 'muted', text: examples(c) || '–' }),
+              h('td', null, h('select', { 'aria-label': 'Feld für ' + col, onchange: e => { x.mapping[c] = e.target.value; x.sure[c] = true; e.target.closest('tr').children[3].replaceChildren(pill('Gewählt', 'ok')); loadValues(); loadRules(); } },
                 ...s.read.choices.map(o => h('option', { value: o, text: o, selected: o === x.mapping[c] })))),
-              h('td', null, x.sure[c] ? pill('Sicher', 'ok') : pill('Bitte prüfen', 'warn'))))))),
+              h('td', null, x.sure[c] ? pill('Sicher', 'ok') : pill('Bitte prüfen', 'warn')),
+              ai.cols ? h('td', null, k ? h('div', { class: 'stack tight' }, h('div', { class: 'row' }, h('strong', { text: k.field }), pill(k.confidence + ' %', k.confidence >= 90 ? 'ok' : k.confidence >= 70 ? 'warn' : '')),
+                  k.reason ? h('span', { class: 'muted small', text: k.reason }) : null,
+                  x.mapping[c] === k.field ? h('span', { class: 'muted small', text: '✓ eingesetzt' })
+                    : h('div', null, h('button', { type: 'button', class: 'btn s', text: 'Übernehmen', onclick: () => takeCol(k) })))
+                : h('span', { class: 'muted', text: '–' })) : null);
+            })))),
           h('label', { class: 'checkline' }, h('input', { type: 'checkbox', checked: x.saveTemplate !== false, onchange: e => { x.saveTemplate = e.target.checked; } }),
             'Zuordnung als Vorlage merken, damit der nächste Import mit denselben Spalten ohne diesen Schritt geht')),
         h('aside', { class: 'card stack' }, h('h2', { class: 'mt0', text: 'Kunde' }),
@@ -1524,7 +1612,9 @@ async function appImportPage() {
           h('div', null, h('button', { type: 'button', class: 'btn s', text: 'Blattname übernehmen: ' + listNameOf(s.read.file, t.name), onclick: () => { x.customer = listNameOf(s.read.file, t.name); cust.value = x.customer; } })),
           h('h2', { class: 'mt0', text: 'Werte übersetzen' }), h('p', { class: 'muted mt0', text: 'Die Datei nutzt eigene Stufen, Release Master feste Begriffe.' }), vals,
           h('p', { class: 'muted mt0', text: '«Weitere Angaben» werden mit ihrem Spaltennamen gespeichert und sind durchsuchbar. «Nicht übernehmen» bleibt draussen.' })));
+      content = [aiCard, content, cleanCard];
       loadValues();
+      if (ai.rules === null || ai.rules === 'loading') loadRules(); else drawClean();
     } else {
       const form = x.target === 'form';
       const sample = form ? [t.headerCells].concat(t.rows).slice(0, 6) : t.rows.slice(0, 6);
@@ -1545,7 +1635,7 @@ async function appImportPage() {
                 h('option', { value: '', text: 'Keine: Inhalt bei jedem Import ersetzen', selected: !x.key }), ...t.header.map(c => h('option', { value: c, text: c, selected: x.key === c })))),
               h('p', { class: 'muted mt0', text: 'Mit Schlüssel werden Zeilen wiedererkannt: neue kommen dazu, vorhandene werden aktualisiert, leere Zellen ändern nichts.' })]));
     }
-    box.append(sheetTabs(), content);
+    box.append(sheetTabs(), ...[].concat(content).filter(Boolean));
   }
 
   if (s.step === 3) {
@@ -2219,6 +2309,7 @@ async function assistantSection() {
     ['OpenAI', 'OpenAI', 'Nur mit der Organisation der Firma (Organisations-ID). Jede Person hinterlegt ihren eigenen Schlüssel.'],
     ['Lokal', 'Sprachmodell im eigenen Netz', 'Eigener Server mit OpenAI-kompatibler Schnittstelle (z. B. Ollama oder vLLM). Es gehen keine Daten ins Internet, es braucht keine Schlüssel.']];
   const url = h('input', { value: all['Assistant:Url'].value }), org = h('input', { value: all['Assistant:OpenAIOrg'].value, placeholder: 'org-…' });
+  const imp = h('input', { type: 'checkbox', checked: (all['Assistant:Import'] ? all['Assistant:Import'].value : 'an') !== 'aus' });
   // Freies Feld für Azure (Bereitstellung), eigenes Netz und «Andere Kennung». Alte Anzeigenamen werden gleich umgewandelt.
   const model = h('input', { value: normalizeModel(pick, all['Assistant:Model'].value), spellcheck: 'false', autocomplete: 'off' });
   const modelSel = h('select', { onchange: () => draw() });
@@ -2258,9 +2349,11 @@ async function assistantSection() {
   draw();
   return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     const m = modelValue(); model.value = m;
-    try { await api('/api/settings', 'PUT', { 'Assistant:Provider': pick, 'Assistant:Url': url.value, 'Assistant:Model': m, 'Assistant:OpenAIOrg': org.value }); assistantOn = null; toast(pick === 'Lokal' ? 'Gespeichert.' : 'Gespeichert. Jetzt unter «Mein Konto» den eigenen Schlüssel hinterlegen und die Verbindung testen.'); } catch (e) { fail(e); } } },
+    try { await api('/api/settings', 'PUT', { 'Assistant:Provider': pick, 'Assistant:Url': url.value, 'Assistant:Model': m, 'Assistant:OpenAIOrg': org.value, 'Assistant:Import': imp.checked ? 'an' : 'aus' }); assistantOn = null; assistantInfo = null; toast(pick === 'Lokal' ? 'Gespeichert.' : 'Gespeichert. Jetzt unter «Mein Konto» den eigenen Schlüssel hinterlegen und die Verbindung testen.'); } catch (e) { fail(e); } } },
     h('h2', { text: 'Assistent' }), h('p', { class: 'muted', text: 'Der Assistent schlägt Texte für Fachbereich und Management vor. Nichts wird ohne «Übernehmen» gespeichert.' }),
     h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Welches Sprachmodell formuliert?' }), box), extra,
+    h('label', { class: 'checkline' }, imp, 'Auch beim Import helfen: Spalten zuordnen und Namen und Werte abgleichen'),
+    h('p', { class: 'muted mt0', text: 'Dabei gehen nur Spaltenköpfe, höchstens fünf Beispielzeilen mit maskierten Personen, E-Mail-Adressen und Telefonnummern sowie Applikationsnamen an den Anbieter, nie die ganze Datei. Die Regeln zum Bereinigen (Schreibweisen, doppelte Zeilen, leere Felder) laufen immer nur auf diesem Server.' }),
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
 }
 
@@ -2599,7 +2692,7 @@ function helpPage() {
     ['Wie lösche ich ein Release?', 'Im Cockpit mit «Entwurf löschen …», als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Das geht nur, solange das Release nie versiegelt wurde. Versiegelte Releases bleiben als Nachweis erhalten und lassen sich archivieren.'],
     ['Kann ich eine freigegebene Fassung korrigieren?', 'Die versiegelte Fassung bleibt unverändert im Archiv. Eine Korrektur öffnet das Release wieder und braucht ein neues Go. «Änderungen seit Freigabe» zeigt den Unterschied.'],
     ['Was geht per E-Mail hinaus?', 'Nur der persönliche Link für die Empfänger, wenn ein SMTP-Server eingerichtet ist. Ohne Mailserver zeigt das Tool die Links zum Kopieren.'],
-    ['Verlassen Daten unser Netz?', 'Nur wenn Sie es so einrichten. Die App läuft auf Ihrem Server mit eigener Datenbank. Der Import arbeitet nur in Ihrem Netz. Den Assistenten richtet Ihr Administrator ein: entweder im eigenen Netz oder über das Firmenkonto eines KI-Anbieters wie Claude. Dann gehen die Texte des Eintrags, den Sie formulieren lassen, an diesen Anbieter.'],
+    ['Verlassen Daten unser Netz?', 'Nur wenn Sie es so einrichten. Die App läuft auf Ihrem Server mit eigener Datenbank. Der Import arbeitet nur in Ihrem Netz. Den Assistenten richtet Ihr Administrator ein: entweder im eigenen Netz oder über das Firmenkonto eines KI-Anbieters wie Claude. Dann gehen die Texte des Eintrags, den Sie formulieren lassen, an diesen Anbieter. Beim Import hilft er nur auf Klick: Dann gehen Spaltenköpfe, höchstens fünf Beispielzeilen mit maskierten Personen sowie Applikationsnamen an den Anbieter, nie die ganze Datei.'],
     ['Wo stelle ich Anmeldung, E-Mail oder den Assistenten ein?', 'Unter «Einstellungen» in der Seitenleiste. Sie sind nur für Administratoren sichtbar. Anleitung, Konto und Abmelden finden Sie im Menü unter Ihrem Namen.']];
   setPage(head('', 'So funktioniert Release Master', 'Vom ersten Eintrag bis zum Nachweis für die Revision in acht Schritten.'),
     h('div', { class: 'two' },
