@@ -26,6 +26,30 @@ public static class AssistantProviders
         && AzureHosts.Any(h => u.Host.EndsWith(h, StringComparison.OrdinalIgnoreCase));
 }
 
+/// <summary>Modelle zur Auswahl je Anbieter und Umwandlung von Anzeigenamen in die genaue Kennung.
+/// Muss zu MODEL_CHOICES in wwwroot/app.js passen.</summary>
+public static class AssistantModels
+{
+    public static readonly string[] Claude = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
+    public static readonly string[] OpenAI = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"];
+
+    /// <summary>Macht aus einem Anzeigenamen wie «Claude Opus 5.5» die Kennung «claude-opus-5-5». Bei Azure (Name der
+    /// Bereitstellung) und beim eigenen Netz bleibt der Wert, wie er ist.</summary>
+    public static string Normalize(string provider, string model)
+    {
+        var m = model.Trim();
+        if (m.Length == 0) return m;
+        if (provider == AssistantProviders.Claude)
+        {
+            m = System.Text.RegularExpressions.Regex.Replace(m.ToLowerInvariant(), @"[\s._]+", "-").Trim('-');
+            return m.StartsWith("claude-", StringComparison.Ordinal) || m.Length == 0 ? m : "claude-" + m;
+        }
+        if (provider == AssistantProviders.OpenAI)
+            return System.Text.RegularExpressions.Regex.Replace(m.ToLowerInvariant(), @"\s+", "-");
+        return m;
+    }
+}
+
 /// <summary>
 /// Formuliert Texte je Zielgruppe mit einem Sprachmodell: lokal im Netz des Kunden (OpenAI-kompatible Schnittstelle,
 /// z. B. Ollama oder vLLM) oder über ein Firmenkonto bei Anthropic (Claude), Azure OpenAI oder OpenAI.
@@ -37,7 +61,7 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
 
     private string S(string key) => AdminApi.Setting(db, cfg, key).Trim();
     public string Provider => AssistantProviders.All.FirstOrDefault(p => p == S("Assistant:Provider")) ?? AssistantProviders.Local;
-    public string Model => S("Assistant:Model");
+    public string Model => AssistantModels.Normalize(Provider, S("Assistant:Model"));
 
     /// <summary>Adresse je Anbieter. Bei Claude und OpenAI fest, damit ein Schlüssel nirgends sonst hingeht.</summary>
     public string Url => Provider switch
@@ -143,6 +167,14 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
         {
             return Provider == AssistantProviders.Claude ? await AskClaude(system, user, key, ct) : await AskOpenAICompatible(system, user, key, ct);
         }
+        catch (AnthropicNotFoundException)
+        {
+            throw new AssistantException($"Claude kennt das Modell «{Model}» nicht (Antwort 404). Ein Administrator wählt unter Einstellungen › Assistent ein Modell aus der Liste oder trägt die genaue Kennung ein, z. B. claude-opus-5-5, nicht den Anzeigenamen.");
+        }
+        catch (AnthropicUnauthorizedException)
+        {
+            throw new AssistantException("Claude hat den Schlüssel abgelehnt (Antwort 401). Bitte unter «Mein Konto» den ganzen Schlüssel aus der Claude Console des Firmenkontos neu einfügen.");
+        }
         catch (AnthropicException x)
         {
             // Die Meldung kann Teile der Anfrage enthalten, aber nie den Schlüssel: das SDK sendet ihn nur als Kopfzeile.
@@ -209,9 +241,14 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
         }
         using var res = await http.SendAsync(req, ct);
         if (!res.IsSuccessStatusCode)
-            throw new AssistantException((int)res.StatusCode is 401 or 403
-                ? $"Der Anbieter hat die Anmeldung abgelehnt (Antwort {(int)res.StatusCode}). Bitte Schlüssel, Organisation oder Berechtigung prüfen."
-                : $"Der Assistent ist nicht erreichbar (Antwort {(int)res.StatusCode}).");
+            throw new AssistantException((int)res.StatusCode switch
+            {
+                401 or 403 => $"Der Anbieter hat die Anmeldung abgelehnt (Antwort {(int)res.StatusCode}). Bitte Schlüssel, Organisation oder Berechtigung prüfen.",
+                404 => Provider == AssistantProviders.Azure
+                    ? $"Azure kennt die Bereitstellung «{Model}» nicht (Antwort 404). Bitte unter Einstellungen › Assistent den Namen der Bereitstellung genau so eintragen, wie er im Azure-Portal steht."
+                    : $"Der Anbieter kennt das Modell «{Model}» nicht (Antwort 404). Bitte unter Einstellungen › Assistent die genaue Kennung des Modells eintragen, nicht den Anzeigenamen.",
+                _ => $"Der Assistent ist nicht erreichbar (Antwort {(int)res.StatusCode}).",
+            });
         var json = await res.Content.ReadFromJsonAsync<JsonElement>(ct);
         return json.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() ?? "";
     }

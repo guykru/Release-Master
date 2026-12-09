@@ -279,9 +279,10 @@ Unter Einstellungen (Administratoren):
   Ohne beides zeigt die App die Links zum Kopieren an.
 - **Kalender:** Wartungstage (Vorgabe `Sa`). Freeze-Fenster und Termine pflegen Administratoren direkt im Kalender.
 - **Assistent:** Wählen Sie, wer formuliert:
-  - *Claude (Anthropic)*, empfohlen: Modellname, z. B. `claude-opus-5-5`.
+  - *Claude (Anthropic)*, empfohlen: Modell aus der Liste (Claude Opus 5.5, Sonnet 5.5, Haiku 5.5 oder Fable 5.2)
+    oder eine andere genaue Kennung. Anzeigenamen wie «Claude Opus 5.5» werden als `claude-opus-5-5` gespeichert.
   - *Azure OpenAI*: Adresse der Ressource (`https://firma.openai.azure.com`) und Name der Bereitstellung.
-  - *OpenAI*: Modellname und Organisations-ID der Firma (`org-…`).
+  - *OpenAI*: Modell aus der Liste oder eine andere genaue Kennung, dazu die Organisations-ID der Firma (`org-…`).
   - *Sprachmodell im eigenen Netz*: Adresse mit OpenAI-kompatibler Schnittstelle (z. B. `http://llm.intern:11434/v1`)
     und Modellname. Leer bedeutet: Assistent aus.
 
@@ -289,6 +290,10 @@ Unter Einstellungen (Administratoren):
   ihres eigenen Firmenkontos. Er wird verschlüsselt und an ihr Konto gebunden gespeichert, nie angezeigt, und niemand
   sonst kann ihn benutzen, auch kein Administrator. Jede Nutzung steht mit Namen im Audit-Trail (ohne Inhalt). Die Texte
   des Eintrags gehen dabei an den Anbieter: Klären Sie das vorher mit Datenschutz und Compliance.
+
+  Unter **Einstellungen › Assistent** steht zu jedem Anbieter eine Anleitung Schritt für Schritt: wo man den Schlüssel
+  im Firmenkonto erstellt (bei Claude in der Claude Console unter «API Keys»), wo man ihn hinterlegt und wie man die
+  Verbindung unter **Mein Konto** testet. Meldet der Test «Antwort 404», kennt der Anbieter das Modell nicht.
 
 ## Anmeldung einstellen
 

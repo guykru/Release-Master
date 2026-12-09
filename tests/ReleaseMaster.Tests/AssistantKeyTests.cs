@@ -28,6 +28,16 @@ public sealed class FakeProvider : IDisposable
                 var body = await new StreamReader(ctx.Request.InputStream).ReadToEndAsync();
                 var headers = ctx.Request.Headers.AllKeys.Where(k => k is not null).ToDictionary(k => k!.ToLowerInvariant(), k => ctx.Request.Headers[k]!);
                 lock (Requests) Requests.Add((ctx.Request.Url!.AbsolutePath, headers, body));
+                if (body.Contains("gibt-es-nicht"))
+                {
+                    // Wie Anthropic und OpenAI bei einem unbekannten Modell.
+                    var err = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { type = "error", error = new { type = "not_found_error", message = "model: gibt-es-nicht" } }));
+                    ctx.Response.StatusCode = 404;
+                    ctx.Response.ContentType = "application/json";
+                    await ctx.Response.OutputStream.WriteAsync(err);
+                    ctx.Response.Close();
+                    continue;
+                }
                 object answer = ctx.Request.Url.AbsolutePath.EndsWith("/messages")
                     ? new
                     {
@@ -228,5 +238,40 @@ public sealed class AssistantKeyTests(ProviderApp p) : IClassFixture<ProviderApp
         await Setup("Lokal", "llama3.1", "");
         Assert.Equal(HttpStatusCode.BadRequest, (await App.Admin().PutAsJsonAsync("/api/assistant/my-key", new { key = AdminKey })).StatusCode);
         Assert.Equal("nicht nötig", (await App.Admin().GetFromJsonAsync<JsonElement>("/api/assistant")).GetProperty("key").GetString());
+    }
+
+    [Fact]
+    public async Task Anzeigename_wird_als_genaue_Kennung_gespeichert()
+    {
+        await Setup("Claude", "Claude Opus 5.5");
+        var admin = App.Admin();
+        Assert.Equal("claude-opus-5-5", (await admin.GetFromJsonAsync<JsonElement>("/api/assistant")).GetProperty("model").GetString());
+
+        // Ein alter Wert, der noch als Anzeigename in der Datenbank steht, wird beim Laden umgewandelt.
+        App.Sql("UPDATE settings SET value='Claude Sonnet 5.5' WHERE key='Assistant:Model'");
+        Assert.Equal("claude-sonnet-5-5", (await admin.GetFromJsonAsync<JsonElement>("/api/assistant")).GetProperty("model").GetString());
+
+        // Bei Azure ist es der Name der Bereitstellung: der bleibt, wie er ist.
+        await Setup("AzureOpenAI", "GPT Firma", "https://firma.openai.azure.com");
+        Assert.Equal("GPT Firma", (await admin.GetFromJsonAsync<JsonElement>("/api/assistant")).GetProperty("model").GetString());
+    }
+
+    [Fact]
+    public async Task Unbekanntes_Modell_gibt_verstaendliche_Meldung()
+    {
+        await Setup("Claude", "claude-gibt-es-nicht");
+        var admin = App.Admin();
+        (await admin.PutAsJsonAsync("/api/assistant/my-key", new { key = AdminKey })).EnsureSuccessStatusCode();
+        var r = await admin.PostAsync("/api/assistant/test", null);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, r.StatusCode);
+        var text = await r.Content.ReadAsStringAsync();
+        Assert.Contains("kennt das Modell", text);
+        Assert.Contains("claude-opus-5-5", text);
+
+        await Setup("OpenAI", "gpt-gibt-es-nicht", org: "org-firma123");
+        (await admin.PutAsJsonAsync("/api/assistant/my-key", new { key = AdminKey })).EnsureSuccessStatusCode();
+        r = await admin.PostAsync("/api/assistant/test", null);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, r.StatusCode);
+        Assert.Contains("kennt das Modell", await r.Content.ReadAsStringAsync());
     }
 }
