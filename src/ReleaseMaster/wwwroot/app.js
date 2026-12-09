@@ -65,6 +65,9 @@ const can = (role) => !!me && me.roles.includes(role);
 // Audit-Trail: Prüfer, Freigeber, Administrator. Empfänger und Verteilung: alle ausser reinen Lesern.
 const canAudit = () => can('Prüfer') || can('Freigeber') || can('Administrator');
 const canWork = () => can('Autor') || canAudit();
+// Einfacher Modus (Einstellungen › Arbeitsweise): nur erfassen und als PDF veröffentlichen, ohne Gates, Prüfung und Go-Live.
+const simple = () => !!me && me.workflow === 'Einfach';
+const relStatus = (s) => simple() && s === 'Freigegeben' ? 'Veröffentlicht' : s;
 const field = (label, input) => h('label', { class: 'f' }, label, input);
 const select = (opts, value, extra) => h('select', extra || {}, ...[''].concat(opts).map(o => h('option', { value: o, text: o || 'Bitte wählen', selected: o === (value || '') })));
 const head = (kicker, title, sub, ...actions) => h('div', { class: 'head' },
@@ -111,10 +114,10 @@ const AREAS = [
   { key: 'releases', label: 'Releases', icon: 'list', href: () => '#/', tabs: [], also: ['#/'] },
   { key: 'release', label: 'Release', icon: 'cockpit', href: () => currentRelease ? '#/release/' + currentRelease : '#/', release: true, tabs: [
     ['cockpit', 'Cockpit', () => '#/release/' + currentRelease],
-    ['board', 'Board', () => '#/board/' + currentRelease],
-    ['verteilen', 'Verteilen', () => '#/verteilen/' + currentRelease, canWork],
-    ['golive', 'Go-Live', () => '#/golive/' + currentRelease, canWork],
-    ['pruefer', 'Prüfer-Modus', () => '#/pruefer/' + currentRelease]] },
+    ['board', 'Board', () => '#/board/' + currentRelease, () => !simple()],
+    ['verteilen', 'Verteilen', () => '#/verteilen/' + currentRelease, () => canWork() && !simple()],
+    ['golive', 'Go-Live', () => '#/golive/' + currentRelease, () => canWork() && !simple()],
+    ['pruefer', 'Prüfer-Modus', () => '#/pruefer/' + currentRelease, () => !simple()]] },
   { key: 'kalender', label: 'Kalender', icon: 'calendar', href: () => '#/kalender', tabs: [
     ['kalender', 'Kalender', () => '#/kalender'],
     ['#/zeitleiste', 'Zeitleiste', () => '#/zeitleiste']] },
@@ -324,12 +327,13 @@ async function myKeyCard() {
 let overviewFilter = 'Alle';
 async function overview() {
   const rels = await api('/api/releases');
-  const filters = ['Alle', 'Entwurf', 'In Prüfung', 'Freigegeben'];
+  const filters = simple() ? ['Alle', 'Entwurf', 'Veröffentlicht'] : ['Alle', 'Entwurf', 'In Prüfung', 'Freigegeben'];
+  if (!filters.includes(overviewFilter)) overviewFilter = 'Alle';
   const body = h('tbody');
   const draw = () => {
-    body.replaceChildren(...rels.filter(r => overviewFilter === 'Alle' || r.status === overviewFilter).map(r => h('tr', null,
+    body.replaceChildren(...rels.filter(r => overviewFilter === 'Alle' || relStatus(r.status) === overviewFilter).map(r => h('tr', null,
       h('td', null, h('a', { href: '#/release/' + r.id, text: r.name })), h('td', { text: r.customer }), h('td', { text: r.version }),
-      h('td', null, statusPill(r.status)), h('td', null, r.entries ? riskPill(r.risk) : '–'), h('td', { text: r.entries }),
+      h('td', null, pill(relStatus(r.status), 's-' + (r.status || '').split(' ').pop())), h('td', null, r.entries ? riskPill(r.risk) : '–'), h('td', { text: r.entries }),
       h('td', { text: r.gaps ? r.gaps + ' offen' : (r.entries ? 'vollständig' : '–') }), h('td', { text: dateCh(r.planned) }))));
     if (!body.children.length) body.append(h('tr', null, h('td', { colspan: '8', class: 'muted', text: rels.length ? 'Keine Releases mit diesem Status.' : 'Noch keine Releases. Legen Sie oben das erste an.' })));
     chips.replaceChildren(...filters.map(f => h('button', { type: 'button', class: 'chip' + (f === overviewFilter ? ' on' : ''), text: f, 'aria-pressed': String(f === overviewFilter), onclick: () => { overviewFilter = f; draw(); } })));
@@ -341,7 +345,7 @@ async function overview() {
     h('div', { class: 'grow' }, field('Kunde', h('input', { name: 'customer', placeholder: 'z. B. Musterbank AG' }))),
     field('Einführung', h('input', { name: 'planned', type: 'date' })), h('button', { class: 'btn p', text: 'Release anlegen' })) : null;
   setPage(head('', 'Release Notes', 'Alle Releases an einem Ort, statt Word- und PDF-Dateien per E-Mail.', can('Autor') ? link('#/import', 'Dateien einspielen') : null),
-    h('div', { class: 'tiles' }, ...['Entwurf', 'In Prüfung', 'Freigegeben'].map(s => h('div', { class: 'card tile' }, h('div', { class: 'kicker', text: s }), h('div', { class: 'n', text: rels.filter(r => r.status === s).length })))),
+    h('div', { class: 'tiles' }, ...filters.slice(1).map(s => h('div', { class: 'card tile' }, h('div', { class: 'kicker', text: s }), h('div', { class: 'n', text: rels.filter(r => relStatus(r.status) === s).length })))),
     form,
     h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('span', { class: 'kicker', text: 'Status' }), chips),
       h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Release', 'Kunde', 'Version', 'Status', 'Risiko', 'Einträge', 'Vollständigkeit', 'Einführung'].map(t => h('th', { text: t })))), body))));
@@ -352,6 +356,7 @@ async function overview() {
 let boardAudience = 'alle', boardOnlyChanged = false;
 let assistantOn = null, assistantInfo = null;
 async function board(rid, openId) {
+  if (simple()) return simpleRelease(rid, openId);
   const data = await api('/api/releases/' + rid);
   if (assistantOn === null) { try { assistantInfo = await api('/api/assistant'); assistantOn = assistantInfo.configured; } catch { assistantOn = false; } }
   const r = data.release, entries = data.entries;
@@ -408,20 +413,80 @@ async function board(rid, openId) {
   pollPresence('Board ' + r.name, pres);
 }
 
+
+// ---------- Einfacher Modus: ein Release auf einer Seite ----------
+/** Einträge erfassen und als PDF veröffentlichen. Ersetzt im einfachen Modus Cockpit und Board. */
+async function simpleRelease(rid, openId) {
+  const data = await api('/api/releases/' + rid);
+  const r = data.release, entries = data.entries;
+  const published = r.status === 'Freigegeben';
+  const last = data.seals.length ? data.seals[data.seals.length - 1] : null;
+  const gapsOf = (e) => [!(e.title || '').trim() ? 'Titel' : null, !(e.description || '').trim() ? 'Beschreibung' : null].filter(Boolean);
+  const open = entries.filter(e => gapsOf(e).length);
+  const add = async () => { try { const x = await api('/api/releases/' + rid + '/entries', 'POST', { category: 'Neu', title: 'Neuer Eintrag' }); location.hash = '#/eintrag/' + x.id; } catch (e) { fail(e); } };
+  const publish = async () => {
+    try { const s = await api('/api/releases/' + rid + '/publish', 'POST'); toast('Veröffentlicht als ' + s.version + '. Das PDF liegt im Archiv.'); simpleRelease(rid, openId); }
+    catch (e) { fail(e); }
+  };
+  const del = async () => {
+    const name = prompt('Löscht den Entwurf mit allen Einträgen. Zur Bestätigung den Namen eingeben: ' + r.name);
+    if (name === null) return;
+    try { await api('/api/releases/' + rid, 'DELETE', { confirm: name });
+      if (currentRelease === Number(rid)) { currentRelease = null; currentReleaseInfo = null; localStorage.removeItem('rm-release'); }
+      toast('Release «' + r.name + '» gelöscht. Der Audit-Trail behält den Eintrag.'); location.hash = '#/'; } catch (e) { fail(e); }
+  };
+  const next = 'v' + (data.seals.length + 1) + '.0';
+  const why = !can('Autor') ? 'Veröffentlichen dürfen Personen mit der Rolle Autor.'
+    : !entries.length ? 'Noch keine Einträge.'
+    : open.length ? open.length + (open.length === 1 ? ' Eintrag braucht' : ' Einträge brauchen') + ' noch Titel und Beschreibung.' : '';
+  const pubCard = published && last
+    ? h('section', { class: 'card stack', 'aria-label': 'Veröffentlichung' },
+        h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Veröffentlicht als ' + last.version + '. ' }), 'Von ' + last.approvedBy + ' am ' + dt(last.ts) + ' · Prüfwert ' + last.hash.slice(0, 8) + '…'),
+        h('div', { class: 'row' }, h('a', { class: 'btn p', href: '/api/archive/' + last.id + '/pdf', text: 'PDF herunterladen' }), link('#/archiv', 'Im Archiv ansehen'),
+          h('span', { class: 'muted grow', text: 'Kommt danach ein Eintrag dazu, geht das Release zurück auf Entwurf. Die nächste Veröffentlichung wird ' + next + '.' })))
+    : h('section', { class: 'card stack', 'aria-label': 'Veröffentlichen' },
+        h('h2', { text: 'Veröffentlichen' }),
+        h('p', { text: last ? 'Geändert seit ' + last.version + '. Neu veröffentlichen erzeugt ' + next + '.'
+          : entries.length + (entries.length === 1 ? ' Eintrag.' : ' Einträge.') + (why ? '' : ' Bereit zum Veröffentlichen.') }),
+        h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn p', text: 'Als PDF veröffentlichen', disabled: !!why, onclick: publish }),
+          h('span', { class: 'muted grow', text: why || 'Erzeugt eine versiegelte Fassung im Archiv. Keine Prüfung, kein Go/No-Go.' }),
+          !data.seals.length && can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Entwurf löschen …', onclick: del }) : null));
+  const card = (e) => h('article', { class: 'kcard' + (e.id === openId ? ' sel' : '') },
+    h('div', { class: 'row' }, catPill(e.category), e.reference ? h('span', { class: 'muted', text: e.reference }) : null),
+    h('a', { class: 't', href: '#/board/' + rid + '/' + e.id, text: e.title || '(ohne Titel)' }),
+    e.description ? h('p', { class: 'muted', text: e.description.length > 220 ? e.description.slice(0, 220) + ' …' : e.description }) : null,
+    gapsOf(e).length ? h('div', { class: 'gap', text: 'Fehlt: ' + gapsOf(e).join(', ') }) : null,
+    e.lockedBy ? h('div', { class: 'lockinfo', text: e.lockedBy + ' bearbeitet diesen Eintrag gerade.' }) : null);
+  const sel = entries.find(e => e.id === openId);
+  setPage(head((r.customer || 'Ohne Kunde') + (r.planned ? ' · Einführung ' + dateCh(r.planned) : ''), r.name, 'Einträge erfassen und als PDF veröffentlichen.',
+      can('Autor') ? link('#/import', 'Importieren') : null, can('Autor') ? h('button', { type: 'button', class: 'btn p', text: 'Eintrag hinzufügen', onclick: add }) : null),
+    h('ol', { class: 'phases', 'aria-label': 'Ablauf des Release' }, ...['Entwurf', 'Veröffentlicht'].map((s, i) => {
+      const now = published ? 1 : 0;
+      return h('li', { class: i < now ? 'done' : i === now ? 'now' : '', 'aria-current': i === now ? 'step' : null }, h('span', { class: 'n', text: String(i + 1).padStart(2, '0') }), s);
+    })),
+    pubCard,
+    h('div', { class: 'boardwrap' + (sel ? ' withpanel' : '') },
+      h('section', { class: 'card stack', 'aria-label': 'Einträge' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Einträge (' + entries.length + ')' })),
+        ...(entries.length ? entries.map(card) : [h('p', { class: 'muted', text: 'Noch keine Einträge. Fügen Sie oben den ersten hinzu oder importieren Sie eine Word-, Excel- oder PDF-Datei.' })])),
+      sel ? entryPanel(sel, rid) : null),
+    releaseAppsCard(rid));
+}
+
 let panelTab = 'texte', panelAudience = 'fach';
 function entryPanel(e, rid) {
   const body = h('div', { class: 'stack' });
-  const tabs = [['texte', 'Texte je Zielgruppe'], ['ueberblick', 'Überblick'], ['kommentare', 'Kommentare']];
+  const tabs = simple() ? [['ueberblick', 'Überblick'], ['kommentare', 'Kommentare']] : [['texte', 'Texte je Zielgruppe'], ['ueberblick', 'Überblick'], ['kommentare', 'Kommentare']];
+  if (!tabs.some(t => t[0] === panelTab)) panelTab = tabs[0][0];
   const tabBar = h('div', { class: 'tabs', role: 'tablist' });
   const drawTabs = () => tabBar.replaceChildren(...tabs.map(([k, t]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === panelTab), class: 'tab' + (k === panelTab ? ' on' : ''), text: t,
     onclick: () => { panelTab = k; drawTabs(); draw(); } })));
   const draw = async () => {
     if (panelTab === 'ueberblick') {
-      body.replaceChildren(h('dl', { class: 'facts' },
+      body.replaceChildren(simple() ? null : h('dl', { class: 'facts' },
         ...[['Status', e.status], ['Risiko', e.risk], ['Vollständig', (4 - e.gaps.length) + ' von 4' + (e.gaps.length ? ' · fehlt: ' + e.gaps.join(', ') : '')],
           ['Verantwortlich', e.owner || '–'], ['Betroffene Systeme', e.impact || '–'], ['Testnachweis', e.testEvidence || '–'], ['Rollback', e.rollback || '–']]
           .flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])),
-        h('p', { text: e.description || '(keine Beschreibung)' }), h('div', null, link('#/eintrag/' + e.id, 'Ganz bearbeiten')));
+        h('p', { text: e.description || '(keine Beschreibung)' }), h('div', null, link('#/eintrag/' + e.id, simple() ? 'Bearbeiten' : 'Ganz bearbeiten')));
     } else if (panelTab === 'kommentare') {
       const list = await api('/api/entries/' + e.id + '/comments');
       const draft = h('textarea', { rows: '2', placeholder: '@Benutzername erwähnt eine Person', 'aria-label': 'Neuer Kommentar' });
@@ -462,7 +527,7 @@ function entryPanel(e, rid) {
   };
   drawTabs(); draw();
   return h('aside', { class: 'panel card stack', 'aria-label': 'Details' },
-    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'muted', text: (e.reference ? 'Heat ' + e.reference + ' · ' : '') + e.status }), h('h2', { text: e.title || '(ohne Titel)' })),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'muted', text: simple() ? e.category + (e.reference ? ' · ' + e.reference : '') : (e.reference ? 'Heat ' + e.reference + ' · ' : '') + e.status }), h('h2', { text: e.title || '(ohne Titel)' })),
       h('a', { class: 'btn s', href: '#/board/' + rid, 'aria-label': 'Details schliessen', text: '×' })),
     tabBar, body);
 }
@@ -525,7 +590,20 @@ async function entryPage(eid) {
   const draft = h('textarea', { rows: '2', placeholder: '@Benutzername erwähnt eine Person' });
   await loadComments();
 
-  setPage(head('Heat ' + (e.reference || '–') + ' · ' + e.status, e.title || '(ohne Titel)', 'Eintrag im Release ' + rel.name + '.', link('#/board/' + e.releaseId + '/' + e.id, 'Zurück zum Board')),
+  const lean = simple();
+  if (lean) setPage(head(e.category || 'Eintrag', e.title || '(ohne Titel)', 'Eintrag im Release ' + rel.name + '. Pflicht sind nur Titel und Beschreibung.', link('#/release/' + e.releaseId, 'Zurück zum Release')),
+    lockMsg,
+    h('div', { class: 'two' },
+      h('form', { class: 'stack', onsubmit: save },
+        h('div', { class: 'card stack' }, h('div', { class: 'grid2' }, field('Kategorie', inp.category), field('Ticketnummer (freiwillig)', inp.reference)),
+          field('Titel', inp.title), field('Beschreibung', inp.description)),
+        editable ? h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Speichern' }), h('button', { type: 'button', class: 'btn', text: 'Eintrag entfernen', onclick: del })) : null),
+      h('aside', { class: 'stack' },
+        h('div', { class: 'card stack' }, h('h2', { text: 'Kommentare' }), comments,
+          h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); if (!draft.value.trim()) return;
+            try { await api('/api/entries/' + eid + '/comments', 'POST', { text: draft.value }); draft.value = ''; await loadComments(); } catch (x) { fail(x); } } },
+            field('Neuer Kommentar', draft), h('div', null, h('button', { class: 'btn', text: 'Kommentar speichern' })))))));
+  else setPage(head('Heat ' + (e.reference || '–') + ' · ' + e.status, e.title || '(ohne Titel)', 'Eintrag im Release ' + rel.name + '.', link('#/board/' + e.releaseId + '/' + e.id, 'Zurück zum Board')),
     lockMsg,
     h('div', { class: 'two' },
       h('form', { class: 'stack', onsubmit: save },
@@ -564,6 +642,7 @@ const OK_ICON = () => svg(['c:12,12,10', 'M7.5 12.2l3 3 6-6.2']);
 const OPEN_ICON = () => svg(['c:12,12,9', 'M12 7v6', 'M12 16.5v.01']);
 
 async function cockpitPage(rid) {
+  if (simple()) return simpleRelease(rid);
   const c = await api('/api/releases/' + rid + '/cockpit');
   const detail = await api('/api/releases/' + rid);
   const r = c.release;
@@ -969,7 +1048,8 @@ async function openPalette() {
   const base = [
     ['Seite', 'Alle Releases', '#/'], ['Seite', 'Kalender und Freeze-Fenster', '#/kalender'], ['Seite', 'Applikationen', '#/applikationen'], ['Seite', 'Listen', '#/listen'], ['Seite', 'Excel oder Word importieren', '#/applikationen/import'], ['Seite', 'Import', '#/import'], ['Seite', 'Archiv', '#/archiv'],
     ['Seite', 'Anleitung', '#/hilfe']].concat(canAudit() ? [['Seite', 'Audit-Trail', '#/audit']] : []).concat(can('Administrator') ? [['Seite', 'Einstellungen', '#/einstellungen']] : []);
-  if (currentRelease) base.unshift(['Aktion', 'Cockpit öffnen', '#/release/' + currentRelease], ['Aktion', 'Board öffnen', '#/board/' + currentRelease],
+  if (currentRelease && simple()) base.unshift(['Aktion', 'Release öffnen', '#/release/' + currentRelease]);
+  else if (currentRelease) base.unshift(['Aktion', 'Cockpit öffnen', '#/release/' + currentRelease], ['Aktion', 'Board öffnen', '#/board/' + currentRelease],
     ['Aktion', 'Verteilen und Kenntnisnahme', '#/verteilen/' + currentRelease], ['Aktion', 'Prüfer-Modus und Nachweis-Paket', '#/pruefer/' + currentRelease],
     ['Aktion', 'Änderungen seit der letzten Freigabe', '#/diff/' + currentRelease]);
   paletteItems = base.map(([k, t, href]) => ({ kind: k, text: t, href }));
@@ -1899,7 +1979,7 @@ async function updateSection() {
 }
 
 // ---------- Einstellungen ----------
-const SECTIONS = ['Allgemein', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
+const SECTIONS = ['Allgemein', 'Arbeitsweise', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
 const SECTION_KEYS = {
   'Allgemein': [['General:Company', 'Firmenname'], ['General:Language', 'Sprache'], ['General:TimeZone', 'Zeitzone'], ['General:BaseUrl', 'Adresse des Tools für Links in E-Mails']],
   'E-Mail': [['Mail:Host', 'SMTP-Server'], ['Mail:Port', 'Port'], ['Mail:Ssl', 'Verschlüsselt (ja/nein)'], ['Mail:From', 'Absender'], ['Mail:PickupDirectory', 'Oder: Ablageordner statt SMTP']],
@@ -1918,8 +1998,8 @@ async function settingsPage() {
   const side = h('nav', { class: 'card side', 'aria-label': 'Bereiche der Einstellungen' });
   const show = async (s) => {
     settingsSection = s;
-    side.replaceChildren(...SECTIONS.map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
-    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Assistent' ? assistantSection() : s === 'Heat-Anbindung' ? heatSection() : keySection(s))); }
+    side.replaceChildren(...SECTIONS.filter(n => !(simple() && n === 'Freigabe')).map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
+    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Arbeitsweise' ? workflowSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Assistent' ? assistantSection() : s === 'Heat-Anbindung' ? heatSection() : keySection(s))); }
     catch (e) { fail(e); }
   };
   setPage(head('', 'Einstellungen', 'Alles, was ein Administrator einrichtet, an einem Ort. Jede Änderung steht im Audit-Trail.'), h('div', { class: 'settings' }, side, content));
@@ -2151,6 +2231,47 @@ async function ruleSection() {
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
 }
 
+
+/** Arbeitsweise: voller Ablauf oder einfacher Modus. Einschalten des einfachen Modus braucht wie jede Lockerung eine zweite administrierende Person. */
+async function workflowSection() {
+  const w = await api('/api/settings/workflow');
+  let pick = w.value;
+  const O = [['Voll', 'Voller Ablauf', 'Sammeln, Prüfen, Go/No-Go, Go-Live, Nachbetrachtung. Mit Gates, Vier-Augen-Freigabe, Verteilen und Prüfer-Modus. Für Banken und FINMA-Kunden.'],
+    ['Einfach', 'Einfacher Modus', 'Release anlegen, Einträge erfassen, als PDF veröffentlichen. Zwei Phasen: Entwurf und Veröffentlicht. Pflicht sind nur Titel und Beschreibung.']];
+  const box = h('div', { class: 'stack' });
+  const effect = h('div');
+  const draw = () => {
+    box.replaceChildren(...O.map(([k, t, d]) => h('label', { class: 'choice' + (k === pick ? ' on' : '') },
+      h('input', { type: 'radio', name: 'workflow', value: k, checked: k === pick, onchange: () => { pick = k; draw(); } }), h('span', null, h('strong', { text: t }), h('br'), h('span', { class: 'muted', text: d })))));
+    const lines = pick === w.value ? [] : pick === 'Einfach'
+      ? [w.running.length ? w.running.length + (w.running.length === 1 ? ' Release ist' : ' Releases sind') + ' mitten in der Prüfung (' + w.running.join(', ') + '). Sie lassen sich danach direkt veröffentlichen.' : 'Kein Release ist gerade in der Prüfung.',
+         'Bereits erteilte Freigaben bleiben gespeichert und sind nach dem Zurückschalten wieder da.', 'Versiegelte Fassungen im Archiv ändern sich nicht.']
+      : ['Releases, die im einfachen Modus veröffentlicht wurden, bleiben versiegelt und tragen im PDF den Vermerk «einfacher Modus».',
+         'Entwürfe starten in der Phase «Sammeln». Ihre Einträge brauchen wieder eine Vier-Augen-Freigabe.', 'Fehlende Angaben wie Risiko oder Rollback zeigt das Cockpit als offene Gates.'];
+    effect.replaceChildren(lines.length ? h('div', { class: 'msg warn' }, h('strong', { text: pick === 'Einfach' ? 'Was beim Umschalten passiert' : 'Was beim Zurückschalten passiert' }), h('ul', null, ...lines.map(l => h('li', { text: l })))) : '');
+  };
+  draw();
+  const pending = w.pending ? h('div', { class: 'card row' }, pill('Wartet auf Bestätigung', 'warn'),
+    h('span', { text: 'Umschalten auf «' + (w.pending === 'Einfach' ? 'Einfacher Modus' : 'Voller Ablauf') + '», beantragt von ' + w.pendingBy + '.' }),
+    w.pendingBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'Bestätigen muss eine andere administrierende Person.' })
+      : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/settings/workflow/confirm', 'POST'); await reloadMe(); toast('Bestätigt. Die Arbeitsweise gilt ab sofort.'); } catch (e) { fail(e); } } })) : null;
+  return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
+    try { const x = await api('/api/settings/workflow', 'PUT', { value: pick });
+      await reloadMe();
+      toast(x.pending ? 'Beantragt. Der einfache Modus gilt, sobald eine zweite administrierende Person bestätigt.' : 'Gespeichert. Die Arbeitsweise gilt ab sofort.', x.pending ? 'warn' : 'ok'); } catch (e) { fail(e); } } },
+    h('h2', { text: 'Wie arbeitet ihr mit Release Master?' }),
+    h('p', { text: 'Gilt für die ganze Installation. Umschalten blendet nur aus, gelöscht wird nichts. Zurückschalten ist jederzeit möglich, jede Änderung steht im Audit-Trail.' }),
+    h('div', { class: 'msg warn' }, h('strong', { text: 'Hinweis für regulierte Kunden: ' }),
+      'Im einfachen Modus veröffentlicht eine einzelne Person ohne zweite Prüfung. Für Banken unter FINMA-Aufsicht ist das meist nicht zulässig. ',
+      'Einschalten wird darum erst wirksam, wenn eine zweite administrierende Person bestätigt (gibt es nur einen Administrator, gilt es sofort). Zurück zum vollen Ablauf gilt sofort.'),
+    pending,
+    h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Arbeitsweise' }), box), effect,
+    h('p', { class: 'muted', text: 'Aktiv ist jetzt: ' + (w.value === 'Einfach' ? 'Einfacher Modus' : 'Voller Ablauf') + '.' }),
+    h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
+}
+/** Nach dem Umschalten: Rollen und Arbeitsweise neu laden, damit Seitenleiste und Seiten passen. */
+async function reloadMe() { me = await api('/api/auth/me'); renderTop('#/einstellungen'); await settingsPage(); }
+
 async function certSection() {
   const c = await api('/api/settings/certificates');
   return h('div', { class: 'card stack' }, h('h2', { text: 'Zertifikate' }),
@@ -2214,7 +2335,8 @@ function helpPage() {
     ['Go-Live-Tag', 'Im Tab «Go-Live» planen Sie den Ablauf mit Uhrzeit, Person und Point of no Return, übernehmen ihn auf Wunsch aus einem früheren Release und haken ihn am Einführungstag ab. Ein Rollback braucht einen Grund. Empfänger sehen den Stand über ihren Link.'],
     ['Nachbetrachtung', 'Am Tag nach der Einführung erscheint im Cockpit die Nachbetrachtung: Ergebnis, was nicht wie geplant lief, und eine Lehre. Erst danach lässt sich das Release archivieren. Die Lehre zeigt das Cockpit bei späteren Releases derselben Applikation.'],
     ['Nachweisen', 'Im Prüfer-Modus prüfen Sie Siegel und Audit-Kette, laden das Nachweis-Paket als ZIP und sehen mit der Zeitreise jeden früheren Stand. Externe Prüfer erhalten einen befristeten Lese-Link.']];
-  const faq = [['Warum ist «Go erteilen» gesperrt?', 'Neben dem Knopf steht der Grund: offene Gates, fehlende Rolle Freigeber oder Sie haben selbst an diesem Release geschrieben.'],
+  const faq = [['Gibt es eine einfachere Arbeitsweise ohne Prüfung?', 'Ja. Unter Einstellungen › Arbeitsweise schaltet ein Administrator den «Einfachen Modus» ein. Dann gibt es nur Entwurf und Veröffentlicht: Einträge mit Titel und Beschreibung erfassen und mit «Als PDF veröffentlichen» eine versiegelte Fassung ins Archiv legen. Gates, Vier-Augen-Freigabe, Go-Live, Verteilen und Prüfer-Modus sind ausgeblendet, aber nicht gelöscht. Zurückschalten geht jederzeit.'],
+    ['Warum ist «Go erteilen» gesperrt?', 'Neben dem Knopf steht der Grund: offene Gates, fehlende Rolle Freigeber oder Sie haben selbst an diesem Release geschrieben.'],
     ['Wie übernehme ich unsere Applikationsliste?', 'Unter «Bibliothek», Tab «Applikationen», auf «Aus Excel oder Word importieren» klicken. Sie wählen das Tabellenblatt oder die Tabelle im Word-Dokument, ordnen die Spalten zu und sehen vor dem Speichern, was neu ist und was sich ändert. Name und Kunde erkennen eine Applikation wieder, ein zweiter Import aktualisiert also statt doppelt anzulegen. Im Cockpit verknüpfen Sie ein Release mit den betroffenen Applikationen.'],
     ['Kann ich eine ganze Datei mit allen Blättern übernehmen?', 'Ja. Beim Import wählen Sie je Blatt oder Word-Tabelle das Ziel: Applikationsliste, eigene Liste (z. B. Server, alle Spalten), Formular (Tabellen mit nur einer Zeile, etwa Unterzeichnungen) oder überspringen. Alles wird in einem Schritt gespeichert und steht danach unter «Listen».'],
     ['Wie entferne ich eine geladene Datei wieder?', 'Im ersten Schritt neben dem Dateinamen auf «Datei entfernen» klicken, in den weiteren Schritten auf «Abbrechen und Datei entfernen». Gespeichert wird erst mit «Alles speichern».'],

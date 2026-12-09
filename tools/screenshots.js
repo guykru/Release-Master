@@ -174,6 +174,20 @@ const PW = 'beispiel-passwort-1234';
   await admin.goto(BASE + `/#/release/${cur}`); await admin.locator('.gates li').first().waitFor();
   await admin.keyboard.press('Control+k'); await admin.locator('.pal input').fill('tls'); await admin.waitForTimeout(500); await admin.screenshot({ path: `${OUT}/befehlspalette.png` });
 
+  // Einfacher Modus: R. Meier beantragt, S. Brunner bestätigt (zweite administrierende Person). Danach zurück auf den vollen Ablauf.
+  await call(admin, 'PUT', '/api/settings/workflow', { value: 'Einfach' });
+  await call(brunner, 'POST', '/api/settings/workflow/confirm');
+  await admin.goto(BASE + '/#/'); await admin.reload(); await admin.getByRole('heading', { name: 'Release Notes' }).waitFor(); await admin.waitForTimeout(300);
+  const simpleRel = await rel('E-Banking 4.2', 'Regionalbank Seeland', '2026-12-19');
+  for (const [title, description] of [['Zahlungen per QR-Rechnung scannen', 'QR-Rechnungen lassen sich direkt in der App scannen. Betrag und Empfänger werden übernommen.'],
+    ['Schnellere Anmeldung mit Passkey', 'Die Anmeldung dauert noch rund eine Sekunde.'], ['Kontoauszug als PDF', 'Umlaute im Kontoauszug werden wieder richtig dargestellt.']])
+    await add(admin, simpleRel, { category: 'Neu', title, description });
+  await admin.goto(BASE + `/#/release/${simpleRel}`); await admin.getByRole('button', { name: 'Als PDF veröffentlichen' }).waitFor(); await shot(admin, 'einfach-release');
+  await admin.goto(BASE + '/#/einstellungen'); await admin.getByRole('button', { name: 'Arbeitsweise' }).click(); await admin.getByRole('heading', { name: 'Wie arbeitet ihr mit Release Master?' }).waitFor();
+  await admin.getByText('Voller Ablauf', { exact: true }).click(); await shot(admin, 'arbeitsweise');
+  await call(admin, 'PUT', '/api/settings/workflow', { value: 'Voll' });
+  await admin.goto(BASE + '/#/'); await admin.reload(); await admin.getByRole('heading', { name: 'Release Notes' }).waitFor(); await admin.waitForTimeout(300);
+
   // Updates: Der Bilder-Lauf hat kein Setup (Linux). Damit das Bild zeigt, was ein Server unter Windows sieht,
   // kommt der Status hier als Beispiel; die Oberfläche selbst ist die echte.
   await admin.route('**/api/update/status', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({
