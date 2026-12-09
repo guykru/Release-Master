@@ -68,6 +68,11 @@ und läuft on-premise.
 | **Speziell zu testen** | Häkchen mit Testhinweis pro Eintrag, auch beim Anhängen aus Heat. Erscheint hervorgehoben im Cockpit, in den Release Notes und im PDF. |
 | **Kurznamen für Heat-Tickets** | Lange Heat-Titel bekommen einen kurzen Namen (was und warum). Eine Regel schlägt ihn vor (ohne «_ », Service-Request-Nummer und Serverlisten), die KI auf Klick, eine Person bestätigt. Der Heat-Titel bleibt aufklappbar und steht im Anhang der vollständigen PDF-Fassung. |
 | **Change-Kalender** | Releases aller Kunden, Freeze-Fenster, Wartungstage und eigene Termine auf einer Fläche. Vor dem Verschieben prüft die App Freeze, Wartungstag und andere Releases desselben Kunden. |
+| **Kundenkartei** | Bibliothek › Kunden: pro Kunde Kurzname, Namen in Heat, Kontakte und Empfänger, eigene Freeze-Fenster, Release-Rhythmus, Logo für das PDF, Applikationen, Prüfer-Links und Inventar. Bestehende Kunden aus Releases, Applikationsliste und Prüfer-Links übernimmt die App beim Update selbst; der Kundenname bleibt überall gültig. Ein neues Release bekommt Kontakte und Vorankündigung aus der Kartei. |
+| **Release-Rhythmus** | Pro Kunde z. B. «jeden 3. Donnerstag, Anlage 21 Tage vorher». Die App legt jeden Termin genau einmal selbst an, mit «Immer dabei»-Applikationen, Kontakten und Autopilot-Entwurf. |
+| **Release-Autopilot** | Stellt den Entwurf selbst zusammen: vom CAB genehmigte Heat-Changes im Zeitfenster seit dem letzten Release des Kunden, Applikationen «Immer dabei» ohne Eintrag, neue Updates und Versionen aus dem Server-Inventar, gelöste Incidents. Zeigt auch, was er bewusst weggelassen hat (nicht genehmigt, ohne Datum, anderer Kunde). Testnachweis und Rollback übernimmt er nie aus früheren Releases. |
+| **Nur bestätigen** | Vorschläge des Autopiloten kommen als Stapel: Enter bestätigt, E bearbeitet, S überspringt. Ein eigenes Gate hält das Go (und im einfachen Modus das Veröffentlichen) zurück, bis jeder Vorschlag von einer Person bestätigt ist; die bestätigende Person wird Autor und darf ihn nicht selbst freigeben. |
+| **Soll/Ist nach Go-Live** | Vergleicht geplante Versionen und KBs mit dem Inventar nach der Einführung: Abweichung, ungeplante Änderung, fehlt. Prüfer oder Freigeber versiegeln das Ergebnis als Nachweis (verkettet, unveränderlich); es liegt im Nachweis-Paket. |
 
 ### Schreiben und zusammenarbeiten
 

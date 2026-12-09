@@ -54,7 +54,7 @@ public static class Tips
 
         var releases = db.Query("SELECT id, name, customer, status, planned, review_result, announce, review_lesson FROM releases WHERE archived_at='' ORDER BY planned, id",
             r => new Rel(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetString(7)));
-        var freezes = CockpitApi.Freezes(db);
+        var allFreezes = db.Query("SELECT start_date, end_date, name, customer FROM freeze_windows ORDER BY start_date", r => (r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)));
         var maintenance = CalendarApi.MaintenanceDays(db, cfg);
         var written = db.Query("SELECT entry_id FROM authors WHERE user=$a", r => r.GetInt64(0), login).ToHashSet();
         var incidents = db.Query("SELECT number, status FROM heat_incidents", r => (r.GetString(0), r.GetString(1))).ToDictionary(x => x.Item1, x => x.Item2);
@@ -66,6 +66,8 @@ public static class Tips
         foreach (var r in releases)
         {
             var entries = ReleaseApi.Entries(db, r.Id);
+            var freezes = allFreezes.Where(f => f.Item4.Length == 0 || f.Item4.Equals(r.Customer, StringComparison.OrdinalIgnoreCase))
+                .Select(f => (f.Item1, f.Item2, f.Item3)).ToList();
             var approved = r.Status == Statuses.Approved;
             var hasDay = DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var day);
             var daysLeft = hasDay ? day.DayNumber - today.DayNumber : int.MaxValue;

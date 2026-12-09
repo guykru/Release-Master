@@ -56,7 +56,13 @@ public static class ReleaseApi
                     ? tx.Read("SELECT id FROM applications WHERE recurring=1 AND status='Aktiv' AND customer<>'' AND customer=$a", r => r.GetInt64(0), customer)
                     : input.AppIds.Distinct().Where(id => (long)tx.Scalar("SELECT COUNT(*) FROM applications WHERE id=$a AND customer=$b", id, customer)! > 0).ToList();
                 foreach (var a in apps) tx.Exec("INSERT INTO release_apps(release_id, app_id) VALUES($a,$b)", rid, a);
-                tx.Audit(u.Login(), "Release erstellt", $"#{rid} {name}" + (apps.Count > 0 ? $", {apps.Count} Applikationen verknüpft" : ""));
+                // Kundenkartei: Karte anlegen, falls neu; Kontakte als Empfänger und Vorankündigung des Kunden übernehmen.
+                Customers.Ensure(tx, customer);
+                var card = Customers.Find(tx, customer);
+                var contacts = Autopilot.AddContacts(tx, rid, card);
+                if (card is { Announce.Length: > 0 }) tx.Exec("UPDATE releases SET announce=$a WHERE id=$b", card.Announce, rid);
+                tx.Audit(u.Login(), "Release erstellt", $"#{rid} {name}" + (apps.Count > 0 ? $", {apps.Count} Applikationen verknüpft" : "")
+                    + (contacts > 0 ? $", {contacts} Empfänger aus der Kundenkartei" : ""));
                 return rid;
             });
             return Results.Ok(new { id });
@@ -75,7 +81,7 @@ public static class ReleaseApi
                 if ((input?.Confirm ?? "") != r.Name) return Results.BadRequest("Zur Bestätigung den Namen des Release genau eingeben.");
                 var entries = (long)tx.Scalar("SELECT COUNT(*) FROM entries WHERE release_id=$a", id)!;
                 tx.Exec("DELETE FROM comments WHERE entry_id IN (SELECT id FROM entries WHERE release_id=$a)", id);
-                foreach (var table in new[] { "authors", "recipients", "release_apps", "entry_history", "announcements", "golive_steps", "entries" })
+                foreach (var table in new[] { "authors", "recipients", "release_apps", "entry_history", "announcements", "golive_steps", "release_checks", "entries" })
                     tx.Exec($"DELETE FROM {table} WHERE release_id=$a", id);
                 tx.Exec("DELETE FROM releases WHERE id=$a", id);
                 tx.Audit(u.Login(), "Release gelöscht", $"Release #{id} «{r.Name}», Kunde {(r.Customer.Length > 0 ? r.Customer : "ohne")}, {entries} Einträge");
@@ -139,6 +145,7 @@ public static class ReleaseApi
                 var hash = Seal.Hash(prev, content);
                 var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
                     id, version, ts, user, content, hash, prev);
+                Customers.KeepLogo(tx, sid, r.Customer);
                 tx.Exec("UPDATE releases SET status=$a, version=$b, nogo_reason='' WHERE id=$c", Statuses.Approved, version, id);
                 if (exception is not null) tx.Audit(user, "Vier-Augen-Ausnahme", $"Release #{id} {version}: {exception}");
                 var noCab = entries.Where(e => e.CabExempt).ToArray();
@@ -162,6 +169,8 @@ public static class ReleaseApi
                 if (r.Status == Statuses.Approved) return Http.Fail(409, "Dieses Release ist bereits veröffentlicht. Eine neue Fassung entsteht erst nach einer Änderung.");
                 var entries = Entries(db, id);
                 if (entries.Count == 0) return Http.Fail(409, "Ein Release ohne Einträge kann nicht veröffentlicht werden.");
+                if (entries.Count(e => e.Unconfirmed) is > 0 and var open)
+                    return Http.Fail(409, $"{open} Vorschläge des Autopiloten sind noch nicht von einer Person bestätigt.");
                 var gaps = entries.Where(e => Workflow.Gaps(e).Length > 0)
                     .Select(e => $"«{(e.Title.Length > 0 ? e.Title : "ohne Titel")}»: {string.Join(", ", Workflow.Gaps(e))} fehlt").ToArray();
                 if (gaps.Length > 0) return Http.Fail(409, "Noch nicht vollständig: " + string.Join("; ", gaps));
@@ -175,6 +184,7 @@ public static class ReleaseApi
                 var hash = Seal.Hash(prev, content);
                 var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
                     id, version, ts, user, content, hash, prev);
+                Customers.KeepLogo(tx, sid, r.Customer);
                 tx.Exec("UPDATE releases SET status=$a, version=$b, nogo_reason='' WHERE id=$c", Statuses.Approved, version, id);
                 tx.Audit(user, "Release veröffentlicht (einfacher Modus)", $"Release #{id} {version}, Fassung #{sid}, Prüfwert {hash}");
                 return Results.Ok(new { id = sid, version, hash });
@@ -218,7 +228,8 @@ public static class ReleaseApi
         {
             var s = db.Query("SELECT content, hash, version FROM seals WHERE id=$a", x => (Content: x.GetString(0), Hash: x.GetString(1), Version: x.GetString(2)), id).FirstOrDefault();
             if (s.Content is null) return Results.NotFound();
-            return PdfFile(Seal.Parse(s.Content), s.Hash, s.Version, fassung, false);
+            var sealedRel = Seal.Parse(s.Content);
+            return PdfFile(sealedRel, s.Hash, s.Version, fassung, false, Customers.SealLogo(db, id));
         });
 
         // PDF eines Release, jederzeit: die zuletzt veröffentlichte Fassung, sonst ein Entwurf mit Wasserzeichen.
@@ -226,7 +237,8 @@ public static class ReleaseApi
         {
             var n = Notes(db, id);
             if (n is null) return Results.NotFound();
-            return PdfFile(n.Value.Release, n.Value.Hash, n.Value.Release.Version, fassung, n.Value.Draft);
+            return PdfFile(n.Value.Release, n.Value.Hash, n.Value.Release.Version, fassung, n.Value.Draft,
+                n.Value.SealId is { } sid && !n.Value.Draft ? Customers.SealLogo(db, sid) : Customers.Logo(db, n.Value.Release.Customer));
         });
 
         // Daten für die Ansicht «Fertige Release Notes».
@@ -302,11 +314,11 @@ public static class ReleaseApi
         return (draft, "", null, true);
     }
 
-    private static IResult PdfFile(SealedRelease r, string hash, string version, string? fassung, bool draft)
+    private static IResult PdfFile(SealedRelease r, string hash, string version, string? fassung, bool draft, byte[]? logo)
     {
         var aud = PdfArchive.NormAudience(fassung);
         var suffix = (aud == "voll" ? "" : "-" + aud) + (draft ? "-Entwurf" : "");
         var name = string.Concat($"ReleaseNotes-{r.Name}-{version}{suffix}".Select(c => char.IsLetterOrDigit(c) || c is '-' or '.' ? c : '_'));
-        return Results.File(PdfArchive.Render(r, hash, aud, draft), "application/pdf", name + ".pdf");
+        return Results.File(PdfArchive.Render(r, hash, aud, draft, logo), "application/pdf", name + ".pdf");
     }
 }

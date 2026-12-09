@@ -73,6 +73,7 @@ public static class Apps
             .Concat([ExtraJson(extra), origin, DateTime.UtcNow.ToString("o"), user]).ToArray();
         var names = string.Join(", ", cols) + ", extra, origin, updated_at, updated_by";
         var ps = string.Join(", ", values.Select((_, i) => "$" + (char)('a' + i)));
+        Customers.Ensure(tx, f.GetValueOrDefault("customer", ""));
         return tx.Insert($"INSERT INTO applications({names}) VALUES({ps})", values);
     }
 
@@ -81,6 +82,7 @@ public static class Apps
         var cols = Fields.Select(x => x.Column).ToArray();
         var values = cols.Select(c => (object)f.GetValueOrDefault(c, "").Trim()).Concat([ExtraJson(extra), origin, DateTime.UtcNow.ToString("o"), user, id]).ToArray();
         var sets = string.Join(", ", cols.Concat(["extra", "origin", "updated_at", "updated_by"]).Select((c, i) => $"{c}=${(char)('a' + i)}"));
+        Customers.Ensure(tx, f.GetValueOrDefault("customer", ""));
         tx.Exec($"UPDATE applications SET {sets} WHERE id=${(char)('a' + values.Length - 1)}", values);
     }
 }

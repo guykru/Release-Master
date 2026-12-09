@@ -15,7 +15,7 @@ public static class InventoryApi
 {
     public static void Map(WebApplication app)
     {
-        app.MapPost("/api/apps/inventory/read", async (string? name, string? customer, HttpContext ctx, Db db) =>
+        app.MapPost("/api/apps/inventory/read", async (string? name, string? customer, ClaimsPrincipal u, HttpContext ctx, Db db) =>
         {
             if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f) f.MaxRequestBodySize = AdminApi.ImportMaxBytes;
             using var ms = new MemoryStream();
@@ -30,6 +30,14 @@ public static class InventoryApi
                 var release = found.Count > 0 ? found[0] : null;
                 var cust = !string.IsNullOrWhiteSpace(customer) ? customer.Trim() : release?.customer ?? "";
                 var result = Compute(db, inv, cust);
+                // Stand des Servers merken (gleiche Datei nur einmal): Grundlage für Autopilot und Soll/Ist nach dem Go-Live.
+                // Nur für Kunden, die es gibt (Kartei, Releases oder Applikationen), damit freie Namen keine Daten anhäufen.
+                Customers.Sync(db);
+                if (cust.Length > 0 && cust.Length <= Limits.Name && Customers.Find(db, cust) is not null)
+                {
+                    var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(ms.ToArray()));
+                    db.Write(tx => { return Autopilot.SaveSnapshot(tx, cust, inv, Path.GetFileName(name ?? "inventar.json"), sha, u.Login()); });
+                }
                 return Results.Ok(new
                 {
                     file = Path.GetFileName(name ?? ""), computer = inv.Computer, timestamp = inv.Timestamp, releaseName = inv.Release, release,

@@ -50,7 +50,12 @@ public static class MyDayApi
 
             if (!approved)
             {
-                foreach (var e in entries)
+                // Vorschläge des Autopiloten: ein Stapel pro Release, zum Bestätigen mit einem Klick pro Eintrag.
+                var unconfirmed = entries.Count(e => e.Unconfirmed);
+                if (unconfirmed > 0 && author)
+                    list.Add(new("bestaetigen", r.Id, r.Name, null, r.Name,
+                        unconfirmed == 1 ? "1 Vorschlag des Autopiloten wartet auf Ihre Bestätigung." : $"{unconfirmed} Vorschläge des Autopiloten warten auf Ihre Bestätigung.", "#/bestaetigen/" + r.Id));
+                foreach (var e in entries.Where(e => !e.Unconfirmed))
                 {
                     var gaps = Completeness.Gaps(e);
                     if (e.Status == Statuses.Draft && author && Mine(e, written))
@@ -71,6 +76,9 @@ public static class MyDayApi
                 list.Add(new("verteilen", r.Id, r.Name, null, r.Name, "Go ist erteilt. Jetzt an die Empfänger schicken.", "#/verteilen/" + r.Id));
             var live = LiveApi.StateOf(db, r.Id).Live;
             var liveDone = live is LiveApi.Done or LiveApi.RolledBack || Lifecycle.LiveDone(r.Planned, today);
+            if (liveDone && author && db.Query("SELECT COUNT(*) FROM release_checks WHERE release_id=$a", x => x.GetInt64(0), r.Id).Single() == 0
+                && r.Planned.CompareTo(today.AddDays(-30).ToString("yyyy-MM-dd")) >= 0)
+                list.Add(new("sollist", r.Id, r.Name, null, r.Name, "Inventar nach dem Go-Live einlesen und mit dem Release vergleichen.", "#/sollist/" + r.Id));
             if (liveDone && r.Review.Length == 0 && (author || Is(Roles.Approver)))
                 list.Add(new("nachbetrachtung", r.Id, r.Name, null, r.Name, "Drei kurze Fragen, danach lässt es sich archivieren.", "#/release/" + r.Id));
         }

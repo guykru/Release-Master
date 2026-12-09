@@ -138,11 +138,13 @@ const AREAS = [
     ['board', 'Board', () => '#/board/' + currentRelease, () => !simple()],
     ['verteilen', 'Verteilen', () => '#/verteilen/' + currentRelease, () => canWork() && !simple()],
     ['golive', 'Go-Live', () => '#/golive/' + currentRelease, () => canWork() && !simple()],
+    ['sollist', 'Soll/Ist', () => '#/sollist/' + currentRelease, () => canWork() && !simple()],
     ['pruefer', 'Prüfer-Modus', () => '#/pruefer/' + currentRelease, () => !simple()]] },
   { key: 'kalender', label: 'Kalender', icon: 'calendar', href: () => '#/kalender', tabs: [
     ['kalender', 'Kalender', () => '#/kalender'],
     ['#/zeitleiste', 'Zeitleiste', () => '#/zeitleiste']] },
   { key: 'bibliothek', label: 'Bibliothek', icon: 'apps', href: () => '#/applikationen', also: ['#/import'], tabs: [
+    ['kunden', 'Kunden', () => '#/kunden'],
     ['applikationen', 'Applikationen', () => '#/applikationen'],
     ['listen', 'Listen', () => '#/listen'],
     ['heat', 'Heat', () => '#/heat'],
@@ -219,6 +221,10 @@ const routes = [
   [/^#\/verteilen\/(\d+)$/, 'verteilen', distributePage],
   [/^#\/golive\/(\d+)$/, 'golive', goLivePage],
   [/^#\/pruefer\/(\d+)$/, 'pruefer', auditorPage],
+  [/^#\/autopilot\/(\d+)$/, 'cockpit', autopilotPage],
+  [/^#\/bestaetigen\/(\d+)$/, 'cockpit', confirmPage],
+  [/^#\/sollist\/(\d+)$/, 'sollist', verifyPage],
+  [/^#\/kunden(?:\/(\d+))?$/, 'kunden', customersPage],
   [/^#\/applikationen$/, 'applikationen', () => appsPage()],
   [/^#\/applikationen\/import$/, 'applikationen', appImportPage],
   [/^#\/applikationen\/inventar$/, 'applikationen', inventoryPage],
@@ -247,7 +253,7 @@ async function route() {
     const m = hash.match(re);
     if (m) {
       const args = m.slice(1).map(x => x === undefined ? undefined : Number(x));
-      const rid = ['cockpit', 'board', 'verteilen', 'golive', 'pruefer'].includes(active) && !/eintrag/.test(hash) ? args[0] : null;
+      const rid = ['cockpit', 'board', 'verteilen', 'golive', 'pruefer', 'sollist'].includes(active) && !/eintrag/.test(hash) ? args[0] : null;
       if (rid && rid !== (currentReleaseInfo && currentReleaseInfo.id)) { try { setCurrentRelease((await api('/api/releases/' + rid)).release); } catch { /* still */ } }
       else if (!currentReleaseInfo && currentRelease) { try { setCurrentRelease((await api('/api/releases/' + currentRelease)).release); } catch { currentRelease = null; localStorage.removeItem('rm-release'); } }
       renderTop(active);
@@ -387,7 +393,7 @@ async function overview() {
   const form = can('Autor') ? h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); const f = new FormData(ev.target);
     try { const body = { name: f.get('name'), customer: f.get('customer'), planned: f.get('planned') };
       if (custApps.length) body.appIds = f.getAll('app').map(Number);
-      const r = await api('/api/releases', 'POST', body); location.hash = '#/board/' + r.id; } catch (e) { fail(e); } } },
+      const r = await api('/api/releases', 'POST', body); location.hash = (simple() ? '#/board/' : '#/autopilot/') + r.id; } catch (e) { fail(e); } } },
     h('div', { class: 'row end' },
       h('div', { class: 'grow' }, field('Neues Release', h('input', { name: 'name', placeholder: 'z. B. Kernbankenplattform 2027.01', required: true }))),
       h('div', { class: 'grow' }, field('Kunde', h('input', { name: 'customer', placeholder: 'z. B. Musterbank AG', oninput: loadApps, onchange: loadApps }))),
@@ -414,9 +420,10 @@ async function overview() {
 
 /** «Mein Tag»: Aufgaben nach Art gebündelt, je eine Kachel mit einem Knopf zur ersten Stelle. Darunter alle Aufgaben als Liste. */
 const TASK_KINDS = {
+  bestaetigen: ['Vorschläge bestätigen', 'Bestätigen'],
   pruefen: ['Einträge prüfen', 'Prüfung starten'], ergaenzen: ['Angaben ergänzen', 'Ergänzen'], einreichen: ['Zur Prüfung geben', 'Öffnen'],
   go: ['Go erteilen', 'Zum Cockpit'], verteilen: ['Verteilen', 'Jetzt verteilen'], nachbetrachtung: ['Nachbetrachtung', 'Ausfüllen'],
-  veroeffentlichen: ['Veröffentlichen', 'Zum Release'],
+  veroeffentlichen: ['Veröffentlichen', 'Zum Release'], sollist: ['Soll/Ist prüfen', 'Vergleichen'],
 };
 function myDay(tasks) {
   if (!tasks.length) return null;
@@ -700,7 +707,7 @@ async function entryPage(eid) {
   };
   Object.values(inp).forEach(i => i.addEventListener('input', refresh));
   const persist = async () => {
-    const body = Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, v.value])); body.rev = e.rev;
+    const body = Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, v.value])); body.rev = e.rev; if (e.origin && !e.confirmedAt) body.confirm = true;
     if (cabShown) {
       if (cabOn.checked && !cabWhy.value.trim()) { toast('Bitte begründen, warum der Eintrag ohne CAB-Freigabe ins Release darf.', 'bad'); cabWhy.focus(); return false; }
       body.cabException = cabOn.checked ? cabWhy.value.trim() : '';
@@ -834,6 +841,8 @@ async function entryPage(eid) {
     const comCount = h('span', { class: 'muted' });
     setPage(head('Release ' + rel.name + ' · ' + (e.reference ? 'Heat ' + e.reference + ' · ' : '') + e.status, e.title || 'Neuer Eintrag', null, mainBox),
       progress, lockMsg,
+      e.origin ? h('div', { class: 'msg ' + (e.confirmedAt ? 'info' : 'warn'), role: 'status' }, h('strong', { text: 'Vom Autopiloten: ' }), e.origin + '. ',
+        e.confirmedAt ? 'Bestätigt von ' + e.confirmedBy + ' am ' + dt(e.confirmedAt) + '.' : 'Noch nicht bestätigt. Speichern gilt als Bestätigung.') : null,
       h('div', { class: 'two' }, form,
         h('aside', { class: 'stack' },
           h('div', { class: 'card stack' }, h('h2', { id: 'checktitle' }), checks, helpP('Speichern geht jederzeit. Weiter geht es, sobald alles da ist.')),
@@ -1033,7 +1042,8 @@ async function cockpitPage(rid) {
   const maxRisk = (x) => ({ Hoch: 'w4', Mittel: 'w2', Niedrig: 'w1' })[x] || 'w0';
   const activeGates = c.gates.filter(g => g.active);
   const GATE_SHORT = { 'Alle Einträge vollständig': 'Vollständig', 'Rollback getestet bei hohem Risiko': 'Rollback', 'Vier-Augen-Freigabe aller Einträge': 'Vier-Augen',
-    'Kein Konflikt mit Freeze-Fenster': 'Freeze', 'Heat-Changes vom CAB genehmigt': 'CAB', 'Texte für alle Zielgruppen': 'Zielgruppen' };
+    'Kein Konflikt mit Freeze-Fenster': 'Freeze', 'Heat-Changes vom CAB genehmigt': 'CAB', 'Texte für alle Zielgruppen': 'Zielgruppen',
+    'Vorschläge des Autopiloten bestätigt': 'Autopilot' };
   let onlyOpen = false;
   const gateBtn = h('button', { type: 'button', class: 'btn s', text: 'Gates im Detail', onclick: () => { gateBox.hidden = !gateBox.hidden; gateBtn.textContent = gateBox.hidden ? 'Gates im Detail' : 'Gates zuklappen'; } });
   const onlyOpenBtn = h('button', { type: 'button', class: 'btn s', text: 'Nur mit offenen Punkten', 'aria-pressed': 'false', onclick: () => {
@@ -1056,6 +1066,7 @@ async function cockpitPage(rid) {
     r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
       c.sent ? c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Nächster Schritt: verteilen.') : null,
     msg, nogoForm,
+    autopilotBanner(rid, r, detail),
     r.status !== 'Freigegeben' ? assistCard(rid) : null,
     c.live.live === 'Läuft' ? h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Go-Live läuft. ' }), 'Seit ' + dt(c.live.startedAt) + '. ', h('a', { href: '#/golive/' + rid, text: 'Zum Ablauf' })) : null,
     c.live.live === 'Zurückgerollt' ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'Zurückgerollt. ' }), c.live.rollbackReason) : null,
@@ -1155,7 +1166,7 @@ async function calendarPage(year, month) {
       h('aside', { class: 'stack' },
         h('section', { class: 'card stack' }, h('h2', { text: 'Einführung prüfen oder verschieben' }), field('Release', relSel), field('Datum', date), checks),
         h('section', { class: 'card stack' }, h('h2', { text: 'Freeze-Fenster' }),
-          freezes.length ? h('ul', { class: 'plain' }, ...freezes.map(f => h('li', { class: 'row' }, h('span', { class: 'grow', text: f.name + ': ' + dateCh(f.start) + ' bis ' + dateCh(f.end) }),
+          freezes.length ? h('ul', { class: 'plain' }, ...freezes.map(f => h('li', { class: 'row' }, h('span', { class: 'grow', text: f.name + ': ' + dateCh(f.start) + ' bis ' + dateCh(f.end) + (f.customer ? ' (nur ' + f.customer + ')' : '') }),
             admin ? h('button', { type: 'button', class: 'btn s', text: 'Entfernen', onclick: async () => { try { await api('/api/freezes/' + f.id, 'DELETE'); calendarPage(y, m); } catch (e) { fail(e); } } }) : null)))
             : h('p', { class: 'muted', text: 'Keine Freeze-Fenster erfasst.' }),
           admin ? h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
@@ -3685,6 +3696,274 @@ function helpPage() {
         h('div', { class: 'card' }, h('h2', { text: 'Häufige Fragen' }), ...faq.map(([q, a], i) => h('details', { open: i === 0 }, h('summary', { text: q }), h('p', { text: a })))),
         h('div', { class: 'card' }, h('h2', { text: 'Rollen' }), h('p', { text: 'Leser sehen alles und kommentieren. Autoren erfassen Einträge. Prüfer geben Einträge auf dem Board frei. Freigeber erteilen das Go für das ganze Release als zweite Person. Administratoren verwalten Einstellungen und Benutzer. Eine Person kann mehrere Rollen haben.' })),
         h('p', { class: 'muted', text: 'Sie sind angemeldet als ' + me.display + ' mit den Rollen ' + (me.roles.join(', ') || 'keine') + '.' }))));
+}
+
+// ---------- Autopilot, Nur bestätigen, Soll/Ist, Kundenkartei ----------
+
+/** Im Cockpit: wartende Vorschläge des Autopiloten oder der Weg zum Autopiloten. */
+function autopilotBanner(rid, r, detail) {
+  if (!canWork()) return null;
+  const open = detail.entries.filter(e => e.origin && !e.confirmedAt).length;
+  if (open) return h('div', { class: 'msg warn row', role: 'status' },
+    h('span', { class: 'grow' }, h('strong', { text: open === 1 ? '1 Vorschlag des Autopiloten wartet. ' : open + ' Vorschläge des Autopiloten warten. ' }), 'Ein Klick pro Eintrag; vor dem Go nötig.'),
+    link('#/bestaetigen/' + rid, 'Nur bestätigen', true));
+  if (r.status === 'Freigegeben' || !can('Autor')) return null;
+  return h('section', { class: 'card apstrip row' },
+    h('div', { class: 'grow stack tight' }, h('strong', { text: 'Autopilot' }),
+      h('span', { class: 'muted', text: 'Stellt den Entwurf aus genehmigten Heat-Changes, «Immer dabei», Inventar und gelösten Incidents zusammen. Sie bestätigen nur noch.' })),
+    link('#/autopilot/' + rid, 'Autopilot öffnen'));
+}
+
+const AP_SOURCES = [['Heat-Change', 'CAB genehmigt, geplant im Zeitfenster, Kunde passt.'], ['Immer dabei', 'Applikationen «Immer dabei» ohne Eintrag, Text vom letzten Mal.'],
+  ['Inventar', 'Neue Windows-Updates und Versionen seit dem letzten Stand der Server.'], ['Gelöster Incident', 'Im Zeitfenster gelöst, die Lösung nennt ein Release oder Update.']];
+
+async function autopilotPage(rid) {
+  const [p, d] = await Promise.all([api('/api/releases/' + rid + '/autopilot'), api('/api/releases/' + rid)]);
+  const r = d.release;
+  const chosen = new Set(p.proposals.map(x => x.key));
+  const btn = h('button', { type: 'button', class: 'btn p' });
+  const upd = () => { btn.textContent = chosen.size === 1 ? '1 Vorschlag übernehmen' : chosen.size + ' Vorschläge übernehmen'; btn.disabled = !chosen.size || !can('Autor') || r.status === 'Freigegeben'; };
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try { const res = await api('/api/releases/' + rid + '/autopilot', 'POST', { keys: [...chosen] });
+      toast(res.created.length === 1 ? '1 Eintrag angelegt. Jetzt bestätigen.' : res.created.length + ' Einträge angelegt. Jetzt bestätigen.');
+      location.hash = '#/bestaetigen/' + rid; } catch (e) { fail(e); upd(); } };
+  upd();
+  const count = (s) => p.proposals.filter(x => x.source === s).length;
+  const complete = p.proposals.filter(x => x.complete).length;
+  setPage(
+    head('Autopilot · ' + (r.customer || 'Ohne Kunde'), r.name, 'Zeitfenster ' + dateCh(p.from) + ' bis ' + dateCh(p.to) + (p.lastRun ? ' · zuletzt übernommen ' + dt(p.lastRun) : ''),
+      link('#/release/' + rid, 'Zum Cockpit')),
+    h('div', { class: 'srcgrid' }, ...AP_SOURCES.map(([s, how]) => h('div', { class: 'card srctile' },
+      h('div', { class: 'row' }, h('span', { class: 'grow muted', text: s }), h('span', { class: 'n', text: String(count(s)) })), h('p', { class: 'help', text: how })))),
+    p.proposals.length ? h('section', { class: 'card stack' },
+      h('div', { class: 'apsum row' },
+        h('div', { class: 'grow stack tight' },
+          h('strong', { text: 'Entwurf mit ' + p.proposals.length + (p.proposals.length === 1 ? ' Eintrag' : ' Einträgen') + ' ist bereit. ' + complete + ' vollständig, ' + (p.proposals.length - complete) + ' brauchen Sie.' }),
+          h('span', { text: 'Jede Zeile nennt ihre Quelle. Nichts davon ist freigegeben; jeder Eintrag wartet auf Ihre Bestätigung.' })),
+        btn),
+      h('ul', { class: 'aplist' }, ...p.proposals.map(x => h('li', null, h('label', { class: 'checkline' },
+        h('input', { type: 'checkbox', checked: true, onchange: ev => { if (ev.target.checked) chosen.add(x.key); else chosen.delete(x.key); upd(); } }),
+        h('div', { class: 'grow' }, h('strong', { text: x.title }), h('div', { class: 'muted', text: x.detail })),
+        pill(x.source, 'tgt'), x.complete ? pill('vollständig', 'ok') : pill('fehlt: ' + x.open.join(', '), 'warn')))))) :
+      note(p.lastRun ? 'Nichts Neues gefunden. Alles aus dem Zeitfenster steht schon in einem Release.' : 'Im Zeitfenster gibt es nichts vorzuschlagen.', 'info'),
+    p.notes.length ? h('section', { class: 'card stack' }, h('h2', { class: 'mt0', text: 'Bewusst nicht vorgeschlagen' }),
+      h('ul', { class: 'plain' }, ...p.notes.map(n => h('li', { class: 'muted', text: n })))) : null,
+    h('p', { class: 'muted', text: 'Der Autopilot arbeitet nur mit Regeln, ohne KI und ohne Daten nach aussen. Testnachweis und Rollback übernimmt er nie aus früheren Releases. Das Zeitfenster reicht vom Tag nach dem vorherigen Release desselben Kunden bis zur Einführung.' }));
+}
+
+/** «Nur bestätigen»: eine Karte, eine Frage, Enter. */
+async function confirmPage(rid) {
+  const d = await api('/api/releases/' + rid);
+  const r = d.release;
+  let data = await api('/api/releases/' + rid + '/confirm');
+  let idx = 0;
+  const box = h('div', { class: 'stack' });
+  const bar = h('span', { class: 'fill' });
+  const label = h('span', { class: 'kicker' });
+  const busy = { on: false };
+  const draw = () => {
+    const cards = data.cards;
+    const done = data.total - cards.length;
+    bar.style.width = (data.total ? Math.round(100 * done / data.total) : 100) + '%';
+    if (!cards.length) {
+      label.textContent = 'Nur bestätigen · fertig';
+      box.replaceChildren(h('div', { class: 'msg ok row', role: 'status' },
+        h('strong', { class: 'grow', text: data.total ? 'Alle ' + data.total + ' Vorschläge sind bestätigt. Weiter mit der Prüfung durch eine zweite Person.' : 'Keine Vorschläge des Autopiloten in diesem Release.' }),
+        link('#/board/' + rid, 'Zum Board'), link('#/release/' + rid, 'Zum Cockpit')));
+      return;
+    }
+    if (idx >= cards.length) {
+      label.textContent = 'Nur bestätigen · ' + cards.length + ' übersprungen';
+      box.replaceChildren(h('div', { class: 'msg info row', role: 'status' }, h('span', { class: 'grow', text: cards.length + (cards.length === 1 ? ' Vorschlag ist' : ' Vorschläge sind') + ' für später zurückgestellt.' }),
+        h('button', { type: 'button', class: 'btn', text: 'Nochmals zeigen', onclick: () => { idx = 0; draw(); } })));
+      return;
+    }
+    const c = cards[idx];
+    label.textContent = 'Nur bestätigen · ' + (idx + 1) + ' von ' + cards.length;
+    box.replaceChildren(h('section', { class: 'card confirmcard', 'aria-live': 'polite' },
+      h('div', { class: 'grow stack' },
+        h('div', { class: 'row' }, c.reference ? pill(c.reference, 'tgt') : null, h('span', { class: 'muted', text: c.impact })),
+        h('h2', { class: 'mt0', text: c.title }),
+        h('p', { class: 'muted', text: 'Quelle: ' + c.origin }),
+        c.description ? h('p', { class: 'help', text: c.description.length > 280 ? c.description.slice(0, 280) + ' …' : c.description }) : null,
+        h('dl', { class: 'kv' }, ...c.fields.flatMap(f => [h('dt', { text: f.k }), h('dd', { class: f.missing ? 'miss' : '', text: f.v || 'fehlt' })])),
+        ...c.questions.map(q => h('div', { class: 'msg warn', text: q }))),
+      h('div', { class: 'stack confirmbtns' },
+        h('button', { type: 'button', class: 'btn p', onclick: ok }, 'Stimmt', h('kbd', { text: 'Enter' })),
+        h('a', { class: 'btn', href: '#/eintrag/' + c.id }, 'Ändern', h('kbd', { text: 'E' })),
+        h('button', { type: 'button', class: 'btn', onclick: later }, 'Später', h('kbd', { text: 'S' })))));
+  };
+  async function ok() {
+    const c = data.cards[idx]; if (!c || busy.on) return;
+    busy.on = true;
+    try { await api('/api/entries/' + c.id + '/confirm', 'POST', { rev: c.rev, accept: c.proposals.map(p => p.field) });
+      data = await api('/api/releases/' + rid + '/confirm');
+      // Übersprungene bleiben hinten: die Position zeigt auf den nächsten offenen.
+      if (idx > data.cards.length) idx = data.cards.length;
+      draw(); } catch (e) { fail(e); } finally { busy.on = false; }
+  }
+  function later() { idx++; draw(); }
+  const onKey = (ev) => {
+    if (ev.target.closest && ev.target.closest('input, textarea, select, button, a, summary, [role=button], [contenteditable]')) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.repeat || document.querySelector('.pal, dialog[open]')) return;
+    const c = data.cards[idx]; if (!c) return;
+    if (ev.key === 'Enter') { ev.preventDefault(); ok(); }
+    else if (ev.key === 'e' || ev.key === 'E') { ev.preventDefault(); location.hash = '#/eintrag/' + c.id; }
+    else if (ev.key === 's' || ev.key === 'S') { ev.preventDefault(); later(); }
+  };
+  // Wer während des Ladens weitergeklickt hat, bekommt keine Tastenkürzel auf der neuen Seite.
+  if (location.hash !== '#/bestaetigen/' + rid) return;
+  document.addEventListener('keydown', onKey);
+  cleanup.push(() => document.removeEventListener('keydown', onKey));
+  setPage(head('Release ' + r.name + ' · ' + (r.customer || 'Ohne Kunde'), 'Vorschläge bestätigen', 'Was der Autopilot nicht sicher weiss, kommt hier als Frage. «Stimmt» übernimmt auch die angezeigten Vorschläge für leere Felder.',
+      link('#/release/' + rid, 'Zum Cockpit')),
+    h('div', { class: 'row' }, label, h('span', { class: 'grow' }), h('span', { class: 'help', text: 'Tasten: Enter stimmt · E ändern · S später' })),
+    h('span', { class: 'bar big' }, bar), box);
+  draw();
+}
+
+const VERIFY_RESULT = { ok: ['✓ wie geplant', 'ok'], deviation: ['Abweichung', 'warn'], missing: ['fehlt', 'bad'], unplanned: ['Ungeplant', 'bad'], info: ['Hinweis', ''] };
+
+/** Soll/Ist nach dem Go-Live: Inventar gegen das versiegelte Release. */
+async function verifyPage(rid) {
+  const [v, d] = await Promise.all([api('/api/releases/' + rid + '/verify'), api('/api/releases/' + rid)]);
+  const r = d.release, res = v.result;
+  const status = h('div');
+  const file = h('input', { type: 'file', accept: '.json,.txt', 'aria-label': 'Inventar-Datei auswählen' });
+  file.addEventListener('change', async () => {
+    const f = file.files[0]; if (!f) return;
+    status.replaceChildren(note('Datei wird gelesen …', 'info'));
+    try { await api('/api/releases/' + rid + '/verify/read?name=' + encodeURIComponent(f.name), 'POST', undefined, f); toast(f.name + ' eingelesen.'); verifyPage(rid); }
+    catch (e) { status.replaceChildren(note(f.name + ': ' + e.message, 'bad')); }
+  });
+  const sealed = d.seals.length > 0;
+  const seal = h('button', { type: 'button', class: 'btn p', text: 'Als Nachweis versiegeln', disabled: !sealed || !res.servers.length || !can('Autor'),
+    title: !sealed ? 'Erst nach dem Go (versiegelte Fassung)' : !res.servers.length ? 'Zuerst Inventar nach dem Go-Live einlesen' : '',
+    onclick: async () => { try { const s = await api('/api/releases/' + rid + '/verify/seal', 'POST'); toast('Soll/Ist versiegelt, Prüfwert ' + s.hash.slice(0, 12) + '…'); verifyPage(rid); } catch (e) { fail(e); } } });
+  setPage(
+    head('Soll/Ist nach dem Go-Live · ' + (r.customer || 'Ohne Kunde'), r.name, 'Vergleicht das Release mit dem Inventar der Server ab dem ' + dateCh(res.since) + '.', link('#/release/' + rid, 'Zum Cockpit')),
+    h('section', { class: 'card stack' },
+      h('div', { class: 'row wrap' }, h('strong', { class: 'grow', text: res.summary }), seal),
+      res.rows.length ? h('div', { class: 'scroll' }, h('table', null,
+        h('thead', null, h('tr', null, ...['Applikation / Update', 'Soll laut Release', 'Ist laut Inventar', 'Ergebnis'].map(t => h('th', { scope: 'col', text: t })))),
+        h('tbody', null, ...res.rows.map(x => h('tr', null, h('td', null, h('strong', { text: x.name })), h('td', { text: x.soll }), h('td', { text: x.ist }),
+          h('td', null, pill(x.result === 'info' ? (x.detail || 'Hinweis') : (VERIFY_RESULT[x.result] || [x.result])[0], (VERIFY_RESULT[x.result] || ['', ''])[1]),
+            x.result !== 'info' && x.result !== 'ok' && x.detail ? h('div', { class: 'muted', text: x.detail }) : null))))))
+        : h('p', { class: 'muted', text: 'Das Release nennt noch keine Applikation und kein Windows-Update.' }),
+      h('p', { class: 'help', text: 'Soll: verknüpfte Applikationen und was die Einträge nennen, mit Zielversion, wenn ein Eintrag sie angibt («8.4.2 → 8.5.0»). Ist: neuestes Inventar jedes Servers ab dem Einführungstag. Mit einem Stand von vorher erkennt der Abgleich auch Änderungen, die in keinem Release stehen.' })),
+    h('section', { class: 'card stack' }, h('h2', { class: 'mt0', text: 'Inventar nach dem Go-Live' }),
+      res.servers.length ? h('ul', { class: 'plain' }, ...res.servers.map(s => h('li', null, h('strong', { text: s.computer || s.file }), h('span', { class: 'muted', text: ' · ' + s.role + ' · ' + s.day + ' · ' + s.file })))) :
+        h('p', { class: 'muted', text: 'Noch kein Inventar dieses Kunden ab dem Einführungstag.' }),
+      can('Autor') ? h('div', { class: 'dropzone' }, field('Inventar-Datei (JSON aus dem Inventar-Skript) hinzufügen', file)) : null, status),
+    v.sealedChecks.length ? h('section', { class: 'card stack' }, h('h2', { class: 'mt0', text: 'Versiegelte Abgleiche' }),
+      h('ul', { class: 'plain' }, ...v.sealedChecks.map(c => h('li', null, h('strong', { text: dt(c.ts) + ' · ' + c.user }), h('div', { class: 'muted', text: c.summary + ' · Prüfwert ' + c.hash.slice(0, 16) + '…' }))))) : null);
+}
+
+// Kundenkartei
+const WEEKDAYS = ['', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+const NTHS = [['', 'kein Rhythmus'], ['1', '1.'], ['2', '2.'], ['3', '3.'], ['4', '4.'], ['5', 'letzten']];
+
+async function customersPage(id) {
+  const list = await api('/api/customers');
+  const sel = id || (list[0] && list[0].id);
+  const nav = h('ul', { class: 'custlist' }, ...list.map(c => h('li', null, h('a', { class: 'custrow' + (c.id === sel ? ' on' : ''), href: '#/kunden/' + c.id, 'aria-current': c.id === sel ? 'page' : null },
+    h('strong', { text: c.name }), h('span', { class: 'muted', text: c.open + ' offen · ' + c.apps + ' Apps' + (c.hasRhythm ? ' · Rhythmus' : '') })))));
+  const add = can('Autor') ? h('form', { class: 'row', onsubmit: async ev => { ev.preventDefault();
+    try { const r = await api('/api/customers', 'POST', { name: ev.target.elements.name.value }); location.hash = '#/kunden/' + r.id; } catch (e) { fail(e); } } },
+    h('input', { name: 'name', placeholder: 'Neuer Kunde', 'aria-label': 'Name des neuen Kunden', required: true, class: 'grow' }), h('button', { class: 'btn s', text: 'Anlegen' })) : null;
+  const detail = sel ? await customerDetail(sel) : h('div', { class: 'card' }, note('Noch keine Kunden. Kunden entstehen auch von selbst, sobald ein Release oder eine Applikation einen Kunden nennt.', 'info'));
+  setPage(head('Bibliothek', 'Kundenkartei', 'Alles zu einem Kunden auf einer Karte: Kontakte, Freeze-Fenster, Rhythmus, feste Applikationen, Heat-Zuordnung, Logo und Prüfer-Zugang.'),
+    h('div', { class: 'custgrid' }, h('aside', { class: 'card stack' }, nav, add), detail));
+}
+
+async function customerDetail(id) {
+  const c = await api('/api/customers/' + id);
+  const s = c.summary;
+  const reload = () => customersPage(id);
+  const author = can('Autor');
+  // Stammdaten und Rhythmus
+  const f = h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); const e = ev.target.elements;
+    try { await api('/api/customers/' + id, 'PUT', { shortName: e.shortName.value, heatNames: e.heatNames.value, notes: e.notes.value,
+      rhythmNth: Number(e.nth.value || 0), rhythmWeekday: e.nth.value ? Number(e.wd.value || 0) : 0, rhythmLead: Number(e.lead.value || 21),
+      announce: [...ev.target.querySelectorAll('input[name=ann]:checked')].map(x => Number(x.value)) });
+      toast('Kundenkartei gespeichert.'); reload(); } catch (err) { fail(err); } } },
+    h('div', { class: 'row wrap' },
+      h('div', { class: 'grow' }, field('Kurzname (für Release-Namen)', h('input', { name: 'shortName', value: s.shortName, placeholder: s.name.replace(/\s+(AG|SA|GmbH)$/i, '') }))),
+      h('div', { class: 'grow' }, field('So heisst der Kunde in Heat (mit Komma trennen)', h('input', { name: 'heatNames', value: c.heatNames, placeholder: 'z. B. MUBA, Musterbank' })))),
+    h('fieldset', { class: 'stack tight plainset' }, h('legend', { class: 'kicker', text: 'Release-Rhythmus' }),
+      h('div', { class: 'row wrap' }, h('span', { text: 'Jeden' }),
+        h('select', { name: 'nth', 'aria-label': 'Woche im Monat' }, ...NTHS.map(([v, t]) => h('option', { value: v, text: t, selected: String(c.rhythmNth || '') === v }))),
+        h('select', { name: 'wd', 'aria-label': 'Wochentag' }, ...WEEKDAYS.map((t, i) => h('option', { value: i ? String(i) : '', text: t || 'Wochentag', selected: c.rhythmWeekday === i && i > 0 }))),
+        h('span', { text: 'im Monat, Release' }), h('input', { name: 'lead', type: 'number', min: '1', max: '90', value: String(c.rhythmLead || 21), class: 'num', 'aria-label': 'Vorlauf in Tagen' }),
+        h('span', { text: 'Tage vorher anlegen.' })),
+      h('p', { class: 'help', text: s.hasRhythm ? 'Nächste Termine: ' + c.upcoming.map(dateCh).join(', ') + '. Das nächste Release legt der Autopilot am ' + dateCh(s.createOn) + ' an und stellt den Entwurf zusammen.' : 'Mit Rhythmus legt die App jedes Release selbst an, verknüpft «Immer dabei», übernimmt die Kontakte und startet den Autopiloten.' }),
+      h('div', { class: 'row wrap' }, h('span', { text: 'Vorankündigung an die Empfänger:' }), ...c.announceChoices.map(n => h('label', { class: 'checkline' },
+        h('input', { type: 'checkbox', name: 'ann', value: String(n), checked: c.announce.includes(n) }), n + (n === 1 ? ' Tag vorher' : ' Tage vorher'))))),
+    field('Notizen', h('textarea', { name: 'notes', rows: '2', text: c.notes })),
+    author ? h('div', null, h('button', { class: 'btn p', text: 'Speichern' })) : null);
+  // Kontakte
+  const contactForm = author ? h('form', { class: 'row wrap', onsubmit: async ev => { ev.preventDefault(); const e = ev.target.elements;
+    try { await api('/api/customers/' + id + '/contacts', 'POST', { name: e.cn.value, email: e.ce.value, audience: e.ca.value, role: e.cr.value }); reload(); } catch (err) { fail(err); } } },
+    h('input', { name: 'cn', placeholder: 'Name', 'aria-label': 'Name', required: true, class: 'grow' }), h('input', { name: 'ce', type: 'email', placeholder: 'E-Mail', 'aria-label': 'E-Mail', required: true, class: 'grow' }),
+    h('select', { name: 'ca', 'aria-label': 'Zielgruppe' }, h('option', { value: 'fach', text: 'Fachbereich' }), h('option', { value: 'it', text: 'IT-Betrieb' }), h('option', { value: 'mgmt', text: 'Management' })),
+    h('input', { name: 'cr', placeholder: 'Rolle (freiwillig)', 'aria-label': 'Rolle' }), h('button', { class: 'btn s', text: 'Hinzufügen' })) : null;
+  // Freeze-Fenster nur für diesen Kunden (Administratoren)
+  const freezeForm = can('Administrator') ? h('form', { class: 'row wrap', onsubmit: async ev => { ev.preventDefault(); const e = ev.target.elements;
+    try { await api('/api/freezes', 'POST', { name: e.fn.value, start: e.fs.value, end: e.fe.value, customer: s.name }); reload(); } catch (err) { fail(err); } } },
+    h('input', { name: 'fn', placeholder: 'z. B. Jahresabschluss', 'aria-label': 'Name des Freeze-Fensters', required: true, class: 'grow' }),
+    h('input', { name: 'fs', type: 'date', 'aria-label': 'Beginn', required: true }), h('input', { name: 'fe', type: 'date', 'aria-label': 'Ende', required: true }),
+    h('button', { class: 'btn s', text: 'Nur für diesen Kunden' })) : null;
+  // Logo
+  const logoIn = h('input', { type: 'file', accept: 'image/png,image/jpeg', 'aria-label': 'Logo wählen' });
+  logoIn.addEventListener('change', () => { const file = logoIn.files[0]; if (!file) return; const rd = new FileReader();
+    rd.onload = async () => { try { await api('/api/customers/' + id + '/logo', 'PUT', { logo: rd.result }); toast('Logo gespeichert. Es erscheint oben rechts im PDF.'); reload(); } catch (e) { fail(e); } };
+    rd.readAsDataURL(file); });
+  const rename = async () => { const n = prompt('Neuer Name für «' + s.name + '». Er wird in allen Releases, Applikationen und Prüfer-Links angepasst; versiegelte Fassungen behalten den alten Namen.', s.name);
+    if (!n || n === s.name) return; try { await api('/api/customers/' + id + '/name', 'PUT', { name: n }); toast('Umbenannt.'); reload(); } catch (e) { fail(e); } };
+  const section = (title, count, ...kids) => h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow mt0', text: title }), count !== null ? h('span', { class: 'cnt', text: String(count) }) : null), ...kids);
+  return h('div', { class: 'stack' },
+    h('section', { class: 'card stack' },
+      h('div', { class: 'row wrap' }, c.logo ? h('img', { class: 'custlogo', src: c.logo, alt: 'Logo ' + s.name }) : null,
+        h('div', { class: 'grow' }, h('div', { class: 'kicker', text: 'Kunde' }), h('h2', { class: 'mt0 big', text: s.name }),
+          h('div', { class: 'muted', text: s.releases + ' Releases · ' + s.apps + ' Applikationen · ' + s.recurring + ' immer dabei · ' + s.contacts + ' Kontakte' + (c.updatedBy ? ' · zuletzt geändert von ' + c.updatedBy : '') })),
+        can('Administrator') ? h('button', { type: 'button', class: 'btn s', text: 'Umbenennen …', onclick: rename }) : null,
+        link('#/zeitleiste', 'Zeitleiste')),
+      f),
+    section('Kontakte und Empfänger', c.contacts.length,
+      h('p', { class: 'help', text: 'Neue Releases dieses Kunden bekommen diese Personen als Empfänger, je mit ihrer Fassung.' }),
+      c.contacts.length ? h('ul', { class: 'frows' }, ...c.contacts.map(k => h('li', { class: 'frow' },
+        h('div', { class: 'fmain' }, h('strong', { text: k.name }), h('div', { class: 'muted fmeta', text: k.email + (k.role ? ' · ' + k.role : '') })), pill(k.audienceLabel, 'tgt'),
+        author ? h('button', { type: 'button', class: 'fx', 'aria-label': k.name + ' entfernen', text: '×', onclick: async () => { try { await api('/api/customer-contacts/' + k.id, 'DELETE'); reload(); } catch (e) { fail(e); } } }) : null)))
+        : h('p', { class: 'muted', text: 'Noch keine Kontakte.' }), contactForm),
+    h('div', { class: 'cockpit three' },
+      section('Feste Applikationen', c.apps.filter(a => a.recurring).length,
+        c.apps.length ? h('ul', { class: 'frows' }, ...c.apps.filter(a => a.status === 'Aktiv').map(a => h('li', { class: 'frow app' },
+          h('label', { class: 'checkline grow' }, h('input', { type: 'checkbox', checked: a.recurring, disabled: !author, onchange: async ev => {
+            try { await api('/api/apps/' + a.id + '/recurring', 'PUT', { recurring: ev.target.checked }); } catch (e) { ev.target.checked = !ev.target.checked; fail(e); } } }),
+            h('a', { href: '#/applikationen/' + a.id, text: a.name }), a.version ? h('span', { class: 'muted', text: ' ' + a.version }) : null))))
+          : h('p', { class: 'muted', text: 'Noch keine Applikationen.' }),
+        h('p', { class: 'help', text: 'Angehakt = «Immer dabei»: kommt in jedes neue Release dieses Kunden.' })),
+      section('Freeze-Fenster', c.freezes.length,
+        c.freezes.length ? h('ul', { class: 'plain' }, ...c.freezes.map(z => h('li', null, h('strong', { text: z.name }), h('span', { class: 'muted', text: ' ' + dateCh(z.start) + ' bis ' + dateCh(z.end) + (z.own ? ' · nur dieser Kunde' : ' · alle Kunden') }),
+          can('Administrator') && z.own ? h('button', { type: 'button', class: 'fx', 'aria-label': z.name + ' entfernen', text: '×', onclick: async () => { try { await api('/api/freezes/' + z.id, 'DELETE'); reload(); } catch (e) { fail(e); } } }) : null)))
+          : h('p', { class: 'muted', text: 'Keine Freeze-Fenster.' }), freezeForm),
+      section('Prüfer-Zugang', c.links.filter(l => l.active).length,
+        c.links.length ? h('ul', { class: 'plain' }, ...c.links.map(l => h('li', null, h('strong', { text: l.name }), h('span', { class: 'muted', text: l.active ? ' · gültig bis ' + dt(l.expires) : ' · abgelaufen oder widerrufen' }))))
+          : h('p', { class: 'muted', text: 'Kein Lese-Link für externe Prüfer.' }),
+        h('p', { class: 'help', text: 'Neue Links erstellen Administratoren im Prüfer-Modus eines Release dieses Kunden.' }))),
+    h('div', { class: 'cockpit three' },
+      section('Heat und Inventar', null,
+        h('p', { class: 'help', text: c.heatNames ? 'Der Autopilot ordnet Heat-Tickets mit «' + c.heatNames + '» in der Spalte Kunde oder Firma diesem Kunden zu.' : 'Ohne Heat-Namen erkennt der Autopilot den Kunden an seinem Namen oder an seinen Applikationen im Ticket.' }),
+        c.snapshots.length ? h('ul', { class: 'plain' }, ...c.snapshots.map(x => h('li', { class: 'muted', text: (x.computer || x.file) + ' · ' + dt(x.readAt) }))) : h('p', { class: 'muted', text: 'Noch kein Inventar gespeichert.' }),
+        link('#/applikationen/inventar', 'Inventar einlesen')),
+      section('Logo für das PDF', null,
+        c.logo ? h('img', { class: 'custlogo big', src: c.logo, alt: 'Logo ' + s.name }) : h('p', { class: 'muted', text: 'Kein Logo.' }),
+        author ? h('div', { class: 'dropzone' }, field('PNG ohne Transparenz oder JPEG, höchstens 300 KB', logoIn)) : null,
+        author && c.logo ? h('button', { type: 'button', class: 'btn s', text: 'Logo entfernen', onclick: async () => { try { await api('/api/customers/' + id + '/logo', 'PUT', { logo: '' }); reload(); } catch (e) { fail(e); } } }) : null),
+      section('Letzte Releases', s.releases,
+        c.releases.length ? h('ul', { class: 'plain' }, ...c.releases.map(x => h('li', null, h('a', { href: '#/release/' + x.id, text: x.name }), h('span', { class: 'muted', text: ' · ' + dateCh(x.planned) + ' · ' + relStatus(x.status) + (x.archived ? ' · archiviert' : '') }))))
+          : h('p', { class: 'muted', text: 'Noch keine Releases.' }))));
 }
 
 route();

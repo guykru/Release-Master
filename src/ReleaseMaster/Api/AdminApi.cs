@@ -288,6 +288,7 @@ public static class AdminApi
         {
             var login = input.Login?.Trim() ?? "";
             if (login.Length is 0 or > Limits.Name) return Results.BadRequest("Benutzername fehlt");
+            if (login.StartsWith("System", StringComparison.OrdinalIgnoreCase)) return Http.Fail(400, "Namen, die mit «System» beginnen, sind für Abläufe der App reserviert.");
             if (Users.Find(db, login) is not null) return Http.Fail(409, "Diesen Benutzer gibt es schon.");
             var display = string.IsNullOrWhiteSpace(input.Display) ? login : input.Display.Trim();
             if (display.Length > Limits.Name) return Results.BadRequest("Name ist zu lang");

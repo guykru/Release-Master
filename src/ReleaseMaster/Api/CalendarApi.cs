@@ -5,7 +5,7 @@ using ReleaseMaster.Domain;
 
 namespace ReleaseMaster.Api;
 
-public sealed record FreezeIn(string? Name, string? Start, string? End);
+public sealed record FreezeIn(string? Name, string? Start, string? End, string? Customer = null);
 public sealed record EventIn(string? Date, string? Title);
 public sealed record PlannedIn(string? Planned);
 
@@ -50,8 +50,8 @@ public static class CalendarApi
             return Results.Ok(new { month, maintenanceDays = maint, days });
         });
 
-        app.MapGet("/api/freezes", (Db db) => db.Query("SELECT id, name, start_date, end_date FROM freeze_windows ORDER BY start_date",
-            r => new { id = r.GetInt64(0), name = r.GetString(1), start = r.GetString(2), end = r.GetString(3) }));
+        app.MapGet("/api/freezes", (Db db) => db.Query("SELECT id, name, start_date, end_date, customer FROM freeze_windows ORDER BY start_date",
+            r => new { id = r.GetInt64(0), name = r.GetString(1), start = r.GetString(2), end = r.GetString(3), customer = r.GetString(4) }));
 
         app.MapPost("/api/freezes", (FreezeIn f, ClaimsPrincipal u, Db db) =>
         {
@@ -59,10 +59,14 @@ public static class CalendarApi
             if (name.Length == 0 || name.Length > Limits.Name) return Results.BadRequest("Name fehlt oder ist zu lang");
             if (!Day(f.Start, out var s) || !Day(f.End, out var e)) return Results.BadRequest("Beginn und Ende im Format JJJJ-MM-TT angeben");
             if (e < s) return Results.BadRequest("Das Ende liegt vor dem Beginn");
+            // Mit Kunde gilt das Fenster nur für dessen Releases (Kundenkartei), ohne Kunde für alle.
+            var customer = f.Customer?.Trim() ?? "";
+            if (customer.Length > Limits.Name) return Results.BadRequest("Kunde ist zu lang");
             var id = db.Write(tx =>
             {
-                var id = tx.Insert("INSERT INTO freeze_windows(name, start_date, end_date) VALUES($a,$b,$c)", name, f.Start!, f.End!);
-                tx.Audit(u.Login(), "Freeze-Fenster angelegt", $"#{id} {name} {f.Start} bis {f.End}");
+                Customers.Ensure(tx, customer);
+                var id = tx.Insert("INSERT INTO freeze_windows(name, start_date, end_date, customer) VALUES($a,$b,$c,$d)", name, f.Start!, f.End!, customer);
+                tx.Audit(u.Login(), "Freeze-Fenster angelegt", $"#{id} {name} {f.Start} bis {f.End}" + (customer.Length > 0 ? $", nur Kunde {customer}" : ", alle Kunden"));
                 return id;
             });
             return Results.Ok(new { id });
@@ -104,7 +108,7 @@ public static class CalendarApi
             var r = ReleaseApi.Get(db, id);
             if (r is null) return Results.NotFound();
             if (!Day(date, out var d)) return Results.BadRequest("Datum im Format JJJJ-MM-TT angeben");
-            return Results.Ok(Conflicts.Check(d, r.Customer, id, CockpitApi.Freezes(db), Releases(db), Events(db), MaintenanceDays(db, cfg))
+            return Results.Ok(Conflicts.Check(d, r.Customer, id, CockpitApi.Freezes(db, r.Customer), Releases(db), Events(db), MaintenanceDays(db, cfg))
                 .Select(c => new { ok = c.Ok, text = c.Text }));
         });
 

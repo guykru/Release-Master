@@ -17,7 +17,7 @@ public static class EntryApi
         {
             e.Id, e.ReleaseId, e.Status, e.Category, e.Title, e.Description, e.TextBusiness, e.TextTech, e.Impact, e.Reference,
             e.Owner, e.TestEvidence, e.Rollback, e.ImpactLevel, e.Downtime, e.Rev, e.Risk, e.TextMgmt,
-            e.CabException, e.CabExceptionBy, e.CabExceptionAt, e.SpecialTest, e.TestHint,
+            e.CabException, e.CabExceptionBy, e.CabExceptionAt, e.SpecialTest, e.TestHint, e.Origin, e.ConfirmedBy, e.ConfirmedAt,
             gaps = Completeness.Gaps(e), comments, lockedBy = locked,
         };
     }
@@ -138,11 +138,15 @@ public static class EntryApi
                 Author(tx, cur.ReleaseId, id, user);
                 SetCabException(tx, id, cur.CabException, e.CabException, user);
                 SetSpecialTest(tx, id, cur.SpecialTest, cur.TestHint, e.SpecialTest, e.TestHint);
+                // Wer einen Vorschlag des Autopiloten im Formular speichert, hat ihn angesehen: gilt als bestätigt.
+                var confirms = cur.Unconfirmed && e.Confirm == true;
+                if (confirms) tx.Exec("UPDATE entries SET confirmed_by=$a, confirmed_at=$b WHERE id=$c", user, DateTime.UtcNow.ToString("o"), id);
                 Snapshot(tx, id, user);
                 Reopen(tx, cur.ReleaseId, user);
                 // Was geprüft wurde, ist nicht mehr das, was jetzt dasteht: der Eintrag geht zurück in die Prüfung.
                 var back = cur.Status == Statuses.Approved;
-                tx.Audit(user, "Eintrag geändert", $"Eintrag #{id}, Revision {cur.Rev + 1}" + (back ? $", Freigabe aufgehoben: {Statuses.Approved} → {Statuses.Review}" : ""));
+                tx.Audit(user, "Eintrag geändert", $"Eintrag #{id}, Revision {cur.Rev + 1}" + (back ? $", Freigabe aufgehoben: {Statuses.Approved} → {Statuses.Review}" : "")
+                    + (confirms ? ", Vorschlag des Autopiloten damit bestätigt" : ""));
                 return Results.Ok(new { rev = cur.Rev + 1, status = back ? Statuses.Review : cur.Status });
             });
         }).RequireAuthorization(Roles.Author);
@@ -180,6 +184,7 @@ public static class EntryApi
                 {
                     if (!reviewer) return Http.Fail(403, "Freigeben dürfen Prüfer und Freigeber.");
                     if (cur.Status != Statuses.Review) return Http.Fail(409, "Ein Eintrag wird zuerst geprüft.");
+                    if (cur.Unconfirmed) return Http.Fail(409, "Diesen Vorschlag des Autopiloten muss zuerst eine Person bestätigen.");
                     if (Completeness.Gaps(cur) is { Length: > 0 } g) return Http.Fail(409, "Es fehlt noch: " + string.Join(", ", g));
                     if (tx.Scalar("SELECT 1 FROM authors WHERE entry_id=$a AND user=$b", id, user) is not null)
                     {
