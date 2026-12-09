@@ -21,7 +21,7 @@ public static class AdminApi
         ("Archive:Years", "10"), ("Archive:Format", "PDF/A mit eingebetteter Schrift, zusätzlich JSON und HTML"),
         ("Calendar:MaintenanceDays", "Sa"), ("General:BaseUrl", ""),
         ("Mail:Host", ""), ("Mail:Port", "25"), ("Mail:Ssl", "nein"), ("Mail:From", ""), ("Mail:PickupDirectory", ""),
-        ("Assistant:Provider", AssistantProviders.Local), ("Assistant:Url", ""), ("Assistant:Model", ""), ("Assistant:OpenAIOrg", ""), ("Assistant:Import", "an"),
+        ("Assistant:Provider", AssistantProviders.Local), ("Assistant:Url", ""), ("Assistant:Model", ""), ("Assistant:OpenAIOrg", ""), ("Assistant:Import", "aus"),
     ];
 
     /// <summary>Aktueller Wert einer Einstellung: zuerst Datenbank, dann Konfiguration, dann Vorgabe.</summary>
@@ -41,6 +41,8 @@ public static class AdminApi
         if (provider == AssistantProviders.Local && url.Length > 0
             && !(Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https"))
             return "Die Adresse des Servers muss mit http:// oder https:// beginnen.";
+        if (provider == AssistantProviders.Local && url.Length > 0 && System.Net.IPAddress.TryParse(new Uri(url).Host.Trim('[', ']'), out var ip) && !NetGuard.IsInternal(ip))
+            return "Der Anbieter «Lokal» ist für Server im eigenen Netz. Für Anbieter im Internet bitte Claude, Azure OpenAI oder OpenAI wählen.";
         if (provider == AssistantProviders.Azure && url.Length > 0 && !AssistantProviders.IsAzureHost(url))
             return "Die Adresse muss die Ihrer Azure-OpenAI-Ressource sein, z. B. https://firma.openai.azure.com.";
         var org = Now("Assistant:OpenAIOrg");
@@ -205,6 +207,19 @@ public static class AdminApi
                 {
                     SetValue(tx, Workflow.Key, value);
                     tx.Audit(me, "Arbeitsweise geändert", $"{cur} → {value}");
+                    // Zurück im vollen Ablauf: Was nur im einfachen Modus veröffentlicht wurde, ist nicht freigegeben.
+                    // Laufende Releases gehen darum zurück in Arbeit und durchlaufen Gates und Vier-Augen-Freigabe.
+                    // Versiegelte Fassungen und PDFs bleiben im Archiv.
+                    if (value == Workflow.Full)
+                    {
+                        var reopen = tx.Read(
+                            "SELECT r.id, r.name, (SELECT content FROM seals s WHERE s.release_id=r.id ORDER BY s.id DESC LIMIT 1) FROM releases r WHERE r.status=$a AND r.archived_at='' AND r.live_state=''",
+                            x => (Id: x.GetInt64(0), Name: x.GetString(1), Content: x.IsDBNull(2) ? null : x.GetString(2)), Statuses.Approved)
+                            .Where(x => x.Content is not null && Seal.Parse(x.Content).Simple).ToList();
+                        foreach (var x in reopen) tx.Exec("UPDATE releases SET status=$a WHERE id=$b", Statuses.Draft, x.Id);
+                        if (reopen.Count > 0)
+                            tx.Audit(me, "Releases zurück in Arbeit", $"{reopen.Count} im einfachen Modus veröffentlicht, im vollen Ablauf noch nicht freigegeben: {string.Join(", ", reopen.Select(x => x.Name).Take(20))}");
+                    }
                 }
                 return 0;
             });

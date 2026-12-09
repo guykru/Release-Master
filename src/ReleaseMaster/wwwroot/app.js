@@ -29,6 +29,8 @@ async function api(url, method, body, raw) {
 for (const P of [Element.prototype, DocumentFragment.prototype]) for (const m of ['replaceChildren', 'append']) {
   const orig = P[m]; P[m] = function (...n) { return orig.apply(this, n.filter(x => x !== null && x !== undefined && x !== false)); };
 }
+// Wartet mit dem Aufruf, bis kurz nichts mehr getippt wurde: grosse Tabellen werden so nicht bei jedem Zeichen neu gezeichnet.
+function debounce(fn, ms = 200) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 // Dateiname aus der Antwort; filename*= trägt Umlaute, filename= nur ASCII.
 function fileNameOf(r) {
   const cd = r.headers.get('Content-Disposition') || '';
@@ -1313,10 +1315,13 @@ async function appsPage(selId) {
   let shown = [];
   const allBox = h('input', { type: 'checkbox', 'aria-label': 'Alle angezeigten auswählen', onchange: e => { shown.forEach(a => e.target.checked ? picked.add(a.id) : picked.delete(a.id)); draw(); } });
   const delBtn = h('button', { type: 'button', class: 'btn danger', onclick: async () => {
-    const ids = [...picked], linked = all.filter(a => picked.has(a.id) && a.releases.length).length;
-    if (!confirm(ids.length + (ids.length === 1 ? ' Applikation' : ' Applikationen') + ' endgültig löschen?' + (linked ? ' ' + linked + ' davon sind mit Releases verknüpft; diese Verknüpfungen werden entfernt.' : ''))) return;
+    // Gelöscht wird nur, was gerade angezeigt wird: was Suche oder Filter ausblenden, bleibt.
+    const del = shown.filter(a => picked.has(a.id)), ids = del.map(a => a.id), linked = del.filter(a => a.releases.length).length;
+    if (!ids.length) return;
+    if (!confirm(ids.length + (ids.length === 1 ? ' Applikation' : ' Applikationen') + ' endgültig löschen?\n\n' + del.slice(0, 8).map(a => '· ' + a.name).join('\n') + (del.length > 8 ? '\n… und ' + (del.length - 8) + ' weitere' : '') + (linked ? '\n\n' + linked + ' davon sind mit Releases verknüpft; diese Verknüpfungen werden entfernt.' : ''))) return;
     try { const r = await api('/api/apps/delete', 'POST', { appIds: ids }); toast(r.deleted + ' gelöscht.'); if (location.hash === '#/applikationen') appsPage(); else location.hash = '#/applikationen'; } catch (e) { fail(e); } } });
-  const bulk = h('div', { class: 'row', hidden: true }, delBtn, h('button', { type: 'button', class: 'btn s', text: 'Auswahl aufheben', onclick: () => { picked.clear(); draw(); } }));
+  const hiddenNote = h('span', { class: 'muted' });
+  const bulk = h('div', { class: 'row', hidden: true }, delBtn, h('button', { type: 'button', class: 'btn s', text: 'Auswahl aufheben', onclick: () => { picked.clear(); draw(); } }), hiddenNote);
   const draw = () => {
     const q = appsFilter.q.trim().toLowerCase();
     const list = all.filter(a => (appsFilter.retired || a.status === 'Aktiv') && (!appsFilter.customer || a.customer === appsFilter.customer)
@@ -1324,7 +1329,8 @@ async function appsPage(selId) {
     shown = list;
     const n = shown.filter(a => picked.has(a.id)).length;
     allBox.checked = n > 0 && n === shown.length; allBox.indeterminate = n > 0 && n < shown.length;
-    bulk.hidden = !picked.size; delBtn.textContent = picked.size + ' ausgewählte löschen';
+    bulk.hidden = !picked.size; delBtn.textContent = n + ' ausgewählte löschen'; delBtn.disabled = !n;
+    hiddenNote.textContent = picked.size > n ? (picked.size - n) + ' weitere ausgewählte sind durch Suche oder Filter ausgeblendet und bleiben erhalten.' : '';
     body.replaceChildren(...list.map(a => h('tr', { class: 'clickrow' + (sel && sel.id === a.id ? ' on' : '') + (a.status === 'Aktiv' ? '' : ' retired'), onclick: () => { location.hash = '#/applikationen/' + a.id; } },
       multi ? h('td', { class: 'pick', onclick: e => e.stopPropagation() }, h('input', { type: 'checkbox', checked: picked.has(a.id), 'aria-label': a.name + ' auswählen',
         onchange: e => { e.target.checked ? picked.add(a.id) : picked.delete(a.id); draw(); } })) : null,
@@ -1870,7 +1876,7 @@ async function heatChangesPage(kindArg) {
   const stand = d.dataAt ? 'Stand ' + dt(d.dataAt) + ' · ' + (d.source === 'Heat' ? 'Abgleich über API' : 'aus Export') : 'Noch kein erfolgreicher Abgleich';
   setPage(head('Bibliothek', 'Heat', sub, ...actions), tabs,
     h('section', { class: 'card stack' },
-      h('div', { class: 'row' }, h('input', { type: 'search', placeholder: 'Nummer, Betreff, Release oder beliebige Spalte', 'aria-label': K.label + ' durchsuchen', oninput: (ev) => { st.q = ev.target.value; draw(); } }),
+      h('div', { class: 'row' }, h('input', { type: 'search', placeholder: 'Nummer, Betreff, Release oder beliebige Spalte', 'aria-label': K.label + ' durchsuchen', oninput: debounce((ev) => { st.q = ev.target.value; draw(); }) }),
         filter, chooser, h('span', { class: 'grow' }), h('span', { class: 'muted', text: stand })),
       bar,
       h('div', { class: 'scroll' }, h('table', { class: 'cells' }, thead, body)), count,
@@ -1905,7 +1911,7 @@ function heatCard(rid, kind, todos) {
   const isCh = kind === 'changes', label = isCh ? 'Heat-Changes' : 'Incidents';
   const card = h('section', { class: 'card stack focuscard' }, h('h2', { class: 'mt0', text: label }), h('p', { class: 'muted', text: 'Wird geladen …' }));
   (async () => {
-    const d = await api('/api/heat/' + kind);
+    const d = await api('/api/heat/' + kind + '?release=' + Number(rid));
     const rows = d.changes.filter(x => x.uses.some(u => u.releaseId === Number(rid)));
     const missing = (x) => todos.filter(t => x.uses.some(u => u.entryId === t.entryId && u.releaseId === Number(rid))).map(t => t.what.replace(/^«[^»]*»: /, ''));
     const done = (x) => isCh ? x.approved && !missing(x).length : /gelöst|geschlossen|resolved|closed/i.test(x.status) && !missing(x).length;
@@ -1916,7 +1922,7 @@ function heatCard(rid, kind, todos) {
         isCh ? pill(x.approved ? '✓ genehmigt' : 'CAB offen', x.approved ? 'ok' : '') : pill(x.status || '–', done(x) ? 'ok' : ''));
         if (done(x)) li.dataset.done = '1';
         return li; }))
-        : h('p', { class: 'muted mt0', text: (d.changes.length ? 'Noch kein ' : 'Noch keine Heat-Daten gespeichert. Noch kein ') + (isCh ? 'Change' : 'Incident') + ' in diesem Release.' }),
+        : h('p', { class: 'muted mt0', text: (d.total ? 'Noch kein ' : 'Noch keine Heat-Daten gespeichert. Noch kein ') + (isCh ? 'Change' : 'Incident') + ' in diesem Release.' }),
       isCh && rows.length ? h('p', { class: 'muted', text: rows.filter(x => x.approved).length + ' von ' + rows.length + ' vom CAB genehmigt' }) : null,
       can('Autor') ? link(isCh ? '#/heat' : '#/heat/incidents', '+ ' + (isCh ? 'Change' : 'Incident') + ' aus Heat') : null);
   })().catch(fail);
@@ -1942,13 +1948,26 @@ async function archivePage() {
 
 // ---------- Audit-Trail ----------
 async function auditPage() {
-  const rows = await api('/api/audit');
-  const res = h('span');
+  let q = '', rows = [];
+  const res = h('span'), body = h('tbody'), info = h('span', { class: 'muted' });
+  const more = h('button', { type: 'button', class: 'btn', text: 'Ältere laden', onclick: () => load(false) });
+  const load = async (fresh) => {
+    try {
+      const page = await api('/api/audit?q=' + encodeURIComponent(q) + (fresh || !rows.length ? '' : '&before=' + rows[rows.length - 1].id));
+      rows = fresh ? page : rows.concat(page);
+      body.replaceChildren(...rows.map(a => h('tr', null, h('td', { text: dt(a.ts) }), h('td', { text: a.user }), h('td', { text: a.action }), h('td', { text: a.detail }), h('td', { class: 'mono', text: a.hash.slice(0, 12) + '…' }))));
+      more.hidden = page.length < 200;
+      info.textContent = rows.length + (rows.length === 1 ? ' Eintrag' : ' Einträge') + (more.hidden ? '' : ', neueste zuerst') + (q ? ' zu «' + q + '»' : '');
+    } catch (e) { fail(e); }
+  };
+  const search = h('input', { type: 'search', placeholder: 'Benutzer, Ereignis oder Detail', 'aria-label': 'Audit-Trail durchsuchen', oninput: debounce((ev) => { q = ev.target.value.trim(); load(true); }, 300) });
   setPage(head('', 'Audit-Trail', 'Jede Änderung mit Person und Zeit. Einträge lassen sich nicht ändern oder löschen.',
       h('button', { type: 'button', class: 'btn', text: 'Kette prüfen', onclick: async () => { const v = await api('/api/audit/verify');
         res.replaceChildren(pill(v.ok ? v.count + ' Einträge, Kette unverändert' : 'Kette gebrochen bei Eintrag ' + v.brokenAt, v.ok ? 'ok' : 'bad')); } }), res),
-    h('div', { class: 'card scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Zeit', 'Benutzer', 'Ereignis', 'Detail', 'Prüfwert'].map(t => h('th', { text: t })))),
-      h('tbody', null, ...rows.map(a => h('tr', null, h('td', { text: dt(a.ts) }), h('td', { text: a.user }), h('td', { text: a.action }), h('td', { text: a.detail }), h('td', { class: 'mono', text: a.hash.slice(0, 12) + '…' })))))));
+    h('div', { class: 'card stack' }, h('div', { class: 'row' }, search, h('span', { class: 'grow' }), info),
+      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Zeit', 'Benutzer', 'Ereignis', 'Detail', 'Prüfwert'].map(t => h('th', { text: t })))), body)),
+      h('div', { class: 'row' }, more)));
+  await load(true);
 }
 
 // ---------- Sicherung ----------
@@ -2318,7 +2337,7 @@ async function assistantSection() {
     ['OpenAI', 'OpenAI', 'Nur mit der Organisation der Firma (Organisations-ID). Jede Person hinterlegt ihren eigenen Schlüssel.'],
     ['Lokal', 'Sprachmodell im eigenen Netz', 'Eigener Server mit OpenAI-kompatibler Schnittstelle (z. B. Ollama oder vLLM). Es gehen keine Daten ins Internet, es braucht keine Schlüssel.']];
   const url = h('input', { value: all['Assistant:Url'].value }), org = h('input', { value: all['Assistant:OpenAIOrg'].value, placeholder: 'org-…' });
-  const imp = h('input', { type: 'checkbox', checked: (all['Assistant:Import'] ? all['Assistant:Import'].value : 'an') !== 'aus' });
+  const imp = h('input', { type: 'checkbox', checked: (all['Assistant:Import'] ? all['Assistant:Import'].value : 'aus') === 'an' });
   // Freies Feld für Azure (Bereitstellung), eigenes Netz und «Andere Kennung». Alte Anzeigenamen werden gleich umgewandelt.
   const model = h('input', { value: normalizeModel(pick, all['Assistant:Model'].value), spellcheck: 'false', autocomplete: 'off' });
   const modelSel = h('select', { onchange: () => draw() });
@@ -2495,6 +2514,7 @@ async function heatSection() {
             + (p.info.noNumber ? ', ' + p.info.noNumber + ' ohne gültige Nummer' : '') + (p.info.noStatus ? ', ' + p.info.noStatus + ' ohne Status' : '')
             + (p.info.duplicates ? ', ' + p.info.duplicates + ' weitere Zeilen zum gleichen Change zusammengeführt' : '') + '.' }) : null,
           p.columns.length ? h('p', { class: 'muted', text: 'Weitere Spalten: ' + p.columns.join(', ') + (p.columns.length >= 30 ? ' …' : '') }) : null,
+          p.removes ? note(p.removes + ' bisher gespeicherte ' + KL[p.kind] + ' stehen nicht mehr in dieser Datei und hängen an keinem Eintrag. Sie werden beim Importieren entfernt.', 'warn') : null,
           p.kind === 'Incidents' ? note('Incidents zählen nicht für das Gate «Heat-Changes vom CAB genehmigt». Sie stehen unter Bibliothek › Heat › Incidents und lassen sich an Releases hängen.', 'ok') : null,
           h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => { file.value = ''; out.replaceChildren(); } }),
             h('button', { type: 'button', class: 'btn p', text: p.count + ' ' + KL[p.kind] + ' importieren', onclick: async (ev) => {
@@ -2513,7 +2533,7 @@ async function heatSection() {
       h('ol', { class: 'stack plain-ol' },
         h('li', { text: 'In Heat die Liste der Changes oder Incidents als CSV oder Excel exportieren. Nötig sind die Nummer (z. B. «ChangeNumber» oder «IncidentNumber») und «Status»; alle weiteren Spalten (z. B. «All Columns») werden mitgespeichert.' }),
         h('li', { text: 'Die Datei hier auswählen. Das Tool erkennt, ob es Changes oder Incidents sind, und zeigt eine Vorschau. Die Erkennung lässt sich dort ändern.' }),
-        h('li', { text: 'Bestehende werden aktualisiert, neue ergänzt. Das Gate rechnet mit dem Stand der Changes. Datei, Person und jeder geänderte Status stehen im Audit-Trail.' })),
+        h('li', { text: 'Bestehende werden aktualisiert, neue ergänzt. Was aus einer früheren Datei stammt, in der neuen fehlt und an keinem Eintrag hängt, wird entfernt; die Vorschau nennt die Anzahl. Changes aus dem direkten Abgleich mit Heat ändert eine Datei nicht. Das Gate rechnet mit dem Stand der Changes. Datei, Person und jeder geänderte Status stehen im Audit-Trail.' })),
       note('Der Stand der Changes ist nur so aktuell wie der letzte Export. Ist er älter als 24 Stunden, ist das Gate nicht erfüllt, bis ein neuer Export importiert ist.'),
       h('div', { class: 'row' }, file, check), out,
       (st.exportChanges || st.incidents) ? h('div', { class: 'stack' }, h('h3', { text: 'Importierte Daten löschen' }),

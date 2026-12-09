@@ -107,7 +107,7 @@ public static class ReleaseApi
             {
                 var r = Get(db, id);
                 if (r is null) return Results.NotFound();
-                if (r.Status == Statuses.Approved) return Http.Fail(409, "Dieses Release ist bereits freigegeben. Eine neue Fassung entsteht erst nach einer Änderung.");
+                if (r.Status == Statuses.Approved && !Workflow.OnlySimplySealed(db, id)) return Http.Fail(409, "Dieses Release ist bereits freigegeben. Eine neue Fassung entsteht erst nach einer Änderung.");
                 var entries = Entries(db, id);
                 if (entries.Count == 0) return Http.Fail(409, "Ein Release ohne Einträge kann nicht freigegeben werden.");
                 var authors = Authors(db, id);

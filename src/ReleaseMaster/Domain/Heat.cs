@@ -229,6 +229,13 @@ public static class HeatStore
             foreach (var c in changes)
             {
                 var old = tx.Scalar("SELECT status FROM heat_changes WHERE number=$a", c.Number) as string;
+                // Was der Abgleich direkt aus Heat gelesen hat, überschreibt eine hochgeladene Datei nicht:
+                // über das Gate entscheidet dann weiter Heat selbst. Nur die Spalten der Datei kommen dazu.
+                if (source == "Export" && old is not null && tx.Scalar("SELECT source FROM heat_changes WHERE number=$a", c.Number) as string == "Heat")
+                {
+                    if (c.Extra is not null) tx.Exec("UPDATE heat_changes SET extra=$a WHERE number=$b", JsonSerializer.Serialize(c.Extra), c.Number);
+                    continue;
+                }
                 var extra = c.Extra is null ? "" : JsonSerializer.Serialize(c.Extra);
                 tx.Exec("""
                     INSERT INTO heat_changes(number, status, subject, source, fetched_at, extra) VALUES($a,$b,$c,$d,$e,CASE WHEN $f='' THEN '{}' ELSE $f END)
@@ -250,7 +257,7 @@ public static class HeatStore
     /// <summary>Nach einem Export-Import: entfernt aus dem Export stammende Tickets, die nicht mehr in der Datei stehen und
     /// in keinem Eintrag vorkommen. So bleiben keine falsch gelesenen oder veralteten Zeilen liegen. Changes aus dem
     /// API-Abgleich bleiben unberührt. Gibt die entfernten Nummern zurück.</summary>
-    public static string[] RemoveMissing(Db db, bool incidents, IReadOnlyCollection<HeatChange> keep) => db.Write(tx =>
+    public static string[] RemoveMissing(Db db, bool incidents, IReadOnlyCollection<HeatChange> keep, bool dryRun = false) => db.Write(tx =>
     {
         var table = incidents ? "heat_incidents" : "heat_changes";
         var refs = tx.Read("SELECT reference FROM entries WHERE reference<>''", r => r.GetString(0))
@@ -258,7 +265,7 @@ public static class HeatStore
         var keepSet = keep.Select(c => c.Number).ToHashSet();
         var gone = tx.Read($"SELECT number FROM {table}" + (incidents ? "" : " WHERE source='Export'"), r => r.GetString(0))
             .Where(n => !keepSet.Contains(n) && !refs.Contains(n)).ToArray();
-        foreach (var n in gone) tx.Exec($"DELETE FROM {table} WHERE number=$a", n);
+        if (!dryRun) foreach (var n in gone) tx.Exec($"DELETE FROM {table} WHERE number=$a", n);
         return gone;
     });
 
@@ -316,6 +323,7 @@ public sealed class HeatScheduler(Db db, IDataProtectionProvider dp, IServicePro
         var numbers = HeatStore.OpenNumbers(db);
         try
         {
+            if (await NetGuard.HeatProblem(s.Host, ct) is { } local) throw new HeatException(local);
             var list = await client.Fetch(s.Host, s.ApiKey!, numbers, ct);
             var missing = numbers.Length - list.Select(c => c.Number).Distinct().Count();
             var msg = $"{list.Count} Changes gelesen" + (missing > 0 ? $", {missing} nicht gefunden" : "");

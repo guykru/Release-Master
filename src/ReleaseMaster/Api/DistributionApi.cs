@@ -162,6 +162,7 @@ public static class DistributionApi
             var r = ReleaseApi.Get(db, id);
             if (r is null) return Results.NotFound();
             if (r.Status != Statuses.Approved) return Http.Fail(409, "Verteilen geht erst nach dem Go, wenn die Fassung versiegelt ist.");
+            if (Workflow.OnlySimplySealed(db, id)) return Http.Fail(409, Workflow.NeedsApproval);
             // Offen ist, wer noch nichts oder nur eine frühere Fassung erhalten hat.
             var open = db.Query($"SELECT {Cols} FROM recipients WHERE release_id=$a AND (sent_at='' OR seal_id<>$b)", Read, id, CurrentSeal(db, id));
             var mailed = 0;

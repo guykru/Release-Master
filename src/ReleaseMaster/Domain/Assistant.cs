@@ -124,7 +124,7 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
     }
 
     /// <summary>Hilfe beim Import (Spalten zuordnen, Daten bereinigen). Der Administrator kann sie ausschalten.</summary>
-    public bool ImportAllowed => S("Assistant:Import") != "aus";
+    public bool ImportAllowed => S("Assistant:Import") == "an";
 
     /// <summary>Vom Administrator eingerichtet (ohne Blick auf Schlüssel).</summary>
     public bool Configured => MissingSetup() is null;
@@ -234,6 +234,7 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
         var url = Provider == AssistantProviders.Azure ? Url + "/openai/v1/chat/completions"
             : Provider == AssistantProviders.OpenAI ? (TestBase("Assistant:OpenAIBaseUrl") ?? Url) + "/chat/completions"
             : Url + "/chat/completions";
+        if (Local && await NetGuard.LocalAssistantProblem(url, ct) is { } outside) throw new AssistantException(outside);
         using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body) };
         switch (Provider)
         {
