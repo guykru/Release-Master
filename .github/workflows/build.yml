@@ -58,6 +58,8 @@ jobs:
             beispiel.pdf
             verapdf.txt
   windows:
+    # Auf main baut der Versions-Tag-Lauf die Setups (siehe version-tag); Pull Requests haben sie schon geprüft.
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: windows-latest
     env:
       RUN_VERSION: 0.1.${{ github.run_number }}
@@ -308,18 +310,25 @@ jobs:
           path: out/*.msi
 
   macos:
-    # Beide Pakete werden auf passender Hardware installiert und geprüft: Apple Silicon und Intel.
+    # Auf main baut der Versions-Tag-Lauf die Setups (siehe version-tag); Pull Requests haben sie schon geprüft.
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    # Beide Pakete entstehen auf dem Intel-Runner: GitHubs Apple-Silicon-Runner sind seit Dezember 2026 so knapp,
+    # dass Jobs dort nach 15 Minuten ohne Runner abbrechen (Entscheid Guy, 9.12.2026). Das arm64-Paket wird darum
+    # nur gebaut, signiert und auf die Architektur geprüft, aber nicht auf echter Hardware installiert.
+    # Sobald die Runner wieder verfügbar sind: os: macos-latest und install: true zurück.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - rid: osx-arm64
-            os: macos-latest
+            os: macos-15-intel
             arch: arm64
+            install: false
           - rid: osx-x64
             os: macos-15-intel
             arch: x86_64
+            install: true
     env:
       RUN_VERSION: 0.1.${{ github.run_number }}
       TEST_UPDATE_VERSION: 99.0.${{ github.run_number }}
@@ -397,7 +406,15 @@ jobs:
             mv out/unsigned.pkg "$PKG"
           fi
 
+      - name: Architektur prüfen (ohne Installation)
+        if: ${{ !matrix.install }}
+        run: |
+          file publish/ReleaseMaster | grep -q "${{ matrix.arch }}" || { file publish/ReleaseMaster; exit 1; }
+          pkgutil --expand-full out/*.pkg "$RUNNER_TEMP/pkgcheck"
+          file "$RUNNER_TEMP/pkgcheck/Payload/Library/ReleaseMaster/ReleaseMaster" | grep -q "${{ matrix.arch }}" || { echo "Paket enthält nicht ${{ matrix.arch }}"; exit 1; }
+
       - name: Installieren, Update und Deinstallation prüfen
+        if: ${{ matrix.install }}
         run: |
           set -e
           PKG=$(ls out/*.pkg)
@@ -563,6 +580,48 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" dist/ReleaseMaster-$VERSION* --title "Release Master $VERSION" --generate-notes --verify-tag
+          echo "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+
+  version-tag:
+    # Nach jedem Merge auf main: nächste Patch-Version taggen (v0.2.0 -> v0.2.1) und deren Bau mit Release starten.
+    # Commits mit [skip ci] (README-Bilder) starten diesen Workflow gar nicht und bekommen keine Version.
+    # Tags, die mit GITHUB_TOKEN entstehen, lösen keinen Lauf aus; workflow_dispatch schon. Der gestartete Lauf
+    # läuft auf dem Tag, darum gelten für den Release-Schritt dieselben Regeln wie bei einem Tag von Hand.
+    # Dieser Job bekommt keine Secrets.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test]
+    runs-on: ubuntu-latest
+    # Nie zwei gleichzeitig, sonst bekämen zwei Merges dieselbe Nummer.
+    concurrency:
+      group: version-tag
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Version taggen und Bau starten
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -n "$(git tag --points-at "$GITHUB_SHA" -l 'v*')" ]; then
+            echo "Commit hat schon ein Versions-Tag: $(git tag --points-at "$GITHUB_SHA" -l 'v*')"; exit 0
+          fi
+          last=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          if [ -z "$last" ]; then next=v0.2.0; else
+            IFS=. read -r major minor patch <<< "${last#v}"
+            next="v$major.$minor.$((patch + 1))"
+          fi
+          echo "Letzte Version: ${last:-keine}, neue Version: $next"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$next" -f sha="$GITHUB_SHA" > /dev/null
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/dispatches" -f ref="$next"
+          echo "Version $next getaggt, Bau mit Release gestartet: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/build.yml" >> "$GITHUB_STEP_SUMMARY"
 
   screenshots:
     # Hält die Bilder im README aktuell: startet die Anwendung und fotografiert sie.
