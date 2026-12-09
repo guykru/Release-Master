@@ -473,6 +473,7 @@ async function board(rid, openId) {
         i > 0 ? h('button', { type: 'button', class: 'btn s', text: 'Zurück', onclick: () => move(e, STATUSES[i - 1]) }) : null,
         i < 2 ? h('button', { type: 'button', class: 'btn s', text: i === 0 ? 'Zur Prüfung' : 'Freigeben', disabled: i === 0 ? e.gaps.length > 0 : (e.gaps.length > 0 || !(can('Prüfer') || can('Freigeber'))),
           title: i === 1 && e.gaps.length ? 'Erst vollständig, dann freigeben' : '', onclick: () => move(e, STATUSES[i + 1]) }) : null,
+        can('Autor') ? h('a', { class: 'btn s', href: '#/eintrag/' + e.id, text: 'Bearbeiten', 'aria-label': 'Eintrag «' + (e.title || '(ohne Titel)') + '» bearbeiten' }) : null,
         can('Autor') ? h('span', { class: 'grow' }) : null,
         can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Entfernen', 'aria-label': 'Eintrag «' + (e.title || '(ohne Titel)') + '» entfernen', onclick: () => remove(e) }) : null));
   };
