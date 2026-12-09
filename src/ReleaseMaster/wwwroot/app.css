@@ -389,3 +389,6 @@ div.f{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;
 .heatpick-list li.on,.heatpick-list li[role=option]:hover{background:var(--hover,rgba(37,99,235,.08))}
 .heatpick-no{font-weight:600;white-space:nowrap}.heatpick-st{color:var(--muted,#64748b);white-space:nowrap}
 .heatpick-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tiptag.heat{background:#E3EAF8;color:#1E3A8A}
+.prefillcard{border-color:#C7D2FE;background:#F8FAFF}
+table.prefill td{vertical-align:top}table.prefill td:nth-child(3){min-width:200px}
