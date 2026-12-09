@@ -158,6 +158,18 @@ button.nv{width:100%;border:0;background:transparent;font:inherit;font-weight:60
 .cockpit{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2.2fr);gap:20px;align-items:start}
 .cockpit.three{grid-template-columns:repeat(3,minmax(0,1fr))}
 .center{align-items:center;text-align:center}
+.phaseline{margin:0;font-size:14px;color:var(--muted)}.phaseline strong{color:var(--ink)}
+.readiness{padding:14px 18px}.row.wrap{flex-wrap:wrap}.stack.tight{gap:5px}
+.bigpct{font:700 26px 'Space Grotesk',Inter,sans-serif}
+.readiness .bar.big{width:140px;display:block}.readiness .bar .fill{background:#1D4ED8;display:block;height:100%}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;border-radius:999px;font:600 13px Inter,system-ui,sans-serif;cursor:pointer}
+.chip.ok{background:#E6F4EA;color:#14532D;border:1px solid #BFE3CB}.chip.open{background:#E8EEFC;color:#1E3A8A;border:1px solid #B9CBF5}
+.gates.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr))}
+.focus{align-items:start}.focuscard .bigcount{font:700 22px 'Space Grotesk',Inter,sans-serif}
+.heatrow{align-items:flex-start}.heatrow .mono{min-width:44px;padding-top:2px}
+.more details{border-top:1px solid var(--line);padding:0 18px}.more details:first-child{border-top:0}
+.more summary{display:flex;align-items:center;gap:10px;min-height:52px;cursor:pointer;font-weight:600;font-size:15px}
+.more details[open]{padding-bottom:16px}.more details[open]>summary{margin-bottom:6px}
 .tiles.mini{grid-template-columns:1fr 1fr;width:100%;gap:10px}
 .tiles.mini .tile{background:var(--bg);border-radius:8px;padding:10px}
 .tiles.mini .n{font-size:24px;font-weight:700}
