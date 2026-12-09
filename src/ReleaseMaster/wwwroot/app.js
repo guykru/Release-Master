@@ -2387,6 +2387,11 @@ async function heatSection() {
           h('div', { class: 'row' }, h('strong', { text: (kind ? 'Gewählt: ' : 'Erkannt: ') + KL[p.kind] + ' · ' + p.count + (p.count === 1 ? ' Zeile' : ' Zeilen') }), h('span', { class: 'grow' }), field('Art', sel)),
           h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Nummer', 'Status', 'Betreff'].map(t => h('th', { text: t })))),
             h('tbody', null, ...p.sample.map(x => h('tr', null, h('td', { text: x.number }), h('td', { text: x.status }), h('td', { text: x.subject || '–' })))))),
+          p.info ? h('p', { class: 'muted', text: 'Blatt «' + p.info.sheet + '», Kopfzeile in Zeile ' + p.info.headerRow + '. Nummer aus «' + p.info.numberColumn + '», Status aus «' + p.info.statusColumn + '», '
+            + (p.info.subjectColumn ? 'Betreff aus «' + p.info.subjectColumn + '».' : 'keine Spalte für den Betreff gefunden.')
+            + ' ' + p.info.rows + ' Datenzeilen gelesen, ' + p.count + ' übernommen'
+            + (p.info.noNumber ? ', ' + p.info.noNumber + ' ohne gültige Nummer' : '') + (p.info.noStatus ? ', ' + p.info.noStatus + ' ohne Status' : '')
+            + (p.info.duplicates ? ', ' + p.info.duplicates + ' doppelt' : '') + '.' }) : null,
           p.columns.length ? h('p', { class: 'muted', text: 'Weitere Spalten: ' + p.columns.join(', ') + (p.columns.length >= 30 ? ' …' : '') }) : null,
           p.kind === 'Incidents' ? note('Incidents zählen nicht für das Gate «Heat-Changes vom CAB genehmigt». Sie stehen unter Bibliothek › Heat › Incidents und lassen sich an Releases hängen.', 'ok') : null,
           h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => { file.value = ''; out.replaceChildren(); } }),

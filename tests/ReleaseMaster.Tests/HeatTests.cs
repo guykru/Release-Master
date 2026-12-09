@@ -190,6 +190,32 @@ public sealed class HeatUnitTests
         Assert.Equal(new[] { "4711", "4712", "4713" }, list.Select(c => c.Number).OrderBy(n => n).ToArray());
         Assert.Equal("VDA tauschen", list.Single(c => c.Number == "4711").Subject);
     }
+
+    [Fact]
+    public void Vorschau_nennt_Spalten_und_uebersprungene_Zeilen()
+    {
+        // Heat-Export «All Columns» mit Titelzeile, RecId vorne, «Change ID» und «Summary».
+        var t = new SourceTable("Changes", ["Change Export to Excel - All Columns", "Spalte 2", "Spalte 3", "Spalte 4", "Spalte 5"],
+            [["RecId", "Change ID", "Summary", "Status", "Technology"],
+             ["3F2504E04F8911D39A0C0305E82C3301", "5201", "VDA", "Pending Approval", "Workplace"],
+             ["0A1B2C3D4E5F60718293A4B5C6D7E8F9", "5202", "Firewall", "Approved", "Network"],
+             ["11223344556677889900AABBCCDDEEFF", "5203", "Patch", "", "Server"],
+             ["FFEEDDCCBBAA00998877665544332211", "", "Leer", "Approved", "Server"],
+             ["ABCDEFABCDEFABCDEFABCDEFABCDEF12", "5201", "VDA neu", "Approved", "Workplace"]],
+            [2, 3, 4, 5, 6, 7], []);
+        var info = new HeatReadInfo();
+        var (kind, list) = HeatImport.ReadAny([t], null, info);
+        Assert.Equal(HeatImport.Changes, kind);
+        Assert.Equal(new[] { "5201", "5202" }, list.Select(c => c.Number).OrderBy(n => n).ToArray());
+        Assert.Equal("Change ID", info.NumberColumn);
+        Assert.Equal("Summary", info.SubjectColumn);
+        Assert.Equal(2, info.HeaderRow);
+        Assert.Equal(5, info.Rows);
+        Assert.Equal(1, info.NoNumber);
+        Assert.Equal(1, info.NoStatus);
+        Assert.Equal(1, info.Duplicates);
+        Assert.Equal("Approved", list.Single(c => c.Number == "5201").Status);
+    }
 }
 
 public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
