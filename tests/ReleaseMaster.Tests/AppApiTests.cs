@@ -48,6 +48,25 @@ public sealed class AppApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Mehrere_loeschen_nur_Admin_mit_einem_Audit_Eintrag()
+    {
+        var a = _app.Admin();
+        var x = await Id(await a.PostAsJsonAsync("/api/apps", App("CRM")));
+        var y = await Id(await a.PostAsJsonAsync("/api/apps", App("ERP")));
+        var z = await Id(await a.PostAsJsonAsync("/api/apps", App("DMS")));
+        var autor = _app.As("autor", "Autor");
+        Assert.Equal(HttpStatusCode.Forbidden, (await autor.PostAsJsonAsync("/api/apps/delete", new { appIds = new[] { x } })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PostAsJsonAsync("/api/apps/delete", new { appIds = Array.Empty<long>() })).StatusCode);
+        var res = await (await a.PostAsJsonAsync("/api/apps/delete", new { appIds = new[] { x, y, 9999 } })).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, res.GetProperty("deleted").GetInt32());
+        var left = (await a.GetFromJsonAsync<JsonElement>("/api/apps")).EnumerateArray().ToList();
+        Assert.Equal(z, Assert.Single(left).GetProperty("id").GetInt64());
+        var audit = await a.GetFromJsonAsync<JsonElement>("/api/audit");
+        Assert.Single(audit.EnumerateArray(), e => e.GetProperty("action").GetString() == "Applikationen gelöscht"
+            && e.GetProperty("detail").GetString()!.StartsWith("2: "));
+    }
+
+    [Fact]
     public async Task Import_aus_Excel_ueber_alle_Schritte_und_Vorlage_beim_zweiten_Mal()
     {
         var a = _app.Admin();
