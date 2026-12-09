@@ -1181,16 +1181,31 @@ async function appsPage(selId) {
   const active = all.filter(a => a.status === 'Aktiv');
   const body = h('tbody');
   const count = h('span', { class: 'muted' });
+  // Mehrfachauswahl zum Löschen, nur für Administratoren.
+  const multi = can('Administrator'), picked = new Set();
+  let shown = [];
+  const allBox = h('input', { type: 'checkbox', 'aria-label': 'Alle angezeigten auswählen', onchange: e => { shown.forEach(a => e.target.checked ? picked.add(a.id) : picked.delete(a.id)); draw(); } });
+  const delBtn = h('button', { type: 'button', class: 'btn danger', onclick: async () => {
+    const ids = [...picked], linked = all.filter(a => picked.has(a.id) && a.releases.length).length;
+    if (!confirm(ids.length + (ids.length === 1 ? ' Applikation' : ' Applikationen') + ' endgültig löschen?' + (linked ? ' ' + linked + ' davon sind mit Releases verknüpft; diese Verknüpfungen werden entfernt.' : ''))) return;
+    try { const r = await api('/api/apps/delete', 'POST', { appIds: ids }); toast(r.deleted + ' gelöscht.'); if (location.hash === '#/applikationen') appsPage(); else location.hash = '#/applikationen'; } catch (e) { fail(e); } } });
+  const bulk = h('div', { class: 'row', hidden: true }, delBtn, h('button', { type: 'button', class: 'btn s', text: 'Auswahl aufheben', onclick: () => { picked.clear(); draw(); } }));
   const draw = () => {
     const q = appsFilter.q.trim().toLowerCase();
     const list = all.filter(a => (appsFilter.retired || a.status === 'Aktiv') && (!appsFilter.customer || a.customer === appsFilter.customer)
       && (!q || [a.name, a.owner, a.customer, a.vendor, a.version].concat(a.extra.map(e => e.value)).some(v => (v || '').toLowerCase().includes(q))));
+    shown = list;
+    const n = shown.filter(a => picked.has(a.id)).length;
+    allBox.checked = n > 0 && n === shown.length; allBox.indeterminate = n > 0 && n < shown.length;
+    bulk.hidden = !picked.size; delBtn.textContent = picked.size + ' ausgewählte löschen';
     body.replaceChildren(...list.map(a => h('tr', { class: 'clickrow' + (sel && sel.id === a.id ? ' on' : '') + (a.status === 'Aktiv' ? '' : ' retired'), onclick: () => { location.hash = '#/applikationen/' + a.id; } },
+      multi ? h('td', { class: 'pick', onclick: e => e.stopPropagation() }, h('input', { type: 'checkbox', checked: picked.has(a.id), 'aria-label': a.name + ' auswählen',
+        onchange: e => { e.target.checked ? picked.add(a.id) : picked.delete(a.id); draw(); } })) : null,
       h('td', null, h('a', { href: '#/applikationen/' + a.id, text: a.name }), a.status === 'Aktiv' ? null : h('div', null, pill('Ausser Betrieb'))),
       h('td', { text: a.version || '–' }), h('td', { class: 'opt', text: a.owner || '–' }), h('td', { text: a.customer || '–' }), h('td', null, critPill(a.criticality)),
       h('td', { class: 'opt', text: a.nextRelease ? dateCh(a.nextRelease) : '–' }))));
     count.textContent = list.length + ' von ' + all.length + ' angezeigt';
-    if (!list.length) body.append(h('tr', null, h('td', { colspan: '6', class: 'muted', text: all.length ? 'Keine Applikation passt zur Suche.' : 'Noch keine Applikationen. Importieren Sie eine Liste aus Excel oder Word oder erfassen Sie eine von Hand.' })));
+    if (!list.length) body.append(h('tr', null, h('td', { colspan: multi ? '7' : '6', class: 'muted', text: all.length ? 'Keine Applikation passt zur Suche.' : 'Noch keine Applikationen. Importieren Sie eine Liste aus Excel oder Word oder erfassen Sie eine von Hand.' })));
   };
   const search = h('input', { type: 'search', value: appsFilter.q, placeholder: 'Suchen nach Name, Verantwortliche, Kunde', 'aria-label': 'Applikation suchen', oninput: e => { appsFilter.q = e.target.value; draw(); } });
   const chips = h('div', { class: 'chips' });
@@ -1207,8 +1222,8 @@ async function appsPage(selId) {
     h('div', { class: 'tiles' }, tile(active.length, 'Applikationen in Betrieb'), tile(active.filter(a => a.criticality === 'sehr hoch' || a.criticality === 'hoch').length, 'Kritikalität hoch oder sehr hoch'),
       tile(active.filter(a => !a.owner).length, 'Ohne Verantwortliche'), tile(active.filter(a => a.nextRelease && a.nextRelease <= soon).length, 'Mit Release in den nächsten 30 Tagen')),
     h('div', { class: 'boardwrap' + (panel ? ' withpanel' : '') },
-      h('section', { class: 'card stack' }, h('div', { class: 'row' }, search), chips,
-        h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...[['Applikation'], ['Version'], ['Verantwortlich', 'opt'], ['Kunde'], ['Kritikalität'], ['Nächstes Release', 'opt']].map(([t, c]) => h('th', { class: c, text: t })))), body)),
+      h('section', { class: 'card stack' }, h('div', { class: 'row' }, search), chips, multi ? bulk : null,
+        h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, multi ? h('th', { class: 'pick' }, allBox) : null, ...[['Applikation'], ['Version'], ['Verantwortlich', 'opt'], ['Kunde'], ['Kritikalität'], ['Nächstes Release', 'opt']].map(([t, c]) => h('th', { class: c, text: t })))), body)),
         count),
       panel));
   draw();
