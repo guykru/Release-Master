@@ -121,8 +121,37 @@ public static class ServiceAccount
         if (folder.StartsWith(@"\\", StringComparison.Ordinal))
             return $"{folder} ist eine Freigabe: Schreibrecht für das Computerkonto auf der Freigabe nötig";
         if (!Directory.Exists(folder)) return $"{folder} existiert nicht";
+        // Der Ordner steht in der Datenbank, die der Dienst schreibt. Das Setup (SYSTEM) vergibt darum kein Recht auf
+        // Ordner des Systems oder des Programms: der Dienst könnte sonst sein eigenes Programm ersetzen.
+        if (BackupFolderProblem(folder) is { } problem) return $"{folder}: kein Recht vergeben, {problem}";
         AddRule(new DirectoryInfo(folder), sid, FileSystemRights.Modify);
         return $"Schreibrecht auf {folder}";
+    }
+
+    public static string? BackupFolderProblem(string folder)
+    {
+        string full;
+        try { full = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar; }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return "der Pfad ist ungültig"; }
+        if (Path.GetPathRoot(full) == full) return "ein ganzes Laufwerk ist nicht erlaubt";
+        string?[] forbidden =
+        [
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.ProgramFiles),
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.ProgramFilesX86),
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.Windows),
+            UpdateHelperPaths.DefaultRoot,
+        ];
+        foreach (var f in forbidden)
+        {
+            if (string.IsNullOrEmpty(f)) continue;
+            var root = Path.GetFullPath(f).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || root.StartsWith(full, StringComparison.OrdinalIgnoreCase))
+                return "Ordner des Systems oder des Programms sind als Sicherungsordner nicht erlaubt. Das Recht bei Bedarf von Hand vergeben (icacls)";
+        }
+        // Auch über einen Verweis (Junction) auf dem Weg dorthin nicht.
+        for (var d = new DirectoryInfo(full); d is not null; d = d.Parent)
+            if (d.Exists && d.Attributes.HasFlag(FileAttributes.ReparsePoint)) return "der Pfad führt über einen Verweis";
+        return null;
     }
 
     /// <summary>Datei des privaten Schlüssels: CNG unter Crypto\Keys, ältere (CAPI) unter Crypto\RSA\MachineKeys.</summary>

@@ -77,7 +77,11 @@ public sealed class SimpleModeTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.Equal(HttpStatusCode.Conflict, (await autor.PostAsync($"/api/releases/{rid2}/publish", null)).StatusCode);
         Assert.Equal(2, (await autor.GetFromJsonAsync<JsonElement>("/api/archive")).GetArrayLength());
         var full = await autor.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/cockpit");
-        Assert.Equal("Go-Live", full.GetProperty("stage").GetString());
+        // Ohne Prüfung Veröffentlichtes gilt im vollen Ablauf nicht als freigegeben: zurück in Arbeit, kein Go-Live, kein Versand.
+        Assert.NotEqual("Go-Live", full.GetProperty("stage").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync($"/api/releases/{rid}/live/start", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync($"/api/releases/{rid}/send", null)).StatusCode);
+        Assert.Contains("Releases zurück in Arbeit", await admin.GetStringAsync("/api/audit"));
     }
 }
 

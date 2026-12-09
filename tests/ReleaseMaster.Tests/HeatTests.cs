@@ -136,6 +136,30 @@ public sealed class HeatUnitTests
         Assert.True(Gates.HeatGate([E("4712")], state, now).Ok);
     }
 
+    [Theory]
+    [InlineData("127.0.0.1:8443", true)]
+    [InlineData("169.254.169.254", true)]
+    [InlineData("0.0.0.0", true)]
+    [InlineData("10.20.30.40", false)]
+    [InlineData("8.8.8.8:443", false)]
+    public async Task Heat_Adresse_auf_diesem_Rechner_wird_abgelehnt(string host, bool refused)
+    {
+        Assert.Equal(refused, await NetGuard.HeatProblem(host, default) is not null);
+        Assert.True(NetGuard.IsLocalMachine(System.Net.IPAddress.Parse("::ffff:127.0.0.1")));
+        Assert.True(NetGuard.IsLocalMachine(System.Net.IPAddress.IPv6Loopback));
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:11434/v1", true)]
+    [InlineData("http://10.1.2.3/v1", true)]
+    [InlineData("http://192.168.1.5:8000/v1", true)]
+    [InlineData("https://8.8.8.8/v1", false)]
+    [InlineData("https://172.32.0.1/v1", false)]
+    public async Task Lokaler_Assistent_nur_im_eigenen_Netz(string url, bool ok)
+    {
+        Assert.Equal(ok, await NetGuard.LocalAssistantProblem(url, default) is null);
+    }
+
     [Fact]
     public void Export_wird_gelesen()
     {

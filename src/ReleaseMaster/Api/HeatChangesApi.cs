@@ -98,18 +98,23 @@ public static class HeatChangesApi
 
     private static void MapKind(WebApplication app, Kind k)
     {
-        app.MapGet($"/api/heat/{k.Path}", (Db db) =>
+        // Mit release=ID nur die Tickets dieses Releases und ohne die Spalten des Exports: so lädt das Cockpit
+        // wenige Zeilen statt der ganzen Tabelle.
+        app.MapGet($"/api/heat/{k.Path}", (long? release, Db db) =>
         {
             var state = HeatState.Load(db);
             var uses = Uses(db, k);
             var rows = Rows(db, k);
+            var total = rows.Count;
+            if (release is { } only)
+                rows = rows.Where(r => uses[r.Number].Any(x => x.ReleaseId == only)).Select(r => r with { Extra = new Dictionary<string, string>() }).ToList();
             var columns = rows.SelectMany(r => r.Extra.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var releases = db.Query("SELECT id, name, customer, planned FROM releases WHERE archived_at='' ORDER BY planned DESC, id DESC",
                 r => new { id = r.GetInt64(0), name = r.GetString(1), customer = r.GetString(2), planned = r.GetString(3) });
             var isChange = k == ChangeKind;
             return new
             {
-                kind = k.Path, active = state.Active,
+                kind = k.Path, active = state.Active, total,
                 dataAt = isChange ? state.DataAt?.ToString("o") : rows.Select(r => r.FetchedAt).Max(),
                 source = isChange ? state.Source : "Export", approvedStatuses = isChange ? state.Approved : Array.Empty<string>(),
                 columns, releases,

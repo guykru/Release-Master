@@ -78,6 +78,7 @@ public static class HeatApi
             var key = string.IsNullOrWhiteSpace(input.ApiKey) ? cur.ApiKey : input.ApiKey.Trim();
             if (key is null) return Http.Fail(400, "Bitte zuerst den API-Schlüssel eingeben.");
             if (key.Length > 500 || key.Any(char.IsControl)) return Http.Fail(400, "Der Schlüssel ist ungültig.");
+            if (await NetGuard.HeatProblem(host, ct) is { } local) return Http.Fail(400, local);
             var result = await client.Test(host, key, ct);
             db.Write(tx => { tx.Audit(u.Login(), "Heat-Verbindung getestet", $"{host}: {(result.Ok ? "erfolgreich" : result.Checks.First(c => c.State == "bad").Title)}"); return 0; });
             return Results.Ok(result);
@@ -125,6 +126,8 @@ public static class HeatApi
             catch (ImportException e) { return Http.Fail(400, e.Message); }
             if (commit != true)
                 return Results.Ok(new { kind, count = changes.Count, preview = true, info,
+                    // Was das Importieren entfernen würde: Tickets aus früheren Dateien, die fehlen und an keinem Eintrag hängen.
+                    removes = HeatStore.RemoveMissing(db, kind == HeatImport.Incidents, changes, dryRun: true).Length,
                     columns = changes.SelectMany(c => c.Extra?.Keys ?? []).Distinct().Take(30),
                     sample = changes.Take(5).Select(c => new { c.Number, c.Status, c.Subject }) });
             if (kind == HeatImport.Incidents)

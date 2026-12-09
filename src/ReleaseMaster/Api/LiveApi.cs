@@ -144,6 +144,7 @@ public static class LiveApi
                 var r = ReleaseApi.Get(db, id);
                 if (r is null) return Results.NotFound();
                 if (r.Status != Statuses.Approved) return Http.Fail(409, "Der Go-Live beginnt erst nach dem Go.");
+                if (Workflow.OnlySimplySealed(db, id)) return Http.Fail(409, Workflow.NeedsApproval);
                 var live = (string)tx.Scalar("SELECT live_state FROM releases WHERE id=$a", id)!;
                 if (live.Length > 0) return Http.Fail(409, "Der Go-Live hat schon begonnen.");
                 if ((long)tx.Scalar("SELECT COUNT(*) FROM golive_steps WHERE release_id=$a", id)! == 0) return Http.Fail(409, "Zuerst den Ablauf erfassen.");

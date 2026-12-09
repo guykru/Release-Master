@@ -27,6 +27,14 @@ public static class Workflow
 
     public static bool IsSimple(Db db) => Current(db) == Simple;
 
+    public const string NeedsApproval = "Diese Fassung wurde im einfachen Modus ohne Prüfung veröffentlicht. Im vollen Ablauf braucht es zuerst eine Freigabe im Vier-Augen-Prinzip.";
+
+    /// <summary>Im vollen Ablauf zählt eine Fassung aus dem einfachen Modus nicht als Freigabe: Sie hat weder Gates
+    /// noch Vier-Augen-Prinzip durchlaufen. Go-Live und Verteilen verlangen dann eine echte Freigabe.</summary>
+    public static bool OnlySimplySealed(Db db, long releaseId) =>
+        !IsSimple(db) && db.Query("SELECT content FROM seals WHERE release_id=$a ORDER BY id DESC LIMIT 1", r => r.GetString(0), releaseId)
+            .FirstOrDefault() is { } content && Seal.Parse(content).Simple;
+
     /// <summary>Was einen Eintrag im einfachen Modus vom Veröffentlichen abhält: nur Titel und Beschreibung sind Pflicht.</summary>
     public static string[] Gaps(Entry e)
     {
