@@ -286,7 +286,8 @@ public static class UpdateHelperCommand
         var cfg = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory)
             .AddJsonFile("appsettings.json", optional: true).AddEnvironmentVariables();
         var dataDir = cfg.Build()["DataDir"] ?? DataDir.Default;
-        AppConfig.AddTo(cfg, AppConfig.PathIn(dataDir));
+        // Zusätzliche Schlüssel nur aus einer config.json, die vom Setup stammt, nie aus einer, die der Dienst angelegt hat.
+        if (AppConfig.IsFromSetup(AppConfig.PathIn(dataDir))) AppConfig.AddTo(cfg, AppConfig.PathIn(dataDir));
         var env = new UpdateEnvironment(UpdatePlatform.CurrentOs, UpdatePlatform.CurrentArch,
             typeof(Db).Assembly.GetName().Version?.ToString() ?? "0.0.0", UpdateKeys.Trusted(cfg.Build()), "");
         IInstallerRunner runner = OperatingSystem.IsWindows() ? new MsiInstallerRunner() : new PkgInstallerRunner();

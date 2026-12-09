@@ -325,6 +325,12 @@ und Sperren beenden alle Sitzungen der Person sofort, auch auf anderen Geräten.
   trägt der Update-Helfer das Leserecht auf den neuen Schlüssel beim nächsten Start selbst nach und startet den
   Dienst neu (Protokoll: `C:\ProgramData\ReleaseMaster-Update\status\zertifikat.log`). Updates installiert
   der Update-Helfer (siehe [docs/UPDATES.md](docs/UPDATES.md)).
+- **Dienstkonto (macOS):** Der Dienst läuft als versteckter Systembenutzer `_releasemaster` (ohne Anmeldung, ohne
+  Shell), nicht als root; das Paket legt ihn an. Das Datenverzeichnis gehört `root:_releasemaster` (1770),
+  `config.json` und das selbst ausgestellte Zertifikat gehören root und sind für den Dienst nur lesbar. Port 443
+  geht auch ohne root. Befehle mit `sudo` (`notfall-admin`, `backup`, `restore`) laufen unter `_releasemaster`
+  weiter: Dateien zum Sichern oder Wiederherstellen deshalb an einen Ort legen, den dieses Konto erreicht
+  (z. B. `/tmp`). `uninstall.sh --purge` entfernt auch den Benutzer.
 - Das Datenverzeichnis ist nur für den Dienst und Administratoren zugänglich. Es enthält die Datenbank,
   `config.json`, `config.app.json` (Anmeldung und Allgemeines aus einer Wiederherstellung; eine neue
   Einrichtung übernimmt sie in `config.json`), die Schlüssel für die Anmelde-Cookies (`keys`) und bis zur

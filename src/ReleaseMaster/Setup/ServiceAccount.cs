@@ -83,6 +83,8 @@ public static class ServiceAccount
     [SupportedOSPlatform("windows")]
     public static string GrantCertificate(string dataDir, SecurityIdentifier sid)
     {
+        if (File.Exists(AppConfig.PathIn(dataDir)) && !AppConfig.IsFromSetup(AppConfig.PathIn(dataDir)))
+            throw new InvalidOperationException("config.json stammt nicht vom Setup (Besitzer ist nicht Administratoren/System).");
         var https = AppConfig.Read(AppConfig.PathIn(dataDir))?["Https"];
         if ((string?)https?["CertificateThumbprint"] is { Length: > 0 } thumbprint)
         {

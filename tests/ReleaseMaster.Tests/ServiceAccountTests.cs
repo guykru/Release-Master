@@ -99,6 +99,28 @@ public sealed class ServiceAccountTests : IDisposable
         Assert.Equal(UpdateHelper.Rejected, helper.Run());
     }
 
+    [Fact]
+    public void Schreiben_mit_vollen_Rechten_folgt_keinem_Verweis()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var target = Path.Combine(_dir, "fremd.txt");
+        File.WriteAllText(target, "unverändert");
+        var link = Path.Combine(_dir, "config.json.tmp");
+        File.CreateSymbolicLink(link, target);
+        DataDir.WriteNew(link, "neu");
+        Assert.Equal("unverändert", File.ReadAllText(target));
+        Assert.Null(new FileInfo(link).LinkTarget);
+        Assert.Equal("neu", File.ReadAllText(link));
+    }
+
+    [Fact]
+    public void Ohne_Dienstkonto_bleibt_der_Datenordner_privat()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        DataDir.EnsureProtected(_dir);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(_dir));
+    }
+
     private sealed class NoInstaller : IInstallerRunner
     {
         public int Run(string setupPath, string logPath) => throw new InvalidOperationException("darf nicht laufen");
