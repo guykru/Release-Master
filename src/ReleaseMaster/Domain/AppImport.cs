@@ -40,6 +40,9 @@ public static class AppImport
 
     private static string Norm(string s) => s.Trim().ToLowerInvariant();
 
+    /// <summary>Wie <see cref="TableReader.OneLine"/>, aber Zeilenumbrüche bleiben; leere Zeilen fallen weg.</summary>
+    private static string Lines(string s) => string.Join('\n', s.Replace("\r", "").Split('\n').Select(TableReader.OneLine).Where(l => l.Length > 0));
+
     /// <summary>Schlägt je Spaltenkopf ein Feld vor. Sicher heisst: der Kopf ist genau ein Stichwort.</summary>
     public static (string Field, bool Sure)[] Suggest(string[] header)
     {
@@ -131,7 +134,9 @@ public static class AppImport
                 if (m == Skip) continue;
                 var v = Cell(c);
                 if (m == Extra) { if (v.Length > 0) extra[r.Header[c].Trim()] = v; continue; }
-                f[Apps.Fields.First(x => x.Label == m).Column] = v;
+                var column = Apps.Fields.First(x => x.Label == m).Column;
+                // Die Beschreibung behält ihre Zeilen, sonst gälte eine exportierte und wieder importierte Liste als geändert.
+                f[column] = column == "description" ? Lines(c < row.Length ? row[c] ?? "" : "") : v;
             }
             var name = f.GetValueOrDefault("name", "");
             var customer = f.GetValueOrDefault("customer", "") is { Length: > 0 } cu ? cu : defaultCustomer;
