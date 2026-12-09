@@ -167,8 +167,17 @@ function renderTop(active) {
       h('div', { class: 'whomenu' },
         h('a', { class: 'nv' + (active === '#/hilfe' ? ' on' : ''), href: '#/hilfe', 'aria-current': active === '#/hilfe' ? 'page' : null }, svg(ICON_INFO), h('span', { text: 'Anleitung' })),
         h('a', { class: 'nv', href: '#/konto' }, h('span', { text: 'Mein Konto' })),
-        h('button', { type: 'button', class: 'nv', text: 'Abmelden', onclick: logout }))));
+        h('button', { type: 'button', class: 'nv', text: 'Abmelden', onclick: logout }))),
+    versionTag());
 }
+// Laufende Version dezent unten in der Seitenleiste (einmal von /api/health geholt).
+let appVersionP = null;
+const versionTag = () => {
+  const el = h('div', { class: 'appver', title: 'Installierte Version von Release Master' });
+  appVersionP = appVersionP || fetch('/api/health', { cache: 'no-store' }).then(r => r.ok ? r.json() : {}).then(j => shortVersion(j.version)).catch(() => '');
+  appVersionP.then(v => { if (v) el.textContent = 'Version ' + v; });
+  return el;
+};
 const logoImg = () => { const i = h('img', { src: 'logo-negativ.svg', alt: '', width: '34', height: '34' }); i.addEventListener('error', () => i.remove()); return i; };
 
 const routes = [
