@@ -315,9 +315,20 @@ und Sperren beenden alle Sitzungen der Person sofort, auch auf anderen Geräten.
 - Alle Schnittstellen ausser `/api/health`, `/api/auth/*` und `/api/setup` verlangen eine Anmeldung. Ausnahmen
   sind die Seiten für Empfänger (`/empfang.html`) und Prüfer (`/pruefung.html`): Sie arbeiten nur mit einem
   gültigen persönlichen Link, nur lesend (Empfänger dürfen bestätigen und fragen), und jeder Zugriff wird protokolliert.
+- **Dienstkonto (Windows):** Der Dienst läuft unter dem virtuellen Konto `NT SERVICE\ReleaseMaster`, nicht als
+  LocalSystem. Das Setup gibt ihm genau, was er braucht: Schreibrecht im Datenverzeichnis, Leserecht auf
+  `config.json` (nur lesen, weil dort Update-Schlüssel und Zertifikat stehen), auf den privaten Schlüssel des
+  HTTPS-Zertifikats und auf den eingestellten lokalen Sicherungsordner. Im Netz tritt es als Computerkonto
+  (`DOMÄNE\SERVER$`) auf; Windows-Anmeldung und Sicherungen auf Freigaben laufen deshalb wie bisher.
+  Wird ein **neuer lokaler Sicherungsordner** gewählt, braucht `NT SERVICE\ReleaseMaster` darauf das Recht
+  «Ändern» (`icacls D:\Sicherung /grant "NT SERVICE\ReleaseMaster:(OI)(CI)M"`). Wird das **Zertifikat erneuert**,
+  trägt der Update-Helfer das Leserecht auf den neuen Schlüssel beim nächsten Start selbst nach und startet den
+  Dienst neu (Protokoll: `C:\ProgramData\ReleaseMaster-Update\status\zertifikat.log`). Updates installiert
+  der Update-Helfer (siehe [docs/UPDATES.md](docs/UPDATES.md)).
 - Das Datenverzeichnis ist nur für den Dienst und Administratoren zugänglich. Es enthält die Datenbank,
-  `config.json`, die Schlüssel für die Anmelde-Cookies (`keys`) und bis zur Ersteinrichtung
-  `ersteinrichtung.txt`.
+  `config.json`, `config.app.json` (Anmeldung und Allgemeines aus einer Wiederherstellung; eine neue
+  Einrichtung übernimmt sie in `config.json`), die Schlüssel für die Anmelde-Cookies (`keys`) und bis zur
+  Ersteinrichtung `ersteinrichtung.txt`.
 - Der Audit-Trail und die versiegelten Fassungen lassen sich nur ergänzen. `GET /api/audit/verify` und
   «Prüfen» im Archiv rechnen die Ketten nach.
 
@@ -333,8 +344,9 @@ nicht im Programmordner. Gelöscht werden sie nur von Hand, auf dem Mac mit `uni
   verschlüsselt; ohne Passwort kann sie jede Person lesen, die eine Kopie hat. Bei OIDC enthält sie das
   Client-Secret, deshalb dort immer mit Passwort sichern.
 - **Automatisch:** Reiter «Automatisch»: Zielordner (lokal oder `\\server\freigabe`), Uhrzeit, Anzahl Stände,
-  mit oder ohne Passwort. Jede Sicherung wird nach dem Schreiben geprüft. Der Dienst schreibt mit seinem Konto,
-  auf einer Freigabe braucht deshalb das Computerkonto (`DOMÄNE\SERVER$`) Schreibrechte. Gelöscht werden nur
+  mit oder ohne Passwort. Jede Sicherung wird nach dem Schreiben geprüft. Der Dienst schreibt mit seinem Konto:
+  auf einer Freigabe braucht deshalb das Computerkonto (`DOMÄNE\SERVER$`) Schreibrechte, auf einem lokalen
+  Ordner unter Windows `NT SERVICE\ReleaseMaster` (siehe Betrieb). Gelöscht werden nur
   ältere Dateien `ReleaseMaster_*.rmbackup`. Fehler stehen in der Liste und im Ereignisprotokoll.
 - **Wiederherstellen:** Reiter «Wiederherstellen»: Datei und Passwort, Vorschau (Datum, Server, Version,
   Anzahl Releases und Benutzer, Audit-Trail geprüft), Bestätigung mit `WIEDERHERSTELLEN`. Vorher wird der

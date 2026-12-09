@@ -44,15 +44,23 @@ public sealed record ListenPlan(bool AnyIp, int Port, X509Certificate2? Certific
         return new(true, port, cert, expiry);
     }
 
+    /// <summary>Anfang der Warnung, wenn das Dienstkonto den privaten Schlüssel nicht lesen darf.</summary>
+    public const string KeyAccessDenied = "Kein Zugriff auf den privaten Schlüssel von Zertifikat";
+
     private static (X509Certificate2? Cert, string? Error) LoadCertificate(IConfiguration c, Func<string, X509Certificate2?> loadByThumbprint)
     {
         var thumbprint = c["Https:CertificateThumbprint"];
         if (!string.IsNullOrEmpty(thumbprint))
         {
             var cert = loadByThumbprint(thumbprint);
-            return cert is { HasPrivateKey: true }
-                ? (cert, null)
-                : (null, $"Zertifikat {thumbprint} fehlt im Speicher oder hat keinen privaten Schlüssel.");
+            if (cert is not { HasPrivateKey: true }) return (null, $"Zertifikat {thumbprint} fehlt im Speicher oder hat keinen privaten Schlüssel.");
+            // Der Dienst läuft unter einem eigenen Konto: Nach einer Erneuerung fehlt ihm oft das Leserecht auf den Schlüssel.
+            try { using var key = (AsymmetricAlgorithm?)cert.GetRSAPrivateKey() ?? cert.GetECDsaPrivateKey(); }
+            catch (CryptographicException e)
+            {
+                return (null, $"{KeyAccessDenied} {thumbprint} ({e.Message}). Der Update-Helfer trägt das Recht nach und startet den Dienst neu.");
+            }
+            return (cert, null);
         }
         var path = c["Https:CertificatePath"];
         if (string.IsNullOrEmpty(path)) return (null, "Es ist kein Zertifikat angegeben.");

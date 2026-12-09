@@ -185,7 +185,9 @@ public sealed class BackupTests : IDisposable
         Assert.DoesNotContain("Https", p.SettingsJson);
         Backups.Restore(_b.Db, _b.Dir, p, "admin");
 
-        var cfg = JsonNode.Parse(File.ReadAllText(AppConfig.PathIn(_b.Dir)))!;
+        // config.json bleibt unverändert (der Dienst kann sie nicht schreiben); es gilt der zusammengeführte Stand.
+        Assert.Contains("\"Local\"", File.ReadAllText(AppConfig.PathIn(_b.Dir)));
+        var cfg = AppConfig.ReadMerged(_b.Dir);
         Assert.Equal("Oidc", (string?)cfg["Auth"]!["Mode"]);
         Assert.Equal("s3cret", (string?)cfg["Auth"]!["Oidc"]!["ClientSecret"]);
         Assert.Equal("Alt AG", (string?)cfg["General"]!["Company"]);

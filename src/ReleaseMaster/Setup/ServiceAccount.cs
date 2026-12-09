@@ -1,0 +1,167 @@
+using System.Diagnostics;
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
+using System.Text;
+using Microsoft.Data.Sqlite;
+using ReleaseMaster.Update;
+
+namespace ReleaseMaster.Setup;
+
+/// <summary>
+/// Windows: Der Dienst läuft unter dem virtuellen Konto <c>NT SERVICE\ReleaseMaster</c>. Im Netz tritt es als
+/// Computerkonto auf (DOMÄNE\SERVER$), deshalb bleiben Windows-Anmeldung (Kerberos) und Sicherungen auf Freigaben
+/// wie unter LocalSystem. Auf dem Server selbst darf es nur, was das Setup hier freigibt.
+/// </summary>
+public static class ServiceAccount
+{
+    public const string ServiceName = "ReleaseMaster";
+    public const string AccountName = @"NT SERVICE\ReleaseMaster";
+
+    /// <summary>
+    /// SID eines Dienstkontos (S-1-5-80-…): SHA-1 über den Dienstnamen in Grossbuchstaben (UTF-16), als fünf Zahlen.
+    /// Braucht den Dienst nicht; das Setup vergibt Rechte, bevor Windows ihn kennt.
+    /// </summary>
+    public static string SidFor(string serviceName)
+    {
+        var hash = SHA1.HashData(Encoding.Unicode.GetBytes(serviceName.ToUpperInvariant()));
+        var parts = Enumerable.Range(0, 5).Select(i => BitConverter.ToUInt32(hash, i * 4));
+        return "S-1-5-80-" + string.Join('-', parts);
+    }
+
+    public static string Sid => SidFor(ServiceName);
+
+    /// <summary>Rechte für den Update-Helfer-Dienst: System und Administratoren wie üblich, das Dienstkonto darf ihn nur starten.</summary>
+    public static string HelperServiceSddl(string serviceSid) =>
+        "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"
+        + $"(A;;CCLCRPLORC;;;{serviceSid})";
+
+    /// <summary>
+    /// <c>ReleaseMaster dienstkonto</c>, vom Setup nach dem Einrichten der Dienste aufgerufen (mit vollen Rechten).
+    /// Ergänzt nur Rechte und nimmt keine weg; ein Abbruch oder eine ältere Version läuft deshalb weiter.
+    /// </summary>
+    public static int Run(string dataDir, TextWriter log)
+    {
+        if (!OperatingSystem.IsWindows()) { log.WriteLine("Nur unter Windows nötig."); return 0; }
+        var problems = new List<string>();
+        void Step(string what, Action action)
+        {
+            try { action(); log.WriteLine($"{what}: erledigt"); }
+            catch (Exception e)
+            {
+                problems.Add($"{what}: {e.Message}");
+                log.WriteLine($"{what}: FEHLER {e.Message}");
+            }
+        }
+        var sid = new SecurityIdentifier(Sid);
+        Step("Datenverzeichnis", () => DataDir.EnsureProtected(dataDir));
+        Step("Ordner des Update-Helfers", () => PrepareHelperDir(UpdateHelperPaths.DefaultRoot, sid));
+        Step("Start des Update-Helfers erlauben", () => Exec("sc.exe", "sdset", UpdateHelperPaths.WindowsServiceName, HelperServiceSddl(Sid)));
+        Step("Ereignisprotokoll", () =>
+        {
+            if (!EventLog.SourceExists(ServiceName)) EventLog.CreateEventSource(ServiceName, "Application");
+        });
+        Step("HTTPS-Zertifikat", () => log.WriteLine("  " + GrantCertificate(dataDir, sid)));
+        Step("Sicherungsordner", () => log.WriteLine("  " + GrantBackupFolder(dataDir, sid)));
+        // Fehlende Rechte am Zertifikat oder Sicherungsordner meldet die App selbst; ohne Datenverzeichnis läuft nichts.
+        return problems.Any(p => p.StartsWith("Datenverzeichnis", StringComparison.Ordinal)) ? 1 : 0;
+    }
+
+    [SupportedOSPlatform("windows")]
+    public static void PrepareHelperDir(string root, SecurityIdentifier sid)
+    {
+        DataDir.EnsureProtected(root, forService: false);
+        var status = UpdateHelperPaths.StatusDir(root);
+        Directory.CreateDirectory(status);
+        Directory.CreateDirectory(UpdateHelperPaths.WorkDir(root));
+        AddRule(new DirectoryInfo(status), sid, FileSystemRights.ReadAndExecute);
+    }
+
+    /// <summary>Leserecht auf den privaten Schlüssel des eingetragenen Zertifikats bzw. auf die Zertifikatsdatei.</summary>
+    [SupportedOSPlatform("windows")]
+    public static string GrantCertificate(string dataDir, SecurityIdentifier sid)
+    {
+        var https = AppConfig.Read(AppConfig.PathIn(dataDir))?["Https"];
+        if ((string?)https?["CertificateThumbprint"] is { Length: > 0 } thumbprint)
+        {
+            using var cert = ConfigureCommand.FindInStore(thumbprint) ?? throw new InvalidOperationException($"Zertifikat {thumbprint} nicht im Speicher.");
+            var file = PrivateKeyFile(cert) ?? throw new InvalidOperationException("Datei des privaten Schlüssels nicht gefunden.");
+            AddRule(new FileInfo(file), sid, FileSystemRights.Read);
+            return $"Leserecht auf den Schlüssel von {thumbprint}";
+        }
+        if ((string?)https?["CertificatePath"] is { Length: > 0 } path && File.Exists(path))
+        {
+            // Liegt die Datei im Datenverzeichnis (selbst ausgestellt), gilt dessen Recht schon.
+            if (!Path.GetFullPath(path).StartsWith(Path.GetFullPath(dataDir), StringComparison.OrdinalIgnoreCase))
+                AddRule(new FileInfo(path), sid, FileSystemRights.Read);
+            return $"Leserecht auf {path}";
+        }
+        return "kein Zertifikat eingetragen";
+    }
+
+    /// <summary>Ein lokaler Sicherungsordner braucht Schreibrecht. Freigaben (\\server\…) erreicht der Dienst als Computerkonto.</summary>
+    [SupportedOSPlatform("windows")]
+    public static string GrantBackupFolder(string dataDir, SecurityIdentifier sid)
+    {
+        var db = Path.Combine(dataDir, "releasemaster.db");
+        if (!File.Exists(db)) return "noch keine Datenbank";
+        string? folder;
+        using (var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = db, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT value FROM settings WHERE key='Backup:Folder'";
+            folder = cmd.ExecuteScalar() as string;
+        }
+        if (string.IsNullOrWhiteSpace(folder)) return "kein Sicherungsordner eingestellt";
+        if (folder.StartsWith(@"\\", StringComparison.Ordinal))
+            return $"{folder} ist eine Freigabe: Schreibrecht für das Computerkonto auf der Freigabe nötig";
+        if (!Directory.Exists(folder)) return $"{folder} existiert nicht";
+        AddRule(new DirectoryInfo(folder), sid, FileSystemRights.Modify);
+        return $"Schreibrecht auf {folder}";
+    }
+
+    /// <summary>Datei des privaten Schlüssels: CNG unter Crypto\Keys, ältere (CAPI) unter Crypto\RSA\MachineKeys.</summary>
+    [SupportedOSPlatform("windows")]
+    private static string? PrivateKeyFile(X509Certificate2 cert)
+    {
+        string? name = null;
+        using (var rsa = cert.GetRSAPrivateKey())
+            name = rsa switch { RSACng c => c.Key.UniqueName, RSACryptoServiceProvider p => p.CspKeyContainerInfo.UniqueKeyContainerName, _ => null };
+        if (name is null)
+            using (var ec = cert.GetECDsaPrivateKey())
+                name = (ec as ECDsaCng)?.Key.UniqueName;
+        if (name is null) return null;
+        var crypto = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft", "Crypto");
+        return new[] { Path.Combine(crypto, "Keys", name), Path.Combine(crypto, "RSA", "MachineKeys", name) }.FirstOrDefault(File.Exists);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void AddRule(FileSystemInfo target, SecurityIdentifier sid, FileSystemRights rights)
+    {
+        if (target is DirectoryInfo d)
+        {
+            var acl = d.GetAccessControl();
+            acl.AddAccessRule(new FileSystemAccessRule(sid, rights, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            d.SetAccessControl(acl);
+        }
+        else if (target is FileInfo f)
+        {
+            var acl = f.GetAccessControl();
+            acl.AddAccessRule(new FileSystemAccessRule(sid, rights, AccessControlType.Allow));
+            f.SetAccessControl(acl);
+        }
+    }
+
+    private static void Exec(string file, params string[] args)
+    {
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, file)) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException($"{file} liess sich nicht starten.");
+        var output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+        p.WaitForExit();
+        if (p.ExitCode != 0) throw new InvalidOperationException($"{file} meldet {p.ExitCode}: {output.Trim()}");
+    }
+}

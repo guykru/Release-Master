@@ -9,19 +9,60 @@ namespace ReleaseMaster.Setup;
 public static class AppConfig
 {
     public const string FileName = "config.json";
+    /// <summary>
+    /// Von der App geschriebene Abschnitte (Auth, General beim Wiederherstellen). config.json selbst kann der Dienst
+    /// unter Windows nur lesen, weil dort auch Update-Schlüssel und Zertifikat stehen.
+    /// </summary>
+    public const string OverlayName = "config.app.json";
+    public static readonly string[] OverlaySections = ["Auth", "General"];
+
     public static string PathIn(string dataDir) => Path.Combine(dataDir, FileName);
+    public static string OverlayIn(string dataDir) => Path.Combine(dataDir, OverlayName);
 
     /// <summary>
     /// Lädt config.json über appsettings.json, aber unter den Umgebungsvariablen ohne Präfix und der Befehlszeile:
     /// Die Datei ist der vom Setup geschriebene Startwert, ein Betreiber kann einzelne Werte gezielt übersteuern.
+    /// Ein Abschnitt aus config.app.json ersetzt denselben Abschnitt aus config.json ganz.
     /// </summary>
     public static void AddTo(IConfigurationBuilder builder, string path)
     {
-        var source = new Microsoft.Extensions.Configuration.Json.JsonConfigurationSource { Path = path, Optional = true };
-        source.ResolveFileProvider();
+        var merged = ReadMerged(Path.GetDirectoryName(path)!, Path.GetFileName(path));
+        var source = new Microsoft.Extensions.Configuration.Json.JsonStreamConfigurationSource
+        {
+            Stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(merged.ToJsonString())),
+        };
         var index = builder.Sources.ToList().FindIndex(s =>
             s is Microsoft.Extensions.Configuration.EnvironmentVariables.EnvironmentVariablesConfigurationSource { Prefix: null or "" });
         builder.Sources.Insert(index < 0 ? builder.Sources.Count : index, source);
+    }
+
+    /// <summary>config.json mit den Abschnitten aus config.app.json. Fehlt eine Datei, gilt sie als leer.</summary>
+    public static JsonObject ReadMerged(string dataDir, string fileName = FileName)
+    {
+        var root = Read(Path.Combine(dataDir, fileName)) ?? new JsonObject();
+        if (Read(OverlayIn(dataDir)) is { } overlay)
+            foreach (var name in OverlaySections)
+                if (overlay[name] is JsonObject section) root[name] = section.DeepClone();
+        return root;
+    }
+
+    public static JsonObject? Read(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return JsonNode.Parse(File.ReadAllText(path), documentOptions: ReadOptions) as JsonObject
+                ?? throw new InvalidDataException($"{path} enthält kein JSON-Objekt.");
+        }
+        catch (JsonException e) { throw new InvalidDataException($"{path} ist kein gültiges JSON: {e.Message}", e); }
+    }
+
+    /// <summary>Schreibt eine Datei vollständig daneben und ersetzt sie dann, damit nie eine halbe Datei liegt.</summary>
+    public static void Write(string path, JsonObject root)
+    {
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(tmp, path, overwrite: true);
     }
 
     internal static readonly JsonDocumentOptions ReadOptions = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
@@ -94,6 +135,8 @@ public static class ConfigureCommand
     {
         var path = AppConfig.PathIn(dataDir);
         var restored = false;
+        var overlay = AppConfig.OverlayIn(dataDir);
+        if (File.Exists(overlay + ".bak")) { File.Move(overlay + ".bak", overlay, overwrite: true); restored = true; }
         if (File.Exists(path + ".bak")) { File.Move(path + ".bak", path, overwrite: true); restored = true; }
         else if (File.Exists(path + ".new")) { File.Delete(path); restored = true; }
         File.Delete(path + ".new");
@@ -106,12 +149,16 @@ public static class ConfigureCommand
     {
         var path = AppConfig.PathIn(dataDir);
         // Sicherung eines früheren, erfolgreichen Laufs ist überholt.
+        var overlay = AppConfig.OverlayIn(dataDir);
         File.Delete(path + ".bak");
         File.Delete(path + ".new");
+        File.Delete(overlay + ".bak");
         var exists = File.Exists(path);
         if (exists && o == new SetupOptions()) return false;
 
-        var root = exists ? JsonNode.Parse(File.ReadAllText(path), documentOptions: AppConfig.ReadOptions)!.AsObject() : Defaults();
+        // Was die App beim Wiederherstellen geschrieben hat, geht in config.json auf: Das Setup sieht und ändert den
+        // geltenden Stand, und danach gilt wieder nur config.json.
+        var root = exists ? AppConfig.ReadMerged(dataDir) : Defaults();
         var server = Section(root, "Server");
         var https = Section(root, "Https");
         var auth = Section(root, "Auth");
@@ -171,9 +218,8 @@ public static class ConfigureCommand
 
         if (exists) File.Copy(path, path + ".bak", overwrite: true);
         else File.WriteAllText(path + ".new", "");
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(tmp, path, overwrite: true);
+        AppConfig.Write(path, root);
+        if (File.Exists(overlay)) File.Move(overlay, overlay + ".bak", overwrite: true);
         return true;
     }
 

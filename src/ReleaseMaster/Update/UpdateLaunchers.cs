@@ -31,6 +31,23 @@ public sealed class HelperLauncher(string dataDir, string helperRoot, Action tri
         }
     }
 
+    /// <summary>
+    /// Bittet den Helfer, das Leserecht auf das eingetragene Zertifikat nachzutragen. Höchstens einmal pro Stunde,
+    /// damit ein dauerhaft fehlender Schlüssel nicht zu einem Neustart nach dem anderen führt.
+    /// </summary>
+    public bool RequestCertificateFix(DateTime nowUtc)
+    {
+        var last = new FileInfo(UpdateHelperPaths.CertificateLog(helperRoot));
+        if (last.Exists && nowUtc - last.LastWriteTimeUtc < TimeSpan.FromHours(1)) return false;
+        if (File.Exists(UpdateHelperPaths.OrderFile(dataDir))) return false;
+        Directory.CreateDirectory(UpdateHelperPaths.OrderDir(dataDir));
+        var tmp = Path.Combine(dataDir, "auftrag.tmp");
+        File.WriteAllText(tmp, JsonSerializer.Serialize(new UpdateOrder("", "", "System", UpdateOrder.Certificate), Json));
+        File.Move(tmp, UpdateHelperPaths.OrderFile(dataDir), overwrite: true);
+        trigger();
+        return true;
+    }
+
     /// <summary>Windows: den Helfer-Dienst starten. Läuft er schon, holt er den Auftrag selbst ab.</summary>
     [SupportedOSPlatform("windows")]
     public static void StartWindowsHelper()
