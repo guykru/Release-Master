@@ -217,6 +217,30 @@ public sealed class HeatUnitTests
     }
 
     [Fact]
+    public void Incident_Export_wird_am_Dateinamen_erkannt_auch_mit_Change_Spalte()
+    {
+        // Ivanti-Incident-Export: verknüpfter Change pro Zeile verschieden, Nummernspalte heisst nur «Number».
+        var t = new SourceTable("Data", ["Number", "Summary", "Status", "Change"],
+            [["90001", "Login langsam", "Resolved", "4711"], ["90002", "Drucker", "Active", "4712"]], [2, 3], []);
+        var info = new HeatReadInfo();
+        var (kind, list) = HeatImport.ReadAny([t], null, info, "Incident Export to Excel - All Columns2026_12_09.xlsx");
+        Assert.Equal(HeatImport.Incidents, kind);
+        Assert.Equal(new[] { "90001", "90002" }, list.Select(x => x.Number).OrderBy(n => n).ToArray());
+        Assert.Equal("am Dateinamen erkannt", info.KindReason);
+        Assert.Equal(HeatImport.Changes, HeatImport.ReadAny([t], null, null, "Change Export to Excel.xlsx").Kind);
+    }
+
+    [Fact]
+    public void Incident_Export_wird_an_typischen_Spalten_erkannt()
+    {
+        var t = new SourceTable("Data", ["Number", "Summary", "Status", "Urgency", "Impact"],
+            [["90001", "Login langsam", "Resolved", "High", "Low"]], [2], []);
+        var info = new HeatReadInfo();
+        Assert.Equal(HeatImport.Incidents, HeatImport.ReadAny([t], null, info, "export.xlsx").Kind);
+        Assert.Equal("an typischen Spalten erkannt", info.KindReason);
+    }
+
+    [Fact]
     public void Nummernspalte_mit_den_meisten_Nummern_gewinnt()
     {
         // Wie ein Heat-Export «All Columns»: RecId vorne mit zufälligen Ziffern, Betreff heisst «Summary», Nummer in «Change».
