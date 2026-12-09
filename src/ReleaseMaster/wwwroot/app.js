@@ -220,6 +220,7 @@ const routes = [
   [/^#\/pruefer\/(\d+)$/, 'pruefer', auditorPage],
   [/^#\/applikationen$/, 'applikationen', () => appsPage()],
   [/^#\/applikationen\/import$/, 'applikationen', appImportPage],
+  [/^#\/applikationen\/inventar$/, 'applikationen', inventoryPage],
   [/^#\/applikationen\/(\d+)$/, 'applikationen', appsPage],
   [/^#\/listen(?:\/(\d+))?$/, 'listen', listsPage],
   [/^#\/heat$/, 'heat', () => heatChangesPage('changes')],
@@ -1635,6 +1636,7 @@ async function appsPage(selId) {
     head('Stammdaten', 'Applikationen', 'Eine Liste für alle: gepflegt in der App oder per Import aus Excel und Word. Releases verweisen auf diese Einträge.',
       can('Autor') ? h('button', { type: 'button', class: 'btn', text: 'Neue Applikation', onclick: () => { appEditing = 'neu'; appsPage(selId); } }) : null,
       can('Autor') ? link('#/applikationen/import', 'Aus Excel oder Word importieren', true) : null,
+      can('Autor') ? link('#/applikationen/inventar', 'Server-Inventar einlesen') : null,
       exportMenu()),
     h('div', { class: 'tiles' }, tile(active.length, 'Applikationen in Betrieb'), tile(active.filter(a => a.criticality === 'sehr hoch' || a.criticality === 'hoch').length, 'Kritikalität hoch oder sehr hoch'),
       tile(active.filter(a => !a.owner).length, 'Ohne Verantwortliche'), tile(active.filter(a => a.nextRelease && a.nextRelease <= soon).length, 'Mit Release in den nächsten 30 Tagen')),
@@ -1702,6 +1704,107 @@ function appForm(a, customers) {
       h('h3', { class: 'mt0', text: 'Weitere Angaben' }), extraBox,
       h('div', null, h('button', { type: 'button', class: 'btn s', text: 'Angabe hinzufügen', onclick: () => extraBox.append(extraRow('', '')) })),
       h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Speichern' }), h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: cancel }))));
+}
+
+// Server-Inventar (JSON aus dem PowerShell-Skript): Versionen der Applikationsliste aktualisieren, Windows-Updates ins Release.
+let inv = null;
+async function inventoryPage() {
+  if (!can('Autor')) return setPage(note('Das Inventar einlesen dürfen Personen mit der Rolle Autor.'));
+  const again = () => inventoryPage();
+  const head0 = head('Stammdaten', 'Server-Inventar einlesen', 'JSON-Datei aus dem Inventar-Skript: Programme werden mit der Applikationsliste abgeglichen, Teilkomponenten bleiben ausgeblendet.',
+    link('#/applikationen', 'Zur Applikationsliste'));
+  if (!inv) {
+    const status = h('div');
+    const file = h('input', { type: 'file', accept: '.json,.txt', 'aria-label': 'Inventar-Datei auswählen' });
+    file.addEventListener('change', async () => {
+      const f = file.files[0]; if (!f) return;
+      status.replaceChildren(note('Datei wird gelesen …'));
+      try {
+        const [read, apps] = await Promise.all([api('/api/apps/inventory/read?name=' + encodeURIComponent(f.name), 'POST', undefined, f), api('/api/apps')]);
+        inv = { read, apps, customer: read.customer, rel: !!read.release, kb: true, tab: 'changed', noiseOpen: false, ai: null,
+          rows: read.rows.map(r => ({ ...r, sel: r.status === 'changed', target: r.appId })) };
+        again();
+      } catch (e) { status.replaceChildren(note(f.name + ': ' + e.message, 'bad')); }
+    });
+    return setPage(head0, h('section', { class: 'card stack' }, h('h2', { class: 'mt0', text: '1 · Datei' }),
+      h('p', { class: 'muted', text: 'Eine Datei mit den Bereichen Applications und WindowsUpdates. Die Datei bleibt nicht gespeichert; im Audit-Trail stehen Dateiname, Server und die geänderten Versionen.' }), file, status));
+  }
+  const s = inv, r0 = s.read;
+  const appById = new Map(s.apps.map(a => [a.id, a]));
+  const myApps = () => s.apps.filter(a => !s.customer || (a.customer || '').toLowerCase() === s.customer.toLowerCase()).sort((a, b) => a.name.localeCompare(b.name));
+  const statusOf = (r) => r.target ? ((appById.get(r.target) || {}).version === r.version ? 'same' : 'changed') : 'new';
+  const rows = s.rows.map(r => ({ r, st: statusOf(r) }));
+  const count = (k) => rows.filter(x => x.st === k).length;
+  const tile = (n, t) => h('div', { class: 'card tile' }, h('div', { class: 'muted', text: t }), h('div', { class: 'n', text: n }));
+  const tabs = [['changed', 'Version neu (' + count('changed') + ')'], ['same', 'Gleich (' + count('same') + ')'], ['new', 'Nicht in der Liste (' + count('new') + ')'], ['noise', 'Ausgeblendet (' + r0.hidden + ')']];
+  const picker = (r) => h('select', { 'aria-label': 'Applikation für ' + r.found, onchange: e => { r.target = e.target.value ? Number(e.target.value) : null; r.how = r.target ? 'von Hand zugeordnet' : 'nicht in der Liste'; r.sel = !!r.target; again(); } },
+    h('option', { value: '', text: r.target ? '(nicht zuordnen)' : '(neu aufnehmen oder ignorieren)' }), ...myApps().map(a => h('option', { value: String(a.id), text: a.name, selected: a.id === r.target })));
+  const tableFor = (tab) => {
+    const list = rows.filter(x => x.st === tab);
+    if (!list.length) return h('p', { class: 'muted', text: 'Hier ist nichts.' });
+    return h('div', { class: 'scroll' }, h('table', null,
+      h('thead', null, h('tr', null, ...[tab === 'new' ? 'Aufnehmen' : 'Ok', 'Gefunden als', 'Applikation in der Liste', 'Version'].map(c => h('th', { text: c })))),
+      h('tbody', null, ...list.map(({ r }) => {
+        const cur = r.target ? (appById.get(r.target) || {}).version : '';
+        return h('tr', null,
+          h('td', null, h('input', { type: 'checkbox', checked: r.sel, 'aria-label': r.found + ' übernehmen', onchange: e => { r.sel = e.target.checked; again(); } })),
+          h('td', null, h('strong', { text: r.found }), h('div', { class: 'muted', text: r.how })),
+          h('td', null, picker(r)),
+          h('td', null, cur ? h('span', { class: 'muted', style: 'text-decoration:line-through', text: cur + ' ' }) : null, h('strong', { text: (cur ? '→ ' : '') + r.version })));
+      }))));
+  };
+  const noiseBox = () => h('div', { class: 'stack' }, h('p', { class: 'muted', text: 'Das sind Teile anderer Programme. Sie werden nicht übernommen.' }),
+    ...r0.noise.map(n => h('div', { class: 'row' }, h('strong', { text: String(n.count) }), h('span', { text: n.kind + ' (z. B. ' + n.example + ')' }))),
+    r0.duplicates ? h('div', { class: 'row' }, h('strong', { text: String(r0.duplicates) }), h('span', { text: 'doppelt oder weitere Teile derselben Applikation' })) : null);
+  const aiBtn = h('button', { type: 'button', class: 'btn s', text: 'Mit Assistent zuordnen', onclick: async (ev) => {
+    const names = rows.filter(x => x.st === 'new').map(x => x.r.found);
+    if (!names.length) return toast('Es gibt nichts zuzuordnen.');
+    ev.target.disabled = true;
+    try {
+      const res = await api('/api/apps/inventory/assist', 'POST', { customer: s.customer, found: names });
+      const byName = new Map(s.apps.map(a => [a.name.toLowerCase(), a]));
+      let n = 0;
+      for (const hnt of res.hints) { const r = s.rows.find(x => x.found === hnt.found), a = byName.get(hnt.app.toLowerCase()); if (r && a) { r.target = a.id; r.sel = true; r.how = 'Assistent: ' + (hnt.reason || hnt.app); n++; } }
+      toast(n ? n + ' Vorschläge eingetragen. Bitte prüfen.' : 'Der Assistent fand keine sichere Zuordnung.'); again();
+    } catch (e) { ev.target.disabled = false; fail(e); }
+  } });
+  const upd = s.rows.filter(r => r.sel && r.target && statusOf(r) === 'changed');
+  const news = s.rows.filter(r => r.sel && !r.target);
+  const useKb = s.kb && s.rel && r0.release && r0.kbs.length > 0;
+  const parts = [];
+  if (upd.length) parts.push(upd.length + (upd.length === 1 ? ' Version aktualisieren' : ' Versionen aktualisieren'));
+  if (news.length) parts.push(news.length + ' Applikationen aufnehmen');
+  if (useKb) parts.push(r0.kbs.length + ' KBs ins Release');
+  const commit = async (ev) => {
+    ev.target.disabled = true;
+    try {
+      const month = (r0.kbs.map(k => k.installedOn).find(Boolean) || '').split('-').slice(1).join('.');
+      const res = await api('/api/apps/inventory/commit', 'POST', { file: r0.file, computer: r0.computer, customer: s.customer, releaseId: useKb ? r0.release.id : null,
+        updates: upd.map(r => ({ appId: r.target, version: r.version, found: r.found })), news: news.map(r => ({ name: r.found, version: r.version })), kbs: useKb ? r0.kbs : [], month });
+      inv = null; toast(res.updated + ' Versionen aktualisiert, ' + res.added + ' aufgenommen' + (res.kbs ? ', KBs ins Release eingetragen.' : '.')); location.hash = '#/applikationen';
+    } catch (e) { ev.target.disabled = false; fail(e); }
+  };
+  const custSel = h('select', { 'aria-label': 'Kunde', onchange: e => { s.customer = e.target.value; s.rows.forEach(r => { if (r.target && !myApps().some(a => a.id === r.target)) { r.target = null; r.sel = false; } }); again(); } },
+    h('option', { value: '', text: '(alle Kunden)', selected: !s.customer }), ...r0.customers.map(c => h('option', { value: c, text: c, selected: c === s.customer })));
+  setPage(head0,
+    h('section', { class: 'card stack' }, h('h2', { class: 'mt0', text: '1 · Datei' }),
+      h('div', { class: 'grid2' }, field('Datei', h('div', { text: r0.file })), field('Server', h('div', { text: r0.computer || '–' })), field('Stand', h('div', { text: r0.timestamp || '–' })), field('Kunde', custSel)),
+      r0.release ? h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.rel, onchange: e => { s.rel = e.target.checked; again(); } }),
+        h('span', null, 'In der Datei steht Release «', h('strong', { text: r0.release.name }), '» (', r0.release.status, '). KBs dort eintragen.'))
+        : note(r0.releaseName ? 'Das Release «' + r0.releaseName + '» gibt es in der App nicht. Es wird nur die Applikationsliste aktualisiert.' : 'Die Datei nennt kein Release. Es wird nur die Applikationsliste aktualisiert.', 'warn'),
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s', text: 'Andere Datei', onclick: () => { inv = null; again(); } }))),
+    h('section', { class: 'card stack' }, h('h2', { class: 'mt0', text: '2 · Applikationen abgleichen' }),
+      h('div', { class: 'tiles' }, tile(r0.total, 'Einträge in der Datei'), tile(r0.hidden + r0.duplicates, 'ausgeblendet'), tile(count('changed'), 'Version neu'), tile(count('new'), 'nicht in der Liste')),
+      h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Ergebnis' }, ...tabs.map(([id, label]) => h('button', { type: 'button', role: 'tab', class: s.tab === id ? 'on' : '', 'aria-selected': String(s.tab === id), onclick: () => { s.tab = id; again(); } }, label))),
+      s.tab === 'new' && assistantOn !== false ? h('div', { class: 'row' }, aiBtn, h('span', { class: 'muted', text: 'Sendet nur Programm- und Applikationsnamen, nie den Servernamen. Vorschläge prüfen Sie hier.' })) : null,
+      s.tab === 'noise' ? noiseBox() : tableFor(s.tab),
+      h('p', { class: 'muted mt0', text: 'Übernommen wird nur die Version. Name, Verantwortliche und Kritikalität bleiben. Eine von Hand geänderte Zuordnung merkt sich die App für den nächsten Import.' })),
+    r0.kbs.length ? h('section', { class: 'card stack' }, h('h2', { class: 'mt0', text: '3 · Windows-Updates (KB)' }),
+      h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: useKb, disabled: !r0.release || !s.rel, onchange: e => { s.kb = e.target.checked; again(); } }), 'Als Eintrag ins Release übernehmen'),
+      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['KB', 'Art', 'Installiert'].map(c => h('th', { text: c })))),
+        h('tbody', null, ...r0.kbs.map(k => h('tr', null, h('td', null, h('strong', { text: k.id })), h('td', { text: k.kind }), h('td', { text: k.installedOn })))))) ) : null,
+    h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn p', text: parts.length ? parts.join(', ') : 'Nichts ausgewählt', disabled: !parts.length, onclick: commit }),
+      link('#/applikationen', 'Abbrechen')));
 }
 
 // Import einer ganzen Datei in vier Schritten: je Blatt ein Ziel wählen, zuordnen, prüfen, alles in einem Schritt speichern.
