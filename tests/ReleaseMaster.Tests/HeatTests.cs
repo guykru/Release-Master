@@ -190,6 +190,65 @@ public sealed class HeatUnitTests
         Assert.Equal(new[] { "4711", "4712", "4713" }, list.Select(c => c.Number).OrderBy(n => n).ToArray());
         Assert.Equal("VDA tauschen", list.Single(c => c.Number == "4711").Subject);
     }
+
+    [Fact]
+    public void Vorschau_nennt_Spalten_und_uebersprungene_Zeilen()
+    {
+        // Heat-Export «All Columns» mit Titelzeile, RecId vorne, «Change ID» und «Summary».
+        var t = new SourceTable("Changes", ["Change Export to Excel - All Columns", "Spalte 2", "Spalte 3", "Spalte 4", "Spalte 5"],
+            [["RecId", "Change ID", "Summary", "Status", "Technology"],
+             ["3F2504E04F8911D39A0C0305E82C3301", "5201", "VDA", "Pending Approval", "Workplace"],
+             ["0A1B2C3D4E5F60718293A4B5C6D7E8F9", "5202", "Firewall", "Approved", "Network"],
+             ["11223344556677889900AABBCCDDEEFF", "5203", "Patch", "", "Server"],
+             ["FFEEDDCCBBAA00998877665544332211", "", "Leer", "Approved", "Server"],
+             ["ABCDEFABCDEFABCDEFABCDEFABCDEF12", "5201", "VDA neu", "Approved", "Workplace"]],
+            [2, 3, 4, 5, 6, 7], []);
+        var info = new HeatReadInfo();
+        var (kind, list) = HeatImport.ReadAny([t], null, info);
+        Assert.Equal(HeatImport.Changes, kind);
+        Assert.Equal(new[] { "5201", "5202" }, list.Select(c => c.Number).OrderBy(n => n).ToArray());
+        Assert.Equal("Change ID", info.NumberColumn);
+        Assert.Equal("Summary", info.SubjectColumn);
+        Assert.Equal(2, info.HeaderRow);
+        Assert.Equal(5, info.Rows);
+        Assert.Equal(1, info.NoNumber);
+        Assert.Equal(1, info.NoStatus);
+        Assert.Equal(1, info.Duplicates);
+        Assert.Equal("Approved", list.Single(c => c.Number == "5201").Status);
+    }
+
+    [Fact]
+    public void Heat_All_Columns_wie_bei_Guy()
+    {
+        // Spaltenköpfe wie im echten Heat-Export «Change Export to Excel - All Columns». Früher griff «number» die Spalte
+        // «PACC Number» (nur zwei Werte) statt «Change», und «Summary» galt nicht als Betreff.
+        string[] head = ["Change", "Summary", "Status", "Priority", "Organizational Unit", "Customer", "Owner Team", "Owner", "Technology",
+            "Created On", "Created By", "Change Type", "PACC Number", "Billable", "Change is Disruptive", "Risk Level", "Approval Status",
+            "Approval", "Voted On", "Voted By", "Linked SR", "Service", "Justification"];
+        string[] R(string nr, string summary, string status, string pacc, string votedBy) =>
+            [nr, summary, status, "3", "IT", "Bank A", "Workplace", "A. Muster", "Workplace", "01.09.2026 10:00", "B. Muster", "Normal", pacc, "Ja",
+             "Nein", "Low", "Approved", "Ja", "02.09.2026", votedBy, "", "Citrix", "Zeile 1\nZeile 2"];
+        var rows = new List<string[]>
+        {
+            R("5200", "VDA tauschen", "Pending Approval", "5200", "C. Eins"),
+            R("5200", "VDA tauschen", "Pending Approval", "5200", "D. Zwei"),
+            R("5201", "Firewall", "Scheduled", "", ""),
+            R("5202", "", "Ready for Implementation", "212", ""),
+            R("5203", "Patch", "Approved", "", "E. Drei"),
+        };
+        var t = new SourceTable("Change Export", head, rows, [2, 3, 4, 5, 6], []);
+        var info = new HeatReadInfo();
+        var (kind, list) = HeatImport.ReadAny([t], null, info);
+        Assert.Equal(HeatImport.Changes, kind);
+        Assert.Equal("Change", info.NumberColumn);
+        Assert.Equal("Status", info.StatusColumn);
+        Assert.Equal("Summary", info.SubjectColumn);
+        Assert.Equal(new[] { "5200", "5201", "5202", "5203" }, list.Select(c => c.Number).OrderBy(n => n).ToArray());
+        var c = list.Single(x => x.Number == "5200");
+        Assert.Equal("VDA tauschen", c.Subject);
+        Assert.Equal("C. Eins\nD. Zwei", c.Extra!["Voted By"]);
+        Assert.Equal(1, info.Duplicates);
+    }
 }
 
 public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
@@ -355,5 +414,24 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.Contains("60001", nums);
         Assert.DoesNotContain("60002", nums);
         Assert.Contains("60003", nums); // steht in einem Eintrag, bleibt
+    }
+
+    [Fact]
+    public async Task Importierte_Daten_loeschen()
+    {
+        var admin = app.Admin();
+        var rid = await Flow.Release(admin, "Heat-Loeschen");
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=c.csv&commit=true", new ByteArrayContent(Encoding.UTF8.GetBytes("ChangeNumber;Status;Subject\n61001;Approved;A\n")))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=i.csv&commit=true", new ByteArrayContent(Encoding.UTF8.GetBytes("IncidentNumber;Status;Subject\n71001;Active;B\n")))).StatusCode);
+        var eid = await Flow.Id(await admin.PostAsJsonAsync("/api/heat/changes/61001/entry", new { releaseId = rid }));
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.As("heat-autor2", "Autor").DeleteAsync("/api/heat/imported")).StatusCode);
+        var r = await (await admin.DeleteAsync("/api/heat/imported")).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(r.GetProperty("changes").GetInt32() >= 1);
+        Assert.True(r.GetProperty("incidents").GetInt32() >= 1);
+        Assert.Empty((await admin.GetFromJsonAsync<JsonElement>("/api/heat/incidents")).GetProperty("changes").EnumerateArray());
+        // Der Eintrag im Release bleibt.
+        var entry = (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/entries")).EnumerateArray().Single(x => x.GetProperty("id").GetInt64() == eid);
+        Assert.Equal("61001", entry.GetProperty("reference").GetString());
     }
 }

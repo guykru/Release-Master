@@ -2378,6 +2378,7 @@ async function heatSection() {
     // Erst Vorschau: das Tool erkennt, ob die Datei Changes oder Incidents enthält. Die Erkennung lässt sich korrigieren.
     const preview = async (kind) => {
       const f = file.files[0]; if (!f) { toast('Bitte eine Datei wählen.', 'bad'); return; }
+      out.replaceChildren(h('p', { class: 'muted', role: 'status', text: 'Datei wird gelesen … Bei grossen Exporten kann das einige Sekunden dauern.' }));
       try {
         const p = await api('/api/heat/import?name=' + encodeURIComponent(f.name) + (kind ? '&kind=' + kind : ''), 'POST', undefined, f);
         const sel = h('select', { 'aria-label': 'Art der Datei', onchange: () => preview(sel.value) }, ...Object.keys(KL).map(k => h('option', { value: k, text: KL[k] })));
@@ -2386,6 +2387,11 @@ async function heatSection() {
           h('div', { class: 'row' }, h('strong', { text: (kind ? 'Gewählt: ' : 'Erkannt: ') + KL[p.kind] + ' · ' + p.count + (p.count === 1 ? ' Zeile' : ' Zeilen') }), h('span', { class: 'grow' }), field('Art', sel)),
           h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Nummer', 'Status', 'Betreff'].map(t => h('th', { text: t })))),
             h('tbody', null, ...p.sample.map(x => h('tr', null, h('td', { text: x.number }), h('td', { text: x.status }), h('td', { text: x.subject || '–' })))))),
+          p.info ? h('p', { class: 'muted', text: 'Blatt «' + p.info.sheet + '», Kopfzeile in Zeile ' + p.info.headerRow + '. Nummer aus «' + p.info.numberColumn + '», Status aus «' + p.info.statusColumn + '», '
+            + (p.info.subjectColumn ? 'Betreff aus «' + p.info.subjectColumn + '».' : 'keine Spalte für den Betreff gefunden.')
+            + ' ' + p.info.rows + ' Datenzeilen gelesen, ' + p.count + ' übernommen'
+            + (p.info.noNumber ? ', ' + p.info.noNumber + ' ohne gültige Nummer' : '') + (p.info.noStatus ? ', ' + p.info.noStatus + ' ohne Status' : '')
+            + (p.info.duplicates ? ', ' + p.info.duplicates + ' weitere Zeilen zum gleichen Change zusammengeführt' : '') + '.' }) : null,
           p.columns.length ? h('p', { class: 'muted', text: 'Weitere Spalten: ' + p.columns.join(', ') + (p.columns.length >= 30 ? ' …' : '') }) : null,
           p.kind === 'Incidents' ? note('Incidents zählen nicht für das Gate «Heat-Changes vom CAB genehmigt». Sie stehen unter Bibliothek › Heat › Incidents und lassen sich an Releases hängen.', 'ok') : null,
           h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => { file.value = ''; out.replaceChildren(); } }),
@@ -2396,9 +2402,10 @@ async function heatSection() {
                 toast(x.kind === 'Incidents' ? x.count + ' Incidents übernommen, ' + x.changed + ' neu.' + rm + ' Zu sehen unter Bibliothek › Heat › Incidents.'
                   : x.count + ' Changes übernommen, ' + x.changed + ' mit neuem Status.' + rm + ' Zu sehen unter Bibliothek › Heat.'); show(); }
               catch (e) { ev.target.disabled = false; fail(e); } } }))));
-      } catch (e) { out.replaceChildren(); fail(e); }
+      } catch (e) { out.replaceChildren(note('Die Datei liess sich nicht lesen: ' + (e && e.message ? e.message : e), 'bad')); }
     };
     file.addEventListener('change', () => { out.replaceChildren(); if (file.files[0]) preview(); });
+    const check = h('button', { type: 'button', class: 'btn p', text: 'Datei prüfen und importieren', onclick: () => preview() });
     return h('div', { class: 'card stack' }, h('h2', { text: 'Notlösung: Export aus Heat importieren' }),
       h('p', { text: 'Ohne Schlüssel und ohne Zugang. Eine berechtigte Person exportiert Changes oder Incidents mit dem eigenen Heat-Konto und lädt die Datei hier hoch.' }),
       h('ol', { class: 'stack plain-ol' },
@@ -2406,7 +2413,14 @@ async function heatSection() {
         h('li', { text: 'Die Datei hier auswählen. Das Tool erkennt, ob es Changes oder Incidents sind, und zeigt eine Vorschau. Die Erkennung lässt sich dort ändern.' }),
         h('li', { text: 'Bestehende werden aktualisiert, neue ergänzt. Das Gate rechnet mit dem Stand der Changes. Datei, Person und jeder geänderte Status stehen im Audit-Trail.' })),
       note('Der Stand der Changes ist nur so aktuell wie der letzte Export. Ist er älter als 24 Stunden, ist das Gate nicht erfüllt, bis ein neuer Export importiert ist.'),
-      h('div', { class: 'row' }, file), out);
+      h('div', { class: 'row' }, file, check), out,
+      (st.exportChanges || st.incidents) ? h('div', { class: 'stack' }, h('h3', { text: 'Importierte Daten löschen' }),
+        h('p', { class: 'muted mt0', text: 'Gespeichert aus Exporten: ' + st.exportChanges + ' Changes und ' + st.incidents + ' Incidents. Löschen entfernt sie aus Release Master. Einträge in Releases bleiben unverändert, auch die Nummer im Feld Heat-Ticket. Ohne importierte Changes ist das Gate «Heat-Changes vom CAB genehmigt» inaktiv, bis wieder importiert wird (ausser der API-Abgleich ist eingerichtet).' }),
+        h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Alle importierten Heat-Daten löschen', onclick: async (ev) => {
+          if (!confirm('Wirklich ' + st.exportChanges + ' Changes und ' + st.incidents + ' Incidents aus Heat-Exporten löschen? Einträge in Releases bleiben unverändert.')) return;
+          ev.target.disabled = true;
+          try { const x = await api('/api/heat/imported', 'DELETE'); toast(x.changes + ' Changes und ' + x.incidents + ' Incidents gelöscht.', 'ok'); show(); }
+          catch (e) { ev.target.disabled = false; fail(e); } } }))) : null);
   };
 
   drawTabs(); draw();

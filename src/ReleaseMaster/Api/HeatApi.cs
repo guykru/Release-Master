@@ -26,6 +26,8 @@ public static class HeatApi
                 variant = s.Variant, host = s.Host, hasKey = s.ApiKey is not null, keyUnreadable = s.KeyUnreadable,
                 intervalMinutes = s.IntervalMinutes, approvedStatuses = string.Join(", ", s.ApprovedStatuses),
                 active = state.Active, changes = state.Status.Count, dataAt = state.DataAt?.ToString("o"), source = state.Source, runs,
+                exportChanges = Convert.ToInt64(db.Query("SELECT COUNT(*) FROM heat_changes WHERE source='Export'", r => r.GetInt64(0)).Single()),
+                incidents = Convert.ToInt64(db.Query("SELECT COUNT(*) FROM heat_incidents", r => r.GetInt64(0)).Single()),
             };
         }).RequireAuthorization(Roles.Admin);
 
@@ -84,6 +86,19 @@ public static class HeatApi
         }).RequireAuthorization(Roles.Admin);
 
         // Notlösung ohne Zugang: CSV oder Excel aus Heat mit Ticketnummer und Status.
+        // Alle aus Exporten importierten Changes und alle Incidents löschen. Einträge in Releases bleiben, wie sie sind.
+        app.MapDelete("/api/heat/imported", (ClaimsPrincipal u, Db db) =>
+        {
+            var (changes, incidents) = db.Write(tx =>
+            {
+                var c = tx.Exec("DELETE FROM heat_changes WHERE source='Export'");
+                var i = tx.Exec("DELETE FROM heat_incidents");
+                tx.Audit(u.Login(), "Heat-Importe gelöscht", $"{c} Changes aus Exporten und {i} Incidents gelöscht, Einträge in Releases unverändert");
+                return (c, i);
+            });
+            return Results.Ok(new { changes, incidents });
+        }).RequireAuthorization(Roles.Admin);
+
         // Ohne commit=true nur Vorschau: erkannte Art (Changes oder Incidents), Anzahl und Spalten, nichts gespeichert.
         // kind=Changes|Incidents übersteuert die Erkennung.
         app.MapPost("/api/heat/import", async (string? name, string? kind, bool? commit, ClaimsPrincipal u, Db db, HttpContext ctx) =>
@@ -98,10 +113,11 @@ public static class HeatApi
             ms.Position = 0;
             var file = Path.GetFileName(name);
             List<HeatChange> changes;
-            try { (kind, changes) = HeatImport.ReadAny(TableReader.Read(file, ms), string.IsNullOrEmpty(kind) ? null : kind); }
+            var info = new HeatReadInfo();
+            try { (kind, changes) = HeatImport.ReadAny(TableReader.Read(file, ms), string.IsNullOrEmpty(kind) ? null : kind, info); }
             catch (ImportException e) { return Http.Fail(400, e.Message); }
             if (commit != true)
-                return Results.Ok(new { kind, count = changes.Count, preview = true,
+                return Results.Ok(new { kind, count = changes.Count, preview = true, info,
                     columns = changes.SelectMany(c => c.Extra?.Keys ?? []).Distinct().Take(30),
                     sample = changes.Take(5).Select(c => new { c.Number, c.Status, c.Subject }) });
             if (kind == HeatImport.Incidents)
@@ -119,6 +135,20 @@ public static class HeatApi
             return Results.Ok(new { kind, count = changes.Count, changed, removed = gone.Length });
         }).RequireAuthorization(Roles.Admin);
     }
+}
+
+/// <summary>Was der Import in der Datei gefunden hat, für die Vorschau.</summary>
+public sealed class HeatReadInfo
+{
+    public string Sheet { get; set; } = "";
+    public int HeaderRow { get; set; }
+    public string NumberColumn { get; set; } = "";
+    public string StatusColumn { get; set; } = "";
+    public string SubjectColumn { get; set; } = "";
+    public int Rows { get; set; }
+    public int NoNumber { get; set; }
+    public int NoStatus { get; set; }
+    public int Duplicates { get; set; }
 }
 
 /// <summary>Liest einen Heat-Export: die erste Tabelle mit einer Spalte für die Change-Nummer und einer für den Status.</summary>
@@ -167,7 +197,7 @@ public static class HeatImport
 
     /// <summary>Liest Changes oder Incidents. Incidents erkennt der Import an einer Spalte wie «IncidentNumber»
     /// (wenn keine Spalte für die Change-Nummer da ist).</summary>
-    public static (string Kind, List<HeatChange> List) ReadAny(List<SourceTable> tables, string? force = null)
+    public static (string Kind, List<HeatChange> List) ReadAny(List<SourceTable> tables, string? force = null, HeatReadInfo? info = null)
     {
         foreach (var t in tables)
         {
@@ -187,15 +217,21 @@ public static class HeatImport
                 if (num < 0) num = NumberColumn(header, data, NumberCols, st).Index;
                 if (force is not null) kind = force;
                 if (num < 0) continue;
-                return (kind, ReadRows(header, data, num, st));
+                if (info is not null)
+                {
+                    info.Sheet = t.Name; info.HeaderRow = skip < 0 ? 1 : skip + 2;
+                    info.NumberColumn = TableReader.OneLine(header[num]); info.StatusColumn = TableReader.OneLine(header[st]);
+                }
+                return (kind, ReadRows(header, data, num, st, info));
             }
         }
         throw new ImportException("Keine Spalten für Change-Nummer und Status gefunden. Erwartet werden Überschriften wie «ChangeNumber» und «Status».");
     }
 
-    private static List<HeatChange> ReadRows(string[] header, IEnumerable<string[]> rows, int num, int st)
+    private static List<HeatChange> ReadRows(string[] header, IEnumerable<string[]> rows, int num, int st, HeatReadInfo? info)
     {
         var subj = Find(header, SubjectCols);
+        if (info is not null) info.SubjectColumn = subj >= 0 ? TableReader.OneLine(header[subj]) : "";
         var names = header.Select((x, i) => TableReader.OneLine(x) is { Length: > 0 } n ? n : $"Spalte {i + 1}").ToArray();
         // Alle übrigen Spalten kommen als «Weitere Angaben» mit, gleichnamige nur einmal.
         var extraCols = Enumerable.Range(0, names.Length).Where(i => i != num && i != st && i != subj)
@@ -204,14 +240,28 @@ public static class HeatImport
         foreach (var row in rows)
         {
             string C(int i) => i >= 0 && i < row.Length ? row[i].Trim() : "";
-            var numbers = HeatSettings.Numbers(C(num));
-            if (numbers.Length != 1 || C(st).Length == 0) continue;
+            var numbers = System.Text.RegularExpressions.Regex.Matches(C(num), @"\d{3,10}").Select(m => m.Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
+            if (info is not null) info.Rows++;
+            if (numbers.Length != 1) { if (info is not null) info.NoNumber++; continue; }
+            if (C(st).Length == 0) { if (info is not null) info.NoStatus++; continue; }
+            if (info is not null && list.ContainsKey(numbers[0])) info.Duplicates++;
             var extra = new Dictionary<string, string>();
             foreach (var i in extraCols)
                 if (C(i) is { Length: > 0 } v) extra[names[i]] = v.Length > MaxExtraValue ? v[..MaxExtraValue] : v;
-            list[numbers[0]] = new HeatChange(numbers[0], C(st).Length > 100 ? C(st)[..100] : C(st), C(subj), extra);
+            var subject = C(subj);
+            // Heat schreibt einen Change mehrfach, wenn er z. B. mehrere Abstimmungen («Voted On/By») hat.
+            // Diese Zeilen werden zusammengeführt: verschiedene Werte einer Spalte stehen untereinander.
+            if (list.TryGetValue(numbers[0], out var prev))
+            {
+                foreach (var (k, v) in prev.Extra!)
+                    if (!extra.TryGetValue(k, out var nv)) extra[k] = v;
+                    else if (nv != v && !v.Split('\n').Contains(nv)) { var j = v + "\n" + nv; extra[k] = j.Length > MaxExtraValue ? j[..MaxExtraValue] : j; }
+                    else extra[k] = v;
+                if (subject.Length == 0) subject = prev.Subject;
+            }
+            list[numbers[0]] = new HeatChange(numbers[0], C(st).Length > 100 ? C(st)[..100] : C(st), subject, extra);
         }
-        if (list.Count == 0) throw new ImportException("Die Datei enthält keine Zeile mit Ticketnummer und Status.");
+        if (list.Count == 0) throw new ImportException($"Die Datei enthält keine Zeile mit Ticketnummer und Status (Nummer gesucht in «{names[num]}», Status in «{names[st]}»).");
         return list.Values.ToList();
     }
 }
