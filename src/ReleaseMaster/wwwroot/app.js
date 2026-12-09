@@ -632,7 +632,7 @@ async function entryPage(eid) {
     textBusiness: h('textarea', { rows: '3', value: e.textBusiness, placeholder: 'Leer lassen: dann gilt die Beschreibung' }),
     textTech: h('textarea', { rows: '2', value: e.textTech, placeholder: 'Komponenten, Konfiguration, Migrationen' }),
     textMgmt: h('textarea', { rows: '2', value: e.textMgmt, placeholder: 'Nutzen und Risiko in ein bis zwei Sätzen' }),
-    impact: h('input', { value: e.impact, placeholder: 'z. B. E-Banking, Zahlungsverkehr' }), reference: h('input', { value: e.reference, placeholder: 'z. B. CHG-10490' }),
+    impact: h('input', { value: e.impact, placeholder: 'z. B. E-Banking, Zahlungsverkehr' }), reference: h('input', { value: e.reference, placeholder: 'Nummer oder Betreff suchen, z. B. 10490', autocomplete: 'off' }),
     owner: h('input', { value: e.owner }), testEvidence: h('input', { value: e.testEvidence, placeholder: 'z. B. Testprotokoll vom 05.12.2026' }),
     impactLevel: select(IMPACT, e.impactLevel), downtime: select(DOWNTIME, e.downtime), rollback: select(ROLLBACK, e.rollback),
   };
@@ -679,7 +679,7 @@ async function entryPage(eid) {
     lockMsg,
     h('div', { class: 'two' },
       h('form', { class: 'stack', onsubmit: save },
-        h('div', { class: 'card stack' }, h('div', { class: 'grid2' }, field('Kategorie', inp.category), field('Ticketnummer (freiwillig)', inp.reference)),
+        h('div', { class: 'card stack' }, h('div', { class: 'grid2' }, field('Kategorie', inp.category), field('Ticketnummer (freiwillig)', heatPick(inp.reference))),
           field('Titel', inp.title), field('Beschreibung', inp.description)),
         editable ? h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Speichern' }), h('button', { type: 'button', class: 'btn', text: 'Eintrag entfernen', onclick: del })) : null),
       h('aside', { class: 'stack' },
@@ -747,7 +747,7 @@ async function entryPage(eid) {
         lf('Titel', inp.title, 'Kurz und verständlich, so erscheint er in den Release Notes.'),
         h('div', { class: 'f' }, h('span', { class: 'lbl', text: 'Art der Änderung' }), chipSelect(inp.category, CATS, 'Art der Änderung')),
         lf('Beschreibung für den Kunden', inp.description, 'Was ändert sich für den Kunden? Gilt für alle Zielgruppen, solange Sie unten nichts anderes eintragen.'),
-        h('div', { class: 'narrow' }, lf('Heat-Ticket', inp.reference, 'Die Change-Nummer aus Heat. Damit sind CAB-Status und Eintrag verbunden.', badge['Heat-Ticket']))),
+        h('div', { class: 'narrow' }, lf('Heat-Ticket', heatPick(inp.reference), 'Change oder Incident aus Heat: tippen zum Suchen oder aus der Liste wählen. Damit sind CAB-Status und Eintrag verbunden.', badge['Heat-Ticket']))),
       step(2, 'Ist die Änderung sicher?', 'Diese Angaben braucht die zweite Person, um den Eintrag freizugeben.',
         h('div', { class: 'grid2' }, lf('Verantwortliche Person', inp.owner, 'Wer bei Fragen am Go-Live-Tag erreichbar ist.', badge['Verantwortliche Person']),
           lf('Testnachweis', inp.testEvidence, 'Dokument, Ticket oder Datum genügt.', badge['Testnachweis'])),
@@ -2043,6 +2043,56 @@ async function listDetail(id) {
 // ---------- Heat-Changes und -Incidents ----------
 /** Gespeicherte Changes und Incidents aus Heat mit allen Spalten des Exports und dem Release, in dem sie verwendet werden.
  *  Einzeln oder mehrere auf einmal als Einträge an ein Release hängen. */
+// Feld für das Heat-Ticket: freie Eingabe bleibt möglich; beim Tippen erscheinen passende importierte Changes und
+// Incidents (Nummer, Status, Betreff). Wählen setzt «4711» (Change) oder «INC 9001» (Incident).
+let heatPickCache = null;
+function heatPick(input) {
+  input.setAttribute('autocomplete', 'off');
+  input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
+  let kind = 'all', items = [], active = -1;
+  const list = h('ul', { class: 'heatpick-list', role: 'listbox', hidden: true });
+  const tabs = h('div', { class: 'heatpick-tabs', hidden: true });
+  const panel = h('div', { class: 'heatpick-panel card', hidden: true }, tabs, list);
+  const load = async () => {
+    // Kurz zwischengespeichert: ein neuer Import ist nach spätestens 30 Sekunden in der Liste.
+    if (!heatPickCache || Date.now() - heatPickCache.at > 30000) heatPickCache = { at: Date.now(), p: Promise.all(['changes', 'incidents'].map(k => api('/api/heat/' + k).then(x => (x.changes || []).map(c => ({
+      kind: k, ref: (k === 'incidents' ? 'INC ' : '') + c.number, number: c.number, status: c.status || '', subject: c.subject || '' }))).catch(() => [])))
+      .then(([c, i]) => c.concat(i)) };
+    return heatPickCache.p;
+  };
+  const close = () => { panel.hidden = true; input.setAttribute('aria-expanded', 'false'); active = -1; };
+  const choose = (it) => { input.value = it.ref; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); close(); };
+  const draw = async () => {
+    const all = await load();
+    if (input.disabled || document.activeElement !== input && !panel.contains(document.activeElement)) return;
+    if (!all.length) { close(); return; }
+    const q = input.value.trim().toLowerCase().replace(/^(inc|chg|change|incident)[\s#:-]*/, '');
+    const n = { changes: all.filter(x => x.kind === 'changes').length, incidents: all.filter(x => x.kind === 'incidents').length };
+    tabs.replaceChildren(...[['all', 'Alle'], ['changes', 'Changes (' + n.changes + ')'], ['incidents', 'Incidents (' + n.incidents + ')']].map(([k, t]) =>
+      h('button', { type: 'button', class: 'chip' + (kind === k ? ' on' : ''), text: t, 'aria-pressed': String(kind === k),
+        onmousedown: ev => ev.preventDefault(), onclick: () => { kind = k; active = -1; draw(); } })));
+    items = all.filter(x => (kind === 'all' || x.kind === kind) && (!q || (x.number + ' ' + x.subject + ' ' + x.status).toLowerCase().includes(q))).slice(0, 40);
+    list.replaceChildren(...(items.length ? items.map((it, i) => h('li', { role: 'option', class: i === active ? 'on' : '', 'aria-selected': String(i === active),
+      onmousedown: ev => ev.preventDefault(), onclick: () => choose(it) },
+      h('span', { class: 'heatpick-no', text: (it.kind === 'incidents' ? 'INC ' : 'CHG ') + it.number }),
+      h('span', { class: 'heatpick-st', text: it.status }),
+      h('span', { class: 'heatpick-sub', text: it.subject || '–' }))) : [h('li', { class: 'muted', text: 'Kein passendes Ticket. Die Eingabe wird so übernommen.' })]));
+    tabs.hidden = false; list.hidden = false; panel.hidden = false; input.setAttribute('aria-expanded', 'true');
+    if (active >= 0) list.children[active]?.scrollIntoView({ block: 'nearest' });
+  };
+  input.addEventListener('focus', draw);
+  input.addEventListener('input', ev => { if (ev.isTrusted) { active = -1; draw(); } });
+  input.addEventListener('blur', () => setTimeout(() => { if (!panel.contains(document.activeElement)) close(); }, 150));
+  input.addEventListener('keydown', ev => {
+    if (panel.hidden) { if (ev.key === 'ArrowDown') draw(); return; }
+    if (ev.key === 'Escape') { close(); ev.preventDefault(); }
+    else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); if (!items.length) return;
+      active = (active + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; draw(); }
+    else if (ev.key === 'Enter' && active >= 0 && items[active]) { ev.preventDefault(); choose(items[active]); }
+  });
+  return h('div', { class: 'heatpick' }, input, panel);
+}
+
 const HEAT_KINDS = {
   changes: { label: 'Changes', one: 'Change', cat: 'Neu', ref: 'Heat-Ticket', hash: '#/heat' },
   incidents: { label: 'Incidents', one: 'Incident', cat: 'Fehlerbehebung', ref: 'Heat-Ticket (als «INC …»)', hash: '#/heat/incidents' },
