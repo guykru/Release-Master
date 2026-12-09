@@ -432,3 +432,26 @@ table.prefill td{vertical-align:top}table.prefill td:nth-child(3){min-width:200p
 .namebox input{flex:1 1 320px;min-width:0}
 .namehint{align-items:flex-start;gap:10px}.namehint input{width:100%;box-sizing:border-box}
 .heat-bar input[hidden]{display:none}
+
+/* Cockpit «Was zum Release gehört»: einheitliches Raster */
+.focuscard{padding:0;gap:0;overflow:hidden}
+.fchead{display:flex;align-items:center;gap:10px;padding:14px 16px 10px}.fchead h2{font-size:15px;margin:0}
+.fchead .btn.s{min-height:30px;padding:0 10px;font-size:13px}
+.cnt{min-width:24px;height:24px;padding:0 7px;border-radius:999px;background:#E8EEFC;color:#1E3A8A;font:700 13px 'Space Grotesk',Inter,sans-serif;display:inline-flex;align-items:center;justify-content:center}
+.fcadd{padding:0 16px 10px}.fcadd input{width:100%;box-sizing:border-box}.fcadd input[hidden]{display:none}
+.fsum{display:flex;align-items:center;gap:8px;padding:0 16px 10px;font-size:12.5px;color:#566273}
+.fbar{flex:0 0 72px;height:5px;border-radius:3px;background:#E3E8EF;overflow:hidden}.fbar>span{display:block;height:5px;background:#15803D}
+.frows{list-style:none;margin:0;padding:0}
+.frow{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:4px 10px;align-items:start;padding:10px 16px;border-top:1px solid #EEF1F5;cursor:pointer;font-size:14px}
+.frow.app{grid-template-columns:minmax(0,1fr) auto auto;align-items:center;cursor:default}
+.frow:hover{background:#F7F9FC}
+.fnr{padding-top:2px;font-size:12px}
+.ftitle{font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;text-decoration:none}
+.ftitle.open{-webkit-line-clamp:unset}
+.fmeta{font-size:12.5px;margin-top:2px}
+.fmiss{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.fmc{padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600;background:#FFF4E5;color:#8A4B00;border:1px solid #F5D9AE}
+.fx{width:26px;height:26px;border-radius:7px;border:0;background:none;color:#8590A0;cursor:pointer;font-size:16px;opacity:0}
+.frow:hover .fx,.fx:focus-visible{opacity:1}.fx:hover{background:#FDECEC;color:#B42318}
+.fempty{padding:12px 16px;margin:0;border-top:1px solid #EEF1F5}
+.ffoot{padding:8px 16px 12px;font-size:12.5px;border-top:1px solid #EEF1F5}
