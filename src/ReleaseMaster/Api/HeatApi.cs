@@ -26,6 +26,8 @@ public static class HeatApi
                 variant = s.Variant, host = s.Host, hasKey = s.ApiKey is not null, keyUnreadable = s.KeyUnreadable,
                 intervalMinutes = s.IntervalMinutes, approvedStatuses = string.Join(", ", s.ApprovedStatuses),
                 active = state.Active, changes = state.Status.Count, dataAt = state.DataAt?.ToString("o"), source = state.Source, runs,
+                exportChanges = Convert.ToInt64(db.Query("SELECT COUNT(*) FROM heat_changes WHERE source='Export'", r => r.GetInt64(0)).Single()),
+                incidents = Convert.ToInt64(db.Query("SELECT COUNT(*) FROM heat_incidents", r => r.GetInt64(0)).Single()),
             };
         }).RequireAuthorization(Roles.Admin);
 
@@ -84,6 +86,19 @@ public static class HeatApi
         }).RequireAuthorization(Roles.Admin);
 
         // Notlösung ohne Zugang: CSV oder Excel aus Heat mit Ticketnummer und Status.
+        // Alle aus Exporten importierten Changes und alle Incidents löschen. Einträge in Releases bleiben, wie sie sind.
+        app.MapDelete("/api/heat/imported", (ClaimsPrincipal u, Db db) =>
+        {
+            var (changes, incidents) = db.Write(tx =>
+            {
+                var c = tx.Exec("DELETE FROM heat_changes WHERE source='Export'");
+                var i = tx.Exec("DELETE FROM heat_incidents");
+                tx.Audit(u.Login(), "Heat-Importe gelöscht", $"{c} Changes aus Exporten und {i} Incidents gelöscht, Einträge in Releases unverändert");
+                return (c, i);
+            });
+            return Results.Ok(new { changes, incidents });
+        }).RequireAuthorization(Roles.Admin);
+
         // Ohne commit=true nur Vorschau: erkannte Art (Changes oder Incidents), Anzahl und Spalten, nichts gespeichert.
         // kind=Changes|Incidents übersteuert die Erkennung.
         app.MapPost("/api/heat/import", async (string? name, string? kind, bool? commit, ClaimsPrincipal u, Db db, HttpContext ctx) =>

@@ -415,4 +415,23 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.DoesNotContain("60002", nums);
         Assert.Contains("60003", nums); // steht in einem Eintrag, bleibt
     }
+
+    [Fact]
+    public async Task Importierte_Daten_loeschen()
+    {
+        var admin = app.Admin();
+        var rid = await Flow.Release(admin, "Heat-Loeschen");
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=c.csv&commit=true", new ByteArrayContent(Encoding.UTF8.GetBytes("ChangeNumber;Status;Subject\n61001;Approved;A\n")))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=i.csv&commit=true", new ByteArrayContent(Encoding.UTF8.GetBytes("IncidentNumber;Status;Subject\n71001;Active;B\n")))).StatusCode);
+        var eid = await Flow.Id(await admin.PostAsJsonAsync("/api/heat/changes/61001/entry", new { releaseId = rid }));
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.As("heat-autor2", "Autor").DeleteAsync("/api/heat/imported")).StatusCode);
+        var r = await (await admin.DeleteAsync("/api/heat/imported")).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(r.GetProperty("changes").GetInt32() >= 1);
+        Assert.True(r.GetProperty("incidents").GetInt32() >= 1);
+        Assert.Empty((await admin.GetFromJsonAsync<JsonElement>("/api/heat/incidents")).GetProperty("changes").EnumerateArray());
+        // Der Eintrag im Release bleibt.
+        var entry = (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/entries")).EnumerateArray().Single(x => x.GetProperty("id").GetInt64() == eid);
+        Assert.Equal("61001", entry.GetProperty("reference").GetString());
+    }
 }

@@ -2405,7 +2405,7 @@ async function heatSection() {
       } catch (e) { out.replaceChildren(note('Die Datei liess sich nicht lesen: ' + (e && e.message ? e.message : e), 'bad')); }
     };
     file.addEventListener('change', () => { out.replaceChildren(); if (file.files[0]) preview(); });
-    const check = h('button', { type: 'button', class: 'btn p', text: 'Datei prüfen', onclick: () => preview() });
+    const check = h('button', { type: 'button', class: 'btn p', text: 'Datei prüfen und importieren', onclick: () => preview() });
     return h('div', { class: 'card stack' }, h('h2', { text: 'Notlösung: Export aus Heat importieren' }),
       h('p', { text: 'Ohne Schlüssel und ohne Zugang. Eine berechtigte Person exportiert Changes oder Incidents mit dem eigenen Heat-Konto und lädt die Datei hier hoch.' }),
       h('ol', { class: 'stack plain-ol' },
@@ -2413,7 +2413,14 @@ async function heatSection() {
         h('li', { text: 'Die Datei hier auswählen. Das Tool erkennt, ob es Changes oder Incidents sind, und zeigt eine Vorschau. Die Erkennung lässt sich dort ändern.' }),
         h('li', { text: 'Bestehende werden aktualisiert, neue ergänzt. Das Gate rechnet mit dem Stand der Changes. Datei, Person und jeder geänderte Status stehen im Audit-Trail.' })),
       note('Der Stand der Changes ist nur so aktuell wie der letzte Export. Ist er älter als 24 Stunden, ist das Gate nicht erfüllt, bis ein neuer Export importiert ist.'),
-      h('div', { class: 'row' }, file, check), out);
+      h('div', { class: 'row' }, file, check), out,
+      (st.exportChanges || st.incidents) ? h('div', { class: 'stack' }, h('h3', { text: 'Importierte Daten löschen' }),
+        h('p', { class: 'muted mt0', text: 'Gespeichert aus Exporten: ' + st.exportChanges + ' Changes und ' + st.incidents + ' Incidents. Löschen entfernt sie aus Release Master. Einträge in Releases bleiben unverändert, auch die Nummer im Feld Heat-Ticket. Ohne importierte Changes ist das Gate «Heat-Changes vom CAB genehmigt» inaktiv, bis wieder importiert wird (ausser der API-Abgleich ist eingerichtet).' }),
+        h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Alle importierten Heat-Daten löschen', onclick: async (ev) => {
+          if (!confirm('Wirklich ' + st.exportChanges + ' Changes und ' + st.incidents + ' Incidents aus Heat-Exporten löschen? Einträge in Releases bleiben unverändert.')) return;
+          ev.target.disabled = true;
+          try { const x = await api('/api/heat/imported', 'DELETE'); toast(x.changes + ' Changes und ' + x.incidents + ' Incidents gelöscht.', 'ok'); show(); }
+          catch (e) { ev.target.disabled = false; fail(e); } } }))) : null);
   };
 
   drawTabs(); draw();
