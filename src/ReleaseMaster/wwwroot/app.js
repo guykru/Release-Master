@@ -2432,22 +2432,26 @@ function releaseAppsCard(rid) {
     const save = async (next) => { try { await api('/api/releases/' + rid + '/apps', 'PUT', { appIds: [...next] }); card.replaceWith(releaseAppsCard(rid)); } catch (e) { fail(e); } };
     const rel = currentReleaseInfo;
     const options = all.filter(a => !ids.has(a.id) && a.status === 'Aktiv').sort((a, b) => (b.customer === (rel && rel.customer)) - (a.customer === (rel && rel.customer)) || a.name.localeCompare(b.name, 'de'));
-    const add = h('select', { 'aria-label': 'Applikation hinzufügen' }, h('option', { value: '', text: 'Applikation hinzufügen …' }),
-      ...options.map(a => h('option', { value: a.id, text: a.name + (a.customer ? ' · ' + a.customer : '') })));
-    add.addEventListener('change', () => { if (add.value) save(new Set([...ids, Number(add.value)])); });
-    card.replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow mt0', text: 'Applikationen' }), h('span', { class: 'bigcount', text: String(linked.length) }), h('a', { href: '#/applikationen', text: 'Liste' })),
-      linked.length ? h('ul', { class: 'applist' }, ...linked.map(a => h('li', null, h('a', { class: 'grow', href: '#/applikationen/' + a.id, text: a.name }),
-        critPill(a.criticality), h('span', { class: 'muted', text: a.owner || '' }),
-        can('Autor') ? h('button', { type: 'button', class: 'btn s', 'aria-label': a.name + ' entfernen', text: '×', onclick: () => { const n = new Set(ids); n.delete(a.id); save(n); } }) : null)))
-        : h('p', { class: 'muted mt0', text: all.length ? 'Noch keine Applikation verknüpft.' : 'Die Applikationsliste ist noch leer. Zuerst Applikationen erfassen oder importieren.' }),
-      can('Autor') && options.length ? add : null);
+    const list = h('datalist', { id: 'relapps-' + rid }, ...options.map(a => h('option', { value: a.name + (a.customer ? ' · ' + a.customer : '') })));
+    const add = h('input', { type: 'search', list: 'relapps-' + rid, placeholder: 'Applikation suchen …', 'aria-label': 'Applikation hinzufügen', hidden: true });
+    const pick = () => { const o = options.find(a => a.name + (a.customer ? ' · ' + a.customer : '') === add.value); if (o) save(new Set([...ids, o.id])); };
+    add.addEventListener('change', pick);
+    const plus = h('button', { type: 'button', class: 'btn s', text: '+ Hinzufügen', onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.focus(); } });
+    card.replaceChildren(h('div', { class: 'fchead' }, h('h2', { class: 'grow mt0', text: 'Applikationen' }), h('span', { class: 'cnt', text: String(linked.length) }), can('Autor') && options.length ? plus : null),
+      can('Autor') && options.length ? h('div', { class: 'fcadd' }, add, list) : null,
+      linked.length ? h('ul', { class: 'frows' }, ...linked.map(a => h('li', { class: 'frow app' },
+        h('div', { class: 'fmain' }, h('a', { class: 'ftitle', href: '#/applikationen/' + a.id, text: a.name }), a.owner ? h('div', { class: 'muted fmeta', text: a.owner }) : null),
+        critPill(a.criticality),
+        can('Autor') ? h('button', { type: 'button', class: 'fx', title: 'Aus dem Release entfernen', 'aria-label': a.name + ' entfernen', text: '×', onclick: () => { const n = new Set(ids); n.delete(a.id); save(n); } }) : null)))
+        : h('p', { class: 'muted fempty', text: all.length ? 'Noch keine Applikation verknüpft.' : 'Die Applikationsliste ist noch leer. Zuerst Applikationen erfassen oder importieren.' }),
+      h('div', { class: 'ffoot' }, h('a', { href: '#/applikationen', text: 'Zur Applikationsliste' })));
   })().catch(fail);
   return card;
 }
 
 /** Spalte im Cockpit: die Heat-Changes oder -Incidents, die in diesem Release stehen, mit Status und was noch fehlt. */
 function heatCard(rid, kind, todos) {
-  const isCh = kind === 'changes', label = isCh ? 'Heat-Changes' : 'Incidents';
+  const isCh = kind === 'changes', label = isCh ? 'Changes' : 'Incidents';
   const card = h('section', { class: 'card stack focuscard' }, h('h2', { class: 'mt0', text: label }), h('p', { class: 'muted', text: 'Wird geladen …' }));
   (async () => {
     const d = await api('/api/heat/' + kind + '?release=' + Number(rid));
@@ -2455,18 +2459,26 @@ function heatCard(rid, kind, todos) {
     const missing = (x) => todos.filter(t => x.uses.some(u => u.entryId === t.entryId && u.releaseId === Number(rid))).map(t => t.what.replace(/^«[^»]*»: /, ''));
     const noCab = (x) => x.uses.some(u => u.releaseId === Number(rid) && u.noCab);
     const done = (x) => isCh ? (x.approved || noCab(x)) && !missing(x).length : /gelöst|geschlossen|resolved|closed/i.test(x.status) && !missing(x).length;
-    card.replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow mt0', text: label }), h('span', { class: 'bigcount', text: String(rows.length) }), h('a', { href: isCh ? '#/heat' : '#/heat/incidents', text: 'Alle' })),
-      rows.length ? h('ul', { class: 'applist' }, ...rows.map(x => { const m = missing(x); const li = h('li', { class: 'heatrow' },
-        h('span', { class: 'mono muted', text: x.number }),
-        h('div', { class: 'grow' }, h('strong', { text: x.subject || (isCh ? 'Change ' : 'Incident ') + x.number }), m.length ? h('div', { class: 'muted', text: 'Fehlt: ' + m.join('; ') }) : null),
-        isCh ? pill(x.approved ? '✓ genehmigt' : noCab(x) ? 'Ausnahme ohne CAB' : 'CAB offen', x.approved ? 'ok' : noCab(x) ? 'ex' : '')
-          : noCab(x) ? pill('Ausnahme ohne CAB', 'ex') : pill(x.status || '–', done(x) ? 'ok' : ''));
+    const nOk = rows.filter(x => isCh ? x.approved || noCab(x) : /gelöst|geschlossen|resolved|closed/i.test(x.status)).length;
+    const pct = rows.length ? Math.round(100 * rows.filter(x => isCh ? x.approved : /gelöst|geschlossen|resolved|closed/i.test(x.status)).length / rows.length) : 0;
+    card.replaceChildren(h('div', { class: 'fchead' }, h('h2', { class: 'grow mt0', text: label }), h('span', { class: 'cnt', text: String(rows.length) }),
+        can('Autor') ? h('a', { class: 'btn s', href: isCh ? '#/heat' : '#/heat/incidents', text: '+ Aus Heat' }) : null),
+      rows.length ? h('div', { class: 'fsum' }, h('span', { class: 'fbar' }, h('span', { style: 'width:' + pct + '%' })),
+        isCh ? rows.filter(x => x.approved).length + ' von ' + rows.length + ' vom CAB genehmigt'
+          + (rows.some(x => !x.approved && noCab(x)) ? ', ' + rows.filter(x => !x.approved && noCab(x)).length + ' als Ausnahme ohne CAB' : '')
+          : nOk + ' von ' + rows.length + ' gelöst') : null,
+      rows.length ? h('ul', { class: 'frows' }, ...rows.map(x => { const m = missing(x);
+        const title = (x.subject || (isCh ? 'Change ' : 'Incident ') + x.number).replace(/^[\s_\-–·.]+/, '');
+        const t = h('div', { class: 'ftitle', text: title });
+        const li = h('li', { class: 'frow', title, onclick: () => t.classList.toggle('open') },
+          h('span', { class: 'mono muted fnr', text: x.number }),
+          h('div', { class: 'fmain' }, t, m.length ? h('div', { class: 'fmiss' }, ...m.map(w => h('span', { class: 'fmc', text: w }))) : null),
+          isCh ? pill(x.approved ? '✓ genehmigt' : noCab(x) ? 'Ausnahme ohne CAB' : 'CAB offen', x.approved ? 'ok' : noCab(x) ? 'ex' : '')
+            : noCab(x) ? pill('Ausnahme ohne CAB', 'ex') : pill(x.status || '–', done(x) ? 'ok' : ''));
         if (done(x)) li.dataset.done = '1';
         return li; }))
-        : h('p', { class: 'muted mt0', text: (d.total ? 'Noch kein ' : 'Noch keine Heat-Daten gespeichert. Noch kein ') + (isCh ? 'Change' : 'Incident') + ' in diesem Release.' }),
-      isCh && rows.length ? h('p', { class: 'muted', text: rows.filter(x => x.approved).length + ' von ' + rows.length + ' vom CAB genehmigt'
-        + (rows.some(x => !x.approved && noCab(x)) ? ', ' + rows.filter(x => !x.approved && noCab(x)).length + ' als Ausnahme ohne CAB' : '') }) : null,
-      can('Autor') ? link(isCh ? '#/heat' : '#/heat/incidents', '+ ' + (isCh ? 'Change' : 'Incident') + ' aus Heat') : null);
+        : h('p', { class: 'muted fempty', text: (d.total ? 'Noch kein ' : 'Noch keine Heat-Daten gespeichert. Noch kein ') + (isCh ? 'Change' : 'Incident') + ' in diesem Release.' }),
+      h('div', { class: 'ffoot' }, h('a', { href: isCh ? '#/heat' : '#/heat/incidents', text: isCh ? 'Alle Heat-Changes' : 'Alle Incidents' })));
   })().catch(fail);
   return card;
 }
