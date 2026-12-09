@@ -264,6 +264,38 @@ public sealed class HeatUnitTests
         Assert.Equal("C. Eins\nD. Zwei", c.Extra!["Voted By"]);
         Assert.Equal(1, info.Duplicates);
     }
+
+    [Theory]
+    [InlineData("5200", true)]
+    [InlineData("5200.0", true)]
+    [InlineData("Change 5200", true)]
+    [InlineData("CHG-0005200", true)]
+    [InlineData("5200/1", true)]
+    [InlineData("02.09.2026", false)]
+    [InlineData("2026-09-02 10:00", false)]
+    [InlineData("3F2504E04F8911D39A0C0305E82C3301", false)]
+    [InlineData("12", false)]
+    [InlineData("", false)]
+    public void Ticketnummer_in_einer_Zelle(string value, bool ok) => Assert.Equal(ok, HeatImport.IsTicket(value));
+
+    [Fact]
+    public void Change_Spalte_mit_Text_vor_der_Nummer()
+    {
+        var t = new SourceTable("Changes", ["Change", "Summary", "Status", "PACC Number"],
+            [["Change 5200", "A", "Approved", "5200"], ["Change 5201", "B", "Approved", ""], ["Change 5202", "C", "Approved", "212"]], [2, 3, 4], []);
+        var info = new HeatReadInfo();
+        var (_, list) = HeatImport.ReadAny([t], null, info);
+        Assert.Equal("Change", info.NumberColumn);
+        Assert.Equal(3, list.Count);
+    }
+
+    [Fact]
+    public void Fehlermeldung_nennt_gelesene_Werte()
+    {
+        var t = new SourceTable("Changes", ["Change", "Status"], [["offen", "Approved"]], [2], []);
+        var e = Assert.Throws<ImportException>(() => HeatImport.ReadAny([t]));
+        Assert.Contains("«Change»: «offen»", e.Message);
+    }
 }
 
 public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>

@@ -180,8 +180,17 @@ public static class HeatImport
     private static readonly string[] IncidentCols = ["incidentnumber", "incident number", "incident-nr", "incident nr", "incidentnr", "incident id", "incidentid", "incident #", "incident no", "incident"];
     private static readonly string[] SubjectCols = ["subject", "betreff", "summary", "zusammenfassung", "kurzbeschreibung", "short description", "titel", "title"];
 
-    /// <summary>Eine Zelle, die genau eine Ticketnummer ist: «4711», «CHG 4711», «#4711», «4711.0».</summary>
-    private static readonly System.Text.RegularExpressions.Regex Ticket = new(@"^[A-Za-z#:\-\s]{0,6}0*\d{3,10}(\.0+)?$");
+    /// <summary>Eine Zelle mit genau einer Ticketnummer: «4711», «CHG 4711», «Change #4711», «4711.0». Nicht: Datum, GUID, Text mit mehreren Zahlen.</summary>
+    private static readonly System.Text.RegularExpressions.Regex Long = new(@"\d{3,}");
+    private static readonly System.Text.RegularExpressions.Regex DateLike = new(@"\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}:\d{2}");
+    public static bool IsTicket(string v)
+    {
+        v = v.Trim();
+        if (v.Length is 0 or > 40 || DateLike.IsMatch(v)) return false;
+        if (v.EndsWith(".0", StringComparison.Ordinal)) v = v.TrimEnd('0').TrimEnd('.');
+        var runs = Long.Matches(v);
+        return runs.Count == 1 && runs[0].Length <= 10;
+    }
 
     /// <summary>Spalte für die Ticketnummer: unter allen Spalten, deren Name passt, die mit den meisten verschiedenen
     /// gültigen Nummern. So gewinnt nicht eine frühere Spalte wie «RecId», in der nur zufällig Ziffern stehen.</summary>
@@ -193,7 +202,7 @@ public static class HeatImport
             for (var i = 0; i < h.Length; i++)
             {
                 if (i == exclude || !(h[i] == names[p] || h[i].Contains(names[p], StringComparison.Ordinal))) continue;
-                var score = rows.Select(r => i < r.Length ? r[i].Trim() : "").Where(v => Ticket.IsMatch(v)).Distinct().Count();
+                var score = rows.Select(r => i < r.Length ? r[i].Trim() : "").Where(IsTicket).Distinct().Count();
                 if (score > best.Score) best = (i, score);
             }
         return best;
@@ -206,6 +215,7 @@ public static class HeatImport
     /// (wenn keine Spalte für die Change-Nummer da ist).</summary>
     public static (string Kind, List<HeatChange> List) ReadAny(List<SourceTable> tables, string? force = null, HeatReadInfo? info = null)
     {
+        string? diag = null;
         foreach (var t in tables)
         {
             // Kopfzeile: die erste Zeile, in der Spalten für Nummer und Status stehen.
@@ -223,7 +233,14 @@ public static class HeatImport
                 var num = kind == Changes ? change.Index : incident.Index;
                 if (num < 0) num = NumberColumn(header, data, NumberCols, st).Index;
                 if (force is not null) kind = force;
-                if (num < 0) continue;
+                if (num < 0)
+                {
+                    // Für die Fehlermeldung: was in den Spalten steht, die nach Change-Nummer aussehen.
+                    diag ??= string.Join("; ", header.Select((x, i) => (Name: TableReader.OneLine(x), i))
+                        .Where(x => ChangeCols.Concat(IncidentCols).Any(n => x.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
+                        .Take(4).Select(x => $"«{x.Name}»: " + string.Join(", ", data.Take(3).Select(r => x.i < r.Length ? "«" + (r[x.i].Length > 30 ? r[x.i][..30] : r[x.i]) + "»" : "«»"))));
+                    continue;
+                }
                 if (info is not null)
                 {
                     info.Sheet = t.Name; info.HeaderRow = skip < 0 ? 1 : skip + 2;
@@ -232,7 +249,10 @@ public static class HeatImport
                 return (kind, ReadRows(header, data, num, st, info));
             }
         }
-        throw new ImportException("Keine Spalten für Change-Nummer und Status gefunden. Erwartet werden Überschriften wie «ChangeNumber» und «Status».");
+        var first = tables.FirstOrDefault();
+        var seen = first is null ? "" : " Gefundene Spalten im ersten Blatt: " + string.Join(", ", first.Header.Take(12).Select(TableReader.OneLine)) + (first.Header.Length > 12 ? " …" : "") + ".";
+        throw new ImportException("Keine Spalten für Change-Nummer und Status gefunden. Erwartet werden Überschriften wie «Change» oder «ChangeNumber» und «Status», darunter Zeilen mit einer Nummer pro Zelle."
+            + (string.IsNullOrEmpty(diag) ? seen : " Gelesene Werte: " + diag + "."));
     }
 
     private static List<HeatChange> ReadRows(string[] header, IEnumerable<string[]> rows, int num, int st, HeatReadInfo? info)
