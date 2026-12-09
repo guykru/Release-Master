@@ -12,7 +12,7 @@ namespace ReleaseMaster.Domain;
 /// </summary>
 public static class PdfArchive
 {
-    private const string Family = "DejaVu Sans";
+    internal const string Family = "DejaVu Sans";
     private static readonly object Init = new();
     private static bool _ready;
 
@@ -99,7 +99,7 @@ public static class PdfArchive
     private static string Or(string s) => string.IsNullOrWhiteSpace(s) ? "–" : s;
 
     /// <summary>Bricht Text an Wortgrenzen um; überlange Wörter werden hart getrennt.</summary>
-    private static List<string> Wrap(XGraphics g, string text, XFont font, double width)
+    internal static List<string> Wrap(XGraphics g, string text, XFont font, double width)
     {
         var result = new List<string>();
         foreach (var para in text.Replace("\r", "").Split('\n'))
@@ -130,7 +130,7 @@ public static class PdfArchive
         return result;
     }
 
-    private static void EnsureFonts()
+    internal static void EnsureFonts()
     {
         lock (Init)
         {

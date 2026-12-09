@@ -60,6 +60,23 @@ public static class AppApi
         app.MapGet("/api/apps/{id:long}", (long id, Db db) =>
             Apps.Get(db, id) is { } a ? Results.Ok(Dto(a, Links(db)[id])) : Results.NotFound());
 
+        // Export der angezeigten Liste (gleicher Filter wie die Seite) als Excel oder PDF. Darf, wer die Liste sieht.
+        app.MapGet("/api/apps/export", (string? format, string? q, string? customer, bool? retired, ClaimsPrincipal u, Db db) =>
+        {
+            var kind = (format ?? "").Trim().ToLowerInvariant();
+            if (kind is not ("xlsx" or "pdf")) return Results.BadRequest("Format muss xlsx oder pdf sein.");
+            var filter = new AppFilter(Cut(q ?? ""), Cut(customer ?? ""), retired ?? false);
+            var apps = filter.Apply(Apps.All(db));
+            var bytes = kind == "xlsx" ? AppExport.Xlsx(apps) : AppExport.Pdf(apps, filter, u.Display());
+            db.Write(tx =>
+            {
+                tx.Audit(u.Login(), "Applikationsliste exportiert", $"{(kind == "xlsx" ? "Excel" : "PDF")}, {apps.Count} Applikationen, {filter.Describe()}");
+                return 0;
+            });
+            return Results.File(bytes, kind == "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/pdf",
+                AppExport.FileName(filter, kind));
+        });
+
         app.MapPost("/api/apps", (AppIn input, ClaimsPrincipal u, Db db) =>
         {
             var f = Fields(input); var extra = ExtraOf(input);
