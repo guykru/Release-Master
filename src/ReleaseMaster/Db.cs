@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 9;
+    public const int SchemaVersion = 10;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -54,6 +54,7 @@ public sealed class Db(string path, bool pooling = true)
             if (version < 7) MigrateV7(tx);
             if (version < 8) MigrateV8(tx);
             if (version < 9) MigrateV9(tx);
+            if (version < 10) MigrateV10(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -284,6 +285,15 @@ public sealed class Db(string path, bool pooling = true)
     /// <summary>Schema 9: Applikationen, die bei ihrem Kunden in jedes neue Release gehören («Immer dabei»).</summary>
     private static void MigrateV9(Tx tx) =>
         tx.Exec("ALTER TABLE applications ADD COLUMN recurring INTEGER NOT NULL DEFAULT 0");
+
+    /// <summary>Schema 10: Eintrag bewusst ohne CAB-Freigabe im Release (Begründung, wer, wann).</summary>
+    private static void MigrateV10(Tx tx)
+    {
+        // Nur ergänzen, was fehlt: so übersteht die Migration auch eine teilweise angehobene Datei.
+        foreach (var col in new[] { "cab_exception", "cab_exception_by", "cab_exception_at" })
+            if (Convert.ToInt64(tx.Scalar($"SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name='{col}'")) == 0)
+                tx.Exec($"ALTER TABLE entries ADD COLUMN {col} TEXT NOT NULL DEFAULT ''");
+    }
 
     private static void Bind(SqliteCommand cmd, object[] args)
     {
