@@ -184,6 +184,7 @@ function renderTop(active) {
   top.replaceChildren(
     h('a', { class: 'brand', href: '#/' }, logoImg(), h('span', { text: 'Release Master' })),
     h('button', { type: 'button', class: 'searchbtn', onclick: openPalette }, svg(ICONS.search), h('span', { text: 'Suchen' }), h('kbd', { text: 'Strg K' })),
+    canWork() ? (drawBell(), bellEl) : null,
     h('nav', { class: 'nvgroup', 'aria-label': 'Bereiche' }, ...AREAS.filter(a => !a.show || a.show()).map(item)),
     h('div', { class: 'grow' }),
     h('details', { class: 'who' },
@@ -249,6 +250,7 @@ async function route() {
       else if (!currentReleaseInfo && currentRelease) { try { setCurrentRelease((await api('/api/releases/' + currentRelease)).release); } catch { currentRelease = null; localStorage.removeItem('rm-release'); } }
       renderTop(active);
       try { await page(...args); } catch (e) { fail(e); }
+      tipsAfterRoute();
       return;
     }
   }
@@ -317,7 +319,7 @@ async function accountPage() {
   const pw = me.canChangePassword ? h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/auth/password', 'POST', { current: cur.value, new: nw.value }); toast('Passwort geändert.'); cur.value = nw.value = ''; } catch (e) { fail(e); } } },
     h('h2', { text: 'Passwort ändern' }), field('Bisheriges Passwort', cur), field('Neues Passwort (mindestens 12 Zeichen)', nw), h('div', null, h('button', { class: 'btn p', text: 'Speichern' }))) : null;
-  setPage(head('', 'Mein Konto', me.display + ' · ' + me.login), h('div', { class: 'stack' }, await myKeyCard(), pw));
+  setPage(head('', 'Mein Konto', me.display + ' · ' + me.login), h('div', { class: 'stack' }, await tipsCard(), await myKeyCard(), pw));
 }
 
 /** Eigener Schlüssel für den Assistenten. Er wird nie angezeigt, auch nicht teilweise. */
@@ -620,6 +622,7 @@ async function entryPage(eid) {
   const rel = (await api('/api/releases/' + e.releaseId)).release;
   if (rel.id !== currentRelease) { setCurrentRelease(rel); renderTop('board'); }
   const editable = can('Autor');
+  await ensureAssistant();
   let lockMsg = h('div');
   if (editable) {
     const lock = async () => { try { await api('/api/entries/' + eid + '/lock', 'POST'); lockMsg.replaceChildren(); } catch (x) { if (x.status === 423) lockMsg.replaceChildren(note(x.message + ' Sie können lesen und kommentieren.')); } };
@@ -696,12 +699,24 @@ async function entryPage(eid) {
     const form = h('form', { class: 'stack', onsubmit: save });
     const extraCount = h('span', { class: 'muted' });
     const extras = [inp.textBusiness, inp.textTech, inp.textMgmt, inp.impact];
-    const moreBox = h('details', { open: e.risk === 'Hoch' },
+    // Hinweis direkt am Feld: Fachtext fehlt, der Assistent kann ihn aus dem technischen Text vorschlagen.
+    const fachHint = h('div');
+    const drawFachHint = () => fachHint.replaceChildren(!inp.textBusiness.value.trim() && (inp.textTech.value.trim() || inp.description.value.trim())
+      ? h('div', { class: helperOn('text') ? 'aihint' : 'aihint rule' }, h('span', { class: helperOn('text') ? 'tiptag ai' : 'tiptag rule', text: helperOn('text') ? 'Mit KI' : 'Regel' }),
+        h('span', { class: 'grow', text: helperOn('text') ? 'Fachtext fehlt. Aus Beschreibung und technischem Text vorschlagen? Personen werden maskiert.' : 'Fachtext fehlt. Ohne ihn gilt im PDF die Beschreibung.' }),
+        helperOn('text') ? h('button', { type: 'button', class: 'btn s', text: 'Mit KI formulieren', onclick: async (ev) => {
+          ev.target.disabled = true;
+          try { const r = await api('/api/entries/' + eid + '/suggest', 'POST', { audience: 'fach' }); inp.textBusiness.value = r.text; inp.textBusiness.dispatchEvent(new Event('input', { bubbles: true }));
+            doneToast('Fachtext als Vorschlag eingefügt. Bitte prüfen und speichern.', async () => { inp.textBusiness.value = ''; inp.textBusiness.dispatchEvent(new Event('input', { bubbles: true })); }); }
+          catch (x) { fail(x); ev.target.disabled = false; } } }) : null) : null);
+    [inp.textBusiness, inp.textTech, inp.description].forEach(i => i.addEventListener('input', drawFachHint));
+    drawFachHint();
+    const moreBox = h('details', { open: e.risk === 'Hoch' || (editable && !e.textBusiness.trim() && helperOn('text') && !!(e.textTech.trim() || e.description.trim())) },
       h('summary', null, h('span', { class: 'stepnum soft', text: '3' }),
         h('span', { class: 'grow stack tight' }, h('span', null, 'Texte für Bank, IT und Management ', h('span', { class: 'muted', text: '· freiwillig' })),
           h('span', { class: 'help', text: 'Leer lassen genügt: dann gilt überall die Beschreibung von oben.' })), extraCount),
       h('div', { class: 'stack' },
-        lf('Fachtext für die Bank', inp.textBusiness), lf('Technische Details für die IT', inp.textTech),
+        lf('Fachtext für die Bank', inp.textBusiness), editable ? fachHint : null, editable ? textCheck(inp.textBusiness) : null, lf('Technische Details für die IT', inp.textTech),
         h('div', { class: 'grid2' }, lf('Management-Kurzfassung', inp.textMgmt), lf('Betroffene Systeme', inp.impact))));
     const mainBox = h('div', { class: 'stack tight endcol' });
     const progress = h('div', { class: 'row muted' });
@@ -749,6 +764,7 @@ async function entryPage(eid) {
         lf('Beschreibung für den Kunden', inp.description, 'Was ändert sich für den Kunden? Gilt für alle Zielgruppen, solange Sie unten nichts anderes eintragen.'),
         h('div', { class: 'narrow' }, lf('Heat-Ticket', heatPick(inp.reference), 'Change oder Incident aus Heat: tippen zum Suchen oder aus der Liste wählen. Damit sind CAB-Status und Eintrag verbunden.', badge['Heat-Ticket']))),
       step(2, 'Ist die Änderung sicher?', 'Diese Angaben braucht die zweite Person, um den Eintrag freizugeben.',
+        editable && helperOn('fields') ? fieldsAssist(inp, eid) : null,
         h('div', { class: 'grid2' }, lf('Verantwortliche Person', inp.owner, 'Wer bei Fragen am Go-Live-Tag erreichbar ist.', badge['Verantwortliche Person']),
           lf('Testnachweis', inp.testEvidence, 'Dokument, Ticket oder Datum genügt.', badge['Testnachweis'])),
         h('div', { class: 'riskarea stack' },
@@ -930,6 +946,7 @@ async function cockpitPage(rid) {
   if (simple()) return simpleRelease(rid);
   const c = await api('/api/releases/' + rid + '/cockpit');
   const detail = await api('/api/releases/' + rid);
+  await ensureAssistant();
   const r = c.release;
   const isAuthor = detail.authors.some(a => a.toLowerCase() === me.login.toLowerCase());
   const openGates = c.gates.filter(g => g.active && !g.ok);
@@ -982,6 +999,7 @@ async function cockpitPage(rid) {
     r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
       c.sent ? c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Nächster Schritt: verteilen.') : null,
     msg, nogoForm,
+    r.status !== 'Freigegeben' ? assistCard(rid) : null,
     c.live.live === 'Läuft' ? h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Go-Live läuft. ' }), 'Seit ' + dt(c.live.startedAt) + '. ', h('a', { href: '#/golive/' + rid, text: 'Zum Ablauf' })) : null,
     c.live.live === 'Zurückgerollt' ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'Zurückgerollt. ' }), c.live.rollbackReason) : null,
     c.lessons.length ? h('section', { class: 'card stack', 'aria-label': 'Lehren aus früheren Releases' }, h('h2', { text: 'Aus früheren Releases' }),
@@ -2650,6 +2668,8 @@ async function assistantSection() {
     ['Lokal', 'Sprachmodell im eigenen Netz', 'Eigener Server mit OpenAI-kompatibler Schnittstelle (z. B. Ollama oder vLLM). Es gehen keine Daten ins Internet, es braucht keine Schlüssel.']];
   const url = h('input', { value: all['Assistant:Url'].value }), org = h('input', { value: all['Assistant:OpenAIOrg'].value, placeholder: 'org-…' });
   const imp = h('input', { type: 'checkbox', checked: (all['Assistant:Import'] ? all['Assistant:Import'].value : 'aus') === 'an' });
+  const helpersNow = (all['Assistant:Helpers'] ? all['Assistant:Helpers'].value : AI_HELPERS.map(([k]) => k).join(',')).split(',').map(x => x.trim());
+  const helperBoxes = AI_HELPERS.map(([k, t]) => ({ k, cb: h('input', { type: 'checkbox', checked: helpersNow.includes(k) }), t }));
   // Freies Feld für Azure (Bereitstellung), eigenes Netz und «Andere Kennung». Alte Anzeigenamen werden gleich umgewandelt.
   const model = h('input', { value: normalizeModel(pick, all['Assistant:Model'].value), spellcheck: 'false', autocomplete: 'off' });
   const modelSel = h('select', { onchange: () => draw() });
@@ -2689,9 +2709,12 @@ async function assistantSection() {
   draw();
   return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     const m = modelValue(); model.value = m;
-    try { await api('/api/settings', 'PUT', { 'Assistant:Provider': pick, 'Assistant:Url': url.value, 'Assistant:Model': m, 'Assistant:OpenAIOrg': org.value, 'Assistant:Import': imp.checked ? 'an' : 'aus' }); assistantOn = null; assistantInfo = null; toast(pick === 'Lokal' ? 'Gespeichert.' : 'Gespeichert. Jetzt unter «Mein Konto» den eigenen Schlüssel hinterlegen und die Verbindung testen.'); } catch (e) { fail(e); } } },
+    try { await api('/api/settings', 'PUT', { 'Assistant:Provider': pick, 'Assistant:Url': url.value, 'Assistant:Model': m, 'Assistant:OpenAIOrg': org.value, 'Assistant:Import': imp.checked ? 'an' : 'aus', 'Assistant:Helpers': helperBoxes.filter(b => b.cb.checked).map(b => b.k).join(',') }); assistantOn = null; assistantInfo = null; tipLoadedAt = 0; toast(pick === 'Lokal' ? 'Gespeichert.' : 'Gespeichert. Jetzt unter «Mein Konto» den eigenen Schlüssel hinterlegen und die Verbindung testen.'); } catch (e) { fail(e); } } },
     h('h2', { text: 'Assistent' }), h('p', { class: 'muted', text: 'Der Assistent schlägt Texte für Fachbereich und Management vor. Nichts wird ohne «Übernehmen» gespeichert.' }),
     h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Welches Sprachmodell formuliert?' }), box), extra,
+    h('fieldset', { class: 'stack tight' }, h('legend', { class: 'kicker', text: 'KI-Hilfen in der App (jede einzeln)' }),
+      ...helperBoxes.map(b => h('label', { class: 'checkline' }, b.cb, b.t)),
+      h('p', { class: 'muted mt0', text: 'Die Hilfen laufen nur auf Klick, mit dem Schlüssel der Person, und liefern Vorschläge. Es geht nur das nötige Feld an den Anbieter; Personen, E-Mail-Adressen und Telefonnummern sind maskiert. Die Tipps nach festen Regeln (Freeze, offene Incidents, fehlende Angaben …) laufen immer, auch ohne KI.' })),
     h('label', { class: 'checkline' }, imp, 'Auch beim Import helfen: Spalten zuordnen und Namen und Werte abgleichen'),
     h('p', { class: 'muted mt0', text: 'Dabei gehen nur Spaltenköpfe, höchstens fünf Beispielzeilen mit maskierten Personen, E-Mail-Adressen und Telefonnummern sowie Applikationsnamen an den Anbieter, nie die ganze Datei. Die Regeln zum Bereinigen (Schreibweisen, doppelte Zeilen, leere Felder) laufen immer nur auf diesem Server.' }),
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
@@ -3010,6 +3033,262 @@ async function usersSection() {
 }
 
 // ---------- Anleitung ----------
+// ---------- Assistent: Tipps als Popup und KI-Hilfen ----------
+// Tipps erkennt der Server nach festen Regeln, ohne Sprachmodell. Eine KI-Hilfe läuft erst auf Klick und liefert nur
+// Vorschläge. Ruhe-Regeln: immer nur ein Popup, höchstens drei pro Stunde (Wichtiges ausgenommen), nie während man tippt.
+// Muss zu AiHelp.All in Domain/AiHelp.cs passen.
+const AI_HELPERS = [['text', 'Fach- und Management-Text formulieren'], ['check', 'Kundentext prüfen (Fachjargon, interne Namen)'],
+  ['fields', 'Kategorie und Auswirkung vorschlagen'], ['heat', 'Passende Heat-Changes zu einem Release finden'], ['summary', 'Zusammenfassung für die Geschäftsleitung']];
+const TIP_LIMIT = 3, TIP_QUIET_MS = 4000, TIP_SNOOZE_MS = 4 * 3600000, TIP_HIDE_MS = 20000, TIP_REFRESH_MS = 60000;
+let tipData = null, tipLoadedAt = 0, tipShowing = null, tipTimer = null, lastTyping = 0;
+document.addEventListener('input', () => { lastTyping = Date.now(); }, true);
+document.addEventListener('keydown', () => { lastTyping = Date.now(); }, true);
+
+const tipStore = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch { return d; } };
+const tipSave = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* voll oder gesperrt */ } };
+const helperOn = (name) => !!assistantInfo && assistantOn && (assistantInfo.helpers || []).includes(name);
+async function ensureAssistant() {
+  if (assistantOn === null || !assistantInfo) { try { assistantInfo = await api('/api/assistant'); assistantOn = assistantInfo.configured; } catch { assistantInfo = null; assistantOn = false; } }
+  return assistantOn;
+}
+
+function tipStack() {
+  let s = document.getElementById('tipstack');
+  if (!s) { s = h('div', { id: 'tipstack', class: 'tipstack noprint', 'aria-live': 'polite' }); document.body.append(s); }
+  return s;
+}
+
+async function loadTips(force) {
+  if (!me || !canWork()) { tipData = null; return null; }
+  if (!force && tipData && Date.now() - tipLoadedAt < TIP_REFRESH_MS) return tipData;
+  try { tipData = await api('/api/tips'); tipLoadedAt = Date.now(); } catch { tipData = null; }
+  drawBell();
+  return tipData;
+}
+
+/** Nach jedem Seitenwechsel: Tipps holen und, wenn es passt, einen zeigen. */
+function tipsAfterRoute() {
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(async () => { await loadTips(); maybeShowTip(); }, 2500);
+}
+
+function maybeShowTip() {
+  clearTimeout(tipTimer);
+  if (!tipData || tipShowing || document.hidden || tipData.mode === 'aus') return;
+  if (Date.now() - lastTyping < TIP_QUIET_MS) { tipTimer = setTimeout(maybeShowTip, TIP_QUIET_MS); return; }
+  const snooze = tipStore('rm-tip-snooze', {}), now = Date.now();
+  const seen = new Set(JSON.parse(sessionStorage.getItem('rm-tip-seen') || '[]'));
+  const times = tipStore('rm-tip-times', []).filter(t => now - t < 3600000);
+  const open = tipData.tips.filter(t => !(snooze[t.id] > now) && !seen.has(t.id) && (tipData.mode !== 'wichtig' || t.important));
+  const tip = open.find(t => t.important) || (times.length < TIP_LIMIT ? open[0] : null);
+  if (!tip) return;
+  if (!tip.important) tipSave('rm-tip-times', times.concat([now]));
+  seen.add(tip.id); sessionStorage.setItem('rm-tip-seen', JSON.stringify([...seen]));
+  showTip(tip);
+}
+
+const tipTag = (t) => t.ai ? h('span', { class: 'tiptag ai', text: 'Mit KI' }) : h('span', { class: 'tiptag rule', text: 'Regel' });
+function closeTip() { if (tipShowing) { tipShowing.remove(); tipShowing = null; } }
+
+/** Ein Tipp als Popup unten rechts. Wichtiges bleibt stehen, der Rest geht nach einer Weile ins Tipp-Center. */
+function showTip(t) {
+  closeTip();
+  const later = () => { const s = tipStore('rm-tip-snooze', {}); s[t.id] = Date.now() + TIP_SNOOZE_MS; tipSave('rm-tip-snooze', s); closeTip(); };
+  const never = async () => { closeTip();
+    try { await api('/api/tips/prefs', 'PUT', { mute: t.kind }); await loadTips(true);
+      doneToast('Diese Art Tipp wird nicht mehr gezeigt. Unter «Mein Konto» lässt sie sich wieder einschalten.', async () => { await api('/api/tips/prefs', 'PUT', { unmute: t.kind }); await loadTips(true); }); }
+    catch (e) { fail(e); } };
+  const reqBox = h('div');
+  const box = h('div', { class: 'tippop' + (t.ai ? ' ai' : '') + (t.important ? ' important' : ''), role: t.important ? 'alertdialog' : 'dialog', 'aria-label': 'Tipp vom Assistenten', 'aria-describedby': 'tipbody' },
+    h('div', { class: 'row' }, tipTag(t), h('span', { class: 'tipwhere grow', text: t.where }),
+      h('button', { type: 'button', class: 'tipx', 'aria-label': 'Schliessen', onclick: later }, svg(['M18 6 6 18', 'M6 6l12 12']))),
+    h('strong', { class: 'tiptitle', text: t.title }),
+    h('p', { id: 'tipbody', class: 'tipbody', text: t.body }),
+    t.ai ? h('p', { class: 'tipsend' }, 'Erst nach Ihrem Klick geht etwas an ' + (assistantInfo && assistantInfo.local ? 'das Sprachmodell im eigenen Netz' : PROVIDER_NAMES[assistantInfo && assistantInfo.provider] || 'den Anbieter') + ', Personen maskiert. ',
+      h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest(t.ai === 'heat' ? '/api/assist/heat' : '/api/assist/summary', { releaseId: t.releaseId }, reqBox); } }, 'Anzeigen, was gesendet wird')) : null,
+    reqBox,
+    h('div', { class: 'row wrap' },
+      h('button', { type: 'button', class: 'btn s p', text: t.action, onclick: () => { closeTip(); runTip(t); } }),
+      h('button', { type: 'button', class: 'btn s', text: 'Später', onclick: later }),
+      h('button', { type: 'button', class: 'btn s ghost', text: 'Nicht mehr zeigen', onclick: never })));
+  tipShowing = box;
+  tipStack().append(box);
+  if (!t.important) setTimeout(() => { if (tipShowing === box && !box.matches(':hover, :focus-within')) closeTip(); }, TIP_HIDE_MS);
+}
+
+/** Was «Übernehmen» tut: eine Korrektur über die gewohnte Schnittstelle (mit Rückgängig), eine KI-Hilfe oder hinführen. */
+async function runTip(t) {
+  if (t.fix) {
+    try {
+      await api(t.fix.do.url, t.fix.do.method, t.fix.do.body);
+      await loadTips(true);
+      doneToast(t.fix.done, t.fix.undo ? async () => { await api(t.fix.undo.url, t.fix.undo.method, t.fix.undo.body); await loadTips(true); route(); } : null);
+      route();
+    } catch (e) { fail(e); }
+    return;
+  }
+  if (t.ai === 'summary') return summaryDialog(t.releaseId);
+  if (t.ai === 'heat') return heatAssistDialog(t.releaseId);
+  if (location.hash === t.href) route(); else location.hash = t.href;
+}
+
+/** Kurze Bestätigung mit «Rückgängig», 8 Sekunden sichtbar. */
+function doneToast(text, undo) {
+  const box = h('div', { class: 'tipdone', role: 'status' }, svg(['M20 6 9 17l-5-5']), h('span', { class: 'grow', text }),
+    undo ? h('button', { type: 'button', class: 'btn s', text: 'Rückgängig', onclick: async () => { box.remove(); try { await undo(); toast('Rückgängig gemacht.'); } catch (e) { fail(e); } } }) : null);
+  tipStack().prepend(box);
+  setTimeout(() => box.remove(), 8000);
+}
+
+// Glocke mit Zahl offener Tipps in der Seitenleiste, öffnet das Tipp-Center.
+const bellEl = h('button', { type: 'button', class: 'bell', 'aria-label': 'Tipp-Center öffnen', onclick: () => toggleCenter() });
+function drawBell() {
+  const n = tipData ? tipData.tips.length : 0;
+  bellEl.replaceChildren(svg(['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.94 1.94 0 0 0 3.4 0']), h('span', { text: 'Tipps' }),
+    n ? h('span', { class: 'bellnum', text: String(n) }) : null);
+  bellEl.setAttribute('aria-label', 'Tipp-Center öffnen, ' + n + (n === 1 ? ' Tipp' : ' Tipps'));
+}
+function toggleCenter(force) {
+  let c = document.getElementById('tipcenter');
+  if (c && !force) { c.remove(); bellEl.setAttribute('aria-expanded', 'false'); return; }
+  if (c) c.remove();
+  const list = tipData ? tipData.tips : [];
+  c = h('div', { id: 'tipcenter', class: 'tipcenter noprint', role: 'dialog', 'aria-label': 'Tipp-Center' },
+    h('div', { class: 'row' }, h('strong', { class: 'grow', text: 'Tipp-Center' }), h('a', { href: '#/konto', onclick: () => toggleCenter(), text: 'Einstellungen' }),
+      h('button', { type: 'button', class: 'tipx', 'aria-label': 'Schliessen', onclick: () => toggleCenter() }, svg(['M18 6 6 18', 'M6 6l12 12']))),
+    list.length ? h('div', { class: 'stack tight' }, ...list.map(t => h('button', { type: 'button', class: 'tipitem', onclick: () => { toggleCenter(); showTip(t); } },
+      tipTag(t), h('span', { class: 'grow' }, h('strong', { text: t.title }), h('span', { class: 'muted', text: t.where })), t.important ? pill('wichtig', 'warn') : null)))
+      : h('p', { class: 'muted', text: 'Gerade keine Tipps. Der Assistent meldet sich, wenn ihm etwas auffällt.' }));
+  document.body.append(c);
+  bellEl.setAttribute('aria-expanded', 'true');
+  const first = c.querySelector('.tipitem, a'); if (first) first.focus();
+  c.addEventListener('keydown', ev => { if (ev.key === 'Escape') { toggleCenter(); bellEl.focus(); } });
+}
+
+// ---------- Dialoge der KI-Hilfen ----------
+function assistDialog(title, ...kids) {
+  const d = h('dialog', { class: 'assistdlg', 'aria-label': title },
+    h('div', { class: 'row' }, h('h2', { class: 'grow', text: title }), h('button', { type: 'button', class: 'tipx', 'aria-label': 'Schliessen', onclick: () => d.close() }, svg(['M18 6 6 18', 'M6 6l12 12']))), ...kids);
+  d.addEventListener('close', () => d.remove());
+  document.body.append(d); d.showModal();
+  return d;
+}
+const sentLine = (what) => h('p', { class: 'muted', text: (assistantInfo && assistantInfo.local ? 'Geht an das Sprachmodell im eigenen Netz: ' : 'Geht mit Ihrem Firmenkonto an ' + (PROVIDER_NAMES[assistantInfo && assistantInfo.provider] || 'den Anbieter') + ': ') + what + ' Personen, E-Mail-Adressen und Telefonnummern sind maskiert. Im Audit steht nur, dass Sie die Hilfe genutzt haben.' });
+
+async function summaryDialog(rid) {
+  await ensureAssistant();
+  const out = h('div', { class: 'stack' }), req = h('div');
+  const get = async (btn) => {
+    btn.disabled = true; out.replaceChildren(note('Der Assistent schreibt …', 'info'));
+    try {
+      const r = await api('/api/assist/summary', 'POST', { releaseId: rid });
+      const ta = h('textarea', { rows: '5', value: r.text, 'aria-label': 'Vorschlag für die Zusammenfassung' });
+      out.replaceChildren(h('span', { class: 'pill ai', text: 'Vorschlag, bitte prüfen' }), ta,
+        h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn p', text: 'Kopieren', onclick: () => navigator.clipboard && navigator.clipboard.writeText(ta.value).then(() => toast('Kopiert. Zum Beispiel ins Deckblatt oder die Mail an die Geschäftsleitung einfügen.')) }),
+          h('button', { type: 'button', class: 'btn', text: 'Neu vorschlagen', onclick: ev => get(ev.target) })),
+        h('p', { class: 'muted', text: 'Nichts wird gespeichert. Sie entscheiden, wo Sie den Text verwenden.' }));
+    } catch (e) { out.replaceChildren(note(e.message, 'bad')); }
+    btn.disabled = false;
+  };
+  const btn = h('button', { type: 'button', class: 'btn p', text: 'Vorschlag holen', onclick: ev => get(ev.target) });
+  assistDialog('Zusammenfassung für die Geschäftsleitung', sentLine('Titel, Kategorie und Fachtext (sonst Beschreibung) der Einträge.'),
+    h('div', { class: 'row' }, btn, h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest('/api/assist/summary', { releaseId: rid }, req); } }, 'Anzeigen, was gesendet wird')), req, out);
+}
+
+async function heatAssistDialog(rid) {
+  await ensureAssistant();
+  const out = h('div', { class: 'stack' }), req = h('div');
+  const get = async (btn) => {
+    btn.disabled = true; out.replaceChildren(note('Der Assistent sucht passende Changes …', 'info'));
+    try {
+      const r = await api('/api/assist/heat', 'POST', { releaseId: rid });
+      if (r.nothing) { out.replaceChildren(note('Alle Heat-Changes sind schon einem Release zugeordnet.', 'ok')); btn.disabled = false; return; }
+      if (!r.hints.length) { out.replaceChildren(note('Der Assistent hat keinen Change gefunden, der klar zu diesem Release passt.', 'info')); btn.disabled = false; return; }
+      const boxes = r.hints.map(x => ({ x, cb: h('input', { type: 'checkbox', checked: true, 'aria-label': 'Change ' + x.number + ' anhängen' }) }));
+      out.replaceChildren(h('span', { class: 'pill ai', text: 'Vorschlag, bitte prüfen' }),
+        ...boxes.map(({ x, cb }) => h('label', { class: 'checkline' }, cb, h('span', null, h('strong', { text: x.number + ' · ' + x.subject }), h('br'), h('span', { class: 'muted', text: x.reason })))),
+        h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Ausgewählte als Einträge anhängen', onclick: async () => {
+          const numbers = boxes.filter(b => b.cb.checked).map(b => b.x.number);
+          if (!numbers.length) return;
+          try {
+            const res = await api('/api/heat/changes/entries', 'POST', { releaseId: rid, numbers });
+            d.close(); await loadTips(true);
+            doneToast(res.created.length + (res.created.length === 1 ? ' Eintrag' : ' Einträge') + ' als Entwurf angelegt.',
+              res.created.length ? async () => { for (const id of res.created) await api('/api/entries/' + id, 'DELETE'); await loadTips(true); route(); } : null);
+            route();
+          } catch (e) { fail(e); } } })));
+    } catch (e) { out.replaceChildren(note(e.message, 'bad')); }
+    btn.disabled = false;
+  };
+  const btn = h('button', { type: 'button', class: 'btn p', text: 'Vorschlag holen', onclick: ev => get(ev.target) });
+  const d = assistDialog('Passende Heat-Changes finden', sentLine('Nummer, Titel und Kurzbeschreibung von höchstens 40 Changes ohne Release, dazu die Applikationen des Releases.'),
+    h('div', { class: 'row' }, btn, h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest('/api/assist/heat', { releaseId: rid }, req); } }, 'Anzeigen, was gesendet wird')), req, out);
+}
+
+/** Text prüfen im Eintrag: Regeln sofort (ohne KI), auf Wunsch auch der Assistent. */
+function textCheck(input) {
+  const out = h('div', { class: 'stack tight' });
+  const draw = (issues, withAi) => out.replaceChildren(issues.length
+    ? h('ul', { class: 'issues' }, ...issues.map(i => h('li', null, h('span', { class: 'tiptag ' + (i.source === 'KI' ? 'ai' : 'rule'), text: i.source }), ' ',
+      h('strong', { text: '«' + i.text + '»' }), ' ' + i.reason + (i.suggestion ? '. Vorschlag: ' + i.suggestion : ''))))
+    : note(withAi ? 'Nichts gefunden, auch der Assistent nicht.' : 'Die Regeln haben nichts gefunden.', 'ok'),
+    !withAi && helperOn('check') ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s', text: 'Auch mit KI prüfen (Fachjargon)', onclick: () => run(true) }),
+      h('span', { class: 'help', text: 'Nur dieser Text geht an den Assistenten, Personen maskiert.' })) : null);
+  const run = async (ai) => {
+    if (!input.value.trim()) { out.replaceChildren(note('Das Feld ist noch leer. Geprüft wird der Text, der hier steht.', 'info')); return; }
+    out.replaceChildren(note(ai ? 'Der Assistent prüft …' : 'Prüfe …', 'info'));
+    try { draw((await api('/api/assist/check', 'POST', { text: input.value, ai })).issues, ai); } catch (e) { out.replaceChildren(note(e.message, 'bad')); }
+  };
+  return h('div', { class: 'stack tight' }, h('div', null, h('button', { type: 'button', class: 'btn s', text: 'Text prüfen', onclick: () => run(false) })), out);
+}
+
+/** Kategorie, Auswirkung und Unterbruch vorschlagen. «Übernehmen» füllt nur das Formular, gespeichert wird wie immer. */
+function fieldsAssist(inp, eid) {
+  const out = h('div');
+  const run = async (btn) => {
+    btn.disabled = true; out.replaceChildren(note('Der Assistent schlägt vor …', 'info'));
+    try {
+      const r = await api('/api/assist/fields', 'POST', { entryId: eid, title: inp.title.value, description: inp.description.value, tech: inp.textTech.value });
+      const hnt = r.hint;
+      if (!hnt) { out.replaceChildren(note('Kein sicherer Vorschlag. Bitte selbst wählen.', 'info')); btn.disabled = false; return; }
+      const parts = [['Art', hnt.category], ['Auswirkung', hnt.impactLevel], ['Unterbrechung', hnt.downtime]].filter(([, v]) => v);
+      out.replaceChildren(h('div', { class: 'aihint' }, h('span', { class: 'tiptag ai', text: 'Mit KI' }),
+        h('span', { class: 'grow' }, parts.map(([k, v]) => k + ': ' + v).join(' · ') + (hnt.reason ? '. ' + hnt.reason : '')),
+        h('button', { type: 'button', class: 'btn s p', text: 'Übernehmen', onclick: () => {
+          const set = (sel, v) => { if (v) { sel.value = v; sel.dispatchEvent(new Event('input', { bubbles: true })); } };
+          set(inp.category, hnt.category); set(inp.impactLevel, hnt.impactLevel); set(inp.downtime, hnt.downtime);
+          out.replaceChildren(note('Übernommen. Bitte prüfen und speichern.', 'ok')); } })));
+    } catch (e) { out.replaceChildren(note(e.message, 'bad')); }
+    btn.disabled = false;
+  };
+  return h('div', { class: 'stack tight' }, h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s', text: '✦ Art und Auswirkung vorschlagen', onclick: ev => run(ev.target) }),
+    h('span', { class: 'help', text: 'Nur Titel, Beschreibung und technische Details gehen an den Assistenten, Personen maskiert.' })), out);
+}
+
+/** Karte im Cockpit: die KI-Hilfen für das ganze Release. */
+function assistCard(rid) {
+  const btns = [helperOn('summary') ? h('button', { type: 'button', class: 'btn s', text: 'Zusammenfassung vorschlagen', onclick: () => summaryDialog(rid) }) : null,
+    helperOn('heat') && can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Passende Heat-Changes finden', onclick: () => heatAssistDialog(rid) }) : null].filter(Boolean);
+  return btns.length ? h('section', { class: 'card row wrap assistcard', 'aria-label': 'Assistent' }, h('span', { class: 'tiptag ai', text: 'Mit KI' }),
+    h('span', { class: 'grow', text: 'Der Assistent hilft auf Klick. Nichts wird ohne Sie gespeichert.' }), ...btns) : null;
+}
+
+/** «Mein Konto»: wie viele Tipps, und ausgeblendete wieder einschalten. */
+async function tipsCard() {
+  if (!canWork()) return null;
+  let d; try { d = await api('/api/tips'); } catch { return null; }
+  const modes = [['an', 'Alle Tipps', 'Höchstens drei pro Stunde, Wichtiges immer.'], ['wichtig', 'Nur wichtige', 'Zum Beispiel Freeze oder offener Incident.'], ['aus', 'Keine Popups', 'Tipps stehen nur im Tipp-Center bei der Glocke.']];
+  const card = h('div', { class: 'card stack' }, h('h2', { text: 'Tipps vom Assistenten' }),
+    h('p', { class: 'muted', text: 'Der Assistent erkennt nach festen Regeln, was fehlt oder schiefgehen kann, und meldet sich mit einem Popup. Dafür geht nichts an eine KI.' }),
+    h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Popups' }), ...modes.map(([k, t, s]) => h('label', { class: 'choice' + (d.mode === k ? ' on' : '') },
+      h('input', { type: 'radio', name: 'tipmode', value: k, checked: d.mode === k, onchange: async () => { try { await api('/api/tips/prefs', 'PUT', { mode: k }); await loadTips(true); toast('Gespeichert.'); accountPage(); } catch (e) { fail(e); } } }),
+      h('span', null, h('strong', { text: t }), h('br'), h('span', { class: 'muted', text: s }))))));
+  const labels = Object.fromEntries(d.kinds.map(k => [k.kind, k.label]));
+  if (d.muted.length) card.append(h('h3', { text: 'Ausgeblendet' }), ...d.muted.map(k => h('div', { class: 'row' }, h('span', { class: 'grow', text: labels[k] || k }),
+    h('button', { type: 'button', class: 'btn s', text: 'Wieder zeigen', onclick: async () => { try { await api('/api/tips/prefs', 'PUT', { unmute: k }); await loadTips(true); accountPage(); } catch (e) { fail(e); } } }))));
+  return card;
+}
+
 function helpPage() {
   const steps = [['Release anlegen', 'Unter «Releases» ein Release für einen Kunden erfassen. Es startet als Entwurf und wird zum aktuellen Release in der Seitenleiste.'],
     ['Einträge sammeln', 'Einträge auf dem Board von Hand erfassen oder unter «Bibliothek» mit «Importieren» bestehende Word-, Excel- und CSV-Dateien einspielen. Die Import-Vorschau zeigt mit einer Ampel, wie sicher jeder Eintrag erkannt wurde.'],

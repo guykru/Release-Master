@@ -21,7 +21,7 @@ public static class AssistantApi
             return new
             {
                 configured = a.Configured && key is "ok" or "nicht nötig",
-                setup = a.Configured, provider = a.Provider, model = a.Model, local = a.Local, key, import = a.ImportAllowed,
+                setup = a.Configured, provider = a.Provider, model = a.Model, local = a.Local, key, import = a.ImportAllowed, helpers = a.Helpers,
             };
         });
 
@@ -30,14 +30,16 @@ public static class AssistantApi
         app.MapPost("/api/entries/{id:long}/suggest", async (long id, SuggestIn input, ClaimsPrincipal u, Db db, Assistant a, CancellationToken ct) =>
         {
             if (input.Audience is not ("fach" or "mgmt")) return Results.BadRequest("Zielgruppe muss fach oder mgmt sein");
+            if (!a.Helpers.Contains(AiHelp.Text)) return Http.Fail(403, TipsApi.Off);
             var e = db.Query($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
             if (e is null) return Results.NotFound();
             if (Users.Find(db, u.Login()) is not { } me) return Results.Forbid();
             try
             {
-                var text = await a.Suggest(e, input.Audience, me.Id, ct);
+                var masker = AiHelp.MaskerFor(db);
+                var text = await a.Suggest(e, input.Audience, me.Id, ct, masker);
                 // Wer wann über welchen Anbieter einen Vorschlag geholt hat. Ohne Inhalt und ohne Schlüssel.
-                db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt", $"Eintrag {id}, {a.Provider}, {a.Model}"); return 0; });
+                db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt", $"Eintrag {id}, {(input.Audience == "fach" ? "Fachtext" : "Management-Text")}, {masker.Count} Stellen maskiert, {a.Provider}, {a.Model}"); return 0; });
                 return Results.Ok(new { text });
             }
             catch (AssistantException x) { return Http.Fail(503, x.Message); }

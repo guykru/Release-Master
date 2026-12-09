@@ -177,6 +177,7 @@ AuditorApi.Map(app);
 AppApi.Map(app);
 ListApi.Map(app);
 AssistantApi.Map(app);
+TipsApi.Map(app);
 AdminApi.Map(app, dataDir);
 BackupApi.Map(app, dataDir);
 HeatApi.Map(app);

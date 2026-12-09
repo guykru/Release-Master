@@ -73,6 +73,11 @@ public sealed class Db(string path, bool pooling = true)
             CREATE TABLE IF NOT EXISTS assistant_keys(
               user_id INTEGER PRIMARY KEY REFERENCES users(id), provider TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL);
             """);
+        // Tipps des Assistenten: was eine Person eingestellt oder ausgeblendet hat. Ausserhalb der Schemaversion.
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS assistant_tip_prefs(
+              user_id INTEGER NOT NULL REFERENCES users(id), key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(user_id, key));
+            """);
         // Heat-Anbindung: gelesene Changes und Verlauf der Abgleiche, ebenfalls ausserhalb der Schemaversion.
         tx.Exec("""
             CREATE TABLE IF NOT EXISTS heat_changes(
