@@ -122,7 +122,7 @@ public static class HeatApi
             var file = Path.GetFileName(name);
             List<HeatChange> changes;
             var info = new HeatReadInfo();
-            try { (kind, changes) = HeatImport.ReadAny(TableReader.Read(file, ms), string.IsNullOrEmpty(kind) ? null : kind, info); }
+            try { (kind, changes) = HeatImport.ReadAny(TableReader.Read(file, ms), string.IsNullOrEmpty(kind) ? null : kind, info, file); }
             catch (ImportException e) { return Http.Fail(400, e.Message); }
             if (commit != true)
                 return Results.Ok(new { kind, count = changes.Count, preview = true, info,
@@ -158,6 +158,8 @@ public sealed class HeatReadInfo
     public int Rows { get; set; }
     public int NoNumber { get; set; }
     public int NoStatus { get; set; }
+    /// <summary>Woran die Art (Changes oder Incidents) erkannt wurde.</summary>
+    public string KindReason { get; set; } = "";
     public int Duplicates { get; set; }
 }
 
@@ -231,7 +233,29 @@ public static class HeatImport
 
     /// <summary>Liest Changes oder Incidents. Incidents erkennt der Import an einer Spalte wie «IncidentNumber»
     /// (wenn keine Spalte für die Change-Nummer da ist).</summary>
-    public static (string Kind, List<HeatChange> List) ReadAny(List<SourceTable> tables, string? force = null, HeatReadInfo? info = null)
+    /// <summary>Hinweis auf die Art aus einem Namen (Datei oder Blatt): «Incident Export …» → Incidents. Nennt der Name
+    /// beides oder keines, kein Hinweis.</summary>
+    private static string? KindFromName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var inc = name.Contains("incident", StringComparison.OrdinalIgnoreCase);
+        var chg = name.Contains("change", StringComparison.OrdinalIgnoreCase);
+        return inc == chg ? null : inc ? Incidents : Changes;
+    }
+
+    // Spalten, die es nur in der einen Art gibt (Ivanti-Exporte und übliche Varianten).
+    private static readonly string[] IncidentHints = ["incident", "urgency", "impact", "resolution", "resolved", "affected", "dringlichkeit", "störung"];
+    private static readonly string[] ChangeHints = ["change", "cab", "risk level", "implementation", "approval", "voted", "fulfillment", "backout", "rollback"];
+
+    /// <summary>Hinweis aus den Spaltenköpfen: welche Art mehr typische Spalten hat.</summary>
+    private static string? KindFromHeader(string[] header)
+    {
+        int Count(string[] hints) => header.Count(x => hints.Any(k => x.Contains(k, StringComparison.OrdinalIgnoreCase)));
+        int inc = Count(IncidentHints), chg = Count(ChangeHints);
+        return inc == chg ? null : inc > chg ? Incidents : Changes;
+    }
+
+    public static (string Kind, List<HeatChange> List) ReadAny(List<SourceTable> tables, string? force = null, HeatReadInfo? info = null, string? fileName = null)
     {
         string? diag = null;
         foreach (var t in tables)
@@ -245,9 +269,17 @@ public static class HeatImport
                 var data = t.Rows.Skip(skip + 1).ToList();
                 (int Index, int Score) change = force == Incidents ? (-1, 0) : NumberColumn(header, data, ChangeCols, st);
                 (int Index, int Score) incident = force == Changes ? (-1, 0) : NumberColumn(header, data, IncidentCols, st);
-                // Die eigene Nummer ist pro Zeile verschieden; eine Spalte mit dem zugehörigen Change oder Incident hat weniger
-                // verschiedene Werte. Darum gewinnt die Art mit mehr verschiedenen Nummern, bei Gleichstand Changes.
-                var kind = incident.Score > change.Score ? Incidents : Changes;
+                // Art: 1. gewählt, 2. Datei- oder Blattname («Incident Export …»), 3. klar mehr verschiedene Nummern in der
+                // Spalte der einen Art (die eigene Nummer ist pro Zeile verschieden, ein verknüpfter Change hat weniger),
+                // 4. typische Spalten, 5. Changes.
+                string kind, reason;
+                if (force is not null) (kind, reason) = (force, "gewählt");
+                else if (KindFromName(fileName) is { } byFile) (kind, reason) = (byFile, "am Dateinamen erkannt");
+                else if (KindFromName(t.Name) is { } bySheet) (kind, reason) = (bySheet, "am Blattnamen erkannt");
+                else if (incident.Score > 2 * change.Score) (kind, reason) = (Incidents, "an der Spalte «" + TableReader.OneLine(header[incident.Index]) + "» erkannt");
+                else if (change.Score > 2 * incident.Score) (kind, reason) = (Changes, "an der Spalte «" + TableReader.OneLine(header[change.Index]) + "» erkannt");
+                else if (KindFromHeader(header) is { } byHeader) (kind, reason) = (byHeader, "an typischen Spalten erkannt");
+                else (kind, reason) = (incident.Score > change.Score ? Incidents : Changes, "keine klaren Hinweise, bitte prüfen");
                 var num = kind == Changes ? change.Index : incident.Index;
                 var named = kind == Changes ? change.Score : incident.Score;
                 if (num < 0) (num, named) = NumberColumn(header, data, NumberCols, st);
@@ -256,7 +288,6 @@ public static class HeatImport
                 var any = AnyNumberColumn(header, data, st);
                 var byContent = any.Index >= 0 && any.Index != num && any.Score >= Math.Max(3, data.Count / 4) && any.Score > 2 * named;
                 if (byContent) num = any.Index;
-                if (force is not null) kind = force;
                 if (num < 0)
                 {
                     // Für die Fehlermeldung: was in den Spalten steht, die nach Change-Nummer aussehen.
@@ -271,6 +302,7 @@ public static class HeatImport
                     var nn = num < header.Length ? TableReader.OneLine(header[num]) : "";
                     info.NumberColumn = byContent ? $"{(nn.Length > 0 ? nn : "ohne Namen")}, Spalte {num + 1}, nach Inhalt erkannt" : nn;
                     info.StatusColumn = TableReader.OneLine(header[st]);
+                    info.KindReason = reason;
                 }
                 return (kind, ReadRows(header, data, num, st, info));
             }
