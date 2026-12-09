@@ -107,12 +107,16 @@ public static class HeatApi
             if (kind == HeatImport.Incidents)
             {
                 var added = HeatStore.SaveIncidents(db, changes);
-                db.Write(tx => { tx.Audit(u.Login(), "Heat-Incidents importiert", $"{file}: {changes.Count} Incidents, {added} neu"); return 0; });
-                return Results.Ok(new { kind, count = changes.Count, changed = added });
+                var goneI = HeatStore.RemoveMissing(db, true, changes);
+                db.Write(tx => { tx.Audit(u.Login(), "Heat-Incidents importiert", $"{file}: {changes.Count} Incidents, {added} neu"
+                    + (goneI.Length > 0 ? $", {goneI.Length} nicht mehr in der Datei und ohne Eintrag entfernt ({string.Join(", ", goneI.Take(20))})" : "")); return 0; });
+                return Results.Ok(new { kind, count = changes.Count, changed = added, removed = goneI.Length });
             }
             var changed = HeatStore.Save(db, changes, "Export", u.Login(), $"{changes.Count} Changes aus {file}");
-            db.Write(tx => { tx.Audit(u.Login(), "Heat-Export importiert", $"{file}: {changes.Count} Changes, {changed} mit neuem Status"); return 0; });
-            return Results.Ok(new { kind, count = changes.Count, changed });
+            var gone = HeatStore.RemoveMissing(db, false, changes);
+            db.Write(tx => { tx.Audit(u.Login(), "Heat-Export importiert", $"{file}: {changes.Count} Changes, {changed} mit neuem Status"
+                + (gone.Length > 0 ? $", {gone.Length} nicht mehr in der Datei und ohne Eintrag entfernt ({string.Join(", ", gone.Take(20))})" : "")); return 0; });
+            return Results.Ok(new { kind, count = changes.Count, changed, removed = gone.Length });
         }).RequireAuthorization(Roles.Admin);
     }
 }
@@ -135,8 +139,28 @@ public static class HeatImport
     public const int HeaderSearchRows = 10;
     public const int MaxExtraColumns = 200, MaxExtraValue = 2000;
 
-    private static readonly string[] ChangeCols = ["changenumber", "change number", "change-nr", "change nr", "changenr"];
-    private static readonly string[] IncidentCols = ["incidentnumber", "incident number", "incident-nr", "incident nr", "incidentnr"];
+    private static readonly string[] ChangeCols = ["changenumber", "change number", "change-nr", "change nr", "changenr", "change id", "changeid", "change #", "change no", "change"];
+    private static readonly string[] IncidentCols = ["incidentnumber", "incident number", "incident-nr", "incident nr", "incidentnr", "incident id", "incidentid", "incident #", "incident no", "incident"];
+    private static readonly string[] SubjectCols = ["subject", "betreff", "summary", "zusammenfassung", "kurzbeschreibung", "short description", "titel", "title"];
+
+    /// <summary>Eine Zelle, die genau eine Ticketnummer ist: «4711», «CHG 4711», «#4711», «4711.0».</summary>
+    private static readonly System.Text.RegularExpressions.Regex Ticket = new(@"^[A-Za-z#:\-\s]{0,6}0*\d{3,10}(\.0+)?$");
+
+    /// <summary>Spalte für die Ticketnummer: unter allen Spalten, deren Name passt, die mit den meisten verschiedenen
+    /// gültigen Nummern. So gewinnt nicht eine frühere Spalte wie «RecId», in der nur zufällig Ziffern stehen.</summary>
+    private static (int Index, int Score) NumberColumn(string[] header, List<string[]> rows, string[] names, int exclude)
+    {
+        var h = header.Select(x => TableReader.OneLine(x).ToLowerInvariant()).ToArray();
+        var best = (Index: -1, Score: 0);
+        for (var p = 0; p < names.Length; p++)
+            for (var i = 0; i < h.Length; i++)
+            {
+                if (i == exclude || !(h[i] == names[p] || h[i].Contains(names[p], StringComparison.Ordinal))) continue;
+                var score = rows.Select(r => i < r.Length ? r[i].Trim() : "").Where(v => Ticket.IsMatch(v)).Distinct().Count();
+                if (score > best.Score) best = (i, score);
+            }
+        return best;
+    }
     public const string Changes = "Changes", Incidents = "Incidents";
 
     public static List<HeatChange> Read(List<SourceTable> tables) => ReadAny(tables).List;
@@ -153,13 +177,17 @@ public static class HeatImport
                 var header = skip < 0 ? t.Header : t.Rows[skip];
                 var st = Find(header, StatusCols);
                 if (st < 0) continue;
-                var kind = Changes;
-                var num = force == Incidents ? -1 : Find(header, ChangeCols);
-                if (num < 0 && force != Changes && (num = Find(header, IncidentCols)) >= 0) kind = Incidents;
-                if (num < 0) num = Find(header, NumberCols);
+                var data = t.Rows.Skip(skip + 1).ToList();
+                (int Index, int Score) change = force == Incidents ? (-1, 0) : NumberColumn(header, data, ChangeCols, st);
+                (int Index, int Score) incident = force == Changes ? (-1, 0) : NumberColumn(header, data, IncidentCols, st);
+                // Die eigene Nummer ist pro Zeile verschieden; eine Spalte mit dem zugehörigen Change oder Incident hat weniger
+                // verschiedene Werte. Darum gewinnt die Art mit mehr verschiedenen Nummern, bei Gleichstand Changes.
+                var kind = incident.Score > change.Score ? Incidents : Changes;
+                var num = kind == Changes ? change.Index : incident.Index;
+                if (num < 0) num = NumberColumn(header, data, NumberCols, st).Index;
                 if (force is not null) kind = force;
-                if (num < 0 || num == st) continue;
-                return (kind, ReadRows(header, t.Rows.Skip(skip + 1), num, st));
+                if (num < 0) continue;
+                return (kind, ReadRows(header, data, num, st));
             }
         }
         throw new ImportException("Keine Spalten für Change-Nummer und Status gefunden. Erwartet werden Überschriften wie «ChangeNumber» und «Status».");
@@ -167,7 +195,7 @@ public static class HeatImport
 
     private static List<HeatChange> ReadRows(string[] header, IEnumerable<string[]> rows, int num, int st)
     {
-        var subj = Find(header, ["subject", "titel", "title", "betreff"]);
+        var subj = Find(header, SubjectCols);
         var names = header.Select((x, i) => TableReader.OneLine(x) is { Length: > 0 } n ? n : $"Spalte {i + 1}").ToArray();
         // Alle übrigen Spalten kommen als «Weitere Angaben» mit, gleichnamige nur einmal.
         var extraCols = Enumerable.Range(0, names.Length).Where(i => i != num && i != st && i != subj)

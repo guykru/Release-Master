@@ -176,6 +176,20 @@ public sealed class HeatUnitTests
         var c = new SourceTable("Changes", ["ChangeNumber", "Status", "Incident Number"], [["4711", "Approved", "12345"]], [2], []);
         Assert.Equal(HeatImport.Changes, HeatImport.ReadAny([c]).Kind);
     }
+
+    [Fact]
+    public void Nummernspalte_mit_den_meisten_Nummern_gewinnt()
+    {
+        // Wie ein Heat-Export «All Columns»: RecId vorne mit zufälligen Ziffern, Betreff heisst «Summary», Nummer in «Change».
+        var t = new SourceTable("Changes", ["RecId", "Summary", "Status", "Change", "Owner"],
+            [["A1B2C3D45200EF", "VDA tauschen", "Pending Approval", "4711", "A. B."],
+             ["9F8E7D6C5B4A3F", "Firewall", "Approved", "4712", "C. D."],
+             ["AB212CDEFGHIJK", "Patch", "Approved", "4713", "E. F."]], [2, 3, 4], []);
+        var (kind, list) = HeatImport.ReadAny([t]);
+        Assert.Equal(HeatImport.Changes, kind);
+        Assert.Equal(new[] { "4711", "4712", "4713" }, list.Select(c => c.Number).OrderBy(n => n).ToArray());
+        Assert.Equal("VDA tauschen", list.Single(c => c.Number == "4711").Subject);
+    }
 }
 
 public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
@@ -324,5 +338,22 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.DoesNotContain((await admin.GetFromJsonAsync<JsonElement>("/api/heat/changes")).GetProperty("changes").EnumerateArray(), x => x.GetProperty("number").GetString() == "70001");
         var used = (await admin.GetFromJsonAsync<JsonElement>("/api/heat/incidents")).GetProperty("changes").EnumerateArray().Single(x => x.GetProperty("number").GetString() == "70001");
         Assert.Equal(rid, used.GetProperty("uses").EnumerateArray().Single().GetProperty("releaseId").GetInt64());
+    }
+
+    [Fact]
+    public async Task Neuer_Export_entfernt_fehlende_Changes_ohne_Eintrag()
+    {
+        var admin = app.Admin();
+        var rid = await Flow.Release(admin, "Heat-Aufraeumen");
+        var first = "ChangeNumber;Status;Subject\n60001;Approved;A\n60002;Approved;B\n60003;Approved;C\n";
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=a.csv&commit=true", new ByteArrayContent(Encoding.UTF8.GetBytes(first)))).StatusCode);
+        await Flow.Id(await admin.PostAsJsonAsync("/api/heat/changes/60003/entry", new { releaseId = rid }));
+        var second = "ChangeNumber;Status;Subject\n60001;Approved;A\n";
+        var r = await (await admin.PostAsync("/api/heat/import?name=b.csv&commit=true", new ByteArrayContent(Encoding.UTF8.GetBytes(second)))).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(r.GetProperty("removed").GetInt32() >= 1);
+        var nums = (await admin.GetFromJsonAsync<JsonElement>("/api/heat/changes")).GetProperty("changes").EnumerateArray().Select(x => x.GetProperty("number").GetString()).ToList();
+        Assert.Contains("60001", nums);
+        Assert.DoesNotContain("60002", nums);
+        Assert.Contains("60003", nums); // steht in einem Eintrag, bleibt
     }
 }
