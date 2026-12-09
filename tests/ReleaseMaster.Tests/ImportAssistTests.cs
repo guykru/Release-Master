@@ -32,7 +32,11 @@ public sealed class ImportAssistTests : IDisposable
         Assert.Equal(5, s.Count);
         Assert.Equal("App 1", s[0][0]);
         Assert.Equal("4.2.1", s[0][1]);
-        Assert.Equal(["Person 1", "Person 2", "Person 1"], s.Take(3).Select(r => r[2]));
+        // Gleiche Person, gleicher Platzhalter; die Nummern gelten für alle Spalten zusammen.
+        Assert.Equal("Person 1", s[0][2]);
+        Assert.Equal(s[0][2], s[2][2]);
+        Assert.NotEqual(s[0][2], s[1][2]);
+        Assert.StartsWith("Person ", s[1][2]);
         // «Kontakt» gilt als Personenspalte: der ganze Wert wird zum Alias.
         Assert.StartsWith("Person ", s[0][5]);
         var all = string.Join("|", s.SelectMany(r => r));
