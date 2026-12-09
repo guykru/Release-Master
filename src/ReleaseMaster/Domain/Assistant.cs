@@ -123,6 +123,9 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
         return null;
     }
 
+    /// <summary>Hilfe beim Import (Spalten zuordnen, Daten bereinigen). Der Administrator kann sie ausschalten.</summary>
+    public bool ImportAllowed => S("Assistant:Import") != "aus";
+
     /// <summary>Vom Administrator eingerichtet (ohne Blick auf Schlüssel).</summary>
     public bool Configured => MissingSetup() is null;
 
@@ -144,6 +147,10 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
         return text.Replace("ß", "ss").Trim();
     }
 
+    /// <summary>Freie Anfrage für die angemeldete Person, mit ihrem eigenen Schlüssel (z. B. Hilfe beim Import).</summary>
+    public Task<string> Complete(string system, string user, long userId, int maxTokens, CancellationToken ct) =>
+        Ask(system, user, Ready(userId), ct, maxTokens);
+
     /// <summary>Kurze Probe, ob Einrichtung und eigener Schlüssel funktionieren.</summary>
     public Task<string> Test(long userId, CancellationToken ct) => Ask("Antworte nur mit dem Wort OK.", "Verbindungstest", Ready(userId), ct);
 
@@ -161,11 +168,11 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
         };
     }
 
-    private async Task<string> Ask(string system, string user, string key, CancellationToken ct)
+    private async Task<string> Ask(string system, string user, string key, CancellationToken ct, int maxTokens = 2000)
     {
         try
         {
-            return Provider == AssistantProviders.Claude ? await AskClaude(system, user, key, ct) : await AskOpenAICompatible(system, user, key, ct);
+            return Provider == AssistantProviders.Claude ? await AskClaude(system, user, key, maxTokens, ct) : await AskOpenAICompatible(system, user, key, ct);
         }
         catch (AnthropicNotFoundException)
         {
@@ -194,7 +201,7 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
     private static string Short(string s) => s.Length > 300 ? s[..300] + " …" : s;
 
     /// <summary>Claude über das Firmenkonto bei Anthropic (Claude Console). Schlüssel gehören dort immer zu einer Organisation.</summary>
-    private async Task<string> AskClaude(string system, string user, string key, CancellationToken ct)
+    private async Task<string> AskClaude(string system, string user, string key, int maxTokens, CancellationToken ct)
     {
         var client = new AnthropicClient
         {
@@ -206,7 +213,7 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
         var msg = await client.Messages.Create(new MessageCreateParams
         {
             Model = Model,
-            MaxTokens = 2000,
+            MaxTokens = maxTokens,
             System = system,
             OutputConfig = new OutputConfig { Effort = Effort.Low },
             Messages = [new UserMessageParam { Content = user }],

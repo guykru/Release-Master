@@ -21,9 +21,11 @@ public static class AssistantApi
             return new
             {
                 configured = a.Configured && key is "ok" or "nicht nötig",
-                setup = a.Configured, provider = a.Provider, model = a.Model, local = a.Local, key,
+                setup = a.Configured, provider = a.Provider, model = a.Model, local = a.Local, key, import = a.ImportAllowed,
             };
         });
+
+        MapImport(app);
 
         app.MapPost("/api/entries/{id:long}/suggest", async (long id, SuggestIn input, ClaimsPrincipal u, Db db, Assistant a, CancellationToken ct) =>
         {
@@ -68,5 +70,67 @@ public static class AssistantApi
             try { await a.Test(me.Id, ct); return Results.Ok(new { ok = true }); }
             catch (AssistantException x) { return Http.Fail(503, x.Message); }
         });
+    }
+
+    private static string Cut(string? s) => s is null ? "" : s.Length > 200 ? s[..200] : s;
+
+    /// <summary>Hilfe beim Import der Applikationsliste. Nichts wird hier gespeichert: Vorschläge gehen zurück in die
+    /// Oberfläche und wirken erst mit «Übernehmen» auf die gelesene Tabelle. Gespeichert wird wie bisher im letzten Schritt.</summary>
+    private static void MapImport(WebApplication app)
+    {
+        var limit = new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(AdminApi.ImportMaxBytes);
+        const string Off = "Der Assistent beim Import ist ausgeschaltet. Ein Administrator kann ihn unter Einstellungen › Assistent einschalten.";
+
+        // Spalten zuordnen: Spaltenköpfe und höchstens fünf maskierte Beispielzeilen. Mit dryRun nur zeigen, was gesendet würde.
+        app.MapPost("/api/apps/import/assist/columns", async (AssistColumnsIn input, ClaimsPrincipal u, Db db, Assistant a, CancellationToken ct) =>
+        {
+            if (!a.ImportAllowed) return Http.Fail(403, Off);
+            var header = input.Header ?? [];
+            if (header.Length == 0 || header.Length > 300) return Http.Fail(400, "Die Tabelle hat keine Spalten.");
+            var samples = input.Samples ? ImportAssist.Samples(header, input.Rows ?? []) : [];
+            var (system, user) = ImportAssist.ColumnsPrompt(Cut(input.Table), header, samples);
+            if (input.DryRun) return Results.Ok(new { request = user, provider = a.Provider, local = a.Local });
+            if (Users.Find(db, u.Login()) is not { } me) return Results.Forbid();
+            try
+            {
+                var hints = ImportAssist.ParseColumns(await a.Complete(system, user, me.Id, 4000, ct), header.Length);
+                if (!a.Local) db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt",
+                    $"Import, Spalten zuordnen: {header.Length} Spalten, {(samples.Count > 0 ? samples.Count + " Beispielzeilen maskiert" : "ohne Beispielzeilen")}, {a.Provider}, {a.Model}"); return 0; });
+                return Results.Ok(new { hints });
+            }
+            catch (AssistantException x) { return Http.Fail(503, x.Message); }
+        }).WithMetadata(limit).RequireAuthorization(Roles.Author);
+
+        // Bereinigen nach festen Regeln: läuft nur auf diesem Server, ohne Assistent.
+        app.MapPost("/api/apps/import/assist/clean", (AssistCleanIn input, Db db) =>
+        {
+            try
+            {
+                return Results.Ok(new { hints = ImportAssist.Rules(input.Header ?? [], input.Rows ?? [], input.Lines ?? [], input.Mapping ?? [],
+                    input.DefaultCustomer ?? "", Apps.All(db)) });
+            }
+            catch (ImportException e) { return Results.BadRequest(e.Message); }
+        }).WithMetadata(limit).RequireAuthorization(Roles.Author);
+
+        // Abgleich mit dem Assistenten: nur Applikationsnamen (aus der Datei und bereits erfasste) und unbekannte Werte.
+        app.MapPost("/api/apps/import/assist/clean-ai", async (AssistCleanIn input, ClaimsPrincipal u, Db db, Assistant a, CancellationToken ct) =>
+        {
+            if (!a.ImportAllowed) return Http.Fail(403, Off);
+            var mapping = input.Mapping ?? [];
+            if (mapping.Length != (input.Header ?? []).Length) return Http.Fail(400, "Die Zuordnung passt nicht zu den Spalten der Tabelle.");
+            var ask = ImportAssist.AskFor(input.Rows ?? [], mapping, input.DefaultCustomer ?? "", Apps.All(db));
+            if (ImportAssist.Empty(ask)) return Results.Ok(new { hints = Array.Empty<CleanHint>(), request = "", nothing = true });
+            var (system, user) = ImportAssist.CleanPrompt(ask);
+            if (input.DryRun) return Results.Ok(new { request = user, provider = a.Provider, local = a.Local });
+            if (Users.Find(db, u.Login()) is not { } me) return Results.Forbid();
+            try
+            {
+                var hints = ImportAssist.ParseClean(await a.Complete(system, user, me.Id, 8000, ct), ask, mapping);
+                if (!a.Local) db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt",
+                    $"Import, Daten bereinigen: {ask.Names.Count} Namen, {ask.Known.Count} erfasste Namen, {ask.Criticality.Count + ask.Status.Count} unbekannte Werte, {a.Provider}, {a.Model}"); return 0; });
+                return Results.Ok(new { hints });
+            }
+            catch (AssistantException x) { return Http.Fail(503, x.Message); }
+        }).WithMetadata(limit).RequireAuthorization(Roles.Author);
     }
 }

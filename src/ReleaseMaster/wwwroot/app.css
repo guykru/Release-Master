@@ -301,3 +301,11 @@ td.pick,th.pick{width:44px}td.pick input,th.pick input{width:20px;height:20px}
 tr.detail>td{background:#F7F9FC}
 .heat-bar{background:#EEF3FF;border-radius:10px;padding:8px 12px;align-items:flex-end}.heat-bar[hidden]{display:none}
 th.chk,td.chk{width:32px;min-width:32px}tr.sel td{background:#F2F6FF}
+/* Hilfe beim Import: Assistent und Bereinigen */
+.aicard{border-color:#C9B8F0}
+.pill.ai{background:#EDE4FF;color:#4B2A99}
+.cleanrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px;border:1px solid #DDE2EA;border-radius:12px}
+.cleanrow.info{background:#F7F9FC}
+.cleanrow .after{color:#14532D;font-weight:600}
+pre.request{white-space:pre-wrap;word-break:break-word;margin:8px 0 0;padding:12px;background:#F7F9FC;border:1px solid #DDE2EA;border-radius:10px;font:12px/1.5 ui-monospace,Consolas,monospace;max-height:320px;overflow:auto}
+@media (max-width:760px){.cleanrow{grid-template-columns:1fr}}
