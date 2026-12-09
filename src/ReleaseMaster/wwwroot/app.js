@@ -416,7 +416,7 @@ async function board(rid, openId) {
     try { await api('/api/entries/' + e.id, 'DELETE'); toast('Eintrag entfernt.');
       if (e.id === openId) location.hash = '#/board/' + rid; else board(rid, openId); } catch (x) { fail(x); }
   };
-  const add = async () => { try { const x = await api('/api/releases/' + rid + '/entries', 'POST', { category: 'Neu', title: 'Neuer Eintrag' }); location.hash = '#/board/' + rid + '/' + x.id; } catch (e) { fail(e); } };
+  const add = async () => { const title = (prompt('Titel des neuen Eintrags') || '').trim(); if (!title) return; try { const x = await api('/api/releases/' + rid + '/entries', 'POST', { category: 'Neu', title }); location.hash = '#/board/' + rid + '/' + x.id; } catch (e) { fail(e); } };
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Ansicht für' }, h('span', { class: 'muted', text: 'Ansicht für' }),
     ...[['alle', 'Alle'], ['it', 'IT-Betrieb'], ['fach', 'Fachbereich'], ['mgmt', 'Management']].map(([k, t]) =>
       h('button', { type: 'button', class: 'chip' + (k === boardAudience ? ' on' : ''), 'aria-pressed': String(k === boardAudience), text: t, onclick: () => { boardAudience = k; board(rid, openId); } })),
@@ -447,7 +447,7 @@ async function simpleRelease(rid, openId) {
   const last = data.seals.length ? data.seals[data.seals.length - 1] : null;
   const gapsOf = (e) => [!(e.title || '').trim() ? 'Titel' : null, !(e.description || '').trim() ? 'Beschreibung' : null].filter(Boolean);
   const open = entries.filter(e => gapsOf(e).length);
-  const add = async () => { try { const x = await api('/api/releases/' + rid + '/entries', 'POST', { category: 'Neu', title: 'Neuer Eintrag' }); location.hash = '#/eintrag/' + x.id; } catch (e) { fail(e); } };
+  const add = async () => { const title = (prompt('Titel des neuen Eintrags') || '').trim(); if (!title) return; try { const x = await api('/api/releases/' + rid + '/entries', 'POST', { category: 'Neu', title }); location.hash = '#/eintrag/' + x.id; } catch (e) { fail(e); } };
   const publish = async () => {
     try { const s = await api('/api/releases/' + rid + '/publish', 'POST'); toast('Veröffentlicht als ' + s.version + '. Das PDF liegt im Archiv.'); simpleRelease(rid, openId); }
     catch (e) { fail(e); }
