@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 8;
+    public const int SchemaVersion = 9;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -53,6 +53,7 @@ public sealed class Db(string path, bool pooling = true)
             if (version < 6) MigrateV6(tx);
             if (version < 7) MigrateV7(tx);
             if (version < 8) MigrateV8(tx);
+            if (version < 9) MigrateV9(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -274,6 +275,10 @@ public sealed class Db(string path, bool pooling = true)
             CREATE INDEX golive_steps_release ON golive_steps(release_id, position);
             """);
     }
+
+    /// <summary>Schema 9: Applikationen, die bei ihrem Kunden in jedes neue Release gehören («Immer dabei»).</summary>
+    private static void MigrateV9(Tx tx) =>
+        tx.Exec("ALTER TABLE applications ADD COLUMN recurring INTEGER NOT NULL DEFAULT 0");
 
     private static void Bind(SqliteCommand cmd, object[] args)
     {

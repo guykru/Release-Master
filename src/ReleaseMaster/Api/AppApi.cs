@@ -11,6 +11,8 @@ public sealed record AppIn(string? Name, string? Customer, string? Version, stri
 
 public sealed record AppLinksIn(long[]? AppIds);
 
+public sealed record AppRecurringIn(bool Recurring);
+
 /// <summary>Applikationsliste: lesen, pflegen, aus Dateien importieren und mit Releases verknüpfen.</summary>
 public static class AppApi
 {
@@ -20,13 +22,15 @@ public static class AppApi
         "SELECT ra.app_id, r.id, r.name, r.status, r.planned FROM release_apps ra JOIN releases r ON r.id=ra.release_id ORDER BY r.planned DESC, r.id DESC",
         r => new Linked(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4))).ToLookup(x => x.AppId);
 
-    private static object Dto(AppRecord a, IEnumerable<Linked> releases)
+    private static HashSet<long> Recurring(Db db) => db.Query("SELECT id FROM applications WHERE recurring=1", r => r.GetInt64(0)).ToHashSet();
+
+    private static object Dto(AppRecord a, IEnumerable<Linked> releases, bool recurring)
     {
         var today = DateTime.Now.ToString("yyyy-MM-dd");
         var rel = releases.ToList();
         return new
         {
-            a.Id, name = a.F["name"], customer = a.F["customer"], version = a.F["version"], owner = a.F["owner"], criticality = a.F["criticality"],
+            a.Id, recurring, name = a.F["name"], customer = a.F["customer"], version = a.F["version"], owner = a.F["owner"], criticality = a.F["criticality"],
             status = a.F["status"], vendor = a.F["vendor"], dataClass = a.F["data_class"], operatingHours = a.F["operating_hours"],
             description = a.F["description"], extra = a.Extra.Select(e => new { key = e.Key, value = e.Value }), a.Origin, a.UpdatedAt, a.UpdatedBy,
             releases = rel.Select(r => new { r.Id, r.Name, r.Status, r.Planned }),
@@ -53,12 +57,12 @@ public static class AppApi
     {
         app.MapGet("/api/apps", (Db db) =>
         {
-            var links = Links(db);
-            return Apps.All(db).Select(a => Dto(a, links[a.Id]));
+            var links = Links(db); var rec = Recurring(db);
+            return Apps.All(db).Select(a => Dto(a, links[a.Id], rec.Contains(a.Id)));
         });
 
         app.MapGet("/api/apps/{id:long}", (long id, Db db) =>
-            Apps.Get(db, id) is { } a ? Results.Ok(Dto(a, Links(db)[id])) : Results.NotFound());
+            Apps.Get(db, id) is { } a ? Results.Ok(Dto(a, Links(db)[id], Recurring(db).Contains(id))) : Results.NotFound());
 
         // Export der angezeigten Liste (gleicher Filter wie die Seite) als Excel oder PDF. Darf, wer die Liste sieht.
         app.MapGet("/api/apps/export", (string? format, string? q, string? customer, bool? retired, ClaimsPrincipal u, Db db, HttpContext ctx) =>
@@ -110,6 +114,18 @@ public static class AppApi
                 return Results.Ok();
             });
         }).RequireAuthorization(Roles.Author);
+
+        // «Immer dabei»: die Applikation wird bei jedem neuen Release ihres Kunden automatisch verknüpft. Bestehende Releases bleiben unverändert.
+        app.MapPut("/api/apps/{id:long}/recurring", (long id, AppRecurringIn input, ClaimsPrincipal u, Db db) => db.Write(tx =>
+        {
+            var row = tx.Read("SELECT name, customer, recurring FROM applications WHERE id=$a", r => (Name: r.GetString(0), Customer: r.GetString(1), On: r.GetInt64(2) == 1), id).FirstOrDefault();
+            if (row.Name is null) return Results.NotFound();
+            if (input.Recurring && row.Customer.Length == 0) return Results.BadRequest("«Immer dabei» braucht einen Kunden. Tragen Sie zuerst den Kunden der Applikation ein.");
+            if (row.On == input.Recurring) return Results.Ok();
+            tx.Exec("UPDATE applications SET recurring=$a WHERE id=$b", input.Recurring ? 1 : 0, id);
+            tx.Audit(u.Login(), input.Recurring ? "Applikation «Immer dabei» gesetzt" : "Applikation «Immer dabei» entfernt", $"#{id} {row.Name} ({row.Customer})");
+            return Results.Ok();
+        })).RequireAuthorization(Roles.Author);
 
         app.MapDelete("/api/apps/{id:long}", (long id, ClaimsPrincipal u, Db db) => db.Write(tx =>
         {
@@ -187,8 +203,8 @@ public static class AppApi
         {
             if (ReleaseApi.Get(db, id) is null) return Results.NotFound();
             var ids = db.Query("SELECT app_id FROM release_apps WHERE release_id=$a", r => r.GetInt64(0), id).ToHashSet();
-            var links = Links(db);
-            return Results.Ok(Apps.All(db).Where(a => ids.Contains(a.Id)).Select(a => Dto(a, links[a.Id])));
+            var links = Links(db); var rec = Recurring(db);
+            return Results.Ok(Apps.All(db).Where(a => ids.Contains(a.Id)).Select(a => Dto(a, links[a.Id], rec.Contains(a.Id))));
         });
 
         app.MapPut("/api/releases/{id:long}/apps", (long id, AppLinksIn input, ClaimsPrincipal u, Db db) => db.Write(tx =>

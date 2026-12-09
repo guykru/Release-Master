@@ -51,7 +51,12 @@ public static class ReleaseApi
             var id = d.Write(tx =>
             {
                 var rid = tx.Insert("INSERT INTO releases(name, customer, version, status, planned) VALUES($a,$b,'v0.1','Entwurf',$c)", name, customer, planned);
-                tx.Audit(u.Login(), "Release erstellt", $"#{rid} {name}");
+                // Ohne Auswahl kommen die «Immer dabei»-Applikationen des Kunden automatisch mit. Mit Auswahl gilt genau diese (nur Applikationen dieses Kunden).
+                var apps = input.AppIds is null
+                    ? tx.Read("SELECT id FROM applications WHERE recurring=1 AND status='Aktiv' AND customer<>'' AND customer=$a", r => r.GetInt64(0), customer)
+                    : input.AppIds.Distinct().Where(id => (long)tx.Scalar("SELECT COUNT(*) FROM applications WHERE id=$a AND customer=$b", id, customer)! > 0).ToList();
+                foreach (var a in apps) tx.Exec("INSERT INTO release_apps(release_id, app_id) VALUES($a,$b)", rid, a);
+                tx.Audit(u.Login(), "Release erstellt", $"#{rid} {name}" + (apps.Count > 0 ? $", {apps.Count} Applikationen verknüpft" : ""));
                 return rid;
             });
             return Results.Ok(new { id });

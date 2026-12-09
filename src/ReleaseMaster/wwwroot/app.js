@@ -363,11 +363,31 @@ async function overview() {
     chips.replaceChildren(...filters.map(f => h('button', { type: 'button', class: 'chip' + (f === overviewFilter ? ' on' : ''), text: f, 'aria-pressed': String(f === overviewFilter), onclick: () => { overviewFilter = f; draw(); } })));
   };
   const chips = h('div', { class: 'chips' });
-  const form = can('Autor') ? h('form', { class: 'row end', onsubmit: async ev => { ev.preventDefault(); const f = new FormData(ev.target);
-    try { const r = await api('/api/releases', 'POST', { name: f.get('name'), customer: f.get('customer'), planned: f.get('planned') }); location.hash = '#/board/' + r.id; } catch (e) { fail(e); } } },
-    h('div', { class: 'grow' }, field('Neues Release', h('input', { name: 'name', placeholder: 'z. B. Kernbankenplattform 2027.01', required: true }))),
-    h('div', { class: 'grow' }, field('Kunde', h('input', { name: 'customer', placeholder: 'z. B. Musterbank AG' }))),
-    field('Einführung', h('input', { name: 'planned', type: 'date' })), h('button', { class: 'btn p', text: 'Release anlegen' })) : null;
+  // Applikationen des gewählten Kunden: «Immer dabei» sind vorangehakt, abwählen gilt nur für dieses Release.
+  let custApps = [];
+  const appBox = h('div', { class: 'stack tight', hidden: true });
+  const drawApps = () => {
+    appBox.hidden = !custApps.length;
+    appBox.replaceChildren(h('div', { class: 'kicker', text: 'Applikationen dieses Kunden' }),
+      ...custApps.map(a => h('label', { class: 'checkline' }, h('input', { type: 'checkbox', name: 'app', value: String(a.id), checked: a.recurring }),
+        a.name, a.version ? h('span', { class: 'muted', text: ' ' + a.version }) : null, a.recurring ? pill('Immer dabei') : null)));
+  };
+  const loadApps = () => {
+    const c = (form.elements.customer.value || '').trim().toLowerCase();
+    custApps = c ? allApps.filter(a => a.customer.toLowerCase() === c && a.status === 'Aktiv') : [];
+    drawApps();
+  };
+  let allApps = [];
+  const form = can('Autor') ? h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); const f = new FormData(ev.target);
+    try { const body = { name: f.get('name'), customer: f.get('customer'), planned: f.get('planned') };
+      if (custApps.length) body.appIds = f.getAll('app').map(Number);
+      const r = await api('/api/releases', 'POST', body); location.hash = '#/board/' + r.id; } catch (e) { fail(e); } } },
+    h('div', { class: 'row end' },
+      h('div', { class: 'grow' }, field('Neues Release', h('input', { name: 'name', placeholder: 'z. B. Kernbankenplattform 2027.01', required: true }))),
+      h('div', { class: 'grow' }, field('Kunde', h('input', { name: 'customer', placeholder: 'z. B. Musterbank AG', oninput: loadApps, onchange: loadApps }))),
+      field('Einführung', h('input', { name: 'planned', type: 'date' })), h('button', { class: 'btn p', text: 'Release anlegen' })),
+    appBox) : null;
+  if (form) api('/api/apps').then(l => { allApps = l; loadApps(); }).catch(() => {});
   const tasks = await api('/api/me/tasks').catch(() => []);
   setPage(head('Mein Tag · ' + new Date().toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'long' }),
       'Guten Tag, ' + (me.display || '').replace(/\.$/, '') + '. ' + (tasks.length ? (tasks.length === 1 ? '1 Sache wartet' : tasks.length + ' Dinge warten') + ' auf Sie.' : 'Nichts wartet auf Sie.'),
@@ -1571,7 +1591,7 @@ async function appsPage(selId) {
     body.replaceChildren(...list.map(a => h('tr', { class: 'clickrow' + (sel && sel.id === a.id ? ' on' : '') + (a.status === 'Aktiv' ? '' : ' retired'), onclick: () => { location.hash = '#/applikationen/' + a.id; } },
       multi ? h('td', { class: 'pick', onclick: e => e.stopPropagation() }, h('input', { type: 'checkbox', checked: picked.has(a.id), 'aria-label': a.name + ' auswählen',
         onchange: e => { e.target.checked ? picked.add(a.id) : picked.delete(a.id); draw(); } })) : null,
-      h('td', null, h('a', { href: '#/applikationen/' + a.id, text: a.name }), a.status === 'Aktiv' ? null : h('div', null, pill('Ausser Betrieb'))),
+      h('td', null, h('a', { href: '#/applikationen/' + a.id, text: a.name }), a.recurring ? h('div', null, pill('Immer dabei')) : null, a.status === 'Aktiv' ? null : h('div', null, pill('Ausser Betrieb'))),
       h('td', { text: a.version || '–' }), h('td', { class: 'opt', text: a.owner || '–' }), h('td', { text: a.customer || '–' }), h('td', null, critPill(a.criticality)),
       h('td', { class: 'opt', text: a.nextRelease ? dateCh(a.nextRelease) : '–' }))));
     count.textContent = list.length + ' von ' + all.length + ' angezeigt';
@@ -1610,6 +1630,11 @@ function appDetail(a) {
       h('a', { class: 'btn s', href: '#/applikationen', 'aria-label': 'Details schliessen', text: '×' })),
     h('div', { class: 'row' }, critPill(a.criticality), a.status === 'Aktiv' ? null : pill('Ausser Betrieb')),
     a.description ? h('p', { class: 'mt0', text: a.description }) : null,
+    can('Autor') ? h('label', { class: 'checkline', title: 'Gilt für alle künftigen Releases dieses Kunden. Bestehende Releases bleiben unverändert.' },
+      h('input', { type: 'checkbox', checked: a.recurring, disabled: !a.customer, onchange: async e => {
+        try { await api('/api/apps/' + a.id + '/recurring', 'PUT', { recurring: e.target.checked }); toast(e.target.checked ? 'Kommt künftig in jedes neue Release von ' + a.customer + '.' : 'Nicht mehr automatisch dabei.'); appsPage(a.id); }
+        catch (err) { e.target.checked = !e.target.checked; fail(err); } } }),
+      a.customer ? 'Immer dabei in neuen Releases von ' + a.customer : 'Immer dabei (zuerst Kunden eintragen)') : (a.recurring ? pill('Immer dabei') : null),
     h('dl', { class: 'facts' }, ...facts.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])),
     h('h3', { class: 'mt0', text: 'Releases dieser Applikation' }),
     a.releases.length ? h('div', { class: 'stack tight' }, ...a.releases.map(r => h('a', { class: 'relline', href: '#/release/' + r.id },
