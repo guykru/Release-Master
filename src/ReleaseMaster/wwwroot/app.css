@@ -350,3 +350,33 @@ div.f{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;
 /* Mein Tag */
 .daytiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
 .daytile{display:flex;flex-direction:column;gap:8px}.daytile .n{font-size:28px;font-weight:700}
+/* Assistent: Tipps als Popup, Tipp-Center und KI-Hilfen */
+.tipstack{position:fixed;right:20px;bottom:20px;z-index:60;width:min(390px,calc(100vw - 32px));display:flex;flex-direction:column;gap:10px}
+.tippop{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;box-shadow:0 16px 40px rgba(15,27,45,.18);animation:tipin .18s ease-out}
+.tippop.ai{border-color:#C4B5FD}.tippop.important{border-left:0;box-shadow:0 0 0 2px #F59E0B,0 16px 40px rgba(15,27,45,.18)}
+.tiptitle{font-size:15px;line-height:1.35}.tipbody{margin:0;font-size:13.5px;color:#3A4554;line-height:1.45}
+.tipwhere{font-size:12px;color:var(--muted)}
+.tipsend{margin:0;font-size:12.5px;color:#4C1D95;background:#F5F3FF;border-radius:8px;padding:6px 8px}
+.tiptag{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap}
+.tiptag.rule{background:#E7F4EC;color:#14532D}.tiptag.ai{background:#EDE9FE;color:#4C1D95}
+.tipx{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer}
+.tipx:hover{background:var(--soft);color:var(--ink)}.tipx svg{width:18px;height:18px}
+.btn.ghost{background:transparent;border-color:transparent;color:#3A4554}
+.tipdone{display:flex;align-items:center;gap:10px;background:var(--navy);color:#fff;border-radius:14px;padding:10px 12px;box-shadow:0 12px 30px rgba(15,27,45,.25);font-size:14px;animation:tipin .18s ease-out}
+.tipdone svg{color:#86EFAC;flex:0 0 auto}.tipdone .btn{background:transparent;color:#fff;border-color:#475569}
+.bell{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 10px;border-radius:8px;border:1px solid #2A3B55;background:transparent;color:#C7D0DD;cursor:pointer;font-size:13px;text-align:left}
+.bell span:first-of-type{flex:1}.bell:hover{border-color:#4B5E7A;color:#fff}
+.bellnum{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#C2410C;color:#fff;font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+.tipcenter{position:fixed;right:20px;top:20px;z-index:61;width:min(400px,calc(100vw - 32px));max-height:calc(100vh - 40px);overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px;box-shadow:0 16px 40px rgba(15,27,45,.18)}
+.tipitem{display:flex;gap:10px;align-items:flex-start;text-align:left;width:100%;min-height:44px;padding:10px;border:1px solid var(--soft);border-radius:10px;background:#fff;cursor:pointer;font:inherit;color:var(--ink)}
+.tipitem:hover{border-color:#B8C1CE}.tipitem .grow{display:flex;flex-direction:column;gap:2px;font-size:13.5px}
+.aihint{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:#F5F3FF;color:#3B0764;font-size:13.5px}
+.issues{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:13.5px}
+.assistcard{gap:10px;padding:12px 16px}
+.assistdlg{width:min(620px,calc(100vw - 32px));border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:0 20px 50px rgba(15,27,45,.25)}
+.assistdlg::backdrop{background:rgba(15,27,45,.35)}.assistdlg>*+*{margin-top:12px}.assistdlg h2{margin:0}
+@keyframes tipin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.tippop,.tipdone{animation:none}}
+@media print{.tipstack,.tipcenter,.bell{display:none}}
+.aihint.rule{background:#F3F6FA;color:#3A4554}
+.assistdlg .pill{align-self:flex-start}

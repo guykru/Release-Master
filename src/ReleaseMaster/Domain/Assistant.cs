@@ -126,6 +126,12 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
     /// <summary>Hilfe beim Import (Spalten zuordnen, Daten bereinigen). Der Administrator kann sie ausschalten.</summary>
     public bool ImportAllowed => S("Assistant:Import") == "an";
 
+    /// <summary>KI-Hilfen, die der Administrator erlaubt (Einstellungen › Assistent). Jede lässt sich einzeln abschalten.</summary>
+    public string[] Helpers => AiHelp.Parse(AdminApi.Setting(db, cfg, AiHelp.SettingKey));
+
+    /// <summary>Kann diese Person den Assistenten jetzt nutzen (eingerichtet und, ausser lokal, eigener Schlüssel lesbar)?</summary>
+    public bool ReadyFor(long userId) => Configured && KeyState(userId) is "ok" or "nicht nötig";
+
     /// <summary>Vom Administrator eingerichtet (ohne Blick auf Schlüssel).</summary>
     public bool Configured => MissingSetup() is null;
 
@@ -136,13 +142,14 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
     };
 
     /// <summary>Formuliert einen Vorschlag für die angemeldete Person, mit ihrem eigenen Schlüssel.</summary>
-    public async Task<string> Suggest(Entry e, string audience, long userId, CancellationToken ct)
+    public async Task<string> Suggest(Entry e, string audience, long userId, CancellationToken ct, AiHelp.Masker? masker = null)
     {
+        string M(string s) => masker is null ? s : masker.Mask(AiHelp.CutField(s));
         var key = Ready(userId);
         var system = "Du schreibst Release Notes für eine Bank in der Schweiz. Schreibe auf Deutsch (Schweiz) mit «ss» statt «ß», sachlich und kurz. " +
                      Goals[audience] + " Antworte nur mit dem Text, ohne Anrede und ohne Überschrift.";
-        var user = $"Titel: {e.Title}\nKategorie: {e.Category}\nBeschreibung: {e.Description}\nTechnische Details: {e.TextTech}\n" +
-                   $"Betroffene Systeme: {e.Impact}\nRisiko: {e.Risk}\nBisheriger Fachtext: {e.TextBusiness}";
+        var user = $"Titel: {M(e.Title)}\nKategorie: {e.Category}\nBeschreibung: {M(e.Description)}\nTechnische Details: {M(e.TextTech)}\n" +
+                   $"Betroffene Systeme: {M(e.Impact)}\nRisiko: {e.Risk}\nBisheriger Fachtext: {M(e.TextBusiness)}";
         var text = await Ask(system, user, key, ct);
         return text.Replace("ß", "ss").Trim();
     }

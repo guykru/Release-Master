@@ -298,6 +298,21 @@ Unter Einstellungen (Administratoren):
   im Firmenkonto erstellt (bei Claude in der Claude Console unter «API Keys»), wo man ihn hinterlegt und wie man die
   Verbindung unter **Mein Konto** testet. Meldet der Test «Antwort 404», kennt der Anbieter das Modell nicht.
 
+- **Tipps und KI-Hilfen:** Der Assistent meldet sich überall in der App mit einem Popup, wenn ihm etwas auffällt:
+  Einführung im Freeze (mit «Verschieben» und «Rückgängig»), offener Incident im Release, was vor dem Go noch fehlt,
+  Prüfung wartet zu lange, Vorankündigung nicht eingeschaltet, doppelt erfasst, «Immer dabei» ohne Eintrag, Lehre aus
+  einem früheren Release, Nachbetrachtung fällig und fehlender Fachtext. Diese Tipps erkennt der Server nach festen
+  Regeln, ohne KI und ohne Datenversand. Immer nur ein Popup, höchstens drei pro Stunde (Wichtiges ausgenommen) und nie,
+  während man tippt; alles steht zusätzlich im Tipp-Center bei der Glocke. Unter **Mein Konto** wählt jede Person
+  «Alle Tipps», «Nur wichtige» oder «Keine Popups» und schaltet ausgeblendete Tipp-Arten wieder ein.
+
+  Die KI-Hilfen laufen nur auf Klick: Fachtext formulieren, Kundentext prüfen (Fachjargon, interne Namen; die festen
+  Regeln für Namen, Server, IP und Ticketnummern laufen auch ohne KI), Art und Auswirkung vorschlagen, passende
+  Heat-Changes zu einem Release finden und eine Zusammenfassung für die Geschäftsleitung. Es geht nur das nötige Feld an
+  den Anbieter, Personen, E-Mail-Adressen und Telefonnummern sind maskiert, und «Anzeigen, was gesendet wird» zeigt die
+  Anfrage vorher. Ergebnisse sind Vorschläge; gespeichert wird erst mit «Übernehmen» und «Speichern». Unter
+  **Einstellungen › Assistent** schaltet ein Administrator jede KI-Hilfe einzeln ab.
+
 ## Anmeldung einstellen
 
 Die Anmeldeart steht in `Auth:Mode` (Konfigurationsdatei des Setups oder Umgebungsvariable `Auth__Mode`)

@@ -22,6 +22,7 @@ public static class AdminApi
         ("Calendar:MaintenanceDays", "Sa"), ("General:BaseUrl", ""),
         ("Mail:Host", ""), ("Mail:Port", "25"), ("Mail:Ssl", "nein"), ("Mail:From", ""), ("Mail:PickupDirectory", ""),
         ("Assistant:Provider", AssistantProviders.Local), ("Assistant:Url", ""), ("Assistant:Model", ""), ("Assistant:OpenAIOrg", ""), ("Assistant:Import", "aus"),
+        (AiHelp.SettingKey, AiHelp.DefaultSetting),
     ];
 
     /// <summary>Aktueller Wert einer Einstellung: zuerst Datenbank, dann Konfiguration, dann Vorgabe.</summary>
@@ -99,6 +100,8 @@ public static class AdminApi
                 if (v.Length > Limits.Reference) return Results.BadRequest($"Wert für {k} ist zu lang");
                 if (k == "Auth:Mode" && !AuthModes.All.Contains(v)) return Results.BadRequest("Unbekannte Anmeldeart");
                 if (k == "Assistant:Import" && v is not ("an" or "aus")) return Results.BadRequest("Assistant:Import ist an oder aus");
+                if (k == AiHelp.SettingKey && v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(x => !AiHelp.All.Contains(x)))
+                    return Results.BadRequest("Unbekannte KI-Hilfe. Erlaubt: " + string.Join(", ", AiHelp.All));
                 if (k is "Import:Sure" or "Import:Check" or "Archive:Years" or "Mail:Port" && !int.TryParse(v, out _))
                     return Results.BadRequest($"{k} muss eine Zahl sein");
             }
