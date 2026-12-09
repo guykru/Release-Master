@@ -144,6 +144,7 @@ button.nv{width:100%;border:0;background:transparent;font:inherit;font-weight:60
 .whomenu{display:flex;flex-direction:column;gap:2px;padding-top:6px}
 .who strong{color:#fff}.who a{color:#C7D0DD}
 .who .av{margin:0;border-color:var(--navy)}
+.appver{font-size:11px;color:#8193AB;padding:0 8px;min-height:14px}
 .linkbtn{background:none;border:0;color:#C7D0DD;text-decoration:underline;cursor:pointer;font:inherit;padding:0;min-height:0}
 .row.tight{gap:4px 10px}
 :focus-visible{outline:3px solid #93B4FF;outline-offset:2px}
@@ -280,3 +281,4 @@ table.cells td{vertical-align:top;min-width:120px}
 .steprun .okt{font-size:13px;font-weight:600;color:#15803D}
 .ponr{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#9A3412}
 .ponr::before,.ponr::after{content:'';flex:1;height:2px;background:#EA9A6A}
+td.pick,th.pick{width:44px}td.pick input,th.pick input{width:20px;height:20px}
