@@ -214,6 +214,7 @@ const routes = [
   [/^#\/pruefung\/(\d+)$/, 'cockpit', checkPage],
   [/^#\/diff\/(\d+)$/, 'board', diffPage],
   [/^#\/zielgruppen\/(\d+)$/, 'verteilen', audiencePage],
+  [/^#\/notes\/(\d+)$/, 'cockpit', notesPage],
   [/^#\/kalender(?:\/(\d{4})-(\d{2}))?$/, 'kalender', calendarPage],
   [/^#\/verteilen\/(\d+)$/, 'verteilen', distributePage],
   [/^#\/golive\/(\d+)$/, 'golive', goLivePage],
@@ -360,8 +361,9 @@ async function overview() {
     body.replaceChildren(...rels.filter(r => overviewFilter === 'Alle' || relStatus(r.status) === overviewFilter).map(r => h('tr', null,
       h('td', null, h('a', { href: '#/release/' + r.id, text: r.name })), h('td', { text: r.customer }), h('td', { text: r.version }),
       h('td', null, pill(relStatus(r.status), 's-' + (r.status || '').split(' ').pop())), h('td', null, r.entries ? riskPill(r.risk) : '–'), h('td', { text: r.entries }),
-      h('td', { text: r.gaps ? r.gaps + ' offen' : (r.entries ? 'vollständig' : '–') }), h('td', { text: dateCh(r.planned) }))));
-    if (!body.children.length) body.append(h('tr', null, h('td', { colspan: '8', class: 'muted', text: rels.length ? 'Keine Releases mit diesem Status.' : 'Noch keine Releases. Legen Sie unten das erste an.' })));
+      h('td', { text: r.gaps ? r.gaps + ' offen' : (r.entries ? 'vollständig' : '–') }), h('td', { text: dateCh(r.planned) }),
+      h('td', null, pdfLink(r)))));
+    if (!body.children.length) body.append(h('tr', null, h('td', { colspan: '9', class: 'muted', text: rels.length ? 'Keine Releases mit diesem Status.' : 'Noch keine Releases. Legen Sie unten das erste an.' })));
     chips.replaceChildren(...filters.map(f => h('button', { type: 'button', class: 'chip' + (f === overviewFilter ? ' on' : ''), text: f, 'aria-pressed': String(f === overviewFilter), onclick: () => { overviewFilter = f; draw(); } })));
   };
   const chips = h('div', { class: 'chips' });
@@ -403,7 +405,7 @@ async function overview() {
       tasks.length ? 'Ein Klick öffnet die Stelle, an der es weitergeht.' : 'Alles erledigt. Unten finden Sie alle Releases.', can('Autor') ? link('#/import', 'Dateien einspielen') : null),
     myDay(tasks),
     h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Releases' }), chips),
-      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Release', 'Kunde', 'Version', 'Status', 'Risiko', 'Einträge', 'Vollständigkeit', 'Einführung'].map(t => h('th', { text: t })))), body))),
+      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Release', 'Kunde', 'Version', 'Status', 'Risiko', 'Einträge', 'Vollständigkeit', 'Einführung', 'Release Notes'].map(t => h('th', { text: t })))), body))),
     form ? h('section', { class: 'card more' }, h('details', { open: !rels.length },
       h('summary', null, h('span', { class: 'grow', text: 'Neues Release anlegen' })), form)) : null);
   draw();
@@ -1026,6 +1028,7 @@ async function cockpitPage(rid) {
     delForm);
   setPage(
     head('Release-Cockpit · ' + (r.customer || 'Ohne Kunde') + ' · ' + r.version, r.name, 'Einführung ' + (r.planned ? r.planned.split('-').reverse().join('.') + (days === null ? '' : days < 0 ? ' · vor ' + (-days) + ' Tagen' : ' · in ' + days + ' Tagen') : 'noch offen'),
+      link('#/notes/' + rid, 'Release Notes ansehen'), pdfLink(r, 'btn'),
       r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go', onclick: () => { nogoForm.hidden = !nogoForm.hidden; reason.focus(); } }) : null),
     releaseFlow(rid, c, detail, { go, archive, review: () => { const f = main().querySelector('form[aria-label="Nachbetrachtung"]'); if (f) { f.scrollIntoView({ behavior: 'smooth' }); const b = f.querySelector('button'); if (b) b.focus(); } } }),
     c.nogo ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'No-Go: ' }), c.nogo) : null,
@@ -1515,6 +1518,69 @@ async function audiencePage(rid, tab) {
       h('aside', { class: 'card noprint' }, h('h2', { text: 'Was diese Fassung zeigt' }), h('p', { text: A[tab][1] }))));
 }
 
+// ---------- Fertige Release Notes ----------
+/** PDF eines Release, jederzeit: zuletzt veröffentlichte Fassung, vorher ein Entwurf mit Wasserzeichen. */
+const pdfLink = (r, cls, aud) => {
+  const pub = !!r.version && r.version !== 'v0.1'; // v0.1 bis zur ersten Versiegelung
+  return h('a', { class: cls === undefined ? 'btn s' : cls, href: '/api/releases/' + r.id + '/pdf' + (aud && aud !== 'voll' ? '?fassung=' + aud : ''),
+    text: pub ? '⤓ PDF' : '⤓ Entwurf-PDF', 'aria-label': (pub ? 'PDF' : 'Entwurf-PDF') + ' von ' + r.name + ' herunterladen',
+    style: 'white-space:nowrap', title: pub ? 'Zuletzt veröffentlichte Fassung als PDF/A' : 'Noch nicht veröffentlicht: PDF mit Wasserzeichen «Entwurf»' });
+};
+const NOTE_TAG = { 'Neu': ['Neu', 'neu'], 'Sicherheit': ['Sicherheit', 'sich'], 'Fehlerbehebung': ['Behoben', 'fix'], 'Breaking Change': ['Aktion nötig', 'akt'] };
+const NOTE_SECT = [['Breaking Change', 'Aktion nötig'], ['Sicherheit', 'Sicherheit'], ['Neu', 'Neue Funktionen'], ['Fehlerbehebung', 'Behobene Fehler']];
+let notesAud = 'fach';
+async function notesPage(rid) {
+  const [n, rels] = await Promise.all([api('/api/releases/' + rid + '/notes'), api('/api/releases')]);
+  const r = n.release, aud = notesAud;
+  const AUD = [['fach', 'Fachbereich'], ['it', 'IT'], ['mgmt', 'Management']];
+  const textOf = e => aud === 'fach' ? e.fach : aud === 'mgmt' ? e.mgmt : e.it;
+  const es = aud === 'mgmt' ? n.entries.filter(e => e.risk === 'Mittel' || e.risk === 'Hoch' || e.category === 'Breaking Change') : n.entries;
+  const count = c => n.entries.filter(e => e.category === c).length;
+  const todo = n.entries.filter(e => e.category === 'Breaking Change');
+  const same = rels.filter(x => (x.customer || '') === (r.customer || '')).sort((a, b) => (b.planned || '').localeCompare(a.planned || ''));
+  const cats = NOTE_SECT.filter(([c]) => es.some(e => e.category === c)).concat([...new Set(es.map(e => e.category))].filter(c => !NOTE_SECT.some(([k]) => k === c)).map(c => [c, c]));
+  const tag = c => { const t = NOTE_TAG[c] || [c, 'fix']; return h('span', { class: 'ntag t-' + t[1], text: t[0] }); };
+  const kpi = (num, label, warn) => h('div', { class: 'nkpi' + (warn ? ' warn' : '') }, h('b', { text: String(num) }), h('span', { text: label }));
+  setPage(
+    h('div', { class: 'row noprint', style: 'justify-content:space-between' },
+      link('#/release/' + rid, 'Zurück zum Cockpit'),
+      h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Zielgruppe' }, ...AUD.map(([k, t]) =>
+        h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === aud), class: k === aud ? 'on' : '', text: t, onclick: () => { notesAud = k; notesPage(rid); } })))),
+    h('div', { class: 'notes' },
+      h('aside', { class: 'card stack noprint' },
+        h('div', { class: 'row', style: 'justify-content:space-between' }, h('h2', { text: 'Alle Releases' }), h('span', { class: 'muted', text: r.customer || 'Ohne Kunde' })),
+        ...same.map(x => h('div', { class: 'nrel' + (x.id === Number(rid) ? ' on' : '') },
+          h('div', { class: 'row', style: 'justify-content:space-between' }, h('a', { href: '#/notes/' + x.id, text: x.name }), h('span', { class: 'muted', text: dateCh(x.planned) })),
+          h('div', { class: 'row', style: 'justify-content:space-between' }, pill(relStatus(x.status), 's-' + (x.status || '').split(' ').pop()), pdfLink(x)))),
+        h('p', { class: 'muted', text: 'Jedes Release hat immer seinen PDF-Knopf. Noch nicht veröffentlichte liefern ein PDF mit Wasserzeichen «Entwurf».' })),
+      h('div', { class: 'stack' },
+        h('section', { class: 'nhero' + (n.draft ? ' draft' : '') },
+          h('div', { class: 'row', style: 'justify-content:space-between;align-items:flex-start;gap:20px' },
+            h('div', { class: 'stack tight' },
+              h('div', { class: 'row' }, h('span', { class: 'nbadge', text: n.draft ? 'Entwurf, nicht veröffentlicht' : '✓ Versiegelt · ' + r.version }), r.planned ? h('span', { class: 'nbadge', text: 'Einführung ' + dateCh(r.planned) }) : null),
+              h('div', { class: 'nsub', text: r.customer || 'Ohne Kunde' }),
+              h('h1', { text: r.name }),
+              n.apps.length ? h('div', { class: 'nsub', text: n.apps.map(a => a.name + (a.version ? ' ' + a.version : '')).join(' · ') }) : null),
+            h('div', { class: 'stack tight noprint', style: 'min-width:210px' },
+              h('a', { class: 'btn w', href: '/api/releases/' + rid + '/pdf' + (aud === 'it' ? '' : '?fassung=' + aud), text: n.draft ? '⤓ Entwurf-PDF' : '⤓ PDF herunterladen' }),
+              h('a', { class: 'btn g', href: '/api/releases/' + rid + '/pdf', text: 'Vollständige Fassung (PDF/A)' }))),
+          h('div', { class: 'row', style: 'flex-wrap:wrap;gap:12px' },
+            kpi(n.entries.length, 'Einträge'), kpi(count('Neu'), 'Neue Funktionen'), kpi(count('Fehlerbehebung'), 'Fehler behoben'),
+            kpi(count('Sicherheit'), 'Sicherheit'), kpi(todo.length, 'Aktion nötig', todo.length > 0), kpi(n.entries.length ? n.risk : '–', 'Risiko'))),
+        todo.length ? h('section', { class: 'card ntodo stack tight' }, h('h2', { text: 'Was Sie tun müssen' }),
+          ...todo.map((e, i) => h('div', { text: (i + 1) + '. ' + e.title + (textOf(e) ? ': ' + textOf(e) : '') }))) : null,
+        h('section', { class: 'card nlist' },
+          ...cats.map(([c, t]) => h('div', { class: 'nsect' }, h('h3', { text: t }),
+            ...es.filter(e => e.category === c).map(e => h('div', { class: 'nentry' }, h('div', null, tag(e.category)),
+              h('div', { class: 'stack tight' }, h('strong', { text: e.title }), textOf(e) ? h('p', { text: textOf(e) }) : null,
+                aud === 'it' && e.techText ? h('p', { class: 'mono muted', text: e.techText }) : null,
+                aud === 'it' ? h('span', { class: 'muted', text: ['Heat ' + (e.reference || '–'), 'Risiko ' + e.risk, e.impact ? 'Betroffen: ' + e.impact : ''].filter(Boolean).join(' · ') }) : null))))),
+          es.length ? null : h('p', { class: 'muted', text: 'Keine Einträge für diese Fassung.' })),
+        h('div', { class: 'row muted', style: 'justify-content:space-between;font-size:12.5px' },
+          h('span', { text: n.draft ? 'Entwurf, Stand jetzt. Massgebend ist nur die veröffentlichte Fassung.' : (r.mode ? 'Veröffentlicht von ' : 'Freigegeben von ') + r.approvedBy + ' am ' + dt(r.ts) + ' · Prüfwert ' + n.hash.slice(0, 8).toLowerCase() + '…' + n.hash.slice(-8).toLowerCase() }),
+          n.draft ? null : h('a', { class: 'noprint', href: '#/archiv', text: 'Echtheit prüfen' })))));
+}
+
 // ---------- Zeitleiste ----------
 async function timelinePage(customer) {
   const rels = await api('/api/releases');
@@ -1529,7 +1595,7 @@ async function timelinePage(customer) {
       h('div', { class: 'line' }, h('span', { class: 'dot d-' + r.risk, 'aria-hidden': 'true' })),
       h('div', { class: 'card row' }, h('strong', { text: r.name }), statusPill(r.status), r.entries ? riskPill(r.risk) : null,
         h('span', { class: 'muted', text: r.entries + ' Einträge · ' + r.version }), h('span', { class: 'grow' }),
-        h('a', { href: (r.status === 'Freigegeben' ? '#/diff/' : '#/board/') + r.id, text: r.status === 'Freigegeben' ? 'Änderungen ansehen' : 'Board öffnen' }))))));
+        h('a', { href: (r.status === 'Freigegeben' ? '#/diff/' : '#/board/') + r.id, text: r.status === 'Freigegeben' ? 'Änderungen ansehen' : 'Board öffnen' }), pdfLink(r))))));
 }
 
 // ---------- Import ----------

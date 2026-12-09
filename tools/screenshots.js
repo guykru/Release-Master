@@ -95,6 +95,7 @@ const PW = 'beispiel-passwort-1234';
   await admin.goto(BASE + `/#/diff/${cur}`); await admin.locator('select').first().selectOption('previous'); await admin.locator('article').first().waitFor(); await shot(admin, 'diff');
   await admin.goto(BASE + `/#/zielgruppen/${cur}`); await admin.locator('.item').first().waitFor();
   await admin.getByRole('tab', { name: 'Management' }).click(); await shot(admin, 'zielgruppen');
+  await admin.goto(BASE + `/#/notes/${cur}`); await admin.locator('.nhero').waitFor(); await shot(admin, 'release-notes');
   await admin.goto(BASE + '/#/zeitleiste'); await admin.locator('.timeline li').first().waitFor(); await shot(admin, 'zeitleiste');
   await admin.goto(BASE + '/#/archiv'); await admin.getByRole('button', { name: 'Prüfen' }).first().click(); await admin.getByText('Unverändert, geprüft').waitFor(); await shot(admin, 'archiv');
   await admin.goto(BASE + '/#/import');
