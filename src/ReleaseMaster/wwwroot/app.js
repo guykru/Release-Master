@@ -2391,7 +2391,7 @@ async function heatSection() {
             + (p.info.subjectColumn ? 'Betreff aus «' + p.info.subjectColumn + '».' : 'keine Spalte für den Betreff gefunden.')
             + ' ' + p.info.rows + ' Datenzeilen gelesen, ' + p.count + ' übernommen'
             + (p.info.noNumber ? ', ' + p.info.noNumber + ' ohne gültige Nummer' : '') + (p.info.noStatus ? ', ' + p.info.noStatus + ' ohne Status' : '')
-            + (p.info.duplicates ? ', ' + p.info.duplicates + ' doppelt' : '') + '.' }) : null,
+            + (p.info.duplicates ? ', ' + p.info.duplicates + ' weitere Zeilen zum gleichen Change zusammengeführt' : '') + '.' }) : null,
           p.columns.length ? h('p', { class: 'muted', text: 'Weitere Spalten: ' + p.columns.join(', ') + (p.columns.length >= 30 ? ' …' : '') }) : null,
           p.kind === 'Incidents' ? note('Incidents zählen nicht für das Gate «Heat-Changes vom CAB genehmigt». Sie stehen unter Bibliothek › Heat › Incidents und lassen sich an Releases hängen.', 'ok') : null,
           h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => { file.value = ''; out.replaceChildren(); } }),

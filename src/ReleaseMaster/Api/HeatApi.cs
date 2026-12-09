@@ -233,7 +233,18 @@ public static class HeatImport
             var extra = new Dictionary<string, string>();
             foreach (var i in extraCols)
                 if (C(i) is { Length: > 0 } v) extra[names[i]] = v.Length > MaxExtraValue ? v[..MaxExtraValue] : v;
-            list[numbers[0]] = new HeatChange(numbers[0], C(st).Length > 100 ? C(st)[..100] : C(st), C(subj), extra);
+            var subject = C(subj);
+            // Heat schreibt einen Change mehrfach, wenn er z. B. mehrere Abstimmungen («Voted On/By») hat.
+            // Diese Zeilen werden zusammengeführt: verschiedene Werte einer Spalte stehen untereinander.
+            if (list.TryGetValue(numbers[0], out var prev))
+            {
+                foreach (var (k, v) in prev.Extra!)
+                    if (!extra.TryGetValue(k, out var nv)) extra[k] = v;
+                    else if (nv != v && !v.Split('\n').Contains(nv)) { var j = v + "\n" + nv; extra[k] = j.Length > MaxExtraValue ? j[..MaxExtraValue] : j; }
+                    else extra[k] = v;
+                if (subject.Length == 0) subject = prev.Subject;
+            }
+            list[numbers[0]] = new HeatChange(numbers[0], C(st).Length > 100 ? C(st)[..100] : C(st), subject, extra);
         }
         if (list.Count == 0) throw new ImportException($"Die Datei enthält keine Zeile mit Ticketnummer und Status (Nummer gesucht in «{names[num]}», Status in «{names[st]}»).");
         return list.Values.ToList();

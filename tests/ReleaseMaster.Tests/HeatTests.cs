@@ -216,6 +216,39 @@ public sealed class HeatUnitTests
         Assert.Equal(1, info.Duplicates);
         Assert.Equal("Approved", list.Single(c => c.Number == "5201").Status);
     }
+
+    [Fact]
+    public void Heat_All_Columns_wie_bei_Guy()
+    {
+        // Spaltenköpfe wie im echten Heat-Export «Change Export to Excel - All Columns». Früher griff «number» die Spalte
+        // «PACC Number» (nur zwei Werte) statt «Change», und «Summary» galt nicht als Betreff.
+        string[] head = ["Change", "Summary", "Status", "Priority", "Organizational Unit", "Customer", "Owner Team", "Owner", "Technology",
+            "Created On", "Created By", "Change Type", "PACC Number", "Billable", "Change is Disruptive", "Risk Level", "Approval Status",
+            "Approval", "Voted On", "Voted By", "Linked SR", "Service", "Justification"];
+        string[] R(string nr, string summary, string status, string pacc, string votedBy) =>
+            [nr, summary, status, "3", "IT", "Bank A", "Workplace", "A. Muster", "Workplace", "01.09.2026 10:00", "B. Muster", "Normal", pacc, "Ja",
+             "Nein", "Low", "Approved", "Ja", "02.09.2026", votedBy, "", "Citrix", "Zeile 1\nZeile 2"];
+        var rows = new List<string[]>
+        {
+            R("5200", "VDA tauschen", "Pending Approval", "5200", "C. Eins"),
+            R("5200", "VDA tauschen", "Pending Approval", "5200", "D. Zwei"),
+            R("5201", "Firewall", "Scheduled", "", ""),
+            R("5202", "", "Ready for Implementation", "212", ""),
+            R("5203", "Patch", "Approved", "", "E. Drei"),
+        };
+        var t = new SourceTable("Change Export", head, rows, [2, 3, 4, 5, 6], []);
+        var info = new HeatReadInfo();
+        var (kind, list) = HeatImport.ReadAny([t], null, info);
+        Assert.Equal(HeatImport.Changes, kind);
+        Assert.Equal("Change", info.NumberColumn);
+        Assert.Equal("Status", info.StatusColumn);
+        Assert.Equal("Summary", info.SubjectColumn);
+        Assert.Equal(new[] { "5200", "5201", "5202", "5203" }, list.Select(c => c.Number).OrderBy(n => n).ToArray());
+        var c = list.Single(x => x.Number == "5200");
+        Assert.Equal("VDA tauschen", c.Subject);
+        Assert.Equal("C. Eins\nD. Zwei", c.Extra!["Voted By"]);
+        Assert.Equal(1, info.Duplicates);
+    }
 }
 
 public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
