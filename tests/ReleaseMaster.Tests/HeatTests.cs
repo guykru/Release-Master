@@ -119,47 +119,6 @@ public sealed class HeatUnitTests
     }
 
     [Fact]
-    public async Task Ausnahme_ohne_CAB_beim_Anhaengen_und_Bearbeiten()
-    {
-        var admin = app.Admin();
-        var rid = await Flow.Release(admin, "Heat-Ohne-CAB");
-        var changes = new ByteArrayContent(Encoding.UTF8.GetBytes("ChangeNumber;Status;Subject\n59301;Requested;Notfall\n59302;Requested;Normal\n"));
-        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=c.csv&commit=true", changes)).StatusCode);
-
-        var tooLong = await admin.PostAsJsonAsync("/api/heat/changes/entries", new { releaseId = rid, numbers = new[] { "59301" }, cabException = new string('x', 1001) });
-        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
-        var j = await (await admin.PostAsJsonAsync("/api/heat/changes/entries", new { releaseId = rid, numbers = new[] { "59301" }, cabException = "Notfall-Fix, CAB am 12.12." }))
-            .Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(1, j.GetProperty("created").GetArrayLength());
-        Assert.Equal(1, (await (await admin.PostAsJsonAsync("/api/heat/changes/entries", new { releaseId = rid, numbers = new[] { "59302" } }))
-            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("created").GetArrayLength());
-
-        var entries = (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/entries")).EnumerateArray().ToList();
-        var ex = entries.Single(x => x.GetProperty("reference").GetString() == "59301");
-        Assert.Equal("Notfall-Fix, CAB am 12.12.", ex.GetProperty("cabException").GetString());
-        Assert.NotEqual("", ex.GetProperty("cabExceptionBy").GetString());
-        Assert.Equal("", entries.Single(x => x.GetProperty("reference").GetString() == "59302").GetProperty("cabException").GetString());
-        var used = (await admin.GetFromJsonAsync<JsonElement>("/api/heat/changes?release=" + rid)).GetProperty("changes").EnumerateArray()
-            .Single(x => x.GetProperty("number").GetString() == "59301");
-        Assert.True(used.GetProperty("uses")[0].GetProperty("noCab").GetBoolean());
-
-        // Speichern ohne das Feld lässt die Ausnahme stehen; leer hebt sie auf.
-        var id = ex.GetProperty("id").GetInt64();
-        var put = await admin.PutAsJsonAsync($"/api/entries/{id}", new { category = "Neu", title = "Notfall", reference = "59301", rev = ex.GetProperty("rev").GetInt64() });
-        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
-        var rev = (await put.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("rev").GetInt64();
-        Assert.Equal("Notfall-Fix, CAB am 12.12.", (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/entries")).EnumerateArray()
-            .Single(x => x.GetProperty("id").GetInt64() == id).GetProperty("cabException").GetString());
-        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/entries/{id}", new { category = "Neu", title = "Notfall", reference = "59301", rev, cabException = "" })).StatusCode);
-        Assert.Equal("", (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/entries")).EnumerateArray()
-            .Single(x => x.GetProperty("id").GetInt64() == id).GetProperty("cabException").GetString());
-
-        var audit = (await admin.GetFromJsonAsync<JsonElement>("/api/audit")).EnumerateArray().ToList();
-        Assert.Contains(audit, x => x.GetProperty("action").GetString() == "Ausnahme ohne CAB-Freigabe gesetzt" && x.GetProperty("detail").GetString()!.Contains("Notfall-Fix"));
-        Assert.Contains(audit, x => x.GetProperty("action").GetString() == "Ausnahme ohne CAB-Freigabe aufgehoben" && x.GetProperty("detail").GetString()!.Contains($"#{id}"));
-    }
-
-    [Fact]
     public void Gate_inaktiv_ohne_Anbindung()
     {
         Assert.False(Gates.HeatGate([E("4711")], HeatState.Off, DateTime.UtcNow).Active);
@@ -617,5 +576,46 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
         // Der Eintrag im Release bleibt.
         var entry = (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/entries")).EnumerateArray().Single(x => x.GetProperty("id").GetInt64() == eid);
         Assert.Equal("61001", entry.GetProperty("reference").GetString());
+    }
+
+    [Fact]
+    public async Task Ausnahme_ohne_CAB_beim_Anhaengen_und_Bearbeiten()
+    {
+        var admin = app.Admin();
+        var rid = await Flow.Release(admin, "Heat-Ohne-CAB");
+        var changes = new ByteArrayContent(Encoding.UTF8.GetBytes("ChangeNumber;Status;Subject\n59301;Requested;Notfall\n59302;Requested;Normal\n"));
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=c.csv&commit=true", changes)).StatusCode);
+
+        var tooLong = await admin.PostAsJsonAsync("/api/heat/changes/entries", new { releaseId = rid, numbers = new[] { "59301" }, cabException = new string('x', 1001) });
+        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        var j = await (await admin.PostAsJsonAsync("/api/heat/changes/entries", new { releaseId = rid, numbers = new[] { "59301" }, cabException = "Notfall-Fix, CAB am 12.12." }))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, j.GetProperty("created").GetArrayLength());
+        Assert.Equal(1, (await (await admin.PostAsJsonAsync("/api/heat/changes/entries", new { releaseId = rid, numbers = new[] { "59302" } }))
+            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("created").GetArrayLength());
+
+        var entries = (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/entries")).EnumerateArray().ToList();
+        var ex = entries.Single(x => x.GetProperty("reference").GetString() == "59301");
+        Assert.Equal("Notfall-Fix, CAB am 12.12.", ex.GetProperty("cabException").GetString());
+        Assert.NotEqual("", ex.GetProperty("cabExceptionBy").GetString());
+        Assert.Equal("", entries.Single(x => x.GetProperty("reference").GetString() == "59302").GetProperty("cabException").GetString());
+        var used = (await admin.GetFromJsonAsync<JsonElement>("/api/heat/changes?release=" + rid)).GetProperty("changes").EnumerateArray()
+            .Single(x => x.GetProperty("number").GetString() == "59301");
+        Assert.True(used.GetProperty("uses")[0].GetProperty("noCab").GetBoolean());
+
+        // Speichern ohne das Feld lässt die Ausnahme stehen; leer hebt sie auf.
+        var id = ex.GetProperty("id").GetInt64();
+        var put = await admin.PutAsJsonAsync($"/api/entries/{id}", new { category = "Neu", title = "Notfall", reference = "59301", rev = ex.GetProperty("rev").GetInt64() });
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        var rev = (await put.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("rev").GetInt64();
+        Assert.Equal("Notfall-Fix, CAB am 12.12.", (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/entries")).EnumerateArray()
+            .Single(x => x.GetProperty("id").GetInt64() == id).GetProperty("cabException").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/entries/{id}", new { category = "Neu", title = "Notfall", reference = "59301", rev, cabException = "" })).StatusCode);
+        Assert.Equal("", (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/entries")).EnumerateArray()
+            .Single(x => x.GetProperty("id").GetInt64() == id).GetProperty("cabException").GetString());
+
+        var audit = (await admin.GetFromJsonAsync<JsonElement>("/api/audit")).EnumerateArray().ToList();
+        Assert.Contains(audit, x => x.GetProperty("action").GetString() == "Ausnahme ohne CAB-Freigabe gesetzt" && x.GetProperty("detail").GetString()!.Contains("Notfall-Fix"));
+        Assert.Contains(audit, x => x.GetProperty("action").GetString() == "Ausnahme ohne CAB-Freigabe aufgehoben" && x.GetProperty("detail").GetString()!.Contains($"#{id}"));
     }
 }
