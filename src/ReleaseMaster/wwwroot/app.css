@@ -423,3 +423,12 @@ table.prefill td{vertical-align:top}table.prefill td:nth-child(3){min-width:200p
 .nentry p{margin:0;color:#3A4554;line-height:1.5}
 .ntag{display:inline-flex;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
 .t-neu{background:#E8EEFD;color:#1D4ED8}.t-sich{background:#E3F4F7;color:#0E5F73}.t-fix{background:#EEF1F5;color:#3A4554}.t-akt{background:#FEF3E2;color:#8A4B08}
+/* Speziell zu testen und Kurznamen für Heat-Tickets */
+.stest{border:1px solid #DDE2EA;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px}
+.stest.on{border-color:#F5D9AE;background:#FFFAF1}
+.stest-head{gap:10px;align-items:center}.stest [hidden]{display:none}
+.pill.tst{background:#FFF4E5;color:#8A4B00;border:1px solid #F5D9AE}
+.namebox{border:1px solid #DDE2EA;border-radius:10px;padding:12px;background:#fff}
+.namebox input{flex:1 1 320px;min-width:0}
+.namehint{align-items:flex-start;gap:10px}.namehint input{width:100%;box-sizing:border-box}
+.heat-bar input[hidden]{display:none}

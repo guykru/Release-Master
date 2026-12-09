@@ -668,6 +668,21 @@ async function entryPage(eid) {
       h('p', { class: 'muted mt0', text: 'Ausnahme: Das Gate «Heat-Changes vom CAB genehmigt» zählt diesen Eintrag als erledigt. Die Begründung ist Pflicht und steht im Audit-Trail, im Cockpit und in der versiegelten Fassung.' }),
       wrap);
   };
+  // Speziell zu testen: Häkchen mit Hinweis, was genau. Steht hervorgehoben im Cockpit und im PDF.
+  const testOn = h('input', { type: 'checkbox', checked: !!e.specialTest, disabled: !editable });
+  const testHint = h('input', { value: e.testHint || '', maxlength: '1000', disabled: !editable, 'aria-label': 'Was genau testen?',
+    placeholder: 'Was genau testen? z. B. Alarme der PAM-Server kommen in NetWrix an' });
+  let testShown = false;
+  const testBox = () => {
+    testShown = true;
+    const wrap = h('div', { class: 'stack' }, testHint);
+    const draw = () => { wrap.hidden = !testOn.checked; box.classList.toggle('on', testOn.checked); };
+    const box = h('div', { class: 'stest' }, h('label', { class: 'row stest-head' }, testOn, h('strong', { text: 'Speziell zu testen' })),
+      h('p', { class: 'muted mt0', text: 'Wird im Cockpit und im PDF hervorgehoben, mit Ihrem Hinweis.' }), wrap);
+    testOn.addEventListener('change', () => { draw(); if (testOn.checked) testHint.focus(); });
+    draw();
+    return box;
+  };
   const riskBox = h('div', { class: 'riskbox' });
   const checks = h('div', { class: 'stack' });
   const LEVEL = (i, d, r) => { const a = IMPACT.indexOf(i), b = DOWNTIME.indexOf(d), c = ROLLBACK.indexOf(r); if (a < 0 || b < 0 || c < 0) return 'Offen';
@@ -690,13 +705,16 @@ async function entryPage(eid) {
       if (cabOn.checked && !cabWhy.value.trim()) { toast('Bitte begründen, warum der Eintrag ohne CAB-Freigabe ins Release darf.', 'bad'); cabWhy.focus(); return false; }
       body.cabException = cabOn.checked ? cabWhy.value.trim() : '';
     }
+    if (testShown) { body.specialTest = testOn.checked; body.testHint = testOn.checked ? testHint.value.trim() : ''; }
     try { const r = await api('/api/entries/' + eid, 'PUT', body); e.rev = r.rev;
       if (cabShown && (e.cabException || '') !== body.cabException) { e.cabException = body.cabException; e.cabExceptionBy = body.cabException ? me.login : ''; e.cabExceptionAt = new Date().toISOString(); }
+      if (testShown) { e.specialTest = body.specialTest; e.testHint = body.testHint; }
       toast(savedText(e, r)); return true; }
     catch (x) {
       if (x.status === 409) { e = x.body.current; toast('Jemand hat den Eintrag inzwischen geändert. Sie sehen jetzt den aktuellen Stand, Ihre Änderung ist nicht gespeichert.', 'warn');
         for (const k of Object.keys(inp)) { inp[k].value = e[k] || ''; inp[k].dispatchEvent(new Event('input')); }
-        cabOn.checked = !!e.cabException; cabWhy.value = e.cabException || ''; cabOn.dispatchEvent(new Event('change')); refresh(); }
+        cabOn.checked = !!e.cabException; cabWhy.value = e.cabException || ''; cabOn.dispatchEvent(new Event('change'));
+        testOn.checked = !!e.specialTest; testHint.value = e.testHint || ''; testOn.dispatchEvent(new Event('change')); refresh(); }
       else fail(x);
       return false;
     }
@@ -718,7 +736,7 @@ async function entryPage(eid) {
     h('div', { class: 'two' },
       h('form', { class: 'stack', onsubmit: save },
         h('div', { class: 'card stack' }, h('div', { class: 'grid2' }, field('Kategorie', inp.category), field('Ticketnummer (freiwillig)', heatPick(inp.reference))),
-          field('Titel', inp.title), field('Beschreibung', inp.description)),
+          field('Titel', inp.title), field('Beschreibung', inp.description), testBox()),
         editable ? h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Speichern' }), h('button', { type: 'button', class: 'btn', text: 'Eintrag entfernen', onclick: del })) : null),
       h('aside', { class: 'stack' },
         h('div', { class: 'card stack' }, h('h2', { text: 'Kommentare' }), comments,
@@ -804,6 +822,7 @@ async function entryPage(eid) {
         editable && helperOn('fields') ? fieldsAssist(inp, eid) : null,
         h('div', { class: 'grid2' }, lf('Verantwortliche Person', inp.owner, 'Wer bei Fragen am Go-Live-Tag erreichbar ist.', badge['Verantwortliche Person']),
           lf('Testnachweis', inp.testEvidence, 'Dokument, Ticket oder Datum genügt.', badge['Testnachweis'])),
+        testBox(),
         h('div', { class: 'riskarea stack' },
           h('div', { class: 'riskrow' }, h('span', { class: 'lbl', text: 'Auswirkung auf den Betrieb' }), chipSelect(inp.impactLevel, IMPACT, 'Auswirkung auf den Betrieb')),
           h('div', { class: 'riskrow' }, h('span', { class: 'lbl', text: 'Erwartete Unterbrechung' }), chipSelect(inp.downtime, DOWNTIME, 'Erwartete Unterbrechung')),
@@ -1571,10 +1590,14 @@ async function notesPage(rid) {
             kpi(count('Sicherheit'), 'Sicherheit'), kpi(todo.length, 'Aktion nötig', todo.length > 0), kpi(n.entries.length ? n.risk : '–', 'Risiko'))),
         todo.length ? h('section', { class: 'card ntodo stack tight' }, h('h2', { text: 'Was Sie tun müssen' }),
           ...todo.map((e, i) => h('div', { text: (i + 1) + '. ' + e.title + (textOf(e) ? ': ' + textOf(e) : '') }))) : null,
+        es.some(e => e.specialTest != null) ? h('section', { class: 'card ntodo stack tight' }, h('h2', { text: 'Speziell zu testen' }),
+          ...es.filter(e => e.specialTest != null).map(e => h('div', null, e.number ? h('span', { class: 'mono muted', text: e.number + '  ' }) : null,
+            h('strong', { text: e.title }), e.specialTest ? ' · ' + e.specialTest : ''))) : null,
         h('section', { class: 'card nlist' },
           ...cats.map(([c, t]) => h('div', { class: 'nsect' }, h('h3', { text: t }),
             ...es.filter(e => e.category === c).map(e => h('div', { class: 'nentry' }, h('div', null, tag(e.category)),
-              h('div', { class: 'stack tight' }, h('strong', { text: e.title }), textOf(e) ? h('p', { text: textOf(e) }) : null,
+              h('div', { class: 'stack tight' }, h('div', null, e.number ? h('span', { class: 'mono muted', text: e.number + ' · ' }) : null, h('strong', { text: e.title, title: e.original || '' }),
+                e.specialTest != null ? h('span', null, ' ', pill('Speziell testen', 'tst')) : null), textOf(e) ? h('p', { text: textOf(e) }) : null,
                 aud === 'it' && e.techText ? h('p', { class: 'mono muted', text: e.techText }) : null,
                 aud === 'it' ? h('span', { class: 'muted', text: ['Heat ' + (e.reference || '–'), 'Risiko ' + e.risk, e.impact ? 'Betroffen: ' + e.impact : ''].filter(Boolean).join(' · ') }) : null))))),
           es.length ? null : h('p', { class: 'muted', text: 'Keine Einträge für diese Fassung.' })),
@@ -2322,6 +2345,7 @@ async function heatChangesPage(kindArg) {
   const kind = kindArg === 'incidents' ? 'incidents' : 'changes';
   const K = HEAT_KINDS[kind];
   const d = await api('/api/heat/' + kind);
+  await ensureAssistant();
   const openImport = () => { settingsSection = 'Heat-Anbindung'; heatTab = 'export'; location.hash = '#/einstellungen'; };
   const actions = can('Administrator') ? [h('button', { type: 'button', class: 'btn' + (d.changes.length ? '' : ' p'), text: 'Heat-Export importieren', onclick: openImport })] : [];
   const tabs = h('nav', { class: 'tabs', 'aria-label': 'Art' }, ...Object.entries(HEAT_KINDS).map(([k, v]) =>
@@ -2355,20 +2379,25 @@ async function heatChangesPage(kindArg) {
   // Ausnahme ohne CAB-Freigabe für alle gewählten: Begründung Pflicht, gilt pro angelegtem Eintrag.
   const cabWhy = h('input', { 'aria-label': 'Begründung ohne CAB-Freigabe', maxlength: '1000', placeholder: 'Begründung, z. B. Hotfix, CAB nachträglich', hidden: true });
   const cabOn = h('input', { type: 'checkbox', onchange: () => { cabWhy.hidden = !cabOn.checked; if (cabOn.checked) cabWhy.focus(); } });
+  // Speziell zu testen für alle gewählten, mit einem gemeinsamen Hinweis (freiwillig).
+  const testHint = h('input', { 'aria-label': 'Was genau testen?', maxlength: '1000', placeholder: 'Was genau testen? (freiwillig)', hidden: true });
+  const testOn = h('input', { type: 'checkbox', onchange: () => { testHint.hidden = !testOn.checked; if (testOn.checked) testHint.focus(); } });
   const attachBtn = h('button', { type: 'button', class: 'btn p', text: 'An Release anhängen', onclick: async () => {
     const numbers = [...st.sel]; if (!numbers.length) return;
     if (cabOn.checked && !cabWhy.value.trim()) { toast('Bitte begründen, warum die Einträge ohne CAB-Freigabe ins Release dürfen.', 'bad'); cabWhy.focus(); return; }
     attachBtn.disabled = true;
     try {
       const x = await api('/api/heat/' + kind + '/entries', 'POST', { releaseId: Number(relSel.value), category: catSel.value, numbers,
-        cabException: cabOn.checked ? cabWhy.value.trim() : null });
+        cabException: cabOn.checked ? cabWhy.value.trim() : null, specialTest: testOn.checked, testHint: testOn.checked ? testHint.value.trim() : null });
       const rel = d.releases.find(r => r.id === Number(relSel.value));
       toast(x.created.length + ' ' + (x.created.length === 1 ? 'Eintrag' : 'Einträge') + ' in «' + (rel ? rel.name : '') + '» angelegt' + (x.skipped.length ? '. Übersprungen: ' + x.skipped.map(s => s.reason).join(' ') : '.'), x.skipped.length ? 'warn' : 'ok');
       route();
     } catch (e) { attachBtn.disabled = false; fail(e); }
   } });
   const bar = author ? h('div', { class: 'row heat-bar' }, selInfo, h('span', { class: 'grow' }), field('Release', relSel), field('Kategorie', catSel),
-    h('label', { class: 'row cabx-bar', title: 'Das Gate «Heat-Changes vom CAB genehmigt» zählt diese Einträge als erledigt. Steht im Audit-Trail.' }, cabOn, h('span', { text: 'ohne CAB-Freigabe' })), cabWhy, attachBtn,
+    h('label', { class: 'row cabx-bar', title: 'Das Gate «Heat-Changes vom CAB genehmigt» zählt diese Einträge als erledigt. Steht im Audit-Trail.' }, cabOn, h('span', { text: 'ohne CAB-Freigabe' })), cabWhy,
+    h('label', { class: 'row cabx-bar', title: 'Wird im Cockpit und im PDF hervorgehoben.' }, testOn, h('span', { text: 'speziell zu testen' })), testHint, attachBtn,
+    helperOn('names') ? h('button', { type: 'button', class: 'btn', text: 'Kurznamen mit KI', onclick: () => namesDialog(kind, d.changes.filter(c => st.sel.has(c.number))) }) : null,
     h('button', { type: 'button', class: 'btn', text: 'Auswahl aufheben', onclick: () => { st.sel.clear(); draw(); } })) : null;
   const allBox = h('input', { type: 'checkbox', 'aria-label': 'Alle angezeigten wählen', onchange: (ev) => { visible.slice(0, 1000).forEach(c => ev.target.checked ? st.sel.add(c.number) : st.sel.delete(c.number)); draw(); } });
   const syncBar = () => {
@@ -2380,22 +2409,41 @@ async function heatChangesPage(kindArg) {
     allBox.indeterminate = !allBox.checked && shown.some(c => st.sel.has(c.number));
   };
 
-  const detail = (c) => h('tr', { class: 'detail' }, h('td', { colspan: String(6 + cols.length) }, h('div', { class: 'stack' },
+  // Kurzname: was die App und das PDF zeigen. Der Heat-Titel bleibt daneben gespeichert.
+  const nameEditor = (c) => {
+    const inp = h('input', { value: c.subject, maxlength: '120', 'aria-label': 'Kurzname für ' + K.one + ' ' + c.number });
+    const save = async (title) => {
+      try { const r = await api('/api/heat/' + kind + '/' + encodeURIComponent(c.number) + '/short', 'PUT', { title });
+        toast((title ? 'Kurzname gespeichert' : 'Zurück zum Vorschlag der Regel') + (r.updated ? ', ' + r.updated + (r.updated === 1 ? ' Eintrag' : ' Einträge') + ' umbenannt' : '')
+          + (r.skipped ? '. Nicht umbenannt (freigegeben oder in Bearbeitung): ' + r.skipped : '') + '.', 'ok'); route(); }
+      catch (e) { fail(e); } };
+    return h('div', { class: 'namebox stack tight' },
+      h('div', { class: 'row' }, h('strong', { text: 'Kurzname' }), c.shortTitle ? pill('bestätigt von ' + c.shortBy, 'ok') : pill('Vorschlag der Regel', '')),
+      can('Autor') ? h('div', { class: 'row' }, inp,
+        h('button', { type: 'button', class: 'btn p s', text: c.shortTitle ? 'Speichern' : 'Bestätigen', onclick: () => save(inp.value.trim()) }),
+        helperOn('names') ? h('button', { type: 'button', class: 'btn s', text: 'Mit KI vorschlagen', onclick: () => namesDialog(kind, [c]) }) : null,
+        c.shortTitle ? h('button', { type: 'button', class: 'btn s', text: 'Zurücksetzen', onclick: () => save('') }) : null) : h('span', { text: c.subject }),
+      h('p', { class: 'help', text: 'Was gemacht wird und warum, z. B. «PAM-Server: NetWrix-Überwachung einrichten». Einträge in offenen Releases mit dem alten Namen werden mit umbenannt.' }),
+      h('div', { class: 'muted' }, h('strong', { text: 'Original aus Heat: ' }), h('span', { class: 'mono', text: c.original || '–' })));
+  };
+
+  const detail = (c) => h('tr', { class: 'detail' }, h('td', { colspan: String(6 + cols.length) }, h('div', { class: 'stack' }, nameEditor(c),
     h('dl', { class: 'facts pre' }, h('dt', { text: 'Gespeichert' }), h('dd', { text: dt(c.fetchedAt) + ' · ' + (c.source === 'Heat' ? 'Abgleich über API' : 'aus Export') }),
       ...d.columns.filter(k => c.extra[k]).flatMap(k => [h('dt', { text: k }), h('dd', { text: c.extra[k] })])),
-    author ? h('p', { class: 'muted', text: 'Zum Anhängen das Kästchen links wählen. Übernommen werden Betreff als Titel, Beschreibung und Verantwortlich, soweit im Export vorhanden; die Nummer kommt ins Feld ' + K.ref + '.' + (kind === 'incidents' ? ' Für das Gate «Heat-Changes vom CAB genehmigt» braucht der Eintrag zusätzlich eine Change-Nummer.' : '') }) : null)));
+    author ? h('p', { class: 'muted', text: 'Zum Anhängen das Kästchen links wählen. Übernommen werden der Kurzname als Titel, Beschreibung und Verantwortlich, soweit im Export vorhanden; die Nummer kommt ins Feld ' + K.ref + '.' + (kind === 'incidents' ? ' Für das Gate «Heat-Changes vom CAB genehmigt» braucht der Eintrag zusätzlich eine Change-Nummer.' : '') }) : null)));
 
   const drawHead = () => thead.replaceChildren(h('tr', null, author ? h('th', { class: 'chk' }, allBox) : null,
-    ...[K.one, 'Status', 'Betreff', ...cols, 'Verwendet in', ''].map(t => h('th', { text: t }))));
+    ...[K.one, 'Status', 'Kurzname', ...cols, 'Verwendet in', ''].map(t => h('th', { text: t }))));
   const draw = () => {
     const q = st.q.trim().toLowerCase();
-    visible = d.changes.filter(FILTERS[st.filter]).filter(c => !q || [c.number, c.status, c.subject, ...Object.values(c.extra), ...c.uses.map(u => u.release + ' ' + u.title)].some(v => String(v).toLowerCase().includes(q)));
+    visible = d.changes.filter(FILTERS[st.filter]).filter(c => !q || [c.number, c.status, c.subject, c.original, ...Object.values(c.extra), ...c.uses.map(u => u.release + ' ' + u.title)].some(v => String(v).toLowerCase().includes(q)));
     body.replaceChildren(...visible.slice(0, 1000).flatMap(c => {
       const on = st.open === c.number;
       const tr = h('tr', { class: 'clickrow' + (on ? ' on' : '') + (st.sel.has(c.number) ? ' sel' : ''), onclick: (ev) => { if (ev.target.closest('a, input')) return; st.open = on ? null : c.number; draw(); } },
         author ? h('td', { class: 'chk' }, h('input', { type: 'checkbox', 'aria-label': K.one + ' ' + c.number + ' wählen', checked: st.sel.has(c.number),
           onchange: (ev) => { ev.target.checked ? st.sel.add(c.number) : st.sel.delete(c.number); draw(); } })) : null,
-        h('td', { class: 'nowrap', text: c.number }), h('td', null, pill(c.status, kind === 'changes' ? (c.approved ? 'ok' : 'warn') : '')), h('td', { text: c.subject || '–' }),
+        h('td', { class: 'nowrap', text: c.number }), h('td', null, pill(c.status, kind === 'changes' ? (c.approved ? 'ok' : 'warn') : '')),
+        h('td', { title: c.original || '' }, h('span', { text: c.subject || '–' }), c.uses.some(u => u.specialTest && !u.archived) ? h('span', null, ' ', pill('Speziell testen', 'tst')) : null),
         ...cols.map(k => h('td', { class: 'pre', text: c.extra[k] || '' })),
         h('td', null, c.uses.length ? h('div', { class: 'stack' }, ...c.uses.map(u => h('a', { href: '#/eintrag/' + u.entryId, text: u.release + (u.archived ? ' (archiviert)' : '') + ' · ' + (u.title || '(ohne Titel)') })))
           : h('span', { class: 'muted', text: '–' })),
@@ -2415,7 +2463,7 @@ async function heatChangesPage(kindArg) {
   const stand = d.dataAt ? 'Stand ' + dt(d.dataAt) + ' · ' + (d.source === 'Heat' ? 'Abgleich über API' : 'aus Export') : 'Noch kein erfolgreicher Abgleich';
   setPage(head('Bibliothek', 'Heat', sub, ...actions), tabs,
     h('section', { class: 'card stack' },
-      h('div', { class: 'row' }, h('input', { type: 'search', placeholder: 'Nummer, Betreff, Release oder beliebige Spalte', 'aria-label': K.label + ' durchsuchen', oninput: debounce((ev) => { st.q = ev.target.value; draw(); }) }),
+      h('div', { class: 'row' }, h('input', { type: 'search', placeholder: 'Nummer, Kurzname, Heat-Titel, Release oder Spalte', 'aria-label': K.label + ' durchsuchen', oninput: debounce((ev) => { st.q = ev.target.value; draw(); }) }),
         filter, chooser, h('span', { class: 'grow' }), h('span', { class: 'muted', text: stand })),
       bar,
       h('div', { class: 'scroll' }, h('table', { class: 'cells' }, thead, body)), count,
@@ -2458,7 +2506,9 @@ function heatCard(rid, kind, todos) {
     card.replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow mt0', text: label }), h('span', { class: 'bigcount', text: String(rows.length) }), h('a', { href: isCh ? '#/heat' : '#/heat/incidents', text: 'Alle' })),
       rows.length ? h('ul', { class: 'applist' }, ...rows.map(x => { const m = missing(x); const li = h('li', { class: 'heatrow' },
         h('span', { class: 'mono muted', text: x.number }),
-        h('div', { class: 'grow' }, h('strong', { text: x.subject || (isCh ? 'Change ' : 'Incident ') + x.number }), m.length ? h('div', { class: 'muted', text: 'Fehlt: ' + m.join('; ') }) : null),
+        h('div', { class: 'grow' }, h('strong', { text: x.subject || (isCh ? 'Change ' : 'Incident ') + x.number, title: x.original || '' }),
+          x.uses.some(u => u.releaseId === Number(rid) && u.specialTest) ? h('span', null, ' ', pill('Speziell testen', 'tst')) : null,
+          m.length ? h('div', { class: 'muted', text: 'Fehlt: ' + m.join('; ') }) : null),
         isCh ? pill(x.approved ? '✓ genehmigt' : noCab(x) ? 'Ausnahme ohne CAB' : 'CAB offen', x.approved ? 'ok' : noCab(x) ? 'ex' : '')
           : noCab(x) ? pill('Ausnahme ohne CAB', 'ex') : pill(x.status || '–', done(x) ? 'ok' : ''));
         if (done(x)) li.dataset.done = '1';
@@ -3250,7 +3300,8 @@ async function usersSection() {
 // Vorschläge. Ruhe-Regeln: immer nur ein Popup, höchstens drei pro Stunde (Wichtiges ausgenommen), nie während man tippt.
 // Muss zu AiHelp.All in Domain/AiHelp.cs passen.
 const AI_HELPERS = [['text', 'Fach- und Management-Text formulieren'], ['check', 'Kundentext prüfen (Fachjargon, interne Namen)'],
-  ['fields', 'Kategorie und Auswirkung vorschlagen'], ['heat', 'Passende Heat-Changes zu einem Release finden'], ['summary', 'Zusammenfassung für die Geschäftsleitung']];
+  ['fields', 'Kategorie und Auswirkung vorschlagen'], ['heat', 'Passende Heat-Changes zu einem Release finden'], ['summary', 'Zusammenfassung für die Geschäftsleitung'],
+  ['names', 'Kurznamen für Heat-Tickets vorschlagen']];
 const TIP_LIMIT = 3, TIP_QUIET_MS = 4000, TIP_SNOOZE_MS = 4 * 3600000, TIP_HIDE_MS = 20000, TIP_REFRESH_MS = 60000;
 let tipData = null, tipLoadedAt = 0, tipShowing = null, tipTimer = null, lastTyping = 0;
 document.addEventListener('input', () => { lastTyping = Date.now(); }, true);
@@ -3435,6 +3486,39 @@ async function heatAssistDialog(rid) {
   const btn = h('button', { type: 'button', class: 'btn p', text: 'Vorschlag holen', onclick: ev => get(ev.target) });
   const d = assistDialog('Passende Heat-Changes finden', sentLine('Nummer, Titel und Kurzbeschreibung von höchstens 40 Changes ohne Release, dazu die Applikationen des Releases.'),
     h('div', { class: 'row' }, btn, h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest('/api/assist/heat', { releaseId: rid }, req); } }, 'Anzeigen, was gesendet wird')), req, out);
+}
+
+/** Kurznamen für Heat-Tickets mit KI: Vorschläge holen, prüfen, angehakte übernehmen. Gespeichert wird erst mit «Übernehmen». */
+async function namesDialog(kind, rows) {
+  await ensureAssistant();
+  const numbers = rows.slice(0, 40).map(c => c.number);
+  const out = h('div', { class: 'stack' }), req = h('div');
+  const get = async (btn) => {
+    btn.disabled = true; out.replaceChildren(note('Der Assistent schlägt Kurznamen vor …', 'info'));
+    try {
+      const r = await api('/api/assist/heat-names', 'POST', { kind, numbers });
+      if (!r.hints.length) { out.replaceChildren(note('Der Assistent hat keinen brauchbaren Vorschlag geliefert.', 'info')); btn.disabled = false; return; }
+      const byNo = Object.fromEntries(rows.map(c => [c.number, c]));
+      const boxes = r.hints.map(x => ({ x, cb: h('input', { type: 'checkbox', checked: true, 'aria-label': 'Kurzname für ' + x.number + ' übernehmen' }),
+        inp: h('input', { value: x.title, maxlength: '120', 'aria-label': 'Kurzname für ' + x.number }) }));
+      out.replaceChildren(h('span', { class: 'pill ai', text: 'Vorschlag, bitte prüfen' }),
+        ...boxes.map(({ x, cb, inp }) => h('div', { class: 'checkline namehint' }, cb, h('div', { class: 'grow stack tight' },
+          h('span', { class: 'muted mono', text: (kind === 'incidents' ? 'INC ' : 'CHG ') + x.number + ' · ' + ((byNo[x.number] || {}).original || '') }), inp))),
+        h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Angehakte übernehmen', onclick: async (ev) => {
+          ev.target.disabled = true;
+          let n = 0, moved = 0;
+          try {
+            for (const b of boxes.filter(b => b.cb.checked && b.inp.value.trim())) {
+              const res = await api('/api/heat/' + kind + '/' + encodeURIComponent(b.x.number) + '/short', 'PUT', { title: b.inp.value.trim() }); n++; moved += res.updated;
+            }
+            d.close(); toast(n + (n === 1 ? ' Kurzname' : ' Kurznamen') + ' übernommen' + (moved ? ', ' + moved + (moved === 1 ? ' Eintrag' : ' Einträge') + ' umbenannt.' : '.'), 'ok'); route();
+          } catch (e) { ev.target.disabled = false; fail(e); } } })));
+    } catch (e) { out.replaceChildren(note(e.message, 'bad')); }
+    btn.disabled = false;
+  };
+  const btn = h('button', { type: 'button', class: 'btn p', text: 'Vorschläge holen', onclick: ev => get(ev.target) });
+  const d = assistDialog('Kurznamen vorschlagen', sentLine('Nummer und Heat-Titel von ' + numbers.length + (numbers.length === 1 ? ' Ticket.' : ' Tickets.')),
+    h('div', { class: 'row' }, btn, h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest('/api/assist/heat-names', { kind, numbers }, req); } }, 'Anzeigen, was gesendet wird')), req, out);
 }
 
 /** Text prüfen im Eintrag: Regeln sofort (ohne KI), auf Wunsch auch der Assistent. */

@@ -9,6 +9,9 @@ public sealed record TextIssue(string Text, string Reason, string Suggestion, st
 /// <summary>Vorschlag für die Felder eines Eintrags. Nur Werte aus den erlaubten Listen.</summary>
 public sealed record FieldHint(string Category, string ImpactLevel, string Downtime, string Reason);
 
+/// <summary>Vorschlag für den Kurznamen eines Heat-Tickets.</summary>
+public sealed record NameHint(string Number, string Title);
+
 /// <summary>Ein Heat-Change, der laut Assistent zum Release passt.</summary>
 public sealed record HeatHint(string Number, string Subject, string Reason);
 
@@ -19,13 +22,13 @@ public sealed record HeatHint(string Number, string Subject, string Reason);
 /// </summary>
 public static class AiHelp
 {
-    public const string Text = "text", Check = "check", Fields = "fields", Heat = "heat", Summary = "summary";
-    public static readonly string[] All = [Text, Check, Fields, Heat, Summary];
+    public const string Text = "text", Check = "check", Fields = "fields", Heat = "heat", Summary = "summary", Names = "names";
+    public static readonly string[] All = [Text, Check, Fields, Heat, Summary, Names];
     public static readonly Dictionary<string, string> Labels = new()
     {
         [Text] = "Fach- und Management-Text formulieren", [Check] = "Kundentext prüfen (Fachjargon, interne Namen)",
         [Fields] = "Kategorie und Auswirkung vorschlagen", [Heat] = "Passende Heat-Changes zu einem Release finden",
-        [Summary] = "Zusammenfassung für die Geschäftsleitung",
+        [Summary] = "Zusammenfassung für die Geschäftsleitung", [Names] = "Kurznamen für Heat-Tickets vorschlagen",
     };
     public const string SettingKey = "Assistant:Helpers";
     public static readonly string DefaultSetting = string.Join(",", All);
@@ -157,6 +160,35 @@ public static class AiHelp
             var n = (x.ValueKind == JsonValueKind.Object && x.TryGetProperty("number", out var v) ? v.ToString() : "").Trim().TrimStart('0');
             if (!known.TryGetValue(n, out var subject) || list.Any(h => h.Number == n)) continue;
             list.Add(new(n, subject, One(Str(x, "reason"), 200)));
+        }
+        return list;
+    }
+
+    // ---------- Kurznamen für Heat-Tickets ----------
+
+    public const int MaxNames = 40;
+
+    public static (string System, string User) NamesPrompt(IReadOnlyList<(string Number, string Subject)> tickets) => (
+        "Du gibst Tickets aus dem Ticketsystem einer Bank einen kurzen, verständlichen Namen für Release Notes. " +
+        "Pro Ticket höchstens 60 Zeichen: zuerst das betroffene System oder Thema, dann Doppelpunkt, dann was gemacht wird und warum, " +
+        "z. B. «PAM-Server: NetWrix-Überwachung einrichten». Keine Servernamen, Ticketnummern, Personennamen oder Abkürzungen, die Kunden nicht kennen. " +
+        "Nichts erfinden, was nicht im Titel steht. Antworte nur mit JSON ohne weiteren Text: {\"names\":[{\"number\":\"4711\",\"title\":\"…\"}]}. " +
+        "Deutsch (Schweiz), «ss» statt «ß».",
+        "Tickets:\n" + string.Join("\n", tickets.Select(t => $"{t.Number}: {t.Subject}")));
+
+    public static List<NameHint> ParseNames(string answer, IReadOnlyList<(string Number, string Subject)> sent)
+    {
+        var list = new List<NameHint>();
+        if (Json(answer) is not { } root || !root.TryGetProperty("names", out var arr) || arr.ValueKind != JsonValueKind.Array) return list;
+        var known = sent.Select(t => t.Number).ToHashSet();
+        foreach (var x in arr.EnumerateArray())
+        {
+            var n = (x.ValueKind == JsonValueKind.Object && x.TryGetProperty("number", out var v) ? v.ToString() : "").Trim().TrimStart('0');
+            var title = One(Str(x, "title"), 200).Trim().Trim('«', '»', '"');
+            if (!known.Contains(n) || title.Length == 0 || list.Any(h => h.Number == n)) continue;
+            // Maskierte Platzhalter gehören nicht in einen Namen.
+            if (title.Contains("Person ", StringComparison.Ordinal) || title.Contains("[E-Mail]") || title.Contains("[Telefon]")) continue;
+            list.Add(new(n, HeatNames.Cut(title, HeatNames.MaxLength)));
         }
         return list;
     }

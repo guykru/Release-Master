@@ -65,6 +65,8 @@ und läuft on-premise.
 | **Einfacher Modus** | Unter Einstellungen › Arbeitsweise umschaltbar: nur Releases anlegen, Einträge mit Titel und Beschreibung erfassen und mit «Als PDF veröffentlichen» eine versiegelte Fassung ins Archiv legen. Zwei Phasen (Entwurf, Veröffentlicht); Gates, Vier-Augen-Freigabe, Go-Live, Verteilen und Prüfer-Modus sind ausgeblendet, nicht gelöscht. Veröffentlichen darf jeder Autor; PDF und Siegel vermerken «einfacher Modus». Einschalten bestätigt eine zweite administrierende Person, zurück zum vollen Ablauf gilt sofort. Für Bankkunden unter FINMA meist nicht geeignet. |
 | **Risiko-Ampel** | Aus Auswirkung, Unterbrechung und Rollback: Niedrig, Mittel oder Hoch. |
 | **Vollständigkeits-Check** | Heat-Ticket, Testnachweis, verantwortliche Person und Rollback je Eintrag. |
+| **Speziell zu testen** | Häkchen mit Testhinweis pro Eintrag, auch beim Anhängen aus Heat. Erscheint hervorgehoben im Cockpit, in den Release Notes und im PDF. |
+| **Kurznamen für Heat-Tickets** | Lange Heat-Titel bekommen einen kurzen Namen (was und warum). Eine Regel schlägt ihn vor (ohne «_ », Service-Request-Nummer und Serverlisten), die KI auf Klick, eine Person bestätigt. Der Heat-Titel bleibt aufklappbar und steht im Anhang der vollständigen PDF-Fassung. |
 | **Change-Kalender** | Releases aller Kunden, Freeze-Fenster, Wartungstage und eigene Termine auf einer Fläche. Vor dem Verschieben prüft die App Freeze, Wartungstag und andere Releases desselben Kunden. |
 
 ### Schreiben und zusammenarbeiten
