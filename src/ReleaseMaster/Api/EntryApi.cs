@@ -17,7 +17,7 @@ public static class EntryApi
         {
             e.Id, e.ReleaseId, e.Status, e.Category, e.Title, e.Description, e.TextBusiness, e.TextTech, e.Impact, e.Reference,
             e.Owner, e.TestEvidence, e.Rollback, e.ImpactLevel, e.Downtime, e.Rev, e.Risk, e.TextMgmt,
-            e.CabException, e.CabExceptionBy, e.CabExceptionAt,
+            e.CabException, e.CabExceptionBy, e.CabExceptionAt, e.SpecialTest, e.TestHint,
             gaps = Completeness.Gaps(e), comments, lockedBy = locked,
         };
     }
@@ -59,6 +59,7 @@ public static class EntryApi
             e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "", e.TextMgmt ?? "");
         Author(tx, releaseId, eid, user);
         SetCabException(tx, eid, "", e.CabException, user);
+        SetSpecialTest(tx, eid, false, "", e.SpecialTest, e.TestHint);
         Snapshot(tx, eid, user);
         Reopen(tx, releaseId, user);
         tx.Audit(user, "Eintrag hinzugefügt", $"{auditDetail}, Eintrag #{eid}");
@@ -76,6 +77,31 @@ public static class EntryApi
             reason, reason.Length > 0 ? user : "", reason.Length > 0 ? DateTime.UtcNow.ToString("o") : "", entryId);
         tx.Audit(user, reason.Length > 0 ? "Ausnahme ohne CAB-Freigabe gesetzt" : "Ausnahme ohne CAB-Freigabe aufgehoben",
             $"Eintrag #{entryId}" + (reason.Length > 0 ? $", Begründung: {reason}" : ""));
+    }
+
+    /// <summary>Setzt «speziell zu testen» und den Testhinweis. null lässt den jeweiligen Wert unverändert; ohne Häkchen bleibt kein Hinweis stehen.</summary>
+    internal static void SetSpecialTest(Db.Tx tx, long entryId, bool current, string currentHint, bool? on, string? hint)
+    {
+        var flag = on ?? current;
+        var text = flag ? (hint ?? currentHint).Trim() : "";
+        if (flag == current && text == currentHint) return;
+        tx.Exec("UPDATE entries SET special_test=$a, test_hint=$b WHERE id=$c", flag ? 1 : 0, text, entryId);
+    }
+
+    /// <summary>Gibt einem Eintrag einen neuen Titel, wie beim Speichern im Formular: neue Revision, Momentaufnahme, Audit,
+    /// eine Freigabe wird aufgehoben. Gibt false zurück, wenn jemand anderes den Eintrag gerade bearbeitet.</summary>
+    internal static bool Retitle(Db.Tx tx, Entry cur, string title, string user, string why)
+    {
+        if (cur.LockedFor(user, DateTime.UtcNow) || cur.Title == title) return false;
+        tx.Exec("UPDATE entries SET title=$a, rev=rev+1, status=CASE WHEN status=$b THEN $c ELSE status END WHERE id=$d",
+            title, Statuses.Approved, Statuses.Review, cur.Id);
+        Author(tx, cur.ReleaseId, cur.Id, user);
+        Snapshot(tx, cur.Id, user);
+        Reopen(tx, cur.ReleaseId, user);
+        var back = cur.Status == Statuses.Approved;
+        tx.Audit(user, "Eintrag geändert", $"Eintrag #{cur.Id}, Revision {cur.Rev + 1}, {why}: «{cur.Title}» → «{title}»"
+            + (back ? $", Freigabe aufgehoben: {Statuses.Approved} → {Statuses.Review}" : ""));
+        return true;
     }
 
     public static void Map(WebApplication app)
@@ -111,6 +137,7 @@ public static class EntryApi
                     e.TextMgmt ?? cur.TextMgmt, id, Statuses.Approved, Statuses.Review);
                 Author(tx, cur.ReleaseId, id, user);
                 SetCabException(tx, id, cur.CabException, e.CabException, user);
+                SetSpecialTest(tx, id, cur.SpecialTest, cur.TestHint, e.SpecialTest, e.TestHint);
                 Snapshot(tx, id, user);
                 Reopen(tx, cur.ReleaseId, user);
                 // Was geprüft wurde, ist nicht mehr das, was jetzt dasteht: der Eintrag geht zurück in die Prüfung.

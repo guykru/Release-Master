@@ -245,8 +245,143 @@ public static class PdfArchive
         if (!string.IsNullOrEmpty(r.AuthorException))
             Block(PdfBlockLevelElementTag.Paragraph, $"Ausnahme vom Vier-Augen-Prinzip: {r.AuthorException}", bold, Ink, 8);
 
-        // Einträge nach Kategorie, wichtigste zuerst.
         var list = EntriesFor(r, aud).ToList();
+
+        // Tabelle mit Kopfzeile: Spaltenbreiten in Anteilen, Zellen umbrochen. Neue Seite wiederholt die Kopfzeile.
+        void Table(string[] headers, double[] parts, IEnumerable<(string[] Cells, bool Flag)> rows, int monoCol = -1, int boldCol = 1)
+        {
+            var sum = parts.Sum();
+            var ws = parts.Select(p => Width * p / sum).ToArray();
+            var xs = ws.Select((_, i) => Margin + ws.Take(i).Sum()).ToArray();
+            const double Pad = 6;
+            void HeadRow()
+            {
+                if (y + 34 > Bottom) NewPage();
+                var hy = y;
+                Open(PdfBlockLevelElementTag.Paragraph);
+                for (var i = 0; i < headers.Length; i++)
+                    g.DrawString(headers[i].ToUpperInvariant(), tagFont, new XSolidBrush(Grey), new XRect(xs[i], hy + 2, ws[i] - Pad, 10), XStringFormats.TopLeft);
+                Close();
+                y += 13;
+                var ly2 = y;
+                Artifact(() => g.DrawLine(new XPen(Line, 0.8), Margin, ly2, Margin + Width, ly2));
+                y += 4;
+            }
+            HeadRow();
+            foreach (var (cells, flag) in rows)
+            {
+                var wrapped = cells.Select((c, i) => Wrap(g, c, i == monoCol ? small : i == boldCol ? bold : body, ws[i] - Pad)).ToArray();
+                var lines = wrapped.Max(w => w.Count) + (flag ? 1 : 0);
+                var rh = lines * body.Size * 1.4 + 4;
+                if (y + rh > Bottom) { NewPage(); HeadRow(); }
+                var top = y;
+                Open(PdfBlockLevelElementTag.Paragraph);
+                for (var i = 0; i < cells.Length; i++)
+                {
+                    var f = i == monoCol ? small : i == boldCol ? bold : body;
+                    var c = i == boldCol ? Ink : Slate;
+                    var ly = top + (i == monoCol ? 1.5 : 0);
+                    foreach (var line in wrapped[i])
+                    {
+                        g.DrawString(line, f, new XSolidBrush(c), new XRect(xs[i], ly, ws[i] - Pad, body.Size * 1.4), XStringFormats.TopLeft);
+                        ly += body.Size * 1.4;
+                    }
+                    if (i == boldCol && flag)
+                    {
+                        const string Mark = "Speziell testen";
+                        var tw = g.MeasureString(Mark, tagFont).Width + 10;
+                        var my = ly + 1;
+                        g.DrawRoundedRectangle(new XPen(XColor.FromArgb(0xF5, 0xD9, 0xAE), 0.6), new XSolidBrush(AmberBg), xs[i], my, tw, 10, 10, 10);
+                        g.DrawString(Mark, tagFont, new XSolidBrush(XColor.FromArgb(0x8A, 0x4B, 0x00)), new XRect(xs[i] + 5, my, tw, 10), XStringFormats.CenterLeft);
+                    }
+                }
+                Close();
+                y = top + rh;
+                var sy2 = y;
+                Artifact(() => g.DrawLine(new XPen(Sep, 0.8), Margin, sy2, Margin + Width, sy2));
+                y += 3;
+            }
+        }
+
+        void Section(string title, string note)
+        {
+            if (y + 80 > Bottom) NewPage();
+            y += 8;
+            var top = y;
+            Open(PdfBlockLevelElementTag.Heading2);
+            Text(title, h2, Ink, Margin, Width - 160);
+            Close();
+            if (note.Length > 0)
+            {
+                Open(PdfBlockLevelElementTag.Paragraph);
+                g.DrawString(note, small, new XSolidBrush(Grey), new XRect(Margin, top + 3, Width, 10), XStringFormats.TopRight);
+                Close();
+            }
+            var ly = y + 1;
+            Artifact(() => g.DrawRectangle(new XSolidBrush(Navy), Margin, ly, Width, 1.5));
+            y += 6;
+        }
+
+        // Übersicht: Applikationen, Changes und Incidents als Tabellen mit Nummer und Kurzname, dazu was speziell zu testen ist.
+        var changes = list.Where(e => HeatSettings.Numbers(e.Reference).Length > 0).ToList();
+        var incidents = list.Where(e => HeatSettings.Numbers(e.Reference).Length == 0 && HeatSettings.IncidentNumbers(e.Reference).Length > 0).ToList();
+        var apps = r.Apps ?? [];
+        var tests = list.Where(e => e.SpecialTest is not null).ToList();
+        if ((aud == "mgmt" ? 0 : apps.Length) + changes.Count + incidents.Count + tests.Count > 0)
+        {
+            if (y + 120 > Bottom) NewPage();
+            y += 4;
+            Open(PdfBlockLevelElementTag.Heading2);
+            Text("Was in diesem Release steckt", new XFont(Family, 15, XFontStyleEx.Bold), Ink, Margin, Width, 1);
+            Close();
+            var counts = new List<string>();
+            if (apps.Length > 0 && aud != "mgmt") counts.Add(apps.Length == 1 ? "1 Applikation" : $"{apps.Length} Applikationen");
+            if (changes.Count > 0) counts.Add(changes.Count == 1 ? "1 Change" : $"{changes.Count} Changes");
+            if (incidents.Count > 0) counts.Add(incidents.Count == 1 ? "1 Incident" : $"{incidents.Count} Incidents");
+            if (tests.Count > 0) counts.Add($"{tests.Count} speziell zu testen");
+            Block(PdfBlockLevelElementTag.Paragraph, string.Join(" · ", counts), body, Grey, 6);
+
+            if (tests.Count > 0)
+            {
+                var lines = tests.Select(e => $"{Ref(e)}  {e.Title}" + (e.SpecialTest!.Trim().Length > 0 ? " · " + e.SpecialTest.Trim() : "")).ToList();
+                var boxLines = lines.Sum(l => Wrap(g, l, body, Width - 26).Count);
+                var boxH = 24 + boxLines * body.Size * 1.4 + 6;
+                if (y + Math.Min(boxH, 200) > Bottom) NewPage();
+                var top = y;
+                Artifact(() =>
+                {
+                    g.DrawRectangle(new XSolidBrush(AmberBg), Margin, top, Width, Math.Min(boxH, Bottom - top));
+                    g.DrawRectangle(new XSolidBrush(Amber), Margin, top, 4, Math.Min(boxH, Bottom - top));
+                });
+                y += 8;
+                Open(PdfBlockLevelElementTag.Heading3);
+                Text("Speziell zu testen", bold, Ink, Margin + 14, Width - 26, 3);
+                Close();
+                foreach (var l in lines) { Open(PdfBlockLevelElementTag.Paragraph); Text(l, body, Ink, Margin + 14, Width - 26); Close(); }
+                y = Math.Max(y, top + boxH) + 6;
+            }
+            if (apps.Length > 0 && aud != "mgmt")
+            {
+                Section("Applikationen", apps.Length.ToString());
+                Table(["Applikation", "Version", "Verantwortlich", "Kritikalität"], [3.2, 1.4, 2, 1.4],
+                    apps.Select(a => (new[] { a.Name, Or(a.Version), Or(a.Owner), Or(a.Criticality) }, false)), -1, 0);
+            }
+            if (changes.Count > 0)
+            {
+                Section("Changes", changes.Count.ToString());
+                Table(["Nummer", "Kurzname", "Art", "Risiko"], [1.3, 4.6, 1.3, 0.9],
+                    changes.Select(e => (new[] { Ref(e), e.Title, Tag(e.Category).Label, e.Risk }, e.SpecialTest is not null)), 0);
+            }
+            if (incidents.Count > 0)
+            {
+                Section("Incidents", incidents.Count.ToString());
+                Table(["Nummer", "Kurzname", "Art", "Risiko"], [1.3, 4.6, 1.3, 0.9],
+                    incidents.Select(e => (new[] { Ref(e), e.Title, Tag(e.Category).Label, e.Risk }, e.SpecialTest is not null)), 0);
+            }
+            y += 6;
+        }
+
+        // Einträge nach Kategorie, wichtigste zuerst.
         var cats = Order.Where(c => list.Any(e => e.Category == c)).Concat(list.Select(e => e.Category).Where(c => !Order.Contains(c)).Distinct()).ToList();
         const double TagW = 72;
         foreach (var cat in cats)
@@ -272,8 +407,10 @@ public static class PdfArchive
                 });
                 var x = Margin + TagW; var w = Width - TagW;
                 Open(PdfBlockLevelElementTag.Heading3);
-                Text(e.Title, bold, Ink, x, w, 1);
+                Text((Ref(e).Length > 0 ? Ref(e) + " · " : "") + e.Title, bold, Ink, x, w, 1);
                 Close();
+                if (e.SpecialTest is { } hint)
+                    Block2Ink("Speziell zu testen" + (hint.Trim().Length > 0 ? ": " + hint.Trim() : ""));
                 Open(PdfBlockLevelElementTag.Paragraph);
                 Text(TextFor(e, aud), body, Slate, x, w, 2);
                 if (aud == "voll" && e.TextBusiness.Length > 0) Text("Fachtext: " + e.TextBusiness, body, Slate, x, w, 2);
@@ -297,12 +434,29 @@ public static class PdfArchive
         }
         if (list.Count == 0) Block(PdfBlockLevelElementTag.Paragraph, "Keine Einträge für diese Fassung.", body, Grey, 8);
 
+        void Block2Ink(string text)
+        {
+            Open(PdfBlockLevelElementTag.Paragraph);
+            Text(text, bold, XColor.FromArgb(0x8A, 0x4B, 0x00), Margin + TagW, Width - TagW, 1);
+            Close();
+        }
+
         void Block2(string detail)
         {
             if (detail.Length == 0) return;
             Open(PdfBlockLevelElementTag.Paragraph);
             Text(detail, small, Grey, Margin + TagW, Width - TagW);
             Close();
+        }
+
+        // Anhang für Revisoren: Originaltitel aus Heat, wo ein Kurzname steht. Nur in der vollständigen Fassung.
+        var originals = aud == "voll" ? list.Where(e => !string.IsNullOrWhiteSpace(e.Original)).ToList() : [];
+        if (originals.Count > 0)
+        {
+            Section("Anhang: Originaltitel aus Heat", originals.Count.ToString());
+            Block(PdfBlockLevelElementTag.Paragraph, "Die Release Notes zeigen Kurznamen. Massgebend für die Nachverfolgung ist der Titel im Ticketsystem.", small, Grey, 4);
+            Table(["Nummer", "Kurzname", "Original aus Heat"], [1.3, 2.6, 4.2],
+                originals.Select(e => (new[] { Ref(e), e.Title, e.Original! }, false)), 0, -1);
         }
 
         // Freigabe und Prüfwert.
@@ -325,6 +479,13 @@ public static class PdfArchive
         using var ms = new MemoryStream();
         doc.Save(ms, false);
         return (ms.ToArray(), pageNo);
+    }
+
+    /// <summary>Nummer für die Anzeige: «CHG 4711», «INC 12345», sonst das Feld Heat-Ticket wie erfasst.</summary>
+    public static string Ref(SealedEntry e)
+    {
+        var label = HeatNames.Label(e.Reference);
+        return label.Length > 0 ? label : e.Reference.Trim();
     }
 
     private static string Short(string hash) => hash.Length > 16 ? hash[..8].ToLowerInvariant() + "…" + hash[^8..].ToLowerInvariant() : hash;

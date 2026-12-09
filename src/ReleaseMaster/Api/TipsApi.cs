@@ -8,6 +8,7 @@ public sealed record TipPrefsIn(string? Mode, string? Mute, string? Unmute);
 public sealed record CheckIn(long? EntryId, string? Text, bool Ai, bool DryRun);
 public sealed record FieldsIn(long? EntryId, string? Title, string? Description, string? Tech, bool DryRun);
 public sealed record ReleaseAssistIn(long ReleaseId, bool DryRun);
+public sealed record NamesIn(string? Kind, string[]? Numbers, bool DryRun);
 public sealed record PrefillIn(Dictionary<string, string?>? Fields, string? Heat);
 
 /// <summary>
@@ -138,6 +139,30 @@ public static class TipsApi
                 var hints = AiHelp.ParseHeat(await a.Complete(system, user, me.Id, 2000, ct), changes);
                 db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt",
                     $"Heat-Changes zum Release #{r.Id}: {changes.Count} Changes, {apps.Count} Applikationen, {hints.Count} Vorschläge, {a.Provider}, {a.Model}"); return 0; });
+                return Results.Ok(new { hints });
+            }
+            catch (AssistantException x) { return Http.Fail(503, x.Message); }
+        }).RequireAuthorization(Roles.Author);
+
+        // Kurznamen für Heat-Tickets: nur Nummer und Betreff, maskiert. Gespeichert wird erst, wenn die Person übernimmt.
+        app.MapPost("/api/assist/heat-names", async (NamesIn input, ClaimsPrincipal u, Db db, Assistant a, CancellationToken ct) =>
+        {
+            if (!a.Helpers.Contains(AiHelp.Names)) return Http.Fail(403, Off);
+            var kind = input.Kind == "incidents" ? "incidents" : "changes";
+            var wanted = (input.Numbers ?? []).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().Take(AiHelp.MaxNames).ToHashSet();
+            if (wanted.Count == 0) return Http.Fail(400, "Bitte mindestens ein Ticket wählen.");
+            var masker = AiHelp.MaskerFor(db);
+            var tickets = HeatNames.Load(db, kind).Values.Where(t => wanted.Contains(t.Number))
+                .Select(t => (t.Number, masker.Mask(Short(t.Subject, 300)))).ToList();
+            if (tickets.Count == 0) return Http.Fail(404, "Die gewählten Tickets sind nicht gespeichert.");
+            var (system, user) = AiHelp.NamesPrompt(tickets);
+            if (input.DryRun) return Results.Ok(new { request = user, provider = a.Provider, local = a.Local });
+            if (Users.Find(db, u.Login()) is not { } me) return Results.Forbid();
+            try
+            {
+                var hints = AiHelp.ParseNames(await a.Complete(system, user, me.Id, 2000, ct), tickets);
+                db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt",
+                    $"Kurznamen für {tickets.Count} Heat-{(kind == "incidents" ? "Incidents" : "Changes")}: {hints.Count} Vorschläge, {a.Provider}, {a.Model}"); return 0; });
                 return Results.Ok(new { hints });
             }
             catch (AssistantException x) { return Http.Fail(503, x.Message); }

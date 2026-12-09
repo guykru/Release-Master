@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 10;
+    public const int SchemaVersion = 11;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -55,6 +55,7 @@ public sealed class Db(string path, bool pooling = true)
             if (version < 8) MigrateV8(tx);
             if (version < 9) MigrateV9(tx);
             if (version < 10) MigrateV10(tx);
+            if (version < 11) MigrateV11(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -95,6 +96,11 @@ public sealed class Db(string path, bool pooling = true)
             CREATE TABLE IF NOT EXISTS heat_incidents(
               number TEXT PRIMARY KEY, status TEXT NOT NULL, subject TEXT NOT NULL, fetched_at TEXT NOT NULL, extra TEXT NOT NULL DEFAULT '{}');
             """);
+        // Kurzname pro Ticket (was und warum), bestätigt von einer Person. Der Heat-Betreff bleibt unverändert daneben.
+        foreach (var table in new[] { "heat_changes", "heat_incidents" })
+            foreach (var col in new[] { "short_title", "short_by", "short_at" })
+                if (Convert.ToInt64(tx.Scalar($"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{col}'")) == 0)
+                    tx.Exec($"ALTER TABLE {table} ADD COLUMN {col} TEXT NOT NULL DEFAULT ''");
         return 0;
     });
 
@@ -293,6 +299,15 @@ public sealed class Db(string path, bool pooling = true)
         foreach (var col in new[] { "cab_exception", "cab_exception_by", "cab_exception_at" })
             if (Convert.ToInt64(tx.Scalar($"SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name='{col}'")) == 0)
                 tx.Exec($"ALTER TABLE entries ADD COLUMN {col} TEXT NOT NULL DEFAULT ''");
+    }
+
+    /// <summary>Schema 11: Eintrag «speziell zu testen» mit Testhinweis.</summary>
+    private static void MigrateV11(Tx tx)
+    {
+        if (Convert.ToInt64(tx.Scalar("SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name='special_test'")) == 0)
+            tx.Exec("ALTER TABLE entries ADD COLUMN special_test INTEGER NOT NULL DEFAULT 0");
+        if (Convert.ToInt64(tx.Scalar("SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name='test_hint'")) == 0)
+            tx.Exec("ALTER TABLE entries ADD COLUMN test_hint TEXT NOT NULL DEFAULT ''");
     }
 
     private static void Bind(SqliteCommand cmd, object[] args)

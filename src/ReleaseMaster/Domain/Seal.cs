@@ -9,11 +9,19 @@ public sealed record SealedEntry(string Reference, string Category, string Title
     string TextTech, string Impact, string Owner, string TestEvidence, string Rollback, string ImpactLevel, string Downtime, string Risk,
     string? TextMgmt = null,
     // Nur geschrieben, wenn gesetzt: ältere Fassungen bleiben Zeichen für Zeichen gleich.
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? CabException = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? CabException = null,
+    // Speziell zu testen: der Testhinweis (leer, wenn keiner). null heisst nicht markiert.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? SpecialTest = null,
+    // Originaltitel aus Heat, wenn der Eintrag einen Kurznamen trägt. Für Revisoren im Anhang der vollständigen Fassung.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Original = null);
+
+/// <summary>Eine Applikation, die zum Release gehört, mit Version zum Zeitpunkt des Versiegelns.</summary>
+public sealed record SealedApp(string Name, string Version, string Owner, string Criticality);
 
 public sealed record SealedRelease(long ReleaseId, string Name, string Customer, string Version, string Planned,
     string ApprovedBy, string[] Authors, string Ts, SealedEntry[] Entries, string? AuthorException = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Mode = null)
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Mode = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SealedApp[]? Apps = null)
 {
     /// <summary>Im einfachen Modus ohne Prüfung veröffentlicht (statt im Vier-Augen-Prinzip freigegeben).</summary>
     public bool Simple => Mode == Workflow.SealMark;
@@ -28,7 +36,8 @@ public static class Seal
 
     public static SealedEntry From(Entry e) => new(e.Reference, e.Category, e.Title, e.Description, e.TextBusiness, e.TextTech,
         e.Impact, e.Owner, e.TestEvidence, e.Rollback, e.ImpactLevel, e.Downtime, e.Risk, e.TextMgmt,
-        e.CabExempt ? $"{e.CabException.Trim()} (gesetzt von {e.CabExceptionBy}, {e.CabExceptionAt})" : null);
+        e.CabExempt ? $"{e.CabException.Trim()} (gesetzt von {e.CabExceptionBy}, {e.CabExceptionAt})" : null,
+        e.SpecialTest ? e.TestHint : null);
 
     public static string Serialize(SealedRelease r) => JsonSerializer.Serialize(r, Json);
     public static SealedRelease Parse(string content) => JsonSerializer.Deserialize<SealedRelease>(content, Json)!;
@@ -75,6 +84,7 @@ public static class ReleaseDiff
         if (a.Impact != b.Impact) f.Add("Betroffene Systeme");
         if (a.Risk != b.Risk) f.Add($"Risiko {a.Risk} → {b.Risk}");
         if ((a.CabException ?? "") != (b.CabException ?? "")) f.Add(b.CabException is null ? "Ausnahme ohne CAB aufgehoben" : "Ausnahme ohne CAB");
+        if (a.SpecialTest != b.SpecialTest) f.Add(b.SpecialTest is null ? "Nicht mehr speziell zu testen" : "Speziell zu testen");
         return f.ToArray();
     }
 }

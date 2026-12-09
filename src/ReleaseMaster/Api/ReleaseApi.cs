@@ -134,7 +134,7 @@ public static class ReleaseApi
                 var version = $"v{count + 1}.0";
                 var ts = DateTime.UtcNow.ToString("o");
                 var content = Seal.Serialize(new SealedRelease(id, r.Name, r.Customer, version, r.Planned, user, authors, ts,
-                    entries.Select(Seal.From).ToArray(), exception));
+                    Sealed(db, entries), exception, null, SealedApps(db, id)));
                 var prev = tx.Scalar("SELECT hash FROM seals ORDER BY id DESC LIMIT 1") as string ?? "";
                 var hash = Seal.Hash(prev, content);
                 var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
@@ -170,7 +170,7 @@ public static class ReleaseApi
                 var version = $"v{count + 1}.0";
                 var ts = DateTime.UtcNow.ToString("o");
                 var content = Seal.Serialize(new SealedRelease(id, r.Name, r.Customer, version, r.Planned, user, Authors(db, id), ts,
-                    entries.Select(Seal.From).ToArray(), null, Workflow.SealMark));
+                    Sealed(db, entries), null, Workflow.SealMark, SealedApps(db, id)));
                 var prev = tx.Scalar("SELECT hash FROM seals ORDER BY id DESC LIMIT 1") as string ?? "";
                 var hash = Seal.Hash(prev, content);
                 var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
@@ -185,7 +185,7 @@ public static class ReleaseApi
         {
             var r = Get(db, id);
             if (r is null) return Results.NotFound();
-            var current = Entries(db, id).Select(Seal.From).ToList();
+            var current = Sealed(db, Entries(db, id)).ToList();
             string sql = @base == "previous"
                 ? "SELECT s.content, s.version, rl.name FROM seals s JOIN releases rl ON rl.id=s.release_id WHERE rl.customer=$a AND s.release_id<>$b ORDER BY s.id DESC LIMIT 1"
                 : "SELECT s.content, s.version, rl.name FROM seals s JOIN releases rl ON rl.id=s.release_id WHERE s.release_id=$b AND $a=$a ORDER BY s.id DESC LIMIT 1";
@@ -235,15 +235,17 @@ public static class ReleaseApi
             var n = Notes(db, id);
             if (n is null) return Results.NotFound();
             var (rel, hash, sealId, draft) = n.Value;
-            var apps = db.Query("SELECT a.name, a.version FROM release_apps ra JOIN applications a ON a.id=ra.app_id WHERE ra.release_id=$a ORDER BY a.name",
-                x => new { name = x.GetString(0), version = x.GetString(1) }, id);
+            // Mitversiegelte Applikationen, sonst (ältere Fassungen) die heute verknüpften.
+            var apps = rel.Apps is { } sealedApps ? sealedApps.Select(a => new { name = a.Name, version = a.Version }).ToList()
+                : db.Query("SELECT a.name, a.version FROM release_apps ra JOIN applications a ON a.id=ra.app_id WHERE ra.release_id=$a ORDER BY a.name",
+                    x => new { name = x.GetString(0), version = x.GetString(1) }, id);
             return Results.Ok(new
             {
                 draft, sealId, hash, release = rel, apps,
                 risk = Risk.Max(rel.Entries.Select(e => e.Risk)),
                 entries = rel.Entries.Select(e => new
                 {
-                    e.Category, e.Title, e.Reference, e.Risk, e.Impact, e.Downtime, e.Rollback,
+                    e.Category, e.Title, e.Reference, number = PdfArchive.Ref(e), e.Risk, e.Impact, e.Downtime, e.Rollback, e.SpecialTest, e.Original,
                     it = e.Description, techText = e.TextTech,
                     fach = PdfArchive.TextFor(e, "fach"), mgmt = PdfArchive.TextFor(e, "mgmt"),
                 }),
@@ -268,6 +270,25 @@ public static class ReleaseApi
             return Results.File(Encoding.UTF8.GetBytes(h.ToString()), "text/html; charset=utf-8", $"ReleaseNotes-{id}.html");
         });
     }
+    /// <summary>Einträge für eine Fassung, mit Originaltitel aus Heat, wo der Eintrag einen Kurznamen trägt.</summary>
+    internal static SealedEntry[] Sealed(Db db, IEnumerable<Entry> entries)
+    {
+        var ch = HeatNames.Load(db, "changes");
+        var inc = HeatNames.Load(db, "incidents");
+        return entries.Select(e => Seal.From(e) with { Original = HeatNames.OriginalFor(e, ch, inc) }).ToArray();
+    }
+
+    /// <summary>Applikationen des Release mit Version, Verantwortlichen und Kritikalität. null, wenn keine verknüpft ist:
+    /// dann bleibt die Fassung im bisherigen Format.</summary>
+    internal static SealedApp[]? SealedApps(Db db, long id)
+    {
+        var apps = db.Query("""
+            SELECT a.name, a.version, a.owner, a.criticality FROM release_apps ra JOIN applications a ON a.id=ra.app_id
+            WHERE ra.release_id=$a ORDER BY a.name COLLATE NOCASE
+            """, x => new SealedApp(x.GetString(0), x.GetString(1), x.GetString(2), x.GetString(3)), id);
+        return apps.Count > 0 ? apps.ToArray() : null;
+    }
+
     /// <summary>Zuletzt versiegelte Fassung eines Release, sonst der aktuelle Stand als Entwurf.</summary>
     private static (SealedRelease Release, string Hash, long? SealId, bool Draft)? Notes(Db db, long id)
     {
@@ -277,7 +298,7 @@ public static class ReleaseApi
             x => (Id: x.GetInt64(0), Content: x.GetString(1), Hash: x.GetString(2)), id).FirstOrDefault();
         if (s.Content is not null) return (Seal.Parse(s.Content), s.Hash, s.Id, false);
         var draft = new SealedRelease(id, r.Name, r.Customer, r.Version, r.Planned, "", Authors(db, id), DateTime.UtcNow.ToString("o"),
-            Entries(db, id).Select(Seal.From).ToArray(), null, Workflow.IsSimple(db) ? Workflow.SealMark : null);
+            Sealed(db, Entries(db, id)), null, Workflow.IsSimple(db) ? Workflow.SealMark : null, SealedApps(db, id));
         return (draft, "", null, true);
     }
 

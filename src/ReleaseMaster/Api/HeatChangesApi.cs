@@ -5,8 +5,9 @@ using ReleaseMaster.Domain;
 
 namespace ReleaseMaster.Api;
 
-public sealed record HeatEntryIn(long? ReleaseId, string? Category, string? CabException = null);
-public sealed record HeatEntriesIn(long? ReleaseId, string? Category, string[]? Numbers, string? CabException = null);
+public sealed record HeatEntryIn(long? ReleaseId, string? Category, string? CabException = null, bool? SpecialTest = null, string? TestHint = null);
+public sealed record HeatEntriesIn(long? ReleaseId, string? Category, string[]? Numbers, string? CabException = null, bool? SpecialTest = null, string? TestHint = null);
+public sealed record HeatShortIn(string? Title);
 
 /// <summary>
 /// Gespeicherte Heat-Changes und -Incidents ansehen (alle angemeldeten Personen) und einzeln oder mehrere als Einträge
@@ -23,8 +24,13 @@ public static class HeatChangesApi
     private static readonly Kind ChangeKind = new("changes", "Change", "", HeatSettings.Numbers, Limits.Categories[0]);
     private static readonly Kind IncidentKind = new("incidents", "Incident", "INC ", HeatSettings.IncidentNumbers, "Fehlerbehebung");
 
-    private sealed record Row(string Number, string Status, string Subject, string Source, string FetchedAt, Dictionary<string, string> Extra);
-    private sealed record Use(long EntryId, long ReleaseId, string Release, string Title, bool Archived, string Reference, bool NoCab = false);
+    private sealed record Row(string Number, string Status, string Subject, string Source, string FetchedAt, Dictionary<string, string> Extra,
+        string ShortTitle = "", string ShortBy = "", string ShortAt = "")
+    {
+        /// <summary>Angezeigter Name: bestätigter Kurzname, sonst Vorschlag der Regel.</summary>
+        public string Display => ShortTitle.Length > 0 ? ShortTitle : HeatNames.Suggest(Subject);
+    }
+    private sealed record Use(long EntryId, long ReleaseId, string Release, string Title, bool Archived, string Reference, bool NoCab = false, bool SpecialTest = false);
 
     private static Dictionary<string, string> Parse(string json)
     {
@@ -33,16 +39,18 @@ public static class HeatChangesApi
     }
 
     private static List<Row> Rows(Db db, Kind k) =>
-        db.Query(k == ChangeKind ? "SELECT number, status, subject, source, fetched_at, extra FROM heat_changes"
-                : "SELECT number, status, subject, 'Export', fetched_at, extra FROM heat_incidents",
-            r => new Row(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), Parse(r.GetString(5))));
+        db.Query(k == ChangeKind ? "SELECT number, status, subject, source, fetched_at, extra, short_title, short_by, short_at FROM heat_changes"
+                : "SELECT number, status, subject, 'Export', fetched_at, extra, short_title, short_by, short_at FROM heat_incidents",
+            r => new Row(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), Parse(r.GetString(5)),
+                r.GetString(6), r.GetString(7), r.GetString(8)));
 
     /// <summary>Welche Einträge welche Nummer im Feld «Heat-Ticket» nennen.</summary>
     private static ILookup<string, Use> Uses(Db db, Kind k) =>
         db.Query("""
-            SELECT e.id, e.release_id, r.name, e.title, r.archived_at, e.reference, e.cab_exception FROM entries e JOIN releases r ON r.id=e.release_id
+            SELECT e.id, e.release_id, r.name, e.title, r.archived_at, e.reference, e.cab_exception, e.special_test FROM entries e JOIN releases r ON r.id=e.release_id
             WHERE e.reference<>'' ORDER BY r.planned DESC, e.id
-            """, r => new Use(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4).Length > 0, r.GetString(5), r.GetString(6).Trim().Length > 0))
+            """, r => new Use(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4).Length > 0, r.GetString(5), r.GetString(6).Trim().Length > 0,
+                r.GetInt64(7) != 0))
             .SelectMany(u => k.NumbersOf(u.Reference).Select(n => (n, u)))
             .ToLookup(x => x.n, x => x.u);
 
@@ -63,9 +71,11 @@ public static class HeatChangesApi
     private static AttachResult Failed(int code, string msg) => new(Http.Fail(code, msg), [], []);
 
     /// <summary>Legt pro Ticket einen Eintrag im Release an, alles in einer Änderung. Unbekannte oder schon verwendete werden übersprungen.</summary>
-    private static AttachResult Attach(Db db, Kind k, long? releaseId, string? category, string[] numbers, string user, string? cabException = null)
+    private static AttachResult Attach(Db db, Kind k, long? releaseId, string? category, string[] numbers, string user, string? cabException = null,
+        bool? specialTest = null, string? testHint = null)
     {
         if (releaseId is not { } rid) return Failed(400, "Bitte ein Release wählen.");
+        if (testHint?.Length > Limits.TestHint) return Failed(400, $"Testhinweis ist länger als {Limits.TestHint} Zeichen");
         if (cabException?.Length > Limits.CabReason) return Failed(400, $"Begründung für die Ausnahme ohne CAB ist länger als {Limits.CabReason} Zeichen");
         if (category is not null && !Limits.Categories.Contains(category)) return Failed(400, "Unbekannte Kategorie");
         var rows = Rows(db, k).Where(c => numbers.Contains(c.Number)).ToDictionary(c => c.Number);
@@ -83,9 +93,11 @@ public static class HeatChangesApi
             {
                 if (!rows.TryGetValue(n, out var c)) { skipped.Add((n, $"{k.Label} {n} ist nicht gespeichert.")); continue; }
                 if (existing.TryGetValue(n, out var title)) { skipped.Add((n, $"{k.Label} {n} steht in diesem Release schon im Eintrag «{title}».")); continue; }
-                var entry = new EntryIn(category ?? k.DefaultCategory, Cut(c.Subject.Length > 0 ? c.Subject : $"{k.Label} {c.Number}", Limits.Title),
+                // Titel ist der Kurzname (bestätigt oder Vorschlag der Regel); der Betreff aus Heat bleibt beim Ticket gespeichert.
+                var entry = new EntryIn(category ?? k.DefaultCategory, Cut(c.Display.Length > 0 ? c.Display : $"{k.Label} {c.Number}", Limits.Title),
                     Cut(Pick(c.Extra, DescriptionCols), Limits.Text), "", k.RefPrefix + c.Number, Owner: Cut(Pick(c.Extra, OwnerCols), Limits.Reference))
-                    { CabException = string.IsNullOrWhiteSpace(cabException) ? null : cabException };
+                    { CabException = string.IsNullOrWhiteSpace(cabException) ? null : cabException,
+                      SpecialTest = specialTest == true ? true : null, TestHint = specialTest == true ? testHint : null };
                 created.Add(EntryApi.Create(tx, rid, entry, user, $"Release #{rid}, aus Heat-{k.Label} {c.Number}")!.Value);
                 existing[n] = entry.Title!;
             }
@@ -120,17 +132,19 @@ public static class HeatChangesApi
                 dataAt = isChange ? state.DataAt?.ToString("o") : rows.Select(r => r.FetchedAt).Max(),
                 source = isChange ? state.Source : "Export", approvedStatuses = isChange ? state.Approved : Array.Empty<string>(),
                 columns, releases,
+                // subject ist der angezeigte Name (Kurzname oder Vorschlag der Regel), original der Betreff aus Heat.
                 changes = rows.OrderByDescending(r => long.TryParse(r.Number, out var n) ? n : 0).Select(r => new
                 {
-                    r.Number, r.Status, r.Subject, r.Source, r.FetchedAt, approved = isChange && state.IsApproved(r.Number), extra = r.Extra,
-                    uses = uses[r.Number].Select(x => new { x.EntryId, x.ReleaseId, release = x.Release, x.Title, x.Archived, noCab = x.NoCab }),
+                    r.Number, r.Status, subject = r.Display, original = r.Subject, r.ShortTitle, r.ShortBy, r.ShortAt,
+                    r.Source, r.FetchedAt, approved = isChange && state.IsApproved(r.Number), extra = r.Extra,
+                    uses = uses[r.Number].Select(x => new { x.EntryId, x.ReleaseId, release = x.Release, x.Title, x.Archived, noCab = x.NoCab, specialTest = x.SpecialTest }),
                 }),
             };
         });
 
         app.MapPost($"/api/heat/{k.Path}/{{number}}/entry", (string number, HeatEntryIn input, ClaimsPrincipal u, Db db) =>
         {
-            var r = Attach(db, k, input.ReleaseId, input.Category, [number], u.Login(), input.CabException);
+            var r = Attach(db, k, input.ReleaseId, input.Category, [number], u.Login(), input.CabException, input.SpecialTest, input.TestHint);
             if (r.Error is { } err) return err;
             if (r.Skipped.Count > 0) return Http.Fail(409, r.Skipped[0].Reason);
             return Results.Ok(new { id = r.Created[0], releaseId = input.ReleaseId });
@@ -142,9 +156,40 @@ public static class HeatChangesApi
             var numbers = (input.Numbers ?? []).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().ToArray();
             if (numbers.Length == 0) return Http.Fail(400, "Bitte mindestens einen Eintrag wählen.");
             if (numbers.Length > MaxAttach) return Http.Fail(400, $"Höchstens {MaxAttach} auf einmal.");
-            var r = Attach(db, k, input.ReleaseId, input.Category, numbers, u.Login(), input.CabException);
+            var r = Attach(db, k, input.ReleaseId, input.Category, numbers, u.Login(), input.CabException, input.SpecialTest, input.TestHint);
             if (r.Error is { } err) return err;
             return Results.Ok(new { created = r.Created, skipped = r.Skipped.Select(x => new { number = x.Number, reason = x.Reason }), releaseId = input.ReleaseId });
+        }).RequireAuthorization(Roles.Author);
+
+        // Kurzname bestätigen oder ändern (leer: zurück zum Vorschlag der Regel). Einträge in offenen, nicht freigegebenen Releases,
+        // die noch den alten Namen oder den Heat-Betreff tragen, bekommen den neuen Titel mit, wie beim Speichern im Formular.
+        app.MapPut($"/api/heat/{k.Path}/{{number}}/short", (string number, HeatShortIn input, ClaimsPrincipal u, Db db) =>
+        {
+            var title = System.Text.RegularExpressions.Regex.Replace(input.Title ?? "", @"\s+", " ").Trim();
+            if (title.Length > HeatNames.MaxLength) return Http.Fail(400, $"Der Kurzname ist länger als {HeatNames.MaxLength} Zeichen.");
+            var user = u.Login();
+            return db.Write(tx =>
+            {
+                var row = Rows(db, k).FirstOrDefault(x => x.Number == number);
+                if (row is null) return Http.Fail(404, $"{k.Label} {number} ist nicht gespeichert.");
+                var before = row.Display;
+                tx.Exec($"UPDATE {HeatNames.Table(k.Path)} SET short_title=$a, short_by=$b, short_at=$c WHERE number=$d",
+                    title, title.Length > 0 ? user : "", title.Length > 0 ? DateTime.UtcNow.ToString("o") : "", number);
+                var after = title.Length > 0 ? title : HeatNames.Suggest(row.Subject);
+                tx.Audit(user, title.Length > 0 ? "Kurzname gesetzt" : "Kurzname zurückgesetzt", $"{k.Label} {number}: «{after}», Heat-Betreff «{row.Subject}»");
+                var old = new HashSet<string>([before, row.Subject.Trim(), Cut(row.Subject.Trim(), Limits.Title), HeatNames.Suggest(row.Subject)]);
+                var updated = 0; var skipped = 0;
+                var ids = Uses(db, k)[number].Where(x => !x.Archived).Select(x => x.EntryId).Distinct().ToArray();
+                foreach (var id in ids)
+                {
+                    var e = tx.Read($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
+                    if (e is null || !old.Contains(e.Title.Trim()) || e.Title == Cut(after, Limits.Title)) continue;
+                    // Ein freigegebenes Release bleibt zu: dort ändert der Titel erst mit einer bewussten Änderung am Eintrag.
+                    if (tx.Scalar("SELECT status FROM releases WHERE id=$a", e.ReleaseId) as string == Statuses.Approved) { skipped++; continue; }
+                    if (EntryApi.Retitle(tx, e, Cut(after, Limits.Title), user, $"Kurzname aus {k.Label} {number}")) updated++; else skipped++;
+                }
+                return Results.Ok(new { subject = after, shortTitle = title, updated, skipped });
+            });
         }).RequireAuthorization(Roles.Author);
     }
 }

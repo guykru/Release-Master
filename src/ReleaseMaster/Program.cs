@@ -201,7 +201,7 @@ return 0;
 /// <summary>Grenzen für Eingaben. Die Kategorien müssen zur Auswahl in wwwroot/app.js passen.</summary>
 public static class Limits
 {
-    public const int Name = 200, Title = 300, Text = 4000, Reference = 200, CabReason = 1000;
+    public const int Name = 200, Title = 300, Text = 4000, Reference = 200, CabReason = 1000, TestHint = 1000;
     public static readonly string[] Categories = ["Neu", "Fehlerbehebung", "Sicherheit", "Breaking Change"];
 
     /// <summary>Der Hash der importierten Datei kommt vom Browser. In den Audit-Trail gelangt nur, was wie ein SHA-256 aussieht.</summary>
@@ -220,6 +220,7 @@ public static class Limits
         if (e.TextBusiness?.Length > Text) return $"Fachtext ist länger als {Text} Zeichen";
         if (e.TextTech?.Length > Text) return $"Technischer Text ist länger als {Text} Zeichen";
         if (e.TextMgmt?.Length > Text) return $"Management-Text ist länger als {Text} Zeichen";
+        if (e.TestHint?.Length > TestHint) return $"Testhinweis ist länger als {TestHint} Zeichen";
         if (e.CabException?.Length > CabReason) return $"Begründung für die Ausnahme ohne CAB ist länger als {CabReason} Zeichen";
         if (!string.IsNullOrEmpty(e.ImpactLevel) && !Risk.ImpactLevels.Contains(e.ImpactLevel)) return "Unbekannte Auswirkung";
         if (!string.IsNullOrEmpty(e.Downtime) && !Risk.Downtimes.Contains(e.Downtime)) return "Unbekannte Unterbrechung";
@@ -248,7 +249,9 @@ public record EntryIn(string? Category, string? Title, string? Description, stri
     string? Owner = null, string? TestEvidence = null, string? Rollback = null, string? ImpactLevel = null, string? Downtime = null,
     string? TextBusiness = null, string? TextTech = null, long? Rev = null, string? TextMgmt = null,
     // Begründung, warum der Eintrag ohne CAB-Freigabe ins Release darf. null: unverändert; leer: keine Ausnahme.
-    string? CabException = null);
+    string? CabException = null,
+    // Speziell zu testen, mit Hinweis was genau. null: unverändert.
+    bool? SpecialTest = null, string? TestHint = null);
 record AuditDto(long Id, string Ts, string User, string Action, string Detail, string Hash);
 
 /// <summary>Sichtbar für die Tests.</summary>
