@@ -259,11 +259,55 @@ public static class TableReader
         return rows;
     }
 
+    /// <summary>Angezeigter Text einer einfachen Formel: =HYPERLINK("url";"Text") gibt «Text» (ohne zweites Argument die
+    /// Adresse), ="Text" gibt «Text», eine reine Zahl die Zahl. Andere Formeln: null.</summary>
+    public static string? FormulaText(string f)
+    {
+        f = f.Trim();
+        if (f.StartsWith('=')) f = f[1..].TrimStart();
+        if (f.StartsWith("_xlfn.", StringComparison.OrdinalIgnoreCase)) f = f[6..];
+        if (f.StartsWith("HYPERLINK(", StringComparison.OrdinalIgnoreCase) && f.EndsWith(')'))
+        {
+            var args = SplitArgs(f[10..^1]);
+            if (args is null || args.Count is 0 or > 2) return null;
+            return Literal(args[^1]);
+        }
+        return Literal(f);
+    }
+
+    private static string? Literal(string a)
+    {
+        a = a.Trim();
+        if (a.Length >= 2 && a[0] == '"' && a[^1] == '"' && !a[1..^1].Replace("\"\"", "").Contains('"')) return a[1..^1].Replace("\"\"", "\"");
+        return a.Length > 0 && a.Length <= 20 && double.TryParse(a, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _) ? a : null;
+    }
+
+    private static List<string>? SplitArgs(string s)
+    {
+        var args = new List<string>(); var start = 0; var quoted = false; var depth = 0;
+        for (var i = 0; i < s.Length; i++)
+        {
+            var ch = s[i];
+            if (ch == '"') quoted = !quoted;
+            else if (quoted) continue;
+            else if (ch == '(') depth++;
+            else if (ch == ')') { if (--depth < 0) return null; }
+            else if ((ch == ',' || ch == ';') && depth == 0) { args.Add(s[start..i]); start = i + 1; }
+        }
+        if (quoted || depth != 0) return null;
+        args.Add(s[start..]);
+        return args;
+    }
+
     /// <summary>Wert einer Excel-Zelle als Text. Ein Datum steht in der Datei als Zahl und wird hier lesbar gemacht.</summary>
     internal static string CellValue(XElement c, List<string> shared, XlsxStyles styles)
     {
         var v = c.Element(S + "v")?.Value ?? string.Concat(c.Descendants(S + "t").Select(t => t.Value));
         var type = (string?)c.Attribute("t");
+        // Formel ohne brauchbaren gespeicherten Wert (z. B. Exporte aus Ivanti/Heat mit =HYPERLINK(...), die Excel nie
+        // neu berechnet hat: dort steht «0» oder nichts). Dann zählt der angezeigte Text aus der Formel.
+        if (c.Element(S + "f")?.Value is { Length: > 0 } formula && (v.Length == 0 || v == "0") && FormulaText(formula) is { } shown)
+            return shown;
         if (type == "s" && int.TryParse(v, out var si)) return si >= 0 && si < shared.Count ? shared[si] : "";
         if (type is null or "n" && styles.IsDate((string?)c.Attribute("s"))
             && double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var serial)

@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security;
 using System.Text;
+using ReleaseMaster.Api;
 using ReleaseMaster.Domain;
 
 namespace ReleaseMaster.Tests;
@@ -121,4 +122,50 @@ public sealed class TableReaderTests
     [InlineData("bild.png")]
     public void Kaputte_Datei_gibt_ImportException(string name) =>
         Assert.Throws<ImportException>(() => TableReader.Read(name, new MemoryStream(Encoding.UTF8.GetBytes("kein zip"))));
+
+    /// <summary>Wie ein Heat-Export: Spalte A mit =HYPERLINK(...) ohne berechneten Wert (gespeichert als «0»).</summary>
+    private static byte[] FormulaXlsx(int rows)
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, true))
+        {
+            const string S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            var sb = new StringBuilder($"<worksheet xmlns=\"{S}\"><sheetData>");
+            sb.Append("<row r=\"1\"><c r=\"A1\" t=\"str\"><f>\"Change\"</f><v>0</v></c><c r=\"B1\" t=\"inlineStr\"><is><t>Summary</t></is></c><c r=\"C1\" t=\"inlineStr\"><is><t>Status</t></is></c></row>");
+            for (var i = 0; i < rows; i++)
+            {
+                var r = i + 2; var n = 4700 + i;
+                sb.Append($"<row r=\"{r}\"><c r=\"A{r}\" t=\"str\"><f>HYPERLINK(\"https://heat.example/Change/{n}?a=1,2\",\"{n}\")</f><v>0</v></c>" +
+                          $"<c r=\"B{r}\" t=\"inlineStr\"><is><t>Betreff {i}</t></is></c><c r=\"C{r}\" t=\"inlineStr\"><is><t>Approved</t></is></c></row>");
+            }
+            sb.Append("</sheetData></worksheet>");
+            using var w = new StreamWriter(zip.CreateEntry("xl/worksheets/sheet1.xml").Open());
+            w.Write(sb.ToString());
+        }
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public void Hyperlink_Formel_ohne_berechneten_Wert_liefert_den_angezeigten_Text()
+    {
+        var t = TableReader.Read("heat.xlsx", new MemoryStream(FormulaXlsx(5)))[0];
+        Assert.Equal("Change", t.Header[0]);
+        Assert.Equal("4700", t.Rows[0][0]);
+        var info = new HeatReadInfo();
+        var (kind, list) = HeatImport.ReadAny([t], null, info);
+        Assert.Equal(HeatImport.Changes, kind);
+        Assert.Equal(5, list.Count);
+        Assert.Equal("Change", info.NumberColumn);
+    }
+
+    [Theory]
+    [InlineData("HYPERLINK(\"http://x/1\",\"4711\")", "4711")]
+    [InlineData("=_xlfn.HYPERLINK(\"http://x/1\"; 4711)", "4711")]
+    [InlineData("HYPERLINK(\"http://x/1\")", "http://x/1")]
+    [InlineData("\"Change\"", "Change")]
+    [InlineData("\"a \"\"b\"\"\"", "a \"b\"")]
+    [InlineData("A1+1", null)]
+    [InlineData("\"a\"&\"b\"", null)]
+    [InlineData("HYPERLINK(A1,B1)", null)]
+    public void Formeltext(string formula, string? expected) => Assert.Equal(expected, TableReader.FormulaText(formula));
 }
