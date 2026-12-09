@@ -57,9 +57,14 @@ public sealed record HeatSettings(string Variant, string Host, string? ApiKey, b
         return null;
     }
 
-    /// <summary>Ticketnummern aus dem Feld «Heat-Ticket», z. B. «CHG 4711» oder «4711, 4712». Nur Zahlen ab drei Stellen.</summary>
+    /// <summary>Ticketnummern aus dem Feld «Heat-Ticket», z. B. «CHG 4711» oder «4711, 4712». Nur Zahlen ab drei Stellen.
+    /// Nummern mit «INC» davor sind Incidents und zählen hier nicht.</summary>
     public static string[] Numbers(string reference) =>
-        Regex.Matches(reference ?? "", @"\d{3,10}").Select(m => m.Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
+        Regex.Matches(reference ?? "", @"(?<!INC[\s\-#:]*\d*)\d{3,10}", RegexOptions.IgnoreCase).Select(m => m.Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
+
+    /// <summary>Incident-Nummern aus dem Feld «Heat-Ticket»: Zahlen mit «INC» davor, z. B. «INC 12345».</summary>
+    public static string[] IncidentNumbers(string reference) =>
+        Regex.Matches(reference ?? "", @"INC[\s\-#:]*(\d{3,10})", RegexOptions.IgnoreCase).Select(m => m.Groups[1].Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
 }
 
 /// <summary>Ein Schritt des Verbindungstests.</summary>
@@ -227,6 +232,25 @@ public static class HeatStore
             }
             tx.Exec("INSERT INTO heat_runs(ts, source, ok, count, message) VALUES($a,$b,1,$c,$d)", now, source, changes.Count, detail);
             return changed;
+        });
+    }
+
+    /// <summary>Speichert Incidents aus einem Export. Sie zählen nicht für das Gate und schreiben darum keinen Abgleich-Lauf.</summary>
+    public static int SaveIncidents(Db db, IReadOnlyCollection<HeatChange> incidents)
+    {
+        var now = DateTime.UtcNow.ToString("o");
+        return db.Write(tx =>
+        {
+            var added = 0;
+            foreach (var c in incidents)
+            {
+                if (tx.Scalar("SELECT 1 FROM heat_incidents WHERE number=$a", c.Number) is null) added++;
+                tx.Exec("""
+                    INSERT INTO heat_incidents(number, status, subject, fetched_at, extra) VALUES($a,$b,$c,$d,$e)
+                    ON CONFLICT(number) DO UPDATE SET status=excluded.status, subject=excluded.subject, fetched_at=excluded.fetched_at, extra=excluded.extra
+                    """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, now, JsonSerializer.Serialize(c.Extra ?? new Dictionary<string, string>()));
+            }
+            return added;
         });
     }
 

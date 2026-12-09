@@ -83,6 +83,11 @@ public sealed class Db(string path, bool pooling = true)
         // Weitere Spalten aus einem Heat-Export (JSON-Objekt Spalte → Wert). Nachträglich ergänzt, darum hier statt im CREATE.
         if (Convert.ToInt64(tx.Scalar("SELECT COUNT(*) FROM pragma_table_info('heat_changes') WHERE name='extra'")) == 0)
             tx.Exec("ALTER TABLE heat_changes ADD COLUMN extra TEXT NOT NULL DEFAULT '{}'");
+        // Heat-Incidents aus einem Export: nur zum Ansehen und Anhängen an Releases, nicht für das Gate.
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS heat_incidents(
+              number TEXT PRIMARY KEY, status TEXT NOT NULL, subject TEXT NOT NULL, fetched_at TEXT NOT NULL, extra TEXT NOT NULL DEFAULT '{}');
+            """);
         return 0;
     });
 

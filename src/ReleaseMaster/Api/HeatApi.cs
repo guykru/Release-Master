@@ -84,9 +84,12 @@ public static class HeatApi
         }).RequireAuthorization(Roles.Admin);
 
         // Notlösung ohne Zugang: CSV oder Excel aus Heat mit Ticketnummer und Status.
-        app.MapPost("/api/heat/import", async (string? name, ClaimsPrincipal u, Db db, HttpContext ctx) =>
+        // Ohne commit=true nur Vorschau: erkannte Art (Changes oder Incidents), Anzahl und Spalten, nichts gespeichert.
+        // kind=Changes|Incidents übersteuert die Erkennung.
+        app.MapPost("/api/heat/import", async (string? name, string? kind, bool? commit, ClaimsPrincipal u, Db db, HttpContext ctx) =>
         {
             if (string.IsNullOrWhiteSpace(name)) return Http.Fail(400, "Dateiname fehlt");
+            if (kind is not (null or "" or HeatImport.Changes or HeatImport.Incidents)) return Http.Fail(400, "Unbekannte Art. Erlaubt: Changes, Incidents.");
             if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f) f.MaxRequestBodySize = AdminApi.ImportMaxBytes;
             using var ms = new MemoryStream();
             try { await ctx.Request.Body.CopyToAsync(ms); }
@@ -95,11 +98,21 @@ public static class HeatApi
             ms.Position = 0;
             var file = Path.GetFileName(name);
             List<HeatChange> changes;
-            try { changes = HeatImport.Read(TableReader.Read(file, ms)); }
+            try { (kind, changes) = HeatImport.ReadAny(TableReader.Read(file, ms), string.IsNullOrEmpty(kind) ? null : kind); }
             catch (ImportException e) { return Http.Fail(400, e.Message); }
+            if (commit != true)
+                return Results.Ok(new { kind, count = changes.Count, preview = true,
+                    columns = changes.SelectMany(c => c.Extra?.Keys ?? []).Distinct().Take(30),
+                    sample = changes.Take(5).Select(c => new { c.Number, c.Status, c.Subject }) });
+            if (kind == HeatImport.Incidents)
+            {
+                var added = HeatStore.SaveIncidents(db, changes);
+                db.Write(tx => { tx.Audit(u.Login(), "Heat-Incidents importiert", $"{file}: {changes.Count} Incidents, {added} neu"); return 0; });
+                return Results.Ok(new { kind, count = changes.Count, changed = added });
+            }
             var changed = HeatStore.Save(db, changes, "Export", u.Login(), $"{changes.Count} Changes aus {file}");
             db.Write(tx => { tx.Audit(u.Login(), "Heat-Export importiert", $"{file}: {changes.Count} Changes, {changed} mit neuem Status"); return 0; });
-            return Results.Ok(new { count = changes.Count, changed });
+            return Results.Ok(new { kind, count = changes.Count, changed });
         }).RequireAuthorization(Roles.Admin);
     }
 }
@@ -122,7 +135,15 @@ public static class HeatImport
     public const int HeaderSearchRows = 10;
     public const int MaxExtraColumns = 200, MaxExtraValue = 2000;
 
-    public static List<HeatChange> Read(List<SourceTable> tables)
+    private static readonly string[] ChangeCols = ["changenumber", "change number", "change-nr", "change nr", "changenr"];
+    private static readonly string[] IncidentCols = ["incidentnumber", "incident number", "incident-nr", "incident nr", "incidentnr"];
+    public const string Changes = "Changes", Incidents = "Incidents";
+
+    public static List<HeatChange> Read(List<SourceTable> tables) => ReadAny(tables).List;
+
+    /// <summary>Liest Changes oder Incidents. Incidents erkennt der Import an einer Spalte wie «IncidentNumber»
+    /// (wenn keine Spalte für die Change-Nummer da ist).</summary>
+    public static (string Kind, List<HeatChange> List) ReadAny(List<SourceTable> tables, string? force = null)
     {
         foreach (var t in tables)
         {
@@ -130,9 +151,15 @@ public static class HeatImport
             for (var skip = -1; skip < Math.Min(HeaderSearchRows, t.Rows.Count); skip++)
             {
                 var header = skip < 0 ? t.Header : t.Rows[skip];
-                int num = Find(header, NumberCols), st = Find(header, StatusCols);
-                if (num < 0 || st < 0 || num == st) continue;
-                return ReadRows(header, t.Rows.Skip(skip + 1), num, st);
+                var st = Find(header, StatusCols);
+                if (st < 0) continue;
+                var kind = Changes;
+                var num = force == Incidents ? -1 : Find(header, ChangeCols);
+                if (num < 0 && force != Changes && (num = Find(header, IncidentCols)) >= 0) kind = Incidents;
+                if (num < 0) num = Find(header, NumberCols);
+                if (force is not null) kind = force;
+                if (num < 0 || num == st) continue;
+                return (kind, ReadRows(header, t.Rows.Skip(skip + 1), num, st));
             }
         }
         throw new ImportException("Keine Spalten für Change-Nummer und Status gefunden. Erwartet werden Überschriften wie «ChangeNumber» und «Status».");
@@ -156,7 +183,7 @@ public static class HeatImport
                 if (C(i) is { Length: > 0 } v) extra[names[i]] = v.Length > MaxExtraValue ? v[..MaxExtraValue] : v;
             list[numbers[0]] = new HeatChange(numbers[0], C(st).Length > 100 ? C(st)[..100] : C(st), C(subj), extra);
         }
-        if (list.Count == 0) throw new ImportException("Die Datei enthält keine Zeile mit Change-Nummer und Status.");
+        if (list.Count == 0) throw new ImportException("Die Datei enthält keine Zeile mit Ticketnummer und Status.");
         return list.Values.ToList();
     }
 }

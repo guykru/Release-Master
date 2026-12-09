@@ -27,7 +27,7 @@ public sealed class HeatUnitTests
     [Fact]
     public void Ticketnummern_aus_dem_Feld()
     {
-        Assert.Equal(["4711"], HeatSettings.Numbers("CHG 4711"));
+        Assert.Equal(new[] { "4711" }, HeatSettings.Numbers("CHG 4711"));
         Assert.Equal(["4711", "4712"], HeatSettings.Numbers("4711, 4712"));
         Assert.Empty(HeatSettings.Numbers("CHG-1"));
         Assert.Equal(["123"], HeatSettings.Numbers("00123"));
@@ -156,6 +156,26 @@ public sealed class HeatUnitTests
         Assert.Equal("Text", HeatChangesApi.Pick(x, ["description"]));
         Assert.Equal("", HeatChangesApi.Pick(x, ["rollback"]));
     }
+
+    [Fact]
+    public void Incident_Nummern_zaehlen_nicht_als_Change()
+    {
+        Assert.Equal(new[] { "4711" }, HeatSettings.Numbers("CHG 4711, INC 12345"));
+        Assert.Empty(HeatSettings.Numbers("INC-12345"));
+        Assert.Equal(new[] { "12345" }, HeatSettings.IncidentNumbers("CHG 4711, inc 12345"));
+    }
+
+    [Fact]
+    public void Incident_Export_wird_erkannt_und_laesst_sich_uebersteuern()
+    {
+        var t = new SourceTable("Incidents", ["IncidentNumber", "Status", "Subject", "Service"], [["12345", "Resolved", "Login langsam", "Citrix"]], [2], []);
+        var (kind, list) = HeatImport.ReadAny([t]);
+        Assert.Equal(HeatImport.Incidents, kind);
+        Assert.Equal("Citrix", list.Single().Extra!["Service"]);
+        Assert.Equal(HeatImport.Changes, HeatImport.ReadAny([t], HeatImport.Changes).Kind);
+        var c = new SourceTable("Changes", ["ChangeNumber", "Status", "Incident Number"], [["4711", "Approved", "12345"]], [2], []);
+        Assert.Equal(HeatImport.Changes, HeatImport.ReadAny([c]).Kind);
+    }
 }
 
 public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
@@ -200,14 +220,14 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
         await Flow.Entry(admin, rid, dict);
 
         var csv = new ByteArrayContent(Encoding.UTF8.GetBytes("ChangeNumber;Status;Subject\n47110;Requested;TLS\n"));
-        var r = await admin.PostAsync("/api/heat/import?name=changes.csv", csv);
+        var r = await admin.PostAsync("/api/heat/import?name=changes.csv&commit=true", csv);
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         var gate = (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/cockpit")).GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("id").GetString() == "heat");
         Assert.True(gate.GetProperty("active").GetBoolean());
         Assert.False(gate.GetProperty("ok").GetBoolean());
 
         csv = new ByteArrayContent(Encoding.UTF8.GetBytes("ChangeNumber;Status;Subject\n47110;Approved;TLS\n"));
-        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=changes.csv", csv)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=changes.csv&commit=true", csv)).StatusCode);
         gate = (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/cockpit")).GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("id").GetString() == "heat");
         Assert.True(gate.GetProperty("ok").GetBoolean(), gate.GetProperty("detail").GetString());
     }
@@ -221,7 +241,7 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
             "ChangeNumber;Status;Subject;Owner;Description;Technology\n" +
             "58801;Approved;Citrix VDA 2411;S. Brunner;VDA auf allen Servern ersetzen;Citrix\n" +
             "58802;Requested;Firewall;;;Netz\n"));
-        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=changes.csv", csv)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=changes.csv&commit=true", csv)).StatusCode);
 
         // Lesen dürfen alle Angemeldeten, auch ohne Administrator-Rolle.
         var leser = app.As("heat-leser", "Leser");
@@ -266,5 +286,43 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
         var extra = db.Query("SELECT status, extra FROM heat_changes WHERE number='58901'", r => (r.GetString(0), r.GetString(1))).Single();
         Assert.Equal("Approved", extra.Item1);
         Assert.Contains("Citrix", extra.Item2);
+    }
+
+    [Fact]
+    public async Task Mehrere_Changes_und_Incidents_an_ein_Release_haengen()
+    {
+        var admin = app.Admin();
+        var rid = await Flow.Release(admin, "Heat-Mehrere");
+        var changes = new ByteArrayContent(Encoding.UTF8.GetBytes("ChangeNumber;Status;Subject\n59101;Approved;Eins\n59102;Approved;Zwei\n"));
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=c.csv&commit=true", changes)).StatusCode);
+
+        var r = await admin.PostAsJsonAsync("/api/heat/changes/entries", new { releaseId = rid, numbers = new[] { "59101", "59102", "59199" } });
+        var j = await r.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, j.GetProperty("created").GetArrayLength());
+        Assert.Equal("59199", j.GetProperty("skipped").EnumerateArray().Single().GetProperty("number").GetString());
+        // Noch einmal: beide schon drin, nichts doppelt.
+        j = await (await admin.PostAsJsonAsync("/api/heat/changes/entries", new { releaseId = rid, numbers = new[] { "59101", "59102" } })).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(0, j.GetProperty("created").GetArrayLength());
+
+        // Incidents: Vorschau erkennt die Art, speichert aber nichts; erst commit speichert.
+        var inc = "IncidentNumber;Status;Subject;Service\n70001;Resolved;Login langsam;Citrix\n70002;Active;Drucker;Print\n";
+        var p = await (await admin.PostAsync("/api/heat/import?name=i.csv", new ByteArrayContent(Encoding.UTF8.GetBytes(inc)))).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Incidents", p.GetProperty("kind").GetString());
+        Assert.True(p.GetProperty("preview").GetBoolean());
+        Assert.Empty((await admin.GetFromJsonAsync<JsonElement>("/api/heat/incidents")).GetProperty("changes").EnumerateArray());
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=i.csv&commit=true", new ByteArrayContent(Encoding.UTF8.GetBytes(inc)))).StatusCode);
+        var incidents = await admin.GetFromJsonAsync<JsonElement>("/api/heat/incidents");
+        Assert.Equal(2, incidents.GetProperty("changes").GetArrayLength());
+
+        j = await (await admin.PostAsJsonAsync("/api/heat/incidents/entries", new { releaseId = rid, numbers = new[] { "70001", "70002" } })).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, j.GetProperty("created").GetArrayLength());
+        var entries = (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/entries")).EnumerateArray().ToList();
+        var e = entries.Single(x => x.GetProperty("reference").GetString() == "INC 70001");
+        Assert.Equal("Fehlerbehebung", e.GetProperty("category").GetString());
+        Assert.Equal("Login langsam", e.GetProperty("title").GetString());
+        // Incidents verändern den Stand der Changes nicht.
+        Assert.DoesNotContain((await admin.GetFromJsonAsync<JsonElement>("/api/heat/changes")).GetProperty("changes").EnumerateArray(), x => x.GetProperty("number").GetString() == "70001");
+        var used = (await admin.GetFromJsonAsync<JsonElement>("/api/heat/incidents")).GetProperty("changes").EnumerateArray().Single(x => x.GetProperty("number").GetString() == "70001");
+        Assert.Equal(rid, used.GetProperty("uses").EnumerateArray().Single().GetProperty("releaseId").GetInt64());
     }
 }
