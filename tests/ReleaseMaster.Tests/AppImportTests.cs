@@ -127,6 +127,16 @@ public sealed class AppImportTests : IDisposable
     }
 
     [Fact]
+    public void Zeile_mit_Fehler_setzt_die_Applikation_nicht_ausser_Betrieb()
+    {
+        AppImport.Commit(_db, Req(["Alt", "", "", "", "", "", ""], ["Beta", "", "", "", "", "", ""], ["Gamma", "", "", "", "", "", ""]), "rmeier");
+        var r = Req(["Gamma", "", "", "", "", "", ""], ["Beta", "", "", "", "ultra", "", ""]) with { RetireMissing = true };
+        Assert.Equal(["Alt"], AppImport.Preview(_db, r).Missing);
+        AppImport.Commit(_db, r, "rmeier");
+        Assert.Equal("Aktiv", Apps.All(_db).Single(a => a.Name == "Beta").F["status"]);
+    }
+
+    [Fact]
     public void Ohne_Namensspalte_wird_abgelehnt()
     {
         var r = Req(["x", "", "", "", "", "", ""]) with { Mapping = ["Weitere Angaben", "Version", "Verantwortlich", "Kunde", "Kritikalität", "Weitere Angaben", "Nicht übernehmen"] };

@@ -61,8 +61,11 @@ public static class AppApi
             Apps.Get(db, id) is { } a ? Results.Ok(Dto(a, Links(db)[id])) : Results.NotFound());
 
         // Export der angezeigten Liste (gleicher Filter wie die Seite) als Excel oder PDF. Darf, wer die Liste sieht.
-        app.MapGet("/api/apps/export", (string? format, string? q, string? customer, bool? retired, ClaimsPrincipal u, Db db) =>
+        app.MapGet("/api/apps/export", (string? format, string? q, string? customer, bool? retired, ClaimsPrincipal u, Db db, HttpContext ctx) =>
         {
+            // Der Abruf schreibt in den Audit-Trail. Eine fremde Seite darf ihn darum nicht auslösen (GET ist sonst vom CSRF-Schutz ausgenommen).
+            if (ctx.Request.Headers["Sec-Fetch-Site"].ToString() is { Length: > 0 } site && site is not ("same-origin" or "none"))
+                return Http.Fail(403, "Der Export kann nur aus Release Master heraus abgerufen werden.");
             var kind = (format ?? "").Trim().ToLowerInvariant();
             if (kind is not ("xlsx" or "pdf")) return Results.BadRequest("Format muss xlsx oder pdf sein.");
             var filter = new AppFilter(Cut(q ?? ""), Cut(customer ?? ""), retired ?? false);

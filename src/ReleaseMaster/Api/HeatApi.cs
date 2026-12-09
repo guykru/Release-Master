@@ -44,6 +44,9 @@ public static class HeatApi
             if (approved.Length == 0) return Http.Fail(400, "Mindestens ein Status muss als genehmigt gelten.");
             var key = input.ApiKey?.Trim() ?? "";
             if (key.Length > 500 || key.Any(char.IsControl)) return Http.Fail(400, "Der Schlüssel ist ungültig.");
+            // Der gespeicherte Schlüssel gehört zur gespeicherten Adresse und geht nie an eine andere.
+            if (key.Length == 0 && input.RemoveKey != true && cur.ApiKey is not null && host.Length > 0 && host != cur.Host)
+                return Http.Fail(400, HeatSettings.KeyAgain);
             var values = new Dictionary<string, string>
             {
                 [HeatSettings.KeyVariant] = variant, [HeatSettings.KeyHost] = host,
@@ -71,6 +74,7 @@ public static class HeatApi
             var host = (input.Host ?? cur.Host).Trim().TrimEnd('.').ToLowerInvariant();
             if (host.Length == 0) return Http.Fail(400, "Bitte zuerst die Adresse eingeben.");
             if (HeatSettings.HostProblem(variant, host) is { } problem) return Http.Fail(400, problem);
+            if (string.IsNullOrWhiteSpace(input.ApiKey) && cur.ApiKey is not null && host != cur.Host) return Http.Fail(400, HeatSettings.KeyAgain);
             var key = string.IsNullOrWhiteSpace(input.ApiKey) ? cur.ApiKey : input.ApiKey.Trim();
             if (key is null) return Http.Fail(400, "Bitte zuerst den API-Schlüssel eingeben.");
             if (key.Length > 500 || key.Any(char.IsControl)) return Http.Fail(400, "Der Schlüssel ist ungültig.");
@@ -111,6 +115,9 @@ public static class HeatApi
             catch (BadHttpRequestException) { return Http.Fail(400, "Die Datei ist grösser als 20 MB."); }
             if (ms.Length == 0) return Http.Fail(400, "Die Datei ist leer.");
             ms.Position = 0;
+            // Prüfwert der Datei im Audit-Trail: belegt später, welche Datei über das Gate entschieden hat.
+            var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(ms)).ToLowerInvariant();
+            ms.Position = 0;
             var file = Path.GetFileName(name);
             List<HeatChange> changes;
             var info = new HeatReadInfo();
@@ -124,13 +131,13 @@ public static class HeatApi
             {
                 var added = HeatStore.SaveIncidents(db, changes);
                 var goneI = HeatStore.RemoveMissing(db, true, changes);
-                db.Write(tx => { tx.Audit(u.Login(), "Heat-Incidents importiert", $"{file}: {changes.Count} Incidents, {added} neu"
+                db.Write(tx => { tx.Audit(u.Login(), "Heat-Incidents importiert", $"{file} (SHA-256 {sha}): {changes.Count} Incidents, {added} neu"
                     + (goneI.Length > 0 ? $", {goneI.Length} nicht mehr in der Datei und ohne Eintrag entfernt ({string.Join(", ", goneI.Take(20))})" : "")); return 0; });
                 return Results.Ok(new { kind, count = changes.Count, changed = added, removed = goneI.Length });
             }
             var changed = HeatStore.Save(db, changes, "Export", u.Login(), $"{changes.Count} Changes aus {file}");
             var gone = HeatStore.RemoveMissing(db, false, changes);
-            db.Write(tx => { tx.Audit(u.Login(), "Heat-Export importiert", $"{file}: {changes.Count} Changes, {changed} mit neuem Status"
+            db.Write(tx => { tx.Audit(u.Login(), "Heat-Export importiert", $"{file} (SHA-256 {sha}): {changes.Count} Changes, {changed} mit neuem Status"
                 + (gone.Length > 0 ? $", {gone.Length} nicht mehr in der Datei und ohne Eintrag entfernt ({string.Join(", ", gone.Take(20))})" : "")); return 0; });
             return Results.Ok(new { kind, count = changes.Count, changed, removed = gone.Length });
         }).RequireAuthorization(Roles.Admin);

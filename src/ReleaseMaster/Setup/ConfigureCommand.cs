@@ -161,6 +161,9 @@ public static class ConfigureCommand
         var restored = false;
         var overlay = AppConfig.OverlayIn(dataDir);
         if (File.Exists(overlay + ".bak")) { File.Move(overlay + ".bak", overlay, overwrite: true); restored = true; }
+        // Nur eine Sicherungskopie des Setups zurückholen. Eine vom Dienst untergeschobene Datei würde sonst zu config.json
+        // und beim nächsten Setup als «vom Setup» gelten (Update-Schlüssel).
+        if (File.Exists(path + ".bak") && !AppConfig.IsFromSetup(path + ".bak")) File.Delete(path + ".bak");
         if (File.Exists(path + ".bak")) { File.Move(path + ".bak", path, overwrite: true); restored = true; }
         else if (File.Exists(path + ".new")) { File.Delete(path); restored = true; }
         File.Delete(path + ".new");

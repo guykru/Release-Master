@@ -40,6 +40,8 @@ public sealed record HeatSettings(string Variant, string Host, string? ApiKey, b
             ParseStatuses(v.GetValueOrDefault(KeyApproved) ?? DefaultApproved));
     }
 
+    public const string KeyAgain = "Die Adresse ist neu. Bitte den API-Schlüssel noch einmal eingeben: der gespeicherte Schlüssel wird nur an die bisherige Adresse gesendet.";
+
     public static string[] ParseStatuses(string s) =>
         s.Split((char[])[',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
@@ -191,14 +193,23 @@ public sealed record HeatState(bool Active, IReadOnlyDictionary<string, string> 
     {
         var settings = db.Query("SELECT key, value FROM settings WHERE key IN ('Heat:Url','Heat:ApiKey','Heat:ApprovedStatuses')", r => (r.GetString(0), r.GetString(1)))
             .ToDictionary(x => x.Item1, x => x.Item2);
-        var rows = db.Query("SELECT number, status, source FROM heat_changes", r => (r.GetString(0), r.GetString(1), r.GetString(2)));
+        var rows = db.Query("SELECT number, status, source, fetched_at FROM heat_changes", r => (r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)));
         var hasApi = settings.GetValueOrDefault("Heat:Url", "").Length > 0 && settings.GetValueOrDefault("Heat:ApiKey", "").Length > 0;
         var last = db.Query("SELECT ts, source FROM heat_runs WHERE ok=1 ORDER BY id DESC LIMIT 1", r => (r.GetString(0), r.GetString(1))).FirstOrDefault();
         DateTime? at = last.Item1 is { } ts && DateTime.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var d) ? d : null;
         return new HeatState(hasApi || rows.Count > 0, rows.ToDictionary(x => x.Item1, x => x.Item2),
             HeatSettings.ParseStatuses(settings.GetValueOrDefault("Heat:ApprovedStatuses") ?? HeatSettings.DefaultApproved),
-            at, last.Item2 ?? "");
+            at, last.Item2 ?? "")
+        {
+            FetchedAt = rows.Where(x => DateTime.TryParse(x.Item4, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
+                .ToDictionary(x => x.Item1, x => DateTime.Parse(x.Item4, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)),
+        };
     }
+
+    /// <summary>Wann jeder Change zuletzt gelesen wurde. Ein Abgleich oder Import, der einen Change nicht enthält, macht ihn nicht frisch.</summary>
+    public IReadOnlyDictionary<string, DateTime> FetchedAt { get; init; } = new Dictionary<string, DateTime>();
+
+    public bool IsStale(string number, DateTime now) => FetchedAt.TryGetValue(number, out var at) && now - at > MaxAge;
 
     public static readonly HeatState Off = new(false, new Dictionary<string, string>(), [], null, "");
 
@@ -221,7 +232,8 @@ public static class HeatStore
                 var extra = c.Extra is null ? "" : JsonSerializer.Serialize(c.Extra);
                 tx.Exec("""
                     INSERT INTO heat_changes(number, status, subject, source, fetched_at, extra) VALUES($a,$b,$c,$d,$e,CASE WHEN $f='' THEN '{}' ELSE $f END)
-                    ON CONFLICT(number) DO UPDATE SET status=excluded.status, subject=excluded.subject, source=excluded.source, fetched_at=excluded.fetched_at,
+                    ON CONFLICT(number) DO UPDATE SET status=excluded.status, subject=excluded.subject, fetched_at=excluded.fetched_at,
+                      source=CASE WHEN heat_changes.source='Heat' AND excluded.source='Export' THEN 'Heat' ELSE excluded.source END,
                       extra=CASE WHEN $f='' THEN heat_changes.extra ELSE excluded.extra END
                     """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, source, now, extra);
                 if (old != c.Status)

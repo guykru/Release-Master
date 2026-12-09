@@ -562,13 +562,16 @@ jobs:
           pattern: ReleaseMaster-*
           merge-multiple: true
 
+      # Bauen ohne den Schlüssel: Build-Schritte fremder Pakete (NuGet, MSBuild) sehen ihn so nie.
+      - name: Signierprogramm bauen
+        run: dotnet build src/ReleaseMaster -c Release -o signer
+
       - name: Setups signieren
         env:
           RM_UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           test -n "$RM_UPDATE_SIGNING_KEY" || { echo "Secret UPDATE_SIGNING_KEY fehlt: ohne Signatur kein Release (siehe docs/UPDATES.md)."; exit 1; }
           VERSION="${GITHUB_REF_NAME#v}"
-          dotnet build src/ReleaseMaster -c Release -o signer
           for f in dist/ReleaseMaster-$VERSION.msi dist/ReleaseMaster-$VERSION-osx-arm64.pkg dist/ReleaseMaster-$VERSION-osx-x64.pkg; do
             test -f "$f" || { echo "Fehlt: $f"; ls dist; exit 1; }
             dotnet signer/ReleaseMaster.dll sign-update "$f" "$VERSION"

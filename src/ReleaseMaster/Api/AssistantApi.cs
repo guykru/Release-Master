@@ -37,7 +37,7 @@ public static class AssistantApi
             {
                 var text = await a.Suggest(e, input.Audience, me.Id, ct);
                 // Wer wann über welchen Anbieter einen Vorschlag geholt hat. Ohne Inhalt und ohne Schlüssel.
-                if (!a.Local) db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt", $"Eintrag {id}, {a.Provider}, {a.Model}"); return 0; });
+                db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt", $"Eintrag {id}, {a.Provider}, {a.Model}"); return 0; });
                 return Results.Ok(new { text });
             }
             catch (AssistantException x) { return Http.Fail(503, x.Message); }
@@ -94,7 +94,7 @@ public static class AssistantApi
             try
             {
                 var hints = ImportAssist.ParseColumns(await a.Complete(system, user, me.Id, 4000, ct), header.Length);
-                if (!a.Local) db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt",
+                db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt",
                     $"Import, Spalten zuordnen: {header.Length} Spalten, {(samples.Count > 0 ? samples.Count + " Beispielzeilen maskiert" : "ohne Beispielzeilen")}, {a.Provider}, {a.Model}"); return 0; });
                 return Results.Ok(new { hints });
             }
@@ -126,7 +126,7 @@ public static class AssistantApi
             try
             {
                 var hints = ImportAssist.ParseClean(await a.Complete(system, user, me.Id, 8000, ct), ask, mapping);
-                if (!a.Local) db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt",
+                db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt",
                     $"Import, Daten bereinigen: {ask.Names.Count} Namen, {ask.Known.Count} erfasste Namen, {ask.Criticality.Count + ask.Status.Count} unbekannte Werte, {a.Provider}, {a.Model}"); return 0; });
                 return Results.Ok(new { hints });
             }

@@ -68,7 +68,9 @@ public static class Gates
         var noTicket = entries.Where(e => HeatSettings.Numbers(e.Reference).Length == 0).ToList();
         var unknown = entries.SelectMany(e => HeatSettings.Numbers(e.Reference)).Where(n => !h.Status.ContainsKey(n)).Distinct().ToList();
         var open = entries.SelectMany(e => HeatSettings.Numbers(e.Reference)).Where(n => h.Status.ContainsKey(n) && !h.IsApproved(n)).Distinct().ToList();
+        var stale = entries.SelectMany(e => HeatSettings.Numbers(e.Reference)).Where(n => h.IsApproved(n) && h.IsStale(n, now)).Distinct().ToList();
         var problems = new List<string>();
+        if (stale.Count > 0) problems.Add("Stand älter als 24 Stunden: " + string.Join(", ", stale.Take(5)));
         if (noTicket.Count > 0) problems.Add("ohne Ticketnummer: " + string.Join(", ", noTicket.Select(T).Take(3)));
         if (unknown.Count > 0) problems.Add("nicht in Heat gefunden: " + string.Join(", ", unknown.Take(5)));
         if (open.Count > 0) problems.Add("nicht genehmigt: " + string.Join(", ", open.Take(5).Select(n => $"{n} ({h.Status[n]})")));

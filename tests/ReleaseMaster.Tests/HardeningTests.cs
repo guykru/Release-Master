@@ -112,6 +112,18 @@ public sealed class HardeningFileTests
     }
 
     [Fact]
+    public void Immer_derselbe_verbundene_Bereich_wird_abgelehnt()
+    {
+        // Überlappende Bereiche lassen die Zahl der Zellen nicht wachsen, kosten aber jedes Mal eine Million Schreibvorgänge.
+        var merges = new StringBuilder("<mergeCells>");
+        for (var i = 0; i < 2000; i++) merges.Append("<mergeCell ref=\"A1:GS5001\"/>");
+        var file = Sheet("<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>", merges + "</mergeCells>");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Throws<ImportException>(() => TableReader.Read("a.xlsx", new MemoryStream(file)));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"dauerte {watch.Elapsed}");
+    }
+
+    [Fact]
     public void Zip_Bombe_wird_abgebrochen_statt_entpackt()
     {
         // 200 MB Leerzeichen in einem Blatt: gepackt wenige hundert Kilobyte.

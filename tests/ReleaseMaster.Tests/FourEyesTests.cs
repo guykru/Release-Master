@@ -121,6 +121,16 @@ public sealed class FourEyesTests(AppFactory app) : IClassFixture<AppFactory>
     }
 
     [Fact]
+    public async Task Zweite_Freigabe_ohne_Aenderung_erzeugt_keine_weitere_Fassung()
+    {
+        var (rid, approver) = await Flow.SealedRelease(app, "Doppelklick");
+        var again = await approver.PostAsJsonAsync($"/api/releases/{rid}/approve", new { });
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        var release = await app.Admin().GetFromJsonAsync<JsonElement>($"/api/releases/{rid}");
+        Assert.Equal(1, release.GetProperty("seals").GetArrayLength());
+    }
+
+    [Fact]
     public async Task Empfaengerlink_laeuft_nach_90_Tagen_ab()
     {
         var (rid, approver) = await Flow.SealedRelease(app, "Alter Link");
