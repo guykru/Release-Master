@@ -235,6 +235,21 @@ public static class HeatStore
         });
     }
 
+    /// <summary>Nach einem Export-Import: entfernt aus dem Export stammende Tickets, die nicht mehr in der Datei stehen und
+    /// in keinem Eintrag vorkommen. So bleiben keine falsch gelesenen oder veralteten Zeilen liegen. Changes aus dem
+    /// API-Abgleich bleiben unberührt. Gibt die entfernten Nummern zurück.</summary>
+    public static string[] RemoveMissing(Db db, bool incidents, IReadOnlyCollection<HeatChange> keep) => db.Write(tx =>
+    {
+        var table = incidents ? "heat_incidents" : "heat_changes";
+        var refs = tx.Read("SELECT reference FROM entries WHERE reference<>''", r => r.GetString(0))
+            .SelectMany(r => incidents ? HeatSettings.IncidentNumbers(r) : HeatSettings.Numbers(r)).ToHashSet();
+        var keepSet = keep.Select(c => c.Number).ToHashSet();
+        var gone = tx.Read($"SELECT number FROM {table}" + (incidents ? "" : " WHERE source='Export'"), r => r.GetString(0))
+            .Where(n => !keepSet.Contains(n) && !refs.Contains(n)).ToArray();
+        foreach (var n in gone) tx.Exec($"DELETE FROM {table} WHERE number=$a", n);
+        return gone;
+    });
+
     /// <summary>Speichert Incidents aus einem Export. Sie zählen nicht für das Gate und schreiben darum keinen Abgleich-Lauf.</summary>
     public static int SaveIncidents(Db db, IReadOnlyCollection<HeatChange> incidents)
     {

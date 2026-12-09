@@ -2205,8 +2205,9 @@ async function heatSection() {
             h('button', { type: 'button', class: 'btn p', text: p.count + ' ' + KL[p.kind] + ' importieren', onclick: async (ev) => {
               ev.target.disabled = true;
               try { const x = await api('/api/heat/import?commit=true&kind=' + p.kind + '&name=' + encodeURIComponent(f.name), 'POST', undefined, f);
-                toast(x.kind === 'Incidents' ? x.count + ' Incidents übernommen, ' + x.changed + ' neu. Zu sehen unter Bibliothek › Heat › Incidents.'
-                  : x.count + ' Changes übernommen, ' + x.changed + ' mit neuem Status. Zu sehen unter Bibliothek › Heat.'); show(); }
+                const rm = x.removed ? ' ' + x.removed + ' nicht mehr in der Datei, entfernt.' : '';
+                toast(x.kind === 'Incidents' ? x.count + ' Incidents übernommen, ' + x.changed + ' neu.' + rm + ' Zu sehen unter Bibliothek › Heat › Incidents.'
+                  : x.count + ' Changes übernommen, ' + x.changed + ' mit neuem Status.' + rm + ' Zu sehen unter Bibliothek › Heat.'); show(); }
               catch (e) { ev.target.disabled = false; fail(e); } } }))));
       } catch (e) { out.replaceChildren(); fail(e); }
     };
