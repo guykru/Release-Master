@@ -399,11 +399,12 @@ async function board(rid, openId) {
       h('div', { class: 'meta' }, h('span', { class: 'row' }, h('span', { class: 'dot d-' + e.risk, 'aria-hidden': 'true' }), 'Risiko ' + e.risk),
         h('span', { class: 'bar', title: 'Vollständig ' + (4 - e.gaps.length) + ' von 4' }, h('span', { style: null, class: 'fill w' + (4 - e.gaps.length) })),
         h('span', { text: (4 - e.gaps.length) + '/4' }), e.comments ? h('span', { text: e.comments + ' Kommentare' }) : null),
-      e.gaps.length ? h('div', { class: 'gap', text: 'Fehlt: ' + e.gaps.join(', ') }) : null,
+      e.gaps.length ? h('div', { class: 'gap', text: 'Fehlt: ' + e.gaps.join(', ') + (i === 1 ? ' · so lange kann nicht freigegeben werden.' : '') }) : null,
+      i === 1 && !e.gaps.length && !(can('Prüfer') || can('Freigeber')) ? h('div', { class: 'gap', text: 'Freigeben dürfen Personen mit der Rolle Prüfer oder Freigeber.' }) : null,
       e.lockedBy ? h('div', { class: 'lockinfo', text: e.lockedBy + ' bearbeitet diesen Eintrag gerade.' }) : null,
       h('div', { class: 'row' },
         i > 0 ? h('button', { type: 'button', class: 'btn s', text: 'Zurück', onclick: () => move(e, STATUSES[i - 1]) }) : null,
-        i < 2 ? h('button', { type: 'button', class: 'btn s', text: i === 0 ? 'Zur Prüfung' : 'Freigeben', disabled: i === 1 && e.gaps.length > 0,
+        i < 2 ? h('button', { type: 'button', class: 'btn s', text: i === 0 ? 'Zur Prüfung' : 'Freigeben', disabled: i === 1 && (e.gaps.length > 0 || !(can('Prüfer') || can('Freigeber'))),
           title: i === 1 && e.gaps.length ? 'Erst vollständig, dann freigeben' : '', onclick: () => move(e, STATUSES[i + 1]) }) : null,
         can('Autor') ? h('span', { class: 'grow' }) : null,
         can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Entfernen', 'aria-label': 'Eintrag «' + (e.title || '(ohne Titel)') + '» entfernen', onclick: () => remove(e) }) : null));
@@ -677,7 +678,7 @@ async function cockpitPage(rid) {
   if (r.status === 'Freigegeben') why = 'Go ist erteilt und die Fassung versiegelt.';
   else if (!can('Freigeber')) why = 'Go erteilen dürfen Personen mit der Rolle Freigeber.';
   else if (isAuthor && detail.authorRule === 'Streng') why = 'Sie haben an diesem Release mitgeschrieben. Das Go muss eine andere Person erteilen.';
-  else if (openGates.length) why = 'Noch ' + openGates.length + (openGates.length === 1 ? ' offenes Gate.' : ' offene Gates.');
+  else if (openGates.length) why = 'Go nicht möglich: ' + openGates.map(g => g.title + (g.detail ? ' (' + g.detail + ')' : '')).join('; ') + '.';
   const days = r.planned ? Math.round((new Date(r.planned + 'T00:00:00') - new Date(new Date().toDateString())) / 86400000) : null;
   const msg = h('div');
   const authorReason = isAuthor && detail.authorRule !== 'Streng' && r.status !== 'Freigegeben'
@@ -720,6 +721,7 @@ async function cockpitPage(rid) {
       canWork() && r.status === 'Freigegeben' ? link('#/verteilen/' + rid, 'Jetzt verteilen', true) : null,
       r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go', onclick: () => { nogoForm.hidden = !nogoForm.hidden; reason.focus(); } }) : null,
       r.status !== 'Freigegeben' ? h('button', { type: 'button', class: 'btn go', text: 'Go erteilen und versiegeln', disabled: !!why, title: why, onclick: go }) : null),
+    r.status !== 'Freigegeben' && why ? h('div', { class: 'gap', role: 'status', text: why }) : null,
     h('p', { class: 'phaseline', 'aria-label': 'Ablauf des Release' }, 'Phase ', h('strong', { text: c.stage }), ' (' + (stageIdx + 1) + ' von ' + c.stages.length + ': ',
       ...c.stages.flatMap((s, i) => [i ? ' › ' : '', i === stageIdx ? h('strong', { text: s }) : s]), ')'),
     c.nogo ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'No-Go: ' }), c.nogo) : null,
@@ -1131,8 +1133,8 @@ async function checkPage(rid) {
   if (!can('Freigeber')) why = 'Freigeben dürfen nur Personen mit der Rolle Freigeber.';
   else if (isAuthor && data.authorRule === 'Streng') why = 'Sie haben an diesem Release mitgeschrieben. Freigeben muss eine andere Person.';
   else if (!es.length) why = 'Das Release hat noch keine Einträge.';
-  else if (open) why = 'Noch ' + open + ' offene Punkte.';
-  else if (notApproved) why = 'Noch ' + notApproved + ' Einträge nicht auf dem Board freigegeben.';
+  else if (open) why = 'Es fehlt noch: ' + es.filter(e => e.gaps.length).map(e => (e.title || '(ohne Titel)') + ' (' + e.gaps.join(', ') + ')').join('; ') + '.';
+  else if (notApproved) why = 'Auf dem Board noch nicht freigegeben: ' + es.filter(e => e.status !== 'Freigegeben').map(e => (e.title || '(ohne Titel)') + ' (' + e.status + ')').join('; ') + '.';
   const cell = (ok, t) => h('td', null, pill(ok ? t : 'Fehlt', ok ? 'ok' : 'bad'));
   const exception = isAuthor && data.authorRule !== 'Streng';
   const reasonBox = exception ? h('textarea', { rows: 2, placeholder: 'Warum geben Sie als Mitautor selbst frei? Mindestens 10 Zeichen.' }) : null;
