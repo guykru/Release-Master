@@ -334,8 +334,18 @@ public sealed class Db(string path, bool pooling = true)
             CREATE INDEX IF NOT EXISTS inventory_snapshots_customer ON inventory_snapshots(customer, read_at);
             CREATE TABLE IF NOT EXISTS release_checks(
               id INTEGER PRIMARY KEY AUTOINCREMENT, release_id INTEGER NOT NULL REFERENCES releases(id), ts TEXT NOT NULL,
-              user TEXT NOT NULL, content TEXT NOT NULL, hash TEXT NOT NULL);
+              user TEXT NOT NULL, content TEXT NOT NULL, hash TEXT NOT NULL, prev_hash TEXT NOT NULL DEFAULT '');
             CREATE INDEX IF NOT EXISTS release_checks_release ON release_checks(release_id);
+            CREATE TRIGGER IF NOT EXISTS release_checks_no_update BEFORE UPDATE ON release_checks
+              BEGIN SELECT RAISE(ABORT, 'Versiegelte Soll/Ist-Nachweise sind unveränderlich'); END;
+            CREATE TRIGGER IF NOT EXISTS release_checks_no_delete BEFORE DELETE ON release_checks
+              BEGIN SELECT RAISE(ABORT, 'Versiegelte Soll/Ist-Nachweise sind unveränderlich'); END;
+            -- Logo, wie es beim Versiegeln galt: das PDF einer versiegelten Fassung bleibt so gleich.
+            CREATE TABLE IF NOT EXISTS seal_logos(seal_id INTEGER PRIMARY KEY REFERENCES seals(id), logo TEXT NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS seal_logos_no_update BEFORE UPDATE ON seal_logos
+              BEGIN SELECT RAISE(ABORT, 'Versiegelte Fassungen sind unveränderlich'); END;
+            CREATE TRIGGER IF NOT EXISTS seal_logos_no_delete BEFORE DELETE ON seal_logos
+              BEGIN SELECT RAISE(ABORT, 'Versiegelte Fassungen sind unveränderlich'); END;
             """);
         void Col(string table, string col, string def)
         {

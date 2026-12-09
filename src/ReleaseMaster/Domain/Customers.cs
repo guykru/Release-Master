@@ -100,6 +100,7 @@ public static class Customers
     /// Gibt die Bytes oder eine Fehlermeldung zurück.</summary>
     public static (byte[]? Bytes, string? Error) ParseLogo(string dataUrl)
     {
+        if (dataUrl.Length > MaxLogoBytes * 4 / 3 + 64) return (null, $"Das Logo ist grösser als {MaxLogoBytes / 1024} KB.");
         var m = Regex.Match(dataUrl, @"^data:image/(png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$");
         if (!m.Success) return (null, "Das Logo muss ein PNG- oder JPEG-Bild sein.");
         byte[] b;
@@ -111,10 +112,39 @@ public static class Customers
         {
             var colorType = b[25];
             if (colorType is 4 or 6) return (null, "Das PNG hat einen transparenten Hintergrund. Für das PDF/A bitte ein PNG mit weissem Hintergrund oder ein JPEG verwenden.");
-            if (System.Text.Encoding.ASCII.GetString(b).Contains("tRNS")) return (null, "Das PNG hat transparente Stellen. Für das PDF/A bitte ein PNG mit weissem Hintergrund oder ein JPEG verwenden.");
+            if (HasChunk(b, "tRNS")) return (null, "Das PNG hat transparente Stellen. Für das PDF/A bitte ein PNG mit weissem Hintergrund oder ein JPEG verwenden.");
             return (b, null);
         }
         return (null, "Das Logo muss ein PNG- oder JPEG-Bild sein.");
+    }
+
+    /// <summary>Geht die PNG-Blöcke durch (nicht den ganzen Inhalt, der komprimiert ist).</summary>
+    static bool HasChunk(byte[] b, string type)
+    {
+        var pos = 8;
+        while (pos + 8 <= b.Length)
+        {
+            var len = (long)b[pos] << 24 | (long)b[pos + 1] << 16 | (long)b[pos + 2] << 8 | b[pos + 3];
+            var t = System.Text.Encoding.ASCII.GetString(b, pos + 4, 4);
+            if (t == type) return true;
+            if (t == "IEND") return false;
+            pos += (int)Math.Min(len + 12, int.MaxValue - pos);
+        }
+        return false;
+    }
+
+    /// <summary>Hält das aktuelle Logo des Kunden zur versiegelten Fassung fest.</summary>
+    public static void KeepLogo(Db.Tx tx, long sealId, string customer)
+    {
+        var s = tx.Read("SELECT logo FROM customers WHERE name=$a", r => r.GetString(0), customer.Trim()).FirstOrDefault();
+        if (!string.IsNullOrEmpty(s)) tx.Exec("INSERT OR IGNORE INTO seal_logos(seal_id, logo) VALUES($a,$b)", sealId, s);
+    }
+
+    /// <summary>Logo, wie es beim Versiegeln galt (null: ohne Logo versiegelt).</summary>
+    public static byte[]? SealLogo(Db db, long sealId)
+    {
+        var s = db.Query("SELECT logo FROM seal_logos WHERE seal_id=$a", r => r.GetString(0), sealId).FirstOrDefault();
+        return string.IsNullOrEmpty(s) ? null : ParseLogo(s).Bytes;
     }
 
     public static byte[]? Logo(Db db, string customer)

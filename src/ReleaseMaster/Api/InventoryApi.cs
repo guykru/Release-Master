@@ -31,10 +31,12 @@ public static class InventoryApi
                 var cust = !string.IsNullOrWhiteSpace(customer) ? customer.Trim() : release?.customer ?? "";
                 var result = Compute(db, inv, cust);
                 // Stand des Servers merken (gleiche Datei nur einmal): Grundlage für Autopilot und Soll/Ist nach dem Go-Live.
-                if (cust.Length > 0)
+                // Nur für Kunden, die es gibt (Kartei, Releases oder Applikationen), damit freie Namen keine Daten anhäufen.
+                Customers.Sync(db);
+                if (cust.Length > 0 && cust.Length <= Limits.Name && Customers.Find(db, cust) is not null)
                 {
                     var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(ms.ToArray()));
-                    db.Write(tx => { Customers.Ensure(tx, cust); return Autopilot.SaveSnapshot(tx, cust, inv, Path.GetFileName(name ?? "inventar.json"), sha, u.Login()); });
+                    db.Write(tx => { return Autopilot.SaveSnapshot(tx, cust, inv, Path.GetFileName(name ?? "inventar.json"), sha, u.Login()); });
                 }
                 return Results.Ok(new
                 {

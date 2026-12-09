@@ -145,6 +145,7 @@ public static class ReleaseApi
                 var hash = Seal.Hash(prev, content);
                 var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
                     id, version, ts, user, content, hash, prev);
+                Customers.KeepLogo(tx, sid, r.Customer);
                 tx.Exec("UPDATE releases SET status=$a, version=$b, nogo_reason='' WHERE id=$c", Statuses.Approved, version, id);
                 if (exception is not null) tx.Audit(user, "Vier-Augen-Ausnahme", $"Release #{id} {version}: {exception}");
                 var noCab = entries.Where(e => e.CabExempt).ToArray();
@@ -168,6 +169,8 @@ public static class ReleaseApi
                 if (r.Status == Statuses.Approved) return Http.Fail(409, "Dieses Release ist bereits veröffentlicht. Eine neue Fassung entsteht erst nach einer Änderung.");
                 var entries = Entries(db, id);
                 if (entries.Count == 0) return Http.Fail(409, "Ein Release ohne Einträge kann nicht veröffentlicht werden.");
+                if (entries.Count(e => e.Unconfirmed) is > 0 and var open)
+                    return Http.Fail(409, $"{open} Vorschläge des Autopiloten sind noch nicht von einer Person bestätigt.");
                 var gaps = entries.Where(e => Workflow.Gaps(e).Length > 0)
                     .Select(e => $"«{(e.Title.Length > 0 ? e.Title : "ohne Titel")}»: {string.Join(", ", Workflow.Gaps(e))} fehlt").ToArray();
                 if (gaps.Length > 0) return Http.Fail(409, "Noch nicht vollständig: " + string.Join("; ", gaps));
@@ -181,6 +184,7 @@ public static class ReleaseApi
                 var hash = Seal.Hash(prev, content);
                 var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
                     id, version, ts, user, content, hash, prev);
+                Customers.KeepLogo(tx, sid, r.Customer);
                 tx.Exec("UPDATE releases SET status=$a, version=$b, nogo_reason='' WHERE id=$c", Statuses.Approved, version, id);
                 tx.Audit(user, "Release veröffentlicht (einfacher Modus)", $"Release #{id} {version}, Fassung #{sid}, Prüfwert {hash}");
                 return Results.Ok(new { id = sid, version, hash });
@@ -225,7 +229,7 @@ public static class ReleaseApi
             var s = db.Query("SELECT content, hash, version FROM seals WHERE id=$a", x => (Content: x.GetString(0), Hash: x.GetString(1), Version: x.GetString(2)), id).FirstOrDefault();
             if (s.Content is null) return Results.NotFound();
             var sealedRel = Seal.Parse(s.Content);
-            return PdfFile(sealedRel, s.Hash, s.Version, fassung, false, Customers.Logo(db, sealedRel.Customer));
+            return PdfFile(sealedRel, s.Hash, s.Version, fassung, false, Customers.SealLogo(db, id));
         });
 
         // PDF eines Release, jederzeit: die zuletzt veröffentlichte Fassung, sonst ein Entwurf mit Wasserzeichen.
@@ -233,7 +237,8 @@ public static class ReleaseApi
         {
             var n = Notes(db, id);
             if (n is null) return Results.NotFound();
-            return PdfFile(n.Value.Release, n.Value.Hash, n.Value.Release.Version, fassung, n.Value.Draft, Customers.Logo(db, n.Value.Release.Customer));
+            return PdfFile(n.Value.Release, n.Value.Hash, n.Value.Release.Version, fassung, n.Value.Draft,
+                n.Value.SealId is { } sid && !n.Value.Draft ? Customers.SealLogo(db, sid) : Customers.Logo(db, n.Value.Release.Customer));
         });
 
         // Daten für die Ansicht «Fertige Release Notes».

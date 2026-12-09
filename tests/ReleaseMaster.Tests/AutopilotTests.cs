@@ -250,10 +250,19 @@ public sealed class AutopilotTests : IDisposable
         var body = new
         {
             category = "Fehlerbehebung", title = e.GetProperty("title").GetString(), description = "Druckdienst gewartet.", impact = "Druckdienst",
-            reference = "CHG 80001", owner = "P. Muster", testEvidence = "Testdruck ok", rollback = "Getestet", rev = e.GetProperty("rev").GetInt64(),
+            reference = "CHG 80001", owner = "P. Muster", testEvidence = "Testdruck ok", rollback = "Getestet", rev = e.GetProperty("rev").GetInt64(), confirm = false,
         };
         (await admin.PutAsJsonAsync($"/api/entries/{eid}", body)).EnsureSuccessStatusCode();
+        // Speichern ohne ausdrückliche Bestätigung (z. B. nur Zielgruppen-Text im Board) bestätigt nicht.
         var stack = await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/confirm");
+        Assert.Equal(1, stack.GetProperty("cards").GetArrayLength());
+        // Unbestätigte Vorschläge lassen sich nicht freigeben (sonst wäre die Vier-Augen-Regel umgangen).
+        (await admin.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" })).EnsureSuccessStatusCode();
+        var pruefer = _app.As("pruefer", "Prüfer");
+        Assert.Equal(HttpStatusCode.Conflict, (await pruefer.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).StatusCode);
+        e = await admin.GetFromJsonAsync<JsonElement>($"/api/entries/{eid}");
+        (await admin.PutAsJsonAsync($"/api/entries/{eid}", body with { rev = e.GetProperty("rev").GetInt64(), confirm = true })).EnsureSuccessStatusCode();
+        stack = await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/confirm");
         Assert.Equal(0, stack.GetProperty("cards").GetArrayLength());
     }
 
@@ -306,6 +315,21 @@ public sealed class AutopilotTests : IDisposable
         // Nächster Termin im Februar.
         Assert.Equal("2027-02-18", Assert.Single(Autopilot.RunRhythms(Db, new DateOnly(2027, 1, 30))).Planned);
     }
+
+    [Fact]
+    public async Task Rhythmus_mit_langem_Vorlauf_legt_alle_Termine_an()
+    {
+        var admin = _app.Admin();
+        var id = await Flow.Id(await admin.PostAsJsonAsync("/api/customers", new { name = "Vorlauf AG" }));
+        (await admin.PutAsJsonAsync($"/api/customers/{id}", new { rhythmNth = 1, rhythmWeekday = 1, rhythmLead = 70 })).EnsureSuccessStatusCode();
+        var runs = Autopilot.RunRhythms(Db, new DateOnly(2027, 1, 1));
+        Assert.Equal(["2027-01-04", "2027-02-01", "2027-03-01"], runs.Select(r => r.Planned).ToArray());
+    }
+
+    [Theory]
+    [InlineData("/Date(999999999999)/")]
+    [InlineData("kein Datum")]
+    public void Unsinniges_Datum_ergibt_kein_Datum(string value) => Assert.Null(Autopilot.ParseDate(value));
 
     // ---------- Soll/Ist ----------
 

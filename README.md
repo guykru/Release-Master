@@ -71,8 +71,8 @@ und läuft on-premise.
 | **Kundenkartei** | Bibliothek › Kunden: pro Kunde Kurzname, Namen in Heat, Kontakte und Empfänger, eigene Freeze-Fenster, Release-Rhythmus, Logo für das PDF, Applikationen, Prüfer-Links und Inventar. Bestehende Kunden aus Releases, Applikationsliste und Prüfer-Links übernimmt die App beim Update selbst; der Kundenname bleibt überall gültig. Ein neues Release bekommt Kontakte und Vorankündigung aus der Kartei. |
 | **Release-Rhythmus** | Pro Kunde z. B. «jeden 3. Donnerstag, Anlage 21 Tage vorher». Die App legt jeden Termin genau einmal selbst an, mit «Immer dabei»-Applikationen, Kontakten und Autopilot-Entwurf. |
 | **Release-Autopilot** | Stellt den Entwurf selbst zusammen: vom CAB genehmigte Heat-Changes im Zeitfenster seit dem letzten Release des Kunden, Applikationen «Immer dabei» ohne Eintrag, neue Updates und Versionen aus dem Server-Inventar, gelöste Incidents. Zeigt auch, was er bewusst weggelassen hat (nicht genehmigt, ohne Datum, anderer Kunde). Testnachweis und Rollback übernimmt er nie aus früheren Releases. |
-| **Nur bestätigen** | Vorschläge des Autopiloten kommen als Stapel: Enter bestätigt, E bearbeitet, S überspringt. Ein eigenes Gate hält das Go zurück, bis jeder Vorschlag von einer Person bestätigt ist; die bestätigende Person wird Autor. |
-| **Soll/Ist nach Go-Live** | Vergleicht geplante Versionen und KBs mit dem Inventar nach der Einführung: Abweichung, ungeplante Änderung, fehlt. Das Ergebnis lässt sich als Nachweis versiegeln und liegt im Nachweis-Paket. |
+| **Nur bestätigen** | Vorschläge des Autopiloten kommen als Stapel: Enter bestätigt, E bearbeitet, S überspringt. Ein eigenes Gate hält das Go (und im einfachen Modus das Veröffentlichen) zurück, bis jeder Vorschlag von einer Person bestätigt ist; die bestätigende Person wird Autor und darf ihn nicht selbst freigeben. |
+| **Soll/Ist nach Go-Live** | Vergleicht geplante Versionen und KBs mit dem Inventar nach der Einführung: Abweichung, ungeplante Änderung, fehlt. Prüfer oder Freigeber versiegeln das Ergebnis als Nachweis (verkettet, unveränderlich); es liegt im Nachweis-Paket. |
 
 ### Schreiben und zusammenarbeiten
 

@@ -137,7 +137,7 @@ app.Use(async (ctx, next) =>
     h.XFrameOptions = "DENY";
     h["Referrer-Policy"] = "no-referrer";
     // Skripte und Stile nur aus eigenen Dateien; deshalb enthält index.html nichts Eingebettetes.
-    h.ContentSecurityPolicy = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+    h.ContentSecurityPolicy = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
     if (ctx.Request.Path.StartsWithSegments("/api")) h.CacheControl = "no-store";
     // Wer die Seite einmal über HTTPS geöffnet hat, soll nie auf HTTP zurückfallen.
     if (ctx.Request.IsHttps) h.StrictTransportSecurity = "max-age=31536000";
@@ -254,7 +254,9 @@ public record EntryIn(string? Category, string? Title, string? Description, stri
     // Begründung, warum der Eintrag ohne CAB-Freigabe ins Release darf. null: unverändert; leer: keine Ausnahme.
     string? CabException = null,
     // Speziell zu testen, mit Hinweis was genau. null: unverändert.
-    bool? SpecialTest = null, string? TestHint = null);
+    bool? SpecialTest = null, string? TestHint = null,
+    // true: wer im Eintragsformular speichert, bestätigt damit den Vorschlag des Autopiloten.
+    bool? Confirm = null);
 record AuditDto(long Id, string Ts, string User, string Action, string Detail, string Hash);
 
 /// <summary>Sichtbar für die Tests.</summary>

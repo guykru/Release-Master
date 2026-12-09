@@ -707,7 +707,7 @@ async function entryPage(eid) {
   };
   Object.values(inp).forEach(i => i.addEventListener('input', refresh));
   const persist = async () => {
-    const body = Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, v.value])); body.rev = e.rev;
+    const body = Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, v.value])); body.rev = e.rev; if (e.origin && !e.confirmedAt) body.confirm = true;
     if (cabShown) {
       if (cabOn.checked && !cabWhy.value.trim()) { toast('Bitte begründen, warum der Eintrag ohne CAB-Freigabe ins Release darf.', 'bad'); cabWhy.focus(); return false; }
       body.cabException = cabOn.checked ? cabWhy.value.trim() : '';
@@ -1166,7 +1166,7 @@ async function calendarPage(year, month) {
       h('aside', { class: 'stack' },
         h('section', { class: 'card stack' }, h('h2', { text: 'Einführung prüfen oder verschieben' }), field('Release', relSel), field('Datum', date), checks),
         h('section', { class: 'card stack' }, h('h2', { text: 'Freeze-Fenster' }),
-          freezes.length ? h('ul', { class: 'plain' }, ...freezes.map(f => h('li', { class: 'row' }, h('span', { class: 'grow', text: f.name + ': ' + dateCh(f.start) + ' bis ' + dateCh(f.end) }),
+          freezes.length ? h('ul', { class: 'plain' }, ...freezes.map(f => h('li', { class: 'row' }, h('span', { class: 'grow', text: f.name + ': ' + dateCh(f.start) + ' bis ' + dateCh(f.end) + (f.customer ? ' (nur ' + f.customer + ')' : '') }),
             admin ? h('button', { type: 'button', class: 'btn s', text: 'Entfernen', onclick: async () => { try { await api('/api/freezes/' + f.id, 'DELETE'); calendarPage(y, m); } catch (e) { fail(e); } } }) : null)))
             : h('p', { class: 'muted', text: 'Keine Freeze-Fenster erfasst.' }),
           admin ? h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
@@ -3724,9 +3724,10 @@ async function autopilotPage(rid) {
   const btn = h('button', { type: 'button', class: 'btn p' });
   const upd = () => { btn.textContent = chosen.size === 1 ? '1 Vorschlag übernehmen' : chosen.size + ' Vorschläge übernehmen'; btn.disabled = !chosen.size || !can('Autor') || r.status === 'Freigegeben'; };
   btn.onclick = async () => {
+    btn.disabled = true;
     try { const res = await api('/api/releases/' + rid + '/autopilot', 'POST', { keys: [...chosen] });
       toast(res.created.length === 1 ? '1 Eintrag angelegt. Jetzt bestätigen.' : res.created.length + ' Einträge angelegt. Jetzt bestätigen.');
-      location.hash = '#/bestaetigen/' + rid; } catch (e) { fail(e); } };
+      location.hash = '#/bestaetigen/' + rid; } catch (e) { fail(e); upd(); } };
   upd();
   const count = (s) => p.proposals.filter(x => x.source === s).length;
   const complete = p.proposals.filter(x => x.complete).length;
@@ -3804,13 +3805,15 @@ async function confirmPage(rid) {
   }
   function later() { idx++; draw(); }
   const onKey = (ev) => {
-    if (ev.target.closest && ev.target.closest('input, textarea, select, [contenteditable]')) return;
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.target.closest && ev.target.closest('input, textarea, select, button, a, summary, [role=button], [contenteditable]')) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.repeat || document.querySelector('.pal, dialog[open]')) return;
     const c = data.cards[idx]; if (!c) return;
     if (ev.key === 'Enter') { ev.preventDefault(); ok(); }
     else if (ev.key === 'e' || ev.key === 'E') { ev.preventDefault(); location.hash = '#/eintrag/' + c.id; }
     else if (ev.key === 's' || ev.key === 'S') { ev.preventDefault(); later(); }
   };
+  // Wer während des Ladens weitergeklickt hat, bekommt keine Tastenkürzel auf der neuen Seite.
+  if (location.hash !== '#/bestaetigen/' + rid) return;
   document.addEventListener('keydown', onKey);
   cleanup.push(() => document.removeEventListener('keydown', onKey));
   setPage(head('Release ' + r.name + ' · ' + (r.customer || 'Ohne Kunde'), 'Vorschläge bestätigen', 'Was der Autopilot nicht sicher weiss, kommt hier als Frage. «Stimmt» übernimmt auch die angezeigten Vorschläge für leere Felder.',

@@ -32,7 +32,7 @@ public static partial class Verify
         return m.Count == 0 ? "" : m[^1].Groups[1].Value;
     }
 
-    private static bool Mentions(string text, string name) =>
+    public static bool Mentions(string text, string name) =>
         name.Length >= 3 && Regex.IsMatch(text, @"(?<![\p{L}\p{N}])" + Regex.Escape(name) + @"(?![\p{L}\p{N}])", RegexOptions.IgnoreCase);
 
     private static string Count(IEnumerable<string> values) => string.Join(", ", values.GroupBy(v => v.Length > 0 ? v : "ohne Version")
@@ -42,6 +42,7 @@ public static partial class Verify
     {
         var r = ReleaseApi.Get(db, releaseId) ?? throw new InvalidOperationException("Release fehlt");
         var started = db.Query("SELECT live_started_at FROM releases WHERE id=$a", x => x.GetString(0), releaseId).FirstOrDefault() ?? "";
+        var startedAt = Autopilot.ParseTime(started);
         var since = Autopilot.ParseDate(started) ?? (DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var p) ? p : DateOnly.FromDateTime(DateTime.Now));
         var entries = ReleaseApi.Entries(db, releaseId);
         var apps = Apps.All(db).Where(a => a.Customer.Equals(r.Customer, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -65,9 +66,12 @@ public static partial class Verify
         foreach (var g in snaps.GroupBy(s => s.Computer, StringComparer.OrdinalIgnoreCase))
         {
             var ordered = g.OrderBy(Autopilot.DayOf).ThenBy(s => s.Id).ToList();
-            var after = ordered.LastOrDefault(s => Autopilot.DayOf(s) >= since);
+            // Mit gestartetem Go-Live zählt die Uhrzeit: ein Inventar vom Morgen vor dem Start ist «vorher».
+            bool IsAfter(Autopilot.Snapshot s) => startedAt is { } t ? Autopilot.TimeOf(s) >= t : Autopilot.DayOf(s) >= since;
+            ordered = ordered.OrderBy(Autopilot.TimeOf).ThenBy(s => s.Id).ToList();
+            var after = ordered.LastOrDefault(IsAfter);
             if (after is null) continue;
-            var before = ordered.LastOrDefault(s => Autopilot.DayOf(s) < since);
+            var before = ordered.LastOrDefault(s => !IsAfter(s));
             pairs.Add((after, before));
             servers.Add(new(after.Computer, after.File, Autopilot.DayOf(after).ToString("dd.MM.yyyy"), "nachher"));
             if (before is not null) servers.Add(new(before.Computer, before.File, Autopilot.DayOf(before).ToString("dd.MM.yyyy"), "vorher"));

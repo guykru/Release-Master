@@ -117,7 +117,7 @@ public static class AutopilotApi
                 var now = DateTime.UtcNow.ToString("o");
                 tx.Exec("UPDATE entries SET confirmed_by=$a, confirmed_at=$b, rev=rev+1 WHERE id=$c", user, now, id);
                 // Geänderter Inhalt braucht wieder eine Prüfung durch eine zweite Person.
-                if (proposals.Count > 0 && e.Status == Statuses.Approved) tx.Exec("UPDATE entries SET status=$a WHERE id=$b", Statuses.Review, id);
+                if (e.Status == Statuses.Approved) tx.Exec("UPDATE entries SET status=$a WHERE id=$b", Statuses.Review, id);
                 tx.Exec("INSERT OR IGNORE INTO authors(release_id, entry_id, user) VALUES($a,$b,$c)", e.ReleaseId, id, user);
                 EntryApi.Snapshot(tx, id, user);
                 EntryApi.Reopen(tx, e.ReleaseId, user);
@@ -165,6 +165,8 @@ public static class AutopilotApi
         // Ergebnis als Nachweis festhalten: verkettet mit dem vorherigen Abgleich, im Audit-Trail und im Nachweis-Paket.
         app.MapPost("/api/releases/{id:long}/verify/seal", (long id, ClaimsPrincipal u, Db db) =>
         {
+            // Als Nachweis versiegeln Prüfer oder Freigeber, nicht wer nur die Einträge geschrieben hat.
+            if (!u.IsInRole(Roles.Reviewer) && !u.IsInRole(Roles.Approver)) return Http.Fail(403, "Soll/Ist versiegeln dürfen Prüfer und Freigeber.");
             var r = ReleaseApi.Get(db, id);
             if (r is null) return Results.NotFound();
             if ((long)db.Query("SELECT COUNT(*) FROM seals WHERE release_id=$a", x => x.GetInt64(0), id).First() == 0)
@@ -174,13 +176,14 @@ public static class AutopilotApi
             var content = JsonSerializer.Serialize(result, Json);
             return db.Write(tx =>
             {
-                var prev = tx.Scalar("SELECT hash FROM release_checks ORDER BY id DESC LIMIT 1") as string ?? "";
+                // Kette pro Release: im Nachweis-Paket lässt sie sich ohne andere Kunden nachrechnen.
+                var prev = tx.Scalar("SELECT hash FROM release_checks WHERE release_id=$a ORDER BY id DESC LIMIT 1", id) as string ?? "";
                 var ts = DateTime.UtcNow.ToString("o");
                 var hash = Seal.Hash(prev, content);
-                var cid = tx.Insert("INSERT INTO release_checks(release_id, ts, user, content, hash) VALUES($a,$b,$c,$d,$e)", id, ts, u.Login(), content, hash);
+                var cid = tx.Insert("INSERT INTO release_checks(release_id, ts, user, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f)", id, ts, u.Login(), content, hash, prev);
                 tx.Audit(u.Login(), "Soll/Ist als Nachweis versiegelt", $"Release #{id} {r.Name}, Abgleich #{cid}: {result.Summary}, Prüfwert {hash}");
                 return Results.Ok(new { id = cid, hash });
             });
-        }).RequireAuthorization(Roles.Author);
+        }).RequireAuthorization(AuthSetup.WorkPolicy);
     }
 }

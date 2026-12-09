@@ -20,7 +20,7 @@ public sealed record AutoPlan(string From, string To, List<AutoProposal> Proposa
 public static class Autopilot
 {
     /// <summary>So steht der Autopilot im Audit-Trail und als Autor; das sperrt keine Person für die Freigabe.</summary>
-    public const string User = "Autopilot";
+    public const string User = "System (Autopilot)";
 
     public static readonly string[] DateCols = ["scheduled start", "geplanter start", "planned start", "start date", "startdatum", "geplantes datum",
         "scheduled", "geplant", "termin", "implementation date", "umsetzung", "durchführung", "planned"];
@@ -41,17 +41,25 @@ public static class Autopilot
         "dd.MM.yyyy", "d.M.yyyy", "dd-MM-yyyy", "dd-MM-yyyy HH:mm:ss", "d-M-yyyy H:mm:ss", "dd-MM-yyyy HH:mm", "dd.MM.yyyy HH:mm", "d.M.yyyy HH:mm", "dd.MM.yyyy HH:mm:ss", "dd.MM.yy", "M/d/yyyy", "M/d/yyyy h:mm tt", "M/d/yyyy h:mm:ss tt",
         "M/d/yyyy HH:mm", "MM/dd/yyyy", "MM/dd/yyyy HH:mm", "yyyyMMdd"];
 
-    /// <summary>Datum aus einem Heat- oder Inventar-Wert (ISO, Schweizer Schreibweise, amerikanisch). Ohne Kulturabhängigkeit.</summary>
-    public static DateOnly? ParseDate(string? value)
+    /// <summary>Datum aus einem Heat- oder Inventar-Wert (ISO, Schweizer Schreibweise, amerikanisch). Ohne Kulturabhängigkeit.
+    /// Werte mit Zeitzone zählen am Kalendertag der Ortszeit des Servers.</summary>
+    public static DateOnly? ParseDate(string? value) => ParseTime(value) is { } t ? DateOnly.FromDateTime(t.ToLocalTime().DateTime) : null;
+
+    /// <summary>Zeitpunkt aus einem Heat- oder Inventar-Wert; ohne Zeitzone gilt die Ortszeit des Servers. Unsinnige Werte: null.</summary>
+    public static DateTimeOffset? ParseTime(string? value)
     {
         var v = (value ?? "").Trim();
-        if (v.Length == 0) return null;
-        if (DateTime.TryParseExact(v, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AdjustToUniversal, out var d))
-            return DateOnly.FromDateTime(d);
-        if (DateTimeOffset.TryParse(v, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var o)) return DateOnly.FromDateTime(o.UtcDateTime);
+        if (v.Length == 0 || v.Length > 64) return null;
+        if (DateTime.TryParseExact(v, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeLocal, out var d))
+            return new DateTimeOffset(d);
+        if (DateTimeOffset.TryParse(v, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var o)) return o;
         // /Date(1700000000000)/ aus PowerShell
         if (Regex.Match(v, @"/Date\((\d{10,13})") is { Success: true } m && long.TryParse(m.Groups[1].Value, out var ms))
-            return DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(m.Groups[1].Value.Length == 13 ? ms : ms * 1000).UtcDateTime);
+        {
+            if (m.Groups[1].Value.Length < 13) ms *= 1000;
+            if (ms < 0 || ms > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()) return null;
+            return DateTimeOffset.FromUnixTimeMilliseconds(ms);
+        }
         return null;
     }
 
@@ -134,8 +142,9 @@ public static class Autopilot
             if (text.Contains(a.Name, StringComparison.OrdinalIgnoreCase)) continue;
             var prev = db.Query($"""
                 SELECT {string.Join(", ", Entry.Columns.Split(", ").Select(c => "e." + c))}, r.name FROM entries e JOIN releases r ON r.id=e.release_id
-                WHERE e.release_id<>$a AND e.impact LIKE $b ORDER BY r.planned DESC, e.id DESC LIMIT 1
-                """, x => (E: Entry.Read(x), Release: x.GetString(Entry.ColumnCount)), releaseId, "%" + a.Name + "%").FirstOrDefault();
+                WHERE e.release_id<>$a AND e.impact LIKE $b AND lower(trim(r.customer))=lower(trim($c)) ORDER BY r.planned DESC, e.id DESC LIMIT 5
+                """, x => (E: Entry.Read(x), Release: x.GetString(Entry.ColumnCount)), releaseId, "%" + a.Name + "%", r.Customer)
+                .FirstOrDefault(x => Verify.Mentions(x.E.Impact, a.Name));
             EntryIn e;
             string src;
             if (prev.E is { } p)
@@ -159,14 +168,18 @@ public static class Autopilot
         // 4 Gelöste Incidents mit Fix in einem Release, im Zeitfenster gelöst.
         var incidents = db.Query("SELECT number, status, subject, extra, short_title FROM heat_incidents",
             x => (Number: x.GetString(0), Status: x.GetString(1), Subject: x.GetString(2), Extra: Parse(x.GetString(3)), Short: x.GetString(4)));
+        var incNoDate = 0;
         foreach (var i in incidents.OrderBy(c => long.TryParse(c.Number, out var n) ? n : 0))
         {
             if (usedIncidents.Contains(i.Number)) continue;
             if (!ResolvedStatus.Any(s => i.Status.Contains(s, StringComparison.OrdinalIgnoreCase))) continue;
             var resolution = HeatChangesApi.Pick(i.Extra, ResolutionCols);
             if (!Regex.IsMatch(resolution, @"(release|update|patch|hotfix|version|fix|korrektur)", RegexOptions.IgnoreCase)) continue;
-            var when = ParseDate(HeatChangesApi.Pick(i.Extra, ResolvedCols));
-            if (when is { } w && (w < from || w > to)) continue;
+            // Erste Spalte mit einem lesbaren Datum («Resolved By» enthält einen Namen, kein Datum).
+            var when = i.Extra.Where(kv => ResolvedCols.Any(c => kv.Key.Contains(c, StringComparison.OrdinalIgnoreCase)))
+                .Select(kv => ParseDate(kv.Value)).FirstOrDefault(d => d is not null);
+            if (when is not { } w) { incNoDate++; continue; }
+            if (w < from || w > to) continue;
             var (ok, how) = CustomerOf(i.Extra, i.Subject);
             if (!ok) continue;
             var title = i.Short.Length > 0 ? i.Short : HeatNames.Suggest(i.Subject);
@@ -176,6 +189,7 @@ public static class Autopilot
             var src = $"Incident {i.Number}, {i.Status}" + (when is { } x ? $" am {D(x)}" : "") + $", Lösung «{Cut(resolution, 60)}»" + (how.Length > 0 ? ", " + how : "");
             list.Add(new("inc:" + i.Number, "incident", "Gelöster Incident", e.Title!, src, e, Open(e)));
         }
+        if (incNoDate > 0) notes.Add($"{incNoDate} gelöste Incidents ohne lesbares Lösungsdatum wurden nicht berücksichtigt.");
 
         return new AutoPlan(from.ToString("yyyy-MM-dd"), to.ToString("yyyy-MM-dd"), list, notes);
     }
@@ -217,6 +231,7 @@ public static class Autopilot
 
     /// <summary>Stichtag eines Inventars: Zeitstempel aus der Datei, sonst wann es eingelesen wurde.</summary>
     public static DateOnly DayOf(Snapshot s) => ParseDate(s.TakenAt) ?? ParseDate(s.ReadAt) ?? DateOnly.MinValue;
+    public static DateTimeOffset TimeOf(Snapshot s) => ParseTime(s.TakenAt) ?? ParseTime(s.ReadAt) ?? DateTimeOffset.MinValue;
 
     /// <summary>Speichert ein eingelesenes Inventar (gleiche Datei für denselben Kunden nur einmal). Grundlage für Autopilot und Soll/Ist.</summary>
     public static long SaveSnapshot(Db.Tx tx, string customer, Inventory inv, string file, string sha256, string user)
@@ -296,12 +311,16 @@ public static class Autopilot
         return db.Write(tx =>
         {
             var ids = new List<long>();
+            // Gleichzeitige Läufe (Doppelklick, zwei Personen, Rhythmus): erst in der Schreib-Transaktion prüfen, was schon da ist.
+            if (tx.Scalar("SELECT status FROM releases WHERE id=$a AND archived_at=''", releaseId) is not string st || st == Statuses.Approved) return ids;
             foreach (var p in chosen)
             {
                 if (Limits.Check(p.Entry) is not null) continue;
+                var origin = Cut(p.Source + " · " + p.Detail, 500);
+                if (tx.Scalar("SELECT 1 FROM entries WHERE release_id=$a AND (origin=$b OR ($c<>'' AND reference=$c))", releaseId, origin, p.Entry.Reference ?? "") is not null) continue;
                 var id = EntryApi.Create(tx, releaseId, p.Entry, User, $"Release #{releaseId}, Autopilot: {p.Detail}");
                 if (id is null) continue;
-                tx.Exec("UPDATE entries SET origin=$a WHERE id=$b", Cut(p.Source + " · " + p.Detail, 500), id.Value);
+                tx.Exec("UPDATE entries SET origin=$a WHERE id=$b", origin, id.Value);
                 ids.Add(id.Value);
             }
             tx.Exec("UPDATE releases SET autopilot=$a WHERE id=$b", DateTime.UtcNow.ToString("o"), releaseId);
@@ -320,12 +339,25 @@ public static class Autopilot
     /// für diesen Tag noch kein Release des Kunden besteht. Jeder Termin wird nur einmal angelegt, auch wenn das Release später
     /// gelöscht wird. Danach stellt der Autopilot den Entwurf zusammen.
     /// </summary>
-    public static List<RhythmRun> RunRhythms(Db db, DateOnly today)
+    public static List<RhythmRun> RunRhythms(Db db, DateOnly today, Action<string, Exception>? onError = null)
     {
         var done = new List<RhythmRun>();
         foreach (var c in Customers.All(db).Where(c => c.HasRhythm))
         {
-            if (Customers.NextDate(c, today) is not { } day || day.DayNumber - today.DayNumber > c.RhythmLead) continue;
+            // Alle Termine innerhalb des Vorlaufs, auch mehrere bei langem Vorlauf. Ein Fehler bei einem Kunden hält die anderen nicht auf.
+            try
+            {
+                for (var from = today; Customers.NextDate(c, from) is { } day && day.DayNumber - today.DayNumber <= c.RhythmLead; from = day.AddDays(1))
+                    if (RunRhythm(db, c, day) is { } run) done.Add(run);
+            }
+            catch (Exception e) when (onError is not null) { onError(c.Name, e); }
+        }
+        return done;
+    }
+
+    private static RhythmRun? RunRhythm(Db db, Customer c, DateOnly day)
+    {
+        {
             var iso = day.ToString("yyyy-MM-dd");
             var mark = $"rhythm:{c.Id}:{iso}";
             var rid = db.Write(tx =>
@@ -342,11 +374,10 @@ public static class Autopilot
                     + (apps.Count > 0 ? $", {apps.Count} Applikationen «Immer dabei»" : "") + (contacts > 0 ? $", {contacts} Empfänger aus der Kundenkartei" : ""));
                 return id;
             });
-            if (rid == 0) continue;
+            if (rid == 0) return null;
             var ids = Apply(db, rid, null, User);
-            done.Add(new(c.Name, rid, iso, ids.Count));
+            return new(c.Name, rid, iso, ids.Count);
         }
-        return done;
     }
 
     public static string ReleaseName(Customer c, DateOnly day)
@@ -375,7 +406,7 @@ public sealed class RhythmScheduler(Db db, ILogger<RhythmScheduler> log) : Backg
         {
             try
             {
-                foreach (var run in Autopilot.RunRhythms(db, DateOnly.FromDateTime(DateTime.Now)))
+                foreach (var run in Autopilot.RunRhythms(db, DateOnly.FromDateTime(DateTime.Now), (name, e) => log.LogError(e, "Rhythmus für {Kunde} fehlgeschlagen", name)))
                     log.LogInformation("Rhythmus: Release #{Id} für {Customer} am {Planned} angelegt, {Entries} Vorschläge", run.ReleaseId, run.Customer, run.Planned, run.Entries);
             }
             catch (Exception e) when (e is not OperationCanceledException) { log.LogError(e, "Rhythmus fehlgeschlagen"); }

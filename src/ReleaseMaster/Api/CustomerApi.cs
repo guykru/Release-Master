@@ -42,8 +42,11 @@ public static class CustomerApi
             return Customers.All(db).Select(c => Summary(db, c, today));
         });
 
-        app.MapGet("/api/customers/{id:long}", (long id, Db db) =>
+        app.MapGet("/api/customers/{id:long}", (long id, ClaimsPrincipal u, Db db) =>
         {
+            // Kontakte (E-Mail) sehen nur, wer am Release arbeitet; Prüfer-Links nur Administratoren (wie bei Empfängern und /api/auditor-links).
+            var work = u.IsInRole(Roles.Author) || u.IsInRole(Roles.Reviewer) || u.IsInRole(Roles.Approver) || u.IsInRole(Roles.Admin);
+            var admin = u.IsInRole(Roles.Admin);
             var c = Customers.Get(db, id);
             if (c is null) return Results.NotFound();
             var now = DateTime.UtcNow.ToString("o");
@@ -55,14 +58,14 @@ public static class CustomerApi
                 summary = Summary(db, c, today), c.HeatNames, c.Notes, c.RhythmNth, c.RhythmWeekday, c.RhythmLead, announce = Announce.ParseDays(c.Announce),
                 announceChoices = Announce.Choices, upcoming, c.UpdatedAt, c.UpdatedBy,
                 logo = db.Query("SELECT logo FROM customers WHERE id=$a", r => r.GetString(0), id).First(),
-                contacts = db.Query("SELECT id, name, email, audience, role FROM customer_contacts WHERE customer_id=$a ORDER BY audience, name",
+                contacts = !work ? [] : db.Query("SELECT id, name, email, audience, role FROM customer_contacts WHERE customer_id=$a ORDER BY audience, name",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), email = r.GetString(2), audience = r.GetString(3), r = r.GetString(4) }, id)
                     .Select(x => new { x.id, x.name, x.email, x.audience, audienceLabel = DistributionApi.Audiences.GetValueOrDefault(x.audience, x.audience), role = x.r }),
                 freezes = db.Query("SELECT id, name, start_date, end_date, customer FROM freeze_windows WHERE customer='' OR customer=$a COLLATE NOCASE ORDER BY start_date",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), start = r.GetString(2), end = r.GetString(3), own = r.GetString(4).Length > 0 }, c.Name),
                 apps = db.Query("SELECT id, name, version, recurring, status FROM applications WHERE customer=$a ORDER BY recurring DESC, name",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), version = r.GetString(2), recurring = r.GetInt64(3) != 0, status = r.GetString(4) }, c.Name),
-                links = db.Query("SELECT id, name, expires, revoked_at FROM auditor_links WHERE customer=$a COLLATE NOCASE ORDER BY id DESC",
+                links = !admin ? [] : db.Query("SELECT id, name, expires, revoked_at FROM auditor_links WHERE customer=$a COLLATE NOCASE ORDER BY id DESC",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), expires = r.GetString(2), active = r.GetString(3).Length == 0 && string.CompareOrdinal(r.GetString(2), now) > 0 }, c.Name),
                 releases = db.Query("SELECT id, name, planned, status, archived_at FROM releases WHERE customer=$a COLLATE NOCASE ORDER BY planned DESC, id DESC LIMIT 8",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), planned = r.GetString(2), status = r.GetString(3), archived = r.GetString(4).Length > 0 }, c.Name),
@@ -75,6 +78,9 @@ public static class CustomerApi
         {
             var name = input.Name?.Trim() ?? "";
             if (name.Length == 0 || name.Length > Limits.Name) return Http.Fail(400, "Name fehlt oder ist zu lang.");
+            // Namen, die irgendwo stehen, aber noch keine Karte haben (z. B. nach einer Wiederherstellung), zuerst als Karte anlegen:
+            // so fällt ein Zusammenlegen zweier Kunden unten als Konflikt auf.
+            Customers.Sync(db);
             return db.Write(tx =>
             {
                 if (Customers.Find(tx, name) is { } c) return Http.Fail(409, $"Den Kunden «{c.Name}» gibt es schon.");
@@ -127,9 +133,16 @@ public static class CustomerApi
                 var clash = tx.Read("SELECT a.name FROM applications a WHERE a.customer=$a COLLATE NOCASE AND EXISTS (SELECT 1 FROM applications b WHERE b.customer=$b COLLATE NOCASE AND b.name=a.name)",
                     r => r.GetString(0), c.Name, name);
                 if (clash.Count > 0 && !c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) return Http.Fail(409, $"Applikation «{clash[0]}» gibt es bei beiden Namen. Zuerst bereinigen.");
+                // Verschiedene Schreibweisen (z. B. «Acme» und «ACME») waren für Prüfer-Links bisher getrennte Kunden.
+                // Umbenennen würde sie zusammenlegen und damit den Zugriff der Links erweitern: erst bewusst bereinigen.
+                var spellings = tx.Read("""
+                    SELECT DISTINCT trim(customer) FROM releases WHERE trim(customer)=$a COLLATE NOCASE
+                    UNION SELECT DISTINCT trim(customer) FROM auditor_links WHERE trim(customer)=$a COLLATE NOCASE
+                    """, r => r.GetString(0), c.Name).Distinct(StringComparer.Ordinal).ToList();
+                if (spellings.Count > 1) return Http.Fail(409, "Der Kunde steht in mehreren Schreibweisen in Releases oder Prüfer-Links (" + string.Join(", ", spellings.Select(x => $"«{x}»")) + "). Bitte zuerst vereinheitlichen.");
                 var n = 0;
                 foreach (var t in new[] { "releases", "applications", "auditor_links", "freeze_windows", "inventory_snapshots" })
-                    n += tx.Exec($"UPDATE {t} SET customer=$a WHERE customer=$b COLLATE NOCASE", name, c.Name);
+                    n += tx.Exec($"UPDATE {t} SET customer=$a WHERE trim(customer)=$b COLLATE NOCASE", name, c.Name);
                 // Gemerkte Zuordnungen aus dem Inventar hängen am Kundennamen.
                 var prefix = InventoryReader.AliasPrefix + c.Name.Trim().ToLowerInvariant() + "|";
                 var aliases = tx.Read("SELECT key, value FROM settings WHERE key LIKE $a", r => (r.GetString(0), r.GetString(1)), prefix + "%")
@@ -150,13 +163,14 @@ public static class CustomerApi
             var c = tx.Read($"SELECT {Customer.Columns} FROM customers WHERE id=$a", Customer.Read, id).FirstOrDefault();
             if (c is null) return Results.NotFound();
             var used = (long)tx.Scalar("""
-                SELECT (SELECT COUNT(*) FROM releases WHERE customer=$a COLLATE NOCASE) + (SELECT COUNT(*) FROM applications WHERE customer=$a COLLATE NOCASE)
-                     + (SELECT COUNT(*) FROM auditor_links WHERE customer=$a COLLATE NOCASE)
+                SELECT (SELECT COUNT(*) FROM releases WHERE trim(customer)=$a COLLATE NOCASE) + (SELECT COUNT(*) FROM applications WHERE trim(customer)=$a COLLATE NOCASE)
+                     + (SELECT COUNT(*) FROM auditor_links WHERE trim(customer)=$a COLLATE NOCASE) + (SELECT COUNT(*) FROM inventory_snapshots WHERE trim(customer)=$a COLLATE NOCASE)
                 """, c.Name)!;
-            if (used > 0) return Http.Fail(409, "Der Kunde hat Releases, Applikationen oder Prüfer-Links und bleibt in der Kartei.");
-            tx.Exec("DELETE FROM freeze_windows WHERE customer=$a COLLATE NOCASE", c.Name);
+            if (used > 0) return Http.Fail(409, "Der Kunde hat Releases, Applikationen, Prüfer-Links oder Inventar und bleibt in der Kartei.");
+            var freezes = tx.Read("SELECT name || ' ' || start_date || '–' || end_date FROM freeze_windows WHERE trim(customer)=$a COLLATE NOCASE", r => r.GetString(0), c.Name);
+            tx.Exec("DELETE FROM freeze_windows WHERE trim(customer)=$a COLLATE NOCASE", c.Name);
             tx.Exec("DELETE FROM customers WHERE id=$a", id);
-            tx.Audit(u.Login(), "Kunde gelöscht", $"#{id} {c.Name}");
+            tx.Audit(u.Login(), "Kunde gelöscht", $"#{id} {c.Name}" + (freezes.Count > 0 ? "; mit Freeze-Fenstern: " + string.Join("; ", freezes) : ""));
             return Results.Ok();
         })).RequireAuthorization(Roles.Admin);
 
