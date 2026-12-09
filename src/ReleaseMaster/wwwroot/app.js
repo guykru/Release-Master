@@ -2378,6 +2378,7 @@ async function heatSection() {
     // Erst Vorschau: das Tool erkennt, ob die Datei Changes oder Incidents enthält. Die Erkennung lässt sich korrigieren.
     const preview = async (kind) => {
       const f = file.files[0]; if (!f) { toast('Bitte eine Datei wählen.', 'bad'); return; }
+      out.replaceChildren(h('p', { class: 'muted', role: 'status', text: 'Datei wird gelesen … Bei grossen Exporten kann das einige Sekunden dauern.' }));
       try {
         const p = await api('/api/heat/import?name=' + encodeURIComponent(f.name) + (kind ? '&kind=' + kind : ''), 'POST', undefined, f);
         const sel = h('select', { 'aria-label': 'Art der Datei', onchange: () => preview(sel.value) }, ...Object.keys(KL).map(k => h('option', { value: k, text: KL[k] })));
@@ -2396,9 +2397,10 @@ async function heatSection() {
                 toast(x.kind === 'Incidents' ? x.count + ' Incidents übernommen, ' + x.changed + ' neu.' + rm + ' Zu sehen unter Bibliothek › Heat › Incidents.'
                   : x.count + ' Changes übernommen, ' + x.changed + ' mit neuem Status.' + rm + ' Zu sehen unter Bibliothek › Heat.'); show(); }
               catch (e) { ev.target.disabled = false; fail(e); } } }))));
-      } catch (e) { out.replaceChildren(); fail(e); }
+      } catch (e) { out.replaceChildren(note('Die Datei liess sich nicht lesen: ' + (e && e.message ? e.message : e), 'bad')); }
     };
     file.addEventListener('change', () => { out.replaceChildren(); if (file.files[0]) preview(); });
+    const check = h('button', { type: 'button', class: 'btn p', text: 'Datei prüfen', onclick: () => preview() });
     return h('div', { class: 'card stack' }, h('h2', { text: 'Notlösung: Export aus Heat importieren' }),
       h('p', { text: 'Ohne Schlüssel und ohne Zugang. Eine berechtigte Person exportiert Changes oder Incidents mit dem eigenen Heat-Konto und lädt die Datei hier hoch.' }),
       h('ol', { class: 'stack plain-ol' },
@@ -2406,7 +2408,7 @@ async function heatSection() {
         h('li', { text: 'Die Datei hier auswählen. Das Tool erkennt, ob es Changes oder Incidents sind, und zeigt eine Vorschau. Die Erkennung lässt sich dort ändern.' }),
         h('li', { text: 'Bestehende werden aktualisiert, neue ergänzt. Das Gate rechnet mit dem Stand der Changes. Datei, Person und jeder geänderte Status stehen im Audit-Trail.' })),
       note('Der Stand der Changes ist nur so aktuell wie der letzte Export. Ist er älter als 24 Stunden, ist das Gate nicht erfüllt, bis ein neuer Export importiert ist.'),
-      h('div', { class: 'row' }, file), out);
+      h('div', { class: 'row' }, file, check), out);
   };
 
   drawTabs(); draw();
