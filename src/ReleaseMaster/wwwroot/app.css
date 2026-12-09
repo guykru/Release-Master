@@ -282,3 +282,8 @@ table.cells td{vertical-align:top;min-width:120px}
 .ponr{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#9A3412}
 .ponr::before,.ponr::after{content:'';flex:1;height:2px;background:#EA9A6A}
 td.pick,th.pick{width:44px}td.pick input,th.pick input{width:20px;height:20px}
+/* Heat-Changes: Spaltenwahl als Aufklapper, Detailzeile unter einem Change. */
+.colpick{position:relative}.colpick>summary{list-style:none}.colpick>summary::-webkit-details-marker{display:none}
+.colpick>.card{position:absolute;z-index:20;margin-top:4px;min-width:240px;max-height:340px;overflow:auto;gap:6px}
+.colpick label.row{gap:8px;font-size:14px}
+tr.detail>td{background:#F7F9FC}

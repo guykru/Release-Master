@@ -118,24 +118,46 @@ public static class HeatImport
         return -1;
     }
 
+    /// <summary>So viele Zeilen oben im Blatt werden nach der Kopfzeile abgesucht (z. B. wenn Heat eine Titelzeile voranstellt).</summary>
+    public const int HeaderSearchRows = 10;
+    public const int MaxExtraColumns = 200, MaxExtraValue = 2000;
+
     public static List<HeatChange> Read(List<SourceTable> tables)
     {
         foreach (var t in tables)
         {
-            int num = Find(t.Header, NumberCols), st = Find(t.Header, StatusCols);
-            if (num < 0 || st < 0 || num == st) continue;
-            var subj = Find(t.Header, ["subject", "titel", "title", "betreff"]);
-            var list = new Dictionary<string, HeatChange>();
-            foreach (var row in t.Rows)
+            // Kopfzeile: die erste Zeile, in der Spalten für Nummer und Status stehen.
+            for (var skip = -1; skip < Math.Min(HeaderSearchRows, t.Rows.Count); skip++)
             {
-                string C(int i) => i >= 0 && i < row.Length ? row[i].Trim() : "";
-                var numbers = HeatSettings.Numbers(C(num));
-                if (numbers.Length != 1 || C(st).Length == 0) continue;
-                list[numbers[0]] = new HeatChange(numbers[0], C(st).Length > 100 ? C(st)[..100] : C(st), C(subj));
+                var header = skip < 0 ? t.Header : t.Rows[skip];
+                int num = Find(header, NumberCols), st = Find(header, StatusCols);
+                if (num < 0 || st < 0 || num == st) continue;
+                return ReadRows(header, t.Rows.Skip(skip + 1), num, st);
             }
-            if (list.Count == 0) throw new ImportException("Die Datei enthält keine Zeile mit Change-Nummer und Status.");
-            return list.Values.ToList();
         }
         throw new ImportException("Keine Spalten für Change-Nummer und Status gefunden. Erwartet werden Überschriften wie «ChangeNumber» und «Status».");
     }
+
+    private static List<HeatChange> ReadRows(string[] header, IEnumerable<string[]> rows, int num, int st)
+    {
+        var subj = Find(header, ["subject", "titel", "title", "betreff"]);
+        var names = header.Select((x, i) => TableReader.OneLine(x) is { Length: > 0 } n ? n : $"Spalte {i + 1}").ToArray();
+        // Alle übrigen Spalten kommen als «Weitere Angaben» mit, gleichnamige nur einmal.
+        var extraCols = Enumerable.Range(0, names.Length).Where(i => i != num && i != st && i != subj)
+            .GroupBy(i => names[i], StringComparer.OrdinalIgnoreCase).Select(g => g.First()).Take(MaxExtraColumns).ToArray();
+        var list = new Dictionary<string, HeatChange>();
+        foreach (var row in rows)
+        {
+            string C(int i) => i >= 0 && i < row.Length ? row[i].Trim() : "";
+            var numbers = HeatSettings.Numbers(C(num));
+            if (numbers.Length != 1 || C(st).Length == 0) continue;
+            var extra = new Dictionary<string, string>();
+            foreach (var i in extraCols)
+                if (C(i) is { Length: > 0 } v) extra[names[i]] = v.Length > MaxExtraValue ? v[..MaxExtraValue] : v;
+            list[numbers[0]] = new HeatChange(numbers[0], C(st).Length > 100 ? C(st)[..100] : C(st), C(subj), extra);
+        }
+        if (list.Count == 0) throw new ImportException("Die Datei enthält keine Zeile mit Change-Nummer und Status.");
+        return list.Values.ToList();
+    }
+}
 }

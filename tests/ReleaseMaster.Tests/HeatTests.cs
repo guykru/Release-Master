@@ -130,6 +130,32 @@ public sealed class HeatUnitTests
         Assert.Equal("Requested", list.Single(c => c.Number == "4712").Status);
         Assert.Throws<ImportException>(() => HeatImport.Read([new SourceTable("x", ["A", "B"], [["1", "2"]], [2], [])]));
     }
+
+    [Fact]
+    public void Export_mit_Titelzeile_und_allen_Spalten()
+    {
+        // Heat stellt beim Export manchmal eine Titelzeile voran; die Kopfzeile steht dann darunter.
+        var t = new SourceTable("Changes", ["Change Export to Excel - All Columns", "Spalte 2", "Spalte 3", "Spalte 4", "Spalte 5"],
+            [["Change Number", "Status", "Subject", "Owner", "Technology"], ["4711", "Approved", "TLS", "S. Brunner", "Citrix"], ["4712", "Requested", "", "", "Windows"]],
+            [2, 3, 4], []);
+        var list = HeatImport.Read([t]);
+        Assert.Equal(2, list.Count);
+        var c = list.Single(x => x.Number == "4711");
+        Assert.Equal("TLS", c.Subject);
+        Assert.Equal("S. Brunner", c.Extra!["Owner"]);
+        Assert.Equal("Citrix", c.Extra["Technology"]);
+        Assert.False(c.Extra.ContainsKey("Status"));
+        Assert.False(list.Single(x => x.Number == "4712").Extra!.ContainsKey("Owner"));
+    }
+
+    [Fact]
+    public void Spalte_wird_nach_Namen_gefunden()
+    {
+        var x = new Dictionary<string, string> { ["OwnerTeam"] = "Team A", ["Owner"] = "S. Brunner", ["Change Description"] = "Text" };
+        Assert.Equal("S. Brunner", HeatChangesApi.Pick(x, ["owner"]));
+        Assert.Equal("Text", HeatChangesApi.Pick(x, ["description"]));
+        Assert.Equal("", HeatChangesApi.Pick(x, ["rollback"]));
+    }
 }
 
 public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
@@ -184,5 +210,61 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=changes.csv", csv)).StatusCode);
         gate = (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/cockpit")).GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("id").GetString() == "heat");
         Assert.True(gate.GetProperty("ok").GetBoolean(), gate.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task Changes_mit_allen_Spalten_ansehen_und_als_Eintrag_anlegen()
+    {
+        var admin = app.Admin();
+        var rid = await Flow.Release(admin, "Heat-Liste");
+        var csv = new ByteArrayContent(Encoding.UTF8.GetBytes(
+            "ChangeNumber;Status;Subject;Owner;Description;Technology\n" +
+            "58801;Approved;Citrix VDA 2411;S. Brunner;VDA auf allen Servern ersetzen;Citrix\n" +
+            "58802;Requested;Firewall;;;Netz\n"));
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/heat/import?name=changes.csv", csv)).StatusCode);
+
+        // Lesen dürfen alle Angemeldeten, auch ohne Administrator-Rolle.
+        var leser = app.As("heat-leser", "Leser");
+        var j = await leser.GetFromJsonAsync<JsonElement>("/api/heat/changes");
+        Assert.Contains("Technology", j.GetProperty("columns").EnumerateArray().Select(x => x.GetString()));
+        var c = j.GetProperty("changes").EnumerateArray().Single(x => x.GetProperty("number").GetString() == "58801");
+        Assert.True(c.GetProperty("approved").GetBoolean());
+        Assert.Equal("Citrix", c.GetProperty("extra").GetProperty("Technology").GetString());
+        Assert.Empty(c.GetProperty("uses").EnumerateArray());
+
+        // Leser dürfen keinen Eintrag anlegen.
+        Assert.Equal(HttpStatusCode.Forbidden, (await leser.PostAsJsonAsync("/api/heat/changes/58801/entry", new { releaseId = rid })).StatusCode);
+
+        var eid = await Flow.Id(await admin.PostAsJsonAsync("/api/heat/changes/58801/entry", new { releaseId = rid }));
+        var e = await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/entries");
+        var entry = e.EnumerateArray().Single(x => x.GetProperty("id").GetInt64() == eid);
+        Assert.Equal("Citrix VDA 2411", entry.GetProperty("title").GetString());
+        Assert.Equal("58801", entry.GetProperty("reference").GetString());
+        Assert.Equal("S. Brunner", entry.GetProperty("owner").GetString());
+        Assert.Equal("VDA auf allen Servern ersetzen", entry.GetProperty("description").GetString());
+
+        // Zweimal im gleichen Release geht nicht; unbekannter Change und fehlendes Release auch nicht.
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync("/api/heat/changes/58801/entry", new { releaseId = rid })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsJsonAsync("/api/heat/changes/99999/entry", new { releaseId = rid })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/heat/changes/58801/entry", new { })).StatusCode);
+
+        j = await leser.GetFromJsonAsync<JsonElement>("/api/heat/changes");
+        c = j.GetProperty("changes").EnumerateArray().Single(x => x.GetProperty("number").GetString() == "58801");
+        Assert.Equal(rid, c.GetProperty("uses").EnumerateArray().Single().GetProperty("releaseId").GetInt64());
+
+        var audit = await admin.GetStringAsync("/api/audit");
+        Assert.Contains("aus Heat-Change 58801", audit);
+    }
+
+    [Fact]
+    public void Abgleich_ohne_Spalten_behaelt_die_Angaben_aus_dem_Export()
+    {
+        app.Admin();
+        var db = new Db(app.DbPath, pooling: false);
+        HeatStore.Save(db, [new HeatChange("58901", "Requested", "A", new Dictionary<string, string> { ["Technology"] = "Citrix" })], "Export", "test", "1 Change");
+        HeatStore.Save(db, [new HeatChange("58901", "Approved", "A")], "API", "system", "1 Change");
+        var extra = db.Query("SELECT status, extra FROM heat_changes WHERE number='58901'", r => (r.GetString(0), r.GetString(1))).Single();
+        Assert.Equal("Approved", extra.Item1);
+        Assert.Contains("Citrix", extra.Item2);
     }
 }

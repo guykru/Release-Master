@@ -117,7 +117,8 @@ und läuft on-premise.
 | **Anmeldung** | Windows (Active Directory), SSO über Entra ID oder einen anderen OpenID-Connect-Anbieter, oder eigene Benutzer. |
 | **Sicherung** | Herunterladen oder jede Nacht automatisch in einen Ordner, wahlweise mit AES-256 verschlüsselt. Wiederherstellen mit Vorschau, Umzug auf einen neuen Server. |
 | **Updates** | Neue Versionen direkt aus dem GitHub-Repository installieren, auf Knopfdruck oder nachts automatisch, oder per Datei ohne Internet. Nur signierte Setups, vorher eine Sicherung. |
-| **Heat-Anbindung** | Liest Changes aus Ivanti Service Manager (Cloud oder eigener Server ab 2017.3) nur lesend über einen API-Schlüssel. Ein Assistent führt in vier Schritten durch Adresse, Checkliste für den Ivanti-Admin, Schlüssel und Verbindungstest. Der Schlüssel wird verschlüsselt gespeichert und nie angezeigt. Ohne Zugang: Export aus Heat als CSV oder Excel importieren. |
+| **Heat-Anbindung** | Liest Changes aus Ivanti Service Manager (Cloud oder eigener Server ab 2017.3) nur lesend über einen API-Schlüssel. Ein Assistent führt in vier Schritten durch Adresse, Checkliste für den Ivanti-Admin, Schlüssel und Verbindungstest. Der Schlüssel wird verschlüsselt gespeichert und nie angezeigt. Ohne Zugang: Export aus Heat als CSV oder Excel importieren, mit allen Spalten. |
+| **Heat-Changes** | Unter Bibliothek › Heat-Changes alle gespeicherten Changes mit Status, Betreff und jeder Spalte des Exports, durchsuchbar und filterbar, mit dem Release, in dem sie verwendet werden. Ein Klick legt aus einem Change einen Release-Eintrag an (Titel, Beschreibung, Verantwortlich, Heat-Ticket). |
 | **Einstellungen** | Benutzer und Rollen, Freigabe, Anmeldung, Zertifikate, E-Mail, Kalender, Assistent, Heat-Anbindung, Import, Archiv, Datenbank und Sicherung, Updates. Jede Änderung steht im Audit-Trail. |
 | **Anleitung** | In der App unter «Anleitung», mit dem Ablauf in acht Schritten und häufigen Fragen. |
 

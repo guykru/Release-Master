@@ -121,6 +121,7 @@ const AREAS = [
   { key: 'bibliothek', label: 'Bibliothek', icon: 'apps', href: () => '#/applikationen', also: ['#/import'], tabs: [
     ['applikationen', 'Applikationen', () => '#/applikationen'],
     ['listen', 'Listen', () => '#/listen'],
+    ['heat', 'Heat-Changes', () => '#/heat'],
     ['#/archiv', 'Archiv', () => '#/archiv']],
     action: () => can('Autor') ? link('#/import', 'Importieren') : null },
   { key: 'audit', label: 'Audit-Trail', icon: 'audit', href: () => '#/audit', tabs: [], also: ['#/audit'], show: canAudit },
@@ -196,6 +197,7 @@ const routes = [
   [/^#\/applikationen\/import$/, 'applikationen', appImportPage],
   [/^#\/applikationen\/(\d+)$/, 'applikationen', appsPage],
   [/^#\/listen(?:\/(\d+))?$/, 'listen', listsPage],
+  [/^#\/heat$/, 'heat', heatChangesPage],
   [/^#\/zeitleiste$/, '#/zeitleiste', timelinePage],
   [/^#\/import$/, '#/import', importPage],
   [/^#\/archiv$/, '#/archiv', archivePage],
@@ -967,7 +969,7 @@ async function openPalette() {
   const input = h('input', { 'aria-label': 'Suchen oder Befehl', placeholder: 'Release, Eintrag oder Befehl suchen …', autocomplete: 'off' });
   const list = h('ul', { class: 'pallist', role: 'listbox' });
   const base = [
-    ['Seite', 'Alle Releases', '#/'], ['Seite', 'Kalender und Freeze-Fenster', '#/kalender'], ['Seite', 'Applikationen', '#/applikationen'], ['Seite', 'Listen', '#/listen'], ['Seite', 'Excel oder Word importieren', '#/applikationen/import'], ['Seite', 'Import', '#/import'], ['Seite', 'Archiv', '#/archiv'],
+    ['Seite', 'Alle Releases', '#/'], ['Seite', 'Kalender und Freeze-Fenster', '#/kalender'], ['Seite', 'Applikationen', '#/applikationen'], ['Seite', 'Listen', '#/listen'], ['Seite', 'Heat-Changes', '#/heat'], ['Seite', 'Excel oder Word importieren', '#/applikationen/import'], ['Seite', 'Import', '#/import'], ['Seite', 'Archiv', '#/archiv'],
     ['Seite', 'Anleitung', '#/hilfe']].concat(canAudit() ? [['Seite', 'Audit-Trail', '#/audit']] : []).concat(can('Administrator') ? [['Seite', 'Einstellungen', '#/einstellungen']] : []);
   if (currentRelease) base.unshift(['Aktion', 'Cockpit öffnen', '#/release/' + currentRelease], ['Aktion', 'Board öffnen', '#/board/' + currentRelease],
     ['Aktion', 'Verteilen und Kenntnisnahme', '#/verteilen/' + currentRelease], ['Aktion', 'Prüfer-Modus und Nachweis-Paket', '#/pruefer/' + currentRelease],
@@ -1573,6 +1575,87 @@ async function listDetail(id) {
   draw('');
 }
 
+// ---------- Heat-Changes ----------
+/** Gespeicherte Changes aus Heat (Abgleich oder Export) mit allen Spalten des Exports und dem Release, in dem sie verwendet werden. */
+const HEAT_COLS_KEY = 'rm-heat-cols';
+async function heatChangesPage() {
+  const d = await api('/api/heat/changes');
+  const openImport = () => { settingsSection = 'Heat-Anbindung'; heatTab = 'export'; location.hash = '#/einstellungen'; };
+  const actions = can('Administrator') ? [h('button', { type: 'button', class: 'btn' + (d.changes.length ? '' : ' p'), text: 'Heat-Export importieren', onclick: openImport })] : [];
+  const sub = 'Changes aus Heat (Ivanti Service Manager), nur lesend gespeichert. Mit allen Spalten des letzten Exports und dem Release, in dem sie verwendet werden.';
+  if (!d.changes.length) {
+    return setPage(head('Bibliothek', 'Heat-Changes', sub, ...actions),
+      h('section', { class: 'card stack' }, h('p', { class: 'muted mt0', text: can('Administrator')
+        ? 'Noch keine Changes gespeichert. Einen Export aus Heat importieren (Einstellungen › Heat-Anbindung › «Ohne Zugang: Export importieren») oder den Abgleich über die API einrichten.'
+        : 'Noch keine Changes gespeichert. Eine Person mit der Rolle Administrator kann einen Export aus Heat importieren.' })));
+  }
+  // Gewählte weitere Spalten merkt sich der Browser. Vorgabe: Verantwortlich, Technologie, geplanter Start, soweit vorhanden.
+  let cols;
+  try { cols = JSON.parse(localStorage.getItem(HEAT_COLS_KEY) || 'null'); } catch { cols = null; }
+  if (!Array.isArray(cols)) cols = d.columns.filter(c => /^owner$|technolog|scheduled ?start|geplant/i.test(c)).slice(0, 3);
+  cols = cols.filter(c => d.columns.includes(c));
+  const st = { q: '', filter: 'Alle', open: null };
+  const body = h('tbody');
+  const count = h('span', { class: 'muted' });
+  const thead = h('thead');
+  const used = (c) => c.uses.some(u => !u.archived);
+  const FILTERS = { 'Alle': () => true, 'Nicht genehmigt': c => !c.approved, 'In keinem offenen Release': c => !used(c), 'In einem offenen Release': used };
+
+  const entryForm = (c) => {
+    if (!can('Autor')) return null;
+    if (!d.releases.length) return h('p', { class: 'muted', text: 'Kein offenes Release vorhanden. Zuerst ein Release anlegen.' });
+    const taken = new Set(c.uses.map(u => u.releaseId));
+    const rel = h('select', { 'aria-label': 'Release' }, ...d.releases.map(r => h('option', { value: r.id, disabled: taken.has(r.id), text: r.name + (r.customer ? ' · ' + r.customer : '') + (taken.has(r.id) ? ' (schon drin)' : '') })));
+    const free = d.releases.find(r => !taken.has(r.id)); if (free) rel.value = String(free.id);
+    const cat = h('select', { 'aria-label': 'Kategorie' }, ...['Neu', 'Fehlerbehebung', 'Sicherheit', 'Breaking Change'].map(k => h('option', { value: k, text: k })));
+    return h('div', { class: 'stack' }, h('h3', { class: 'mt0', text: 'Als Eintrag in ein Release übernehmen' }),
+      h('p', { class: 'muted mt0', text: 'Übernommen werden Betreff als Titel, Beschreibung und Verantwortlich, soweit im Export vorhanden. Die Change-Nummer kommt ins Feld «Heat-Ticket», damit das Gate den Status prüft.' }),
+      h('div', { class: 'row' }, field('Release', rel), field('Kategorie', cat),
+        h('button', { type: 'button', class: 'btn p', text: 'Eintrag anlegen', disabled: !free, onclick: async (ev) => {
+          ev.target.disabled = true;
+          try { const x = await api('/api/heat/changes/' + encodeURIComponent(c.number) + '/entry', 'POST', { releaseId: Number(rel.value), category: cat.value });
+            toast('Eintrag angelegt. Bitte die übrigen Angaben ergänzen.', 'ok'); location.hash = '#/eintrag/' + x.id; }
+          catch (e) { ev.target.disabled = false; fail(e); } } })));
+  };
+
+  const detail = (c) => h('tr', { class: 'detail' }, h('td', { colspan: String(5 + cols.length) }, h('div', { class: 'stack' },
+    h('dl', { class: 'facts pre' }, h('dt', { text: 'Gespeichert' }), h('dd', { text: dt(c.fetchedAt) + ' · ' + (c.source === 'Export' ? 'aus Export' : 'Abgleich über API') }),
+      ...d.columns.filter(k => c.extra[k]).flatMap(k => [h('dt', { text: k }), h('dd', { text: c.extra[k] })])),
+    entryForm(c))));
+
+  const drawHead = () => thead.replaceChildren(h('tr', null, ...['Change', 'Status', 'Betreff', ...cols, 'Verwendet in', ''].map(t => h('th', { text: t }))));
+  const draw = () => {
+    const q = st.q.trim().toLowerCase();
+    const rows = d.changes.filter(FILTERS[st.filter]).filter(c => !q || [c.number, c.status, c.subject, ...Object.values(c.extra), ...c.uses.map(u => u.release + ' ' + u.title)].some(v => String(v).toLowerCase().includes(q)));
+    body.replaceChildren(...rows.slice(0, 1000).flatMap(c => {
+      const on = st.open === c.number;
+      const tr = h('tr', { class: 'clickrow' + (on ? ' on' : ''), onclick: (ev) => { if (ev.target.closest('a')) return; st.open = on ? null : c.number; draw(); } },
+        h('td', { class: 'nowrap', text: c.number }), h('td', null, pill(c.status, c.approved ? 'ok' : 'warn')), h('td', { text: c.subject || '–' }),
+        ...cols.map(k => h('td', { class: 'pre', text: c.extra[k] || '' })),
+        h('td', null, c.uses.length ? h('div', { class: 'stack' }, ...c.uses.map(u => h('a', { href: '#/eintrag/' + u.entryId, text: u.release + (u.archived ? ' (archiviert)' : '') + ' · ' + (u.title || '(ohne Titel)') })))
+          : h('span', { class: 'muted', text: '–' })),
+        h('td', null, h('button', { type: 'button', class: 'btn s', 'aria-expanded': String(on), text: on ? 'Weniger' : 'Details' })));
+      return on ? [tr, detail(c)] : [tr];
+    }));
+    count.textContent = rows.length + ' von ' + d.changes.length + ' Changes' + (rows.length > 1000 ? ', die ersten 1000 angezeigt' : '');
+  };
+
+  const chooser = d.columns.length ? h('details', { class: 'colpick' }, h('summary', { class: 'btn s', text: 'Spalten wählen' }),
+    h('div', { class: 'card stack' }, ...d.columns.map(k => h('label', { class: 'row' },
+      h('input', { type: 'checkbox', checked: cols.includes(k), onchange: (ev) => {
+        cols = ev.target.checked ? d.columns.filter(x => x === k || cols.includes(x)) : cols.filter(x => x !== k);
+        localStorage.setItem(HEAT_COLS_KEY, JSON.stringify(cols)); drawHead(); draw(); } }), h('span', { text: k }))))) : null;
+  const filter = h('select', { 'aria-label': 'Filter', onchange: (ev) => { st.filter = ev.target.value; draw(); } }, ...Object.keys(FILTERS).map(k => h('option', { value: k, text: k })));
+  const stand = d.dataAt ? 'Stand ' + dt(d.dataAt) + ' · ' + (d.source === 'Export' ? 'aus Export' : 'Abgleich über API') : 'Noch kein erfolgreicher Abgleich';
+  setPage(head('Bibliothek', 'Heat-Changes', sub, ...actions),
+    h('section', { class: 'card stack' },
+      h('div', { class: 'row' }, h('input', { type: 'search', placeholder: 'Nummer, Betreff, Release oder beliebige Spalte', 'aria-label': 'Changes durchsuchen', oninput: (ev) => { st.q = ev.target.value; draw(); } }),
+        filter, chooser, h('span', { class: 'grow' }), h('span', { class: 'muted', text: stand })),
+      h('div', { class: 'scroll' }, h('table', { class: 'cells' }, thead, body)), count,
+      h('p', { class: 'muted', text: 'Als genehmigt gelten: ' + (d.approvedStatuses.join(', ') || '–') + '. Ein Klick auf eine Zeile zeigt alle Spalten des Exports.' })));
+  drawHead(); draw();
+}
+
 /** Karte im Cockpit: welche Applikationen das Release betrifft. */
 function releaseAppsCard(rid) {
   const card = h('section', { class: 'card stack' }, h('h2', { class: 'mt0', text: 'Betroffene Applikationen' }), h('p', { class: 'muted', text: 'Wird geladen …' }));
@@ -2080,14 +2163,14 @@ async function heatSection() {
     return h('div', { class: 'card stack' }, h('h2', { text: 'Notlösung: Export aus Heat importieren' }),
       h('p', { text: 'Ohne Schlüssel und ohne Zugang. Eine berechtigte Person exportiert die Changes mit dem eigenen Heat-Konto und lädt die Datei hier hoch.' }),
       h('ol', { class: 'stack plain-ol' },
-        h('li', { text: 'In Heat die Liste der Changes mit den Spalten «ChangeNumber» und «Status» (optional «Subject») als CSV oder Excel exportieren.' }),
+        h('li', { text: 'In Heat die Liste der Changes als CSV oder Excel exportieren. Nötig sind «ChangeNumber» und «Status»; alle weiteren Spalten (z. B. «All Columns») werden mitgespeichert.' }),
         h('li', { text: 'Die Datei hier auswählen. Bestehende Changes werden aktualisiert, neue ergänzt.' }),
         h('li', { text: 'Das Gate rechnet mit diesem Stand. Datei, Person und jeder geänderte Status stehen im Audit-Trail.' })),
       note('Der Stand ist nur so aktuell wie der letzte Export. Ist er älter als 24 Stunden, ist das Gate nicht erfüllt, bis ein neuer Export importiert ist.'),
       h('div', { class: 'row' }, file, h('button', { type: 'button', class: 'btn p', text: 'Importieren', onclick: async () => {
         const f = file.files[0]; if (!f) { toast('Bitte eine Datei wählen.', 'bad'); return; }
         try { const x = await api('/api/heat/import?name=' + encodeURIComponent(f.name), 'POST', undefined, f);
-          toast(x.count + ' Changes übernommen, ' + x.changed + ' mit neuem Status.'); show(); } catch (e) { fail(e); } } })));
+          toast(x.count + ' Changes übernommen, ' + x.changed + ' mit neuem Status. Zu sehen unter Bibliothek › Heat-Changes.'); show(); } catch (e) { fail(e); } } })));
   };
 
   drawTabs(); draw();

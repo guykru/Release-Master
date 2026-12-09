@@ -68,8 +68,9 @@ public sealed record HeatCheck(string Id, string State, string Title, string Det
 /// <summary>Ergebnis eines Tests oder Abgleichs.</summary>
 public sealed record HeatResult(bool Ok, HeatCheck[] Checks, int Count);
 
-/// <summary>Ein Change aus Heat, wie Release Master ihn speichert.</summary>
-public sealed record HeatChange(string Number, string Status, string Subject);
+/// <summary>Ein Change aus Heat, wie Release Master ihn speichert. <c>Extra</c> sind die übrigen Spalten eines Exports
+/// (Spalte → Wert); <c>null</c> heisst «nicht geliefert», dann bleiben die gespeicherten Werte (z. B. beim Abgleich über die API).</summary>
+public sealed record HeatChange(string Number, string Status, string Subject, IReadOnlyDictionary<string, string>? Extra = null);
 
 /// <summary>
 /// Liest Changes aus Ivanti Service Manager über die REST-Schnittstelle (OData), nur lesend.
@@ -212,10 +213,12 @@ public static class HeatStore
             foreach (var c in changes)
             {
                 var old = tx.Scalar("SELECT status FROM heat_changes WHERE number=$a", c.Number) as string;
+                var extra = c.Extra is null ? "" : JsonSerializer.Serialize(c.Extra);
                 tx.Exec("""
-                    INSERT INTO heat_changes(number, status, subject, source, fetched_at) VALUES($a,$b,$c,$d,$e)
-                    ON CONFLICT(number) DO UPDATE SET status=excluded.status, subject=excluded.subject, source=excluded.source, fetched_at=excluded.fetched_at
-                    """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, source, now);
+                    INSERT INTO heat_changes(number, status, subject, source, fetched_at, extra) VALUES($a,$b,$c,$d,$e,CASE WHEN $f='' THEN '{}' ELSE $f END)
+                    ON CONFLICT(number) DO UPDATE SET status=excluded.status, subject=excluded.subject, source=excluded.source, fetched_at=excluded.fetched_at,
+                      extra=CASE WHEN $f='' THEN heat_changes.extra ELSE excluded.extra END
+                    """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, source, now, extra);
                 if (old != c.Status)
                 {
                     changed++;

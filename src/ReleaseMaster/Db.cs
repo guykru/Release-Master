@@ -80,6 +80,9 @@ public sealed class Db(string path, bool pooling = true)
               id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, source TEXT NOT NULL, ok INTEGER NOT NULL,
               count INTEGER NOT NULL, message TEXT NOT NULL);
             """);
+        // Weitere Spalten aus einem Heat-Export (JSON-Objekt Spalte → Wert). Nachträglich ergänzt, darum hier statt im CREATE.
+        if (Convert.ToInt64(tx.Scalar("SELECT COUNT(*) FROM pragma_table_info('heat_changes') WHERE name='extra'")) == 0)
+            tx.Exec("ALTER TABLE heat_changes ADD COLUMN extra TEXT NOT NULL DEFAULT '{}'");
         return 0;
     });
 
