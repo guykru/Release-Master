@@ -380,3 +380,12 @@ div.f{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;
 @media print{.tipstack,.tipcenter,.bell{display:none}}
 .aihint.rule{background:#F3F6FA;color:#3A4554}
 .assistdlg .pill{align-self:flex-start}
+.heatpick{position:relative}.heatpick>input{width:100%}
+.heatpick-panel{position:absolute;z-index:30;left:0;right:0;margin-top:4px;padding:8px;gap:6px;max-height:360px;display:flex;flex-direction:column}
+.heatpick-panel[hidden]{display:none}
+.heatpick-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.heatpick-list{list-style:none;margin:0;padding:0;overflow:auto}
+.heatpick-list li{display:grid;grid-template-columns:auto auto 1fr;gap:10px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:14px;align-items:baseline}
+.heatpick-list li.on,.heatpick-list li[role=option]:hover{background:var(--hover,rgba(37,99,235,.08))}
+.heatpick-no{font-weight:600;white-space:nowrap}.heatpick-st{color:var(--muted,#64748b);white-space:nowrap}
+.heatpick-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
