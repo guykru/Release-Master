@@ -173,6 +173,61 @@ public static class AdminApi
             return Results.Ok(new { value });
         }).RequireAuthorization(Roles.Admin);
 
+        // ---------- Arbeitsweise: voller Ablauf oder einfacher Modus ----------
+        app.MapGet("/api/settings/workflow", (Db db) => new
+        {
+            value = Workflow.Current(db),
+            pending = AuthorRule.Get(db, Workflow.PendingKey) ?? "",
+            pendingBy = AuthorRule.Get(db, Workflow.PendingByKey) ?? "",
+            running = db.Query(
+                "SELECT r.name FROM releases r WHERE r.archived_at='' AND r.status<>$a AND EXISTS (SELECT 1 FROM entries e WHERE e.release_id=r.id AND e.status<>$b) ORDER BY r.planned",
+                x => x.GetString(0), Statuses.Approved, Statuses.Draft),
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPut("/api/settings/workflow", (RuleIn input, ClaimsPrincipal u, Db db) =>
+        {
+            var value = input.Value ?? "";
+            if (!Workflow.All.Contains(value)) return Results.BadRequest("Unbekannte Arbeitsweise. Erlaubt: " + string.Join(", ", Workflow.All));
+            var me = u.Login();
+            var cur = Workflow.Current(db);
+            var pending = value == Workflow.Simple && cur != Workflow.Simple && OtherAdminExists(db, me);
+            db.Write(tx =>
+            {
+                tx.Exec("DELETE FROM settings WHERE key IN ($a,$b)", Workflow.PendingKey, Workflow.PendingByKey);
+                if (pending)
+                {
+                    SetValue(tx, Workflow.PendingKey, value);
+                    SetValue(tx, Workflow.PendingByKey, me);
+                    tx.Audit(me, "Arbeitsweise Änderung beantragt", $"{cur} → {value}, wartet auf eine zweite administrierende Person");
+                }
+                else if (value != cur)
+                {
+                    SetValue(tx, Workflow.Key, value);
+                    tx.Audit(me, "Arbeitsweise geändert", $"{cur} → {value}");
+                }
+                return 0;
+            });
+            return Results.Ok(new { pending, value = pending ? cur : value });
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPost("/api/settings/workflow/confirm", (ClaimsPrincipal u, Db db) =>
+        {
+            var me = u.Login();
+            var value = AuthorRule.Get(db, Workflow.PendingKey);
+            var by = AuthorRule.Get(db, Workflow.PendingByKey) ?? "";
+            if (string.IsNullOrEmpty(value)) return Http.Fail(409, "Es wartet keine Änderung auf Bestätigung.");
+            if (by.Equals(me, StringComparison.OrdinalIgnoreCase)) return Http.Fail(403, "Bestätigen muss eine andere administrierende Person.");
+            var cur = Workflow.Current(db);
+            db.Write(tx =>
+            {
+                SetValue(tx, Workflow.Key, value);
+                tx.Exec("DELETE FROM settings WHERE key IN ($a,$b)", Workflow.PendingKey, Workflow.PendingByKey);
+                tx.Audit(me, "Arbeitsweise geändert", $"{cur} → {value}, beantragt von {by}, bestätigt von {me}");
+                return 0;
+            });
+            return Results.Ok(new { value });
+        }).RequireAuthorization(Roles.Admin);
+
         app.MapGet("/api/settings/certificates", (IConfiguration cfg) =>
         {
             var list = new List<object>();

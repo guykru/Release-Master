@@ -56,9 +56,13 @@ public static class CockpitApi
             var stage = Lifecycle.Stage(entries.Count,
                 entries.All(e => e.Status != Statuses.Draft), entries.All(e => e.Status == Statuses.Approved),
                 r.Status == Statuses.Approved, live.Live is LiveApi.Done or LiveApi.RolledBack || Lifecycle.LiveDone(r.Planned, DateOnly.FromDateTime(DateTime.Now)), archived.Length > 0);
+            var simple = Workflow.IsSimple(db);
+            if (simple) stage = r.Status == Statuses.Approved ? Workflow.Published : Workflow.Draft;
             return Results.Ok(new
             {
-                release = r, nogo, archived, stage, stages = Lifecycle.Stages,
+                release = r, nogo, archived, stage, stages = simple ? Workflow.Stages : Lifecycle.Stages, simple,
+                publishGaps = entries.Where(e => Workflow.Gaps(e).Length > 0)
+                    .Select(e => new { id = e.Id, title = e.Title, missing = Workflow.Gaps(e) }),
                 gates, readiness = Gates.Readiness(gates),
                 todos = Todos(entries), systems = Systems(entries),
                 risk = Risk.Max(entries.Select(e => e.Risk)), entries = entries.Count, sent, acked,

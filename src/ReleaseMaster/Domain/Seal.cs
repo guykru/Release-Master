@@ -10,7 +10,15 @@ public sealed record SealedEntry(string Reference, string Category, string Title
     string? TextMgmt = null);
 
 public sealed record SealedRelease(long ReleaseId, string Name, string Customer, string Version, string Planned,
-    string ApprovedBy, string[] Authors, string Ts, SealedEntry[] Entries, string? AuthorException = null);
+    string ApprovedBy, string[] Authors, string Ts, SealedEntry[] Entries, string? AuthorException = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Mode = null)
+{
+    /// <summary>Im einfachen Modus ohne Prüfung veröffentlicht (statt im Vier-Augen-Prinzip freigegeben).</summary>
+    public bool Simple => Mode == Workflow.SealMark;
+
+    /// <summary>«Freigegeben von …» oder «Veröffentlicht von …» für PDF, HTML und Nachweis-Paket.</summary>
+    public string ByLine => (Simple ? "Veröffentlicht von " : "Freigegeben von ") + ApprovedBy;
+}
 
 public static class Seal
 {

@@ -96,6 +96,7 @@ public static class AuthApi
                 login = u.Login(), display = u.Display(), roles = u.RoleList(),
                 pendingRoles = Roles.Parse(user?.PendingRoles ?? ""), mode = state.Mode,
                 canChangePassword = state.Mode == AuthModes.Local,
+                workflow = Domain.Workflow.Current(db),
             };
         });
 

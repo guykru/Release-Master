@@ -60,6 +60,7 @@ und läuft on-premise.
 | **Entwürfe löschen** | Im Cockpit, als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Nur solange das Release nie versiegelt wurde; der Audit-Trail behält den Vermerk. Versiegelte Releases bleiben als Nachweis erhalten und werden archiviert. |
 | **Go und No-Go** | Das Go versiegelt die Fassung. Ein No-Go braucht eine Begründung, die im Audit-Trail steht. Wird das Einführungsdatum nach dem Go verschoben, ist das Release wieder offen und braucht ein neues Go. |
 | **Vier-Augen-Prinzip** | Wer mitgeschrieben hat, darf nicht freigeben, auch nicht als Administrator. Unter Einstellungen › Freigabe einstellbar: «Streng» (Standard), «Mit Begründung» oder «Aus». Jede Ausnahme steht im Audit-Trail und im Siegel; eine Lockerung bestätigt eine zweite administrierende Person. Für Bankkunden unter FINMA ist «Streng» meist Pflicht. |
+| **Einfacher Modus** | Unter Einstellungen › Arbeitsweise umschaltbar: nur Releases anlegen, Einträge mit Titel und Beschreibung erfassen und mit «Als PDF veröffentlichen» eine versiegelte Fassung ins Archiv legen. Zwei Phasen (Entwurf, Veröffentlicht); Gates, Vier-Augen-Freigabe, Go-Live, Verteilen und Prüfer-Modus sind ausgeblendet, nicht gelöscht. Veröffentlichen darf jeder Autor; PDF und Siegel vermerken «einfacher Modus». Einschalten bestätigt eine zweite administrierende Person, zurück zum vollen Ablauf gilt sofort. Für Bankkunden unter FINMA meist nicht geeignet. |
 | **Risiko-Ampel** | Aus Auswirkung, Unterbrechung und Rollback: Niedrig, Mittel oder Hoch. |
 | **Vollständigkeits-Check** | Heat-Ticket, Testnachweis, verantwortliche Person und Rollback je Eintrag. |
 | **Change-Kalender** | Releases aller Kunden, Freeze-Fenster, Wartungstage und eigene Termine auf einer Fläche. Vor dem Verschieben prüft die App Freeze, Wartungstag und andere Releases desselben Kunden. |
@@ -127,7 +128,7 @@ und läuft on-premise.
 | Rolle | Darf |
 |---|---|
 | Leser | Releases, Einträge und Archiv sehen und kommentieren (ohne Audit-Trail und Empfängerliste) |
-| Autor | Releases und Einträge erfassen, Empfänger pflegen und verteilen, Einführung verschieben, Applikationen erfassen, importieren und mit Releases verknüpfen |
+| Autor | Releases und Einträge erfassen, im einfachen Modus veröffentlichen, Empfänger pflegen und verteilen, Einführung verschieben, Applikationen erfassen, importieren und mit Releases verknüpfen |
 | Prüfer | Einträge auf dem Board als zweite Person freigeben, Audit-Trail lesen |
 | Freigeber | Go oder No-Go für ein ganzes Release, archivieren |
 | Administrator | Einstellungen, Benutzer, Freeze-Fenster, Termine, Prüfer-Links, Applikationen löschen |
@@ -171,6 +172,8 @@ Was die App sicherstellt:
 <td><img src="docs/screenshots/freigaberegel.png" alt="Einstellung der Freigaberegel"></td></tr>
 <tr><td><img src="docs/screenshots/sicherung.png" alt="Automatische Sicherung"></td>
 <td><img src="docs/screenshots/wiederherstellen.png" alt="Wiederherstellen mit Vorschau"></td></tr>
+<tr><td><img src="docs/screenshots/einfach-release.png" alt="Einfacher Modus: Release erfassen und als PDF veröffentlichen"></td>
+<td><img src="docs/screenshots/arbeitsweise.png" alt="Einstellung Arbeitsweise: voller Ablauf oder einfacher Modus"></td></tr>
 <tr><td><img src="docs/screenshots/updates.png" alt="Updates aus dem GitHub-Repository"></td>
 <td><img src="docs/screenshots/anleitung.png" alt="Anleitung"></td></tr>
 <tr><td><img src="docs/screenshots/ersteinrichtung.png" alt="Ersteinrichtung"></td>

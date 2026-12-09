@@ -68,7 +68,9 @@ public static class PdfArchive
         sb.BeginElement(PdfGroupingElementTag.Document);
         Block(PdfBlockLevelElementTag.Heading1, $"Release Notes {r.Name} {r.Version}", title, 6);
         Block(PdfBlockLevelElementTag.Paragraph, $"Kunde: {Or(r.Customer)} · Einführung: {Or(DateCh(r.Planned))}", body, 2);
-        Block(PdfBlockLevelElementTag.Paragraph, $"Freigegeben von {r.ApprovedBy} am {TimeCh(r.Ts)} · Autoren: {string.Join(", ", r.Authors)}", body, 14);
+        Block(PdfBlockLevelElementTag.Paragraph, $"{r.ByLine} am {TimeCh(r.Ts)} · Autoren: {string.Join(", ", r.Authors)}", body, r.Simple ? 2 : 14);
+        if (r.Simple)
+            Block(PdfBlockLevelElementTag.Paragraph, "Im einfachen Modus ohne Prüfung veröffentlicht.", body, 14);
         if (!string.IsNullOrEmpty(r.AuthorException))
             Block(PdfBlockLevelElementTag.Paragraph, $"Ausnahme vom Vier-Augen-Prinzip: {r.AuthorException}", h2, 14);
         foreach (var e in r.Entries)
@@ -78,7 +80,12 @@ public static class PdfArchive
             Block(PdfBlockLevelElementTag.Paragraph, e.Description, body, 3);
             Block(PdfBlockLevelElementTag.Paragraph, e.TextBusiness.Length > 0 ? "Fachtext: " + e.TextBusiness : "", body, 3);
             Block(PdfBlockLevelElementTag.Paragraph, e.TextTech.Length > 0 ? "Technik: " + e.TextTech : "", body, 3);
-            Block(PdfBlockLevelElementTag.Paragraph,
+            if (r.Simple)
+            {
+                if (e.Reference.Length > 0) Block(PdfBlockLevelElementTag.Paragraph, "Ticket: " + e.Reference, small, 12);
+                else y += 9;
+            }
+            else Block(PdfBlockLevelElementTag.Paragraph,
                 $"Heat: {Or(e.Reference)} · Risiko: {e.Risk} · Verantwortlich: {Or(e.Owner)} · Betroffen: {Or(e.Impact)} · Test: {Or(e.TestEvidence)} · Rollback: {Or(e.Rollback)}",
                 small, 12);
         }

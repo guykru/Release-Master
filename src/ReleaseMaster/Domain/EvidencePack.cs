@@ -34,7 +34,7 @@ public static class EvidencePack
         var sb = new StringBuilder();
         sb.Append($"<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\"><title>{E(s.Name)} {E(s.Version)} · {E(label)}</title></head><body>");
         sb.Append($"<h1>Release Notes {E(s.Name)} {E(s.Version)}</h1><p>Fassung für {E(label)} · Kunde: {E(s.Customer)} · Einführung: {E(s.Planned)}</p>");
-        sb.Append($"<p>Freigegeben von {E(s.ApprovedBy)} am {E(s.Ts)} · Autoren: {E(string.Join(", ", s.Authors))}</p>");
+        sb.Append($"<p>{E(s.ByLine)} am {E(s.Ts)} · Autoren: {E(string.Join(", ", s.Authors))}</p>");
         foreach (var item in view.Items)
         {
             var j = JsonSerializer.SerializeToElement(item);

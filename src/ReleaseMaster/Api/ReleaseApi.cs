@@ -140,6 +140,37 @@ public static class ReleaseApi
             });
         }).RequireAuthorization(Roles.Approver);
 
+        // Einfacher Modus: Wer Autor ist, veröffentlicht selbst. Keine Gates, keine Vier-Augen-Freigabe, nur Titel und Beschreibung
+        // sind Pflicht. Die Fassung wird gleich versiegelt wie eine Freigabe und trägt den Vermerk «einfacher Modus».
+        app.MapPost("/api/releases/{id:long}/publish", (long id, ClaimsPrincipal u, Db db) =>
+        {
+            var user = u.Login();
+            return db.Write(tx =>
+            {
+                if (!Workflow.IsSimple(db)) return Http.Fail(409, "Veröffentlichen ohne Prüfung gibt es nur im einfachen Modus.");
+                var r = Get(db, id);
+                if (r is null) return Results.NotFound();
+                var entries = Entries(db, id);
+                if (entries.Count == 0) return Http.Fail(409, "Ein Release ohne Einträge kann nicht veröffentlicht werden.");
+                var gaps = entries.Where(e => Workflow.Gaps(e).Length > 0)
+                    .Select(e => $"«{(e.Title.Length > 0 ? e.Title : "ohne Titel")}»: {string.Join(", ", Workflow.Gaps(e))} fehlt").ToArray();
+                if (gaps.Length > 0) return Http.Fail(409, "Noch nicht vollständig: " + string.Join("; ", gaps));
+
+                var count = (long)tx.Scalar("SELECT COUNT(*) FROM seals WHERE release_id=$a", id)!;
+                var version = $"v{count + 1}.0";
+                var ts = DateTime.UtcNow.ToString("o");
+                var content = Seal.Serialize(new SealedRelease(id, r.Name, r.Customer, version, r.Planned, user, Authors(db, id), ts,
+                    entries.Select(Seal.From).ToArray(), null, Workflow.SealMark));
+                var prev = tx.Scalar("SELECT hash FROM seals ORDER BY id DESC LIMIT 1") as string ?? "";
+                var hash = Seal.Hash(prev, content);
+                var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
+                    id, version, ts, user, content, hash, prev);
+                tx.Exec("UPDATE releases SET status=$a, version=$b, nogo_reason='' WHERE id=$c", Statuses.Approved, version, id);
+                tx.Audit(user, "Release veröffentlicht (einfacher Modus)", $"Release #{id} {version}, Fassung #{sid}, Prüfwert {hash}");
+                return Results.Ok(new { id = sid, version, hash });
+            });
+        }).RequireAuthorization(Roles.Author);
+
         app.MapGet("/api/releases/{id:long}/diff", (long id, string? @base, Db db) =>
         {
             var r = Get(db, id);
@@ -190,7 +221,8 @@ public static class ReleaseApi
             static string E(string v) => v.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;").Replace("'", "&#39;");
             h.Append($"<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\"><title>{E(r.Name)} {E(r.Version)}</title></head><body>");
             h.Append($"<h1>Release Notes {E(r.Name)} {E(r.Version)}</h1><p>Kunde: {E(r.Customer)} · Einführung: {E(r.Planned)}</p>");
-            h.Append($"<p>Freigegeben von {E(r.ApprovedBy)} am {E(r.Ts)} · Autoren: {E(string.Join(", ", r.Authors))}</p>");
+            h.Append($"<p>{E(r.ByLine)} am {E(r.Ts)} · Autoren: {E(string.Join(", ", r.Authors))}</p>");
+            if (r.Simple) h.Append("<p>Im einfachen Modus ohne Prüfung veröffentlicht.</p>");
             if (!string.IsNullOrEmpty(r.AuthorException)) h.Append($"<p><strong>Ausnahme vom Vier-Augen-Prinzip:</strong> {E(r.AuthorException)}</p>");
             foreach (var e in r.Entries)
                 h.Append($"<h2>{E(e.Category)}: {E(e.Title)}</h2><p>{E(e.Description)}</p><p>Heat: {E(e.Reference)} · Risiko: {E(e.Risk)} · Verantwortlich: {E(e.Owner)} · Betroffen: {E(e.Impact)}</p>");
