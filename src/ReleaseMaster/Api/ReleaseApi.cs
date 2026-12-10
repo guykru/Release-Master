@@ -250,9 +250,9 @@ public static class ReleaseApi
             if (n is null) return Results.NotFound();
             var (rel, hash, sealId, draft) = n.Value;
             // Mitversiegelte Applikationen, sonst (ältere Fassungen) die heute verknüpften.
-            var apps = rel.Apps is { } sealedApps ? sealedApps.Select(a => new { name = a.Name, version = a.Version }).ToList()
-                : db.Query("SELECT a.name, a.version FROM release_apps ra JOIN applications a ON a.id=ra.app_id WHERE ra.release_id=$a ORDER BY a.name",
-                    x => new { name = x.GetString(0), version = x.GetString(1) }, id);
+            var apps = rel.Apps is { } sealedApps ? sealedApps.Select(a => new { name = a.Name, version = a.Version, owner = a.Owner, criticality = a.Criticality }).ToList()
+                : db.Query("SELECT a.name, a.version, a.owner, a.criticality FROM release_apps ra JOIN applications a ON a.id=ra.app_id WHERE ra.release_id=$a ORDER BY a.name",
+                    x => new { name = x.GetString(0), version = x.GetString(1), owner = x.GetString(2), criticality = x.GetString(3) }, id);
             return Results.Ok(new
             {
                 draft, sealId, hash, release = rel, apps,

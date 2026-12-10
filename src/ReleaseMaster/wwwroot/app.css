@@ -489,3 +489,5 @@ table.matrix td,table.matrix th{vertical-align:top}
 .pill.ro-verschoben{background:#FEF3E2;color:#7A3E06}
 .pill.ro-gesperrt,.pill.ro-ausgelassen,.pill.ro-ausser-Betrieb{background:#E3E8EF;color:#3A4554}
 .roline{padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+
+.napps{width:100%;border-collapse:collapse;font-size:14px}.napps th{text-align:left;font-size:12px;color:#5b6b82;font-weight:600;padding:4px 8px 6px 0;border-bottom:1px solid #dfe5ee}.napps td{padding:6px 8px 6px 0;border-bottom:1px solid #eef1f6}
