@@ -348,9 +348,10 @@ public static class PdfArchive
         // Übersicht: Applikationen, Changes und Incidents als Tabellen mit Nummer und Kurzname, dazu was speziell zu testen ist.
         var changes = list.Where(e => HeatSettings.Numbers(e.Reference).Length > 0).ToList();
         var incidents = list.Where(e => HeatSettings.Numbers(e.Reference).Length == 0 && HeatSettings.IncidentNumbers(e.Reference).Length > 0).ToList();
+        var problems = list.Where(e => HeatSettings.Numbers(e.Reference).Length == 0 && HeatSettings.IncidentNumbers(e.Reference).Length == 0 && HeatSettings.ProblemNumbers(e.Reference).Length > 0).ToList();
         var apps = r.Apps ?? [];
         var tests = list.Where(e => e.SpecialTest is not null).ToList();
-        if ((aud == "mgmt" ? 0 : apps.Length) + changes.Count + incidents.Count + tests.Count > 0)
+        if ((aud == "mgmt" ? 0 : apps.Length) + changes.Count + incidents.Count + problems.Count + tests.Count > 0)
         {
             if (y + 120 > Bottom) NewPage();
             y += 4;
@@ -361,6 +362,7 @@ public static class PdfArchive
             if (apps.Length > 0 && aud != "mgmt") counts.Add(apps.Length == 1 ? "1 Applikation" : $"{apps.Length} Applikationen");
             if (changes.Count > 0) counts.Add(changes.Count == 1 ? "1 Change" : $"{changes.Count} Changes");
             if (incidents.Count > 0) counts.Add(incidents.Count == 1 ? "1 Incident" : $"{incidents.Count} Incidents");
+            if (problems.Count > 0) counts.Add(problems.Count == 1 ? "1 Problem" : $"{problems.Count} Problems");
             if (tests.Count > 0) counts.Add($"{tests.Count} speziell zu testen");
             Block(PdfBlockLevelElementTag.Paragraph, string.Join(" · ", counts), body, Grey, 6);
 
@@ -400,6 +402,12 @@ public static class PdfArchive
                 Section("Incidents", incidents.Count.ToString());
                 Table(["Nummer", "Kurzname", "Art", "Risiko"], [1.3, 4.6, 1.3, 0.9],
                     incidents.Select(e => (new[] { Ref(e), e.Title, Tag(e.Category).Label, e.Risk }, e.SpecialTest is not null)), 0);
+            }
+            if (problems.Count > 0)
+            {
+                Section("Problems", problems.Count.ToString());
+                Table(["Nummer", "Kurzname", "Art", "Risiko"], [1.3, 4.6, 1.3, 0.9],
+                    problems.Select(e => (new[] { Ref(e), e.Title, Tag(e.Category).Label, e.Risk }, e.SpecialTest is not null)), 0);
             }
             y += 6;
         }

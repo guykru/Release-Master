@@ -10,7 +10,7 @@ public sealed record HeatEntriesIn(long? ReleaseId, string? Category, string[]? 
 public sealed record HeatShortIn(string? Title);
 
 /// <summary>
-/// Gespeicherte Heat-Changes und -Incidents ansehen (alle angemeldeten Personen) und einzeln oder mehrere als Einträge
+/// Gespeicherte Heat-Changes, -Incidents und -Problems ansehen (alle angemeldeten Personen) und einzeln oder mehrere als Einträge
 /// an ein Release hängen (Autor). Einrichten und Importieren bleibt in <see cref="HeatApi"/> bei den Administratoren.
 /// </summary>
 public static class HeatChangesApi
@@ -19,10 +19,11 @@ public static class HeatChangesApi
     private static readonly string[] DescriptionCols = ["description", "beschreibung", "details", "symptom"];
     private static readonly string[] OwnerCols = ["owner", "verantwortlich", "verantwortliche person", "besitzer"];
 
-    /// <summary>Changes oder Incidents: Tabelle, Bezeichnung, wie die Nummer im Feld «Heat-Ticket» steht und wie man sie dort findet.</summary>
+    /// <summary>Changes, Incidents oder Problems: Tabelle, Bezeichnung, wie die Nummer im Feld «Heat-Ticket» steht und wie man sie dort findet.</summary>
     private sealed record Kind(string Path, string Label, string RefPrefix, Func<string, string[]> NumbersOf, string DefaultCategory);
     private static readonly Kind ChangeKind = new("changes", "Change", "", HeatSettings.Numbers, Limits.Categories[0]);
     private static readonly Kind IncidentKind = new("incidents", "Incident", "INC ", HeatSettings.IncidentNumbers, "Fehlerbehebung");
+    private static readonly Kind ProblemKind = new("problems", "Problem", "PRB ", HeatSettings.ProblemNumbers, "Fehlerbehebung");
 
     private sealed record Row(string Number, string Status, string Subject, string Source, string FetchedAt, Dictionary<string, string> Extra,
         string ShortTitle = "", string ShortBy = "", string ShortAt = "")
@@ -40,7 +41,7 @@ public static class HeatChangesApi
 
     private static List<Row> Rows(Db db, Kind k) =>
         db.Query(k == ChangeKind ? "SELECT number, status, subject, source, fetched_at, extra, short_title, short_by, short_at FROM heat_changes"
-                : "SELECT number, status, subject, 'Export', fetched_at, extra, short_title, short_by, short_at FROM heat_incidents",
+                : $"SELECT number, status, subject, 'Export', fetched_at, extra, short_title, short_by, short_at FROM {HeatNames.Table(k.Path)}",
             r => new Row(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), Parse(r.GetString(5)),
                 r.GetString(6), r.GetString(7), r.GetString(8)));
 
@@ -107,7 +108,7 @@ public static class HeatChangesApi
 
     public static void Map(WebApplication app)
     {
-        foreach (var k in new[] { ChangeKind, IncidentKind }) MapKind(app, k);
+        foreach (var k in new[] { ChangeKind, IncidentKind, ProblemKind }) MapKind(app, k);
     }
 
     private static void MapKind(WebApplication app, Kind k)

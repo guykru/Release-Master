@@ -10,7 +10,7 @@ public sealed record HeatName(string Number, string Subject, string ShortTitle, 
 }
 
 /// <summary>
-/// Kurznamen für Heat-Changes und -Incidents. Heat-Betreffe sind oft lang und technisch («_ NetWrix Monitoring for
+/// Kurznamen für Heat-Changes, -Incidents und -Problems. Heat-Betreffe sind oft lang und technisch («_ NetWrix Monitoring for
 /// swl-pamdb001/002, … (Service Request 922320)»). Die Regel macht daraus einen ersten Vorschlag, eine Person bestätigt
 /// oder schreibt ihn um. Der Betreff aus Heat bleibt unverändert gespeichert und steht im Anhang der vollständigen Fassung.
 /// </summary>
@@ -55,19 +55,21 @@ public static class HeatNames
         return (cut > max / 2 ? s[..cut] : s[..(max - 1)]).TrimEnd(',', ';', '-', ' ') + "…";
     }
 
-    /// <summary>Alle gespeicherten Tickets einer Art. kind: «changes» oder «incidents».</summary>
+    /// <summary>Alle gespeicherten Tickets einer Art. kind: «changes», «incidents» oder «problems».</summary>
     public static Dictionary<string, HeatName> Load(Db db, string kind) =>
         db.Query($"SELECT number, subject, short_title, short_by, short_at FROM {Table(kind)}",
             r => new HeatName(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4)))
             .ToDictionary(x => x.Number);
 
-    public static string Table(string kind) => kind == "incidents" ? "heat_incidents" : "heat_changes";
+    public static string Table(string kind) => kind == "incidents" ? "heat_incidents" : kind == "problems" ? "heat_problems" : "heat_changes";
 
     /// <summary>Originaltitel aus Heat für einen Eintrag: nur wenn er aus Heat kommt und einen anderen Titel trägt.</summary>
-    public static string? OriginalFor(Entry e, IReadOnlyDictionary<string, HeatName> changes, IReadOnlyDictionary<string, HeatName> incidents)
+    public static string? OriginalFor(Entry e, IReadOnlyDictionary<string, HeatName> changes, IReadOnlyDictionary<string, HeatName> incidents,
+        IReadOnlyDictionary<string, HeatName>? problems = null)
     {
         var subjects = HeatSettings.Numbers(e.Reference).Select(n => changes.TryGetValue(n, out var c) ? c.Subject : null)
             .Concat(HeatSettings.IncidentNumbers(e.Reference).Select(n => incidents.TryGetValue(n, out var i) ? i.Subject : null))
+            .Concat(HeatSettings.ProblemNumbers(e.Reference).Select(n => problems is not null && problems.TryGetValue(n, out var p) ? p.Subject : null))
             .Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!.Trim()).Distinct().ToList();
         if (subjects.Count == 0 || subjects.Any(s => s == e.Title.Trim())) return null;
         return string.Join(" · ", subjects);
@@ -76,7 +78,8 @@ public static class HeatNames
     /// <summary>Ticketnummern eines Eintrags als «CHG 4711», «INC 12345».</summary>
     public static string Label(string reference)
     {
-        var parts = HeatSettings.Numbers(reference).Select(n => "CHG " + n).Concat(HeatSettings.IncidentNumbers(reference).Select(n => "INC " + n)).ToList();
+        var parts = HeatSettings.Numbers(reference).Select(n => "CHG " + n).Concat(HeatSettings.IncidentNumbers(reference).Select(n => "INC " + n))
+            .Concat(HeatSettings.ProblemNumbers(reference).Select(n => "PRB " + n)).ToList();
         return string.Join(", ", parts);
     }
 }
