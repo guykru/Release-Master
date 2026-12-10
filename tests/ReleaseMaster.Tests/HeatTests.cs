@@ -257,6 +257,30 @@ public sealed class HeatUnitTests
     }
 
     [Fact]
+    public void Problem_Nummern_zaehlen_weder_als_Change_noch_als_Incident()
+    {
+        Assert.Equal(new[] { "4711" }, HeatSettings.Numbers("CHG 4711, PRB 2031, Problem 2032"));
+        Assert.Empty(HeatSettings.Numbers("PRB-2031"));
+        Assert.Equal(new[] { "2031", "2032" }, HeatSettings.ProblemNumbers("CHG 4711, prb 2031, Problem #2032, INC 12345"));
+        Assert.Equal(new[] { "12345" }, HeatSettings.IncidentNumbers("PRB 2031, INC 12345"));
+        Assert.Equal("CHG 4711, INC 5001, PRB 2031", HeatNames.Label("4711, INC 5001, PRB 2031"));
+    }
+
+    [Fact]
+    public void Problem_Export_wird_erkannt_am_Namen_an_der_Spalte_und_an_typischen_Spalten()
+    {
+        var t = new SourceTable("Problems", ["ProblemNumber", "Status", "Subject", "Root Cause"], [["2031", "Open", "Login bricht ab", "Treiber"]], [2], []);
+        var (kind, list) = HeatImport.ReadAny([t]);
+        Assert.Equal(HeatImport.Problems, kind);
+        Assert.Equal("2031", list.Single().Number);
+        Assert.Equal(HeatImport.Problems, HeatImport.ReadAny([t], HeatImport.Problems).Kind);
+        var d = new SourceTable("Data", ["Number", "Summary", "Status"], [["2031", "Login bricht ab", "Open"], ["2032", "Drucker", "Open"]], [2], []);
+        Assert.Equal(HeatImport.Problems, HeatImport.ReadAny([d], null, null, "Problem Export to Excel.xlsx").Kind);
+        var h = new SourceTable("Data", ["Number", "Summary", "Status", "Root Cause", "Workaround"], [["2031", "Login bricht ab", "Open", "x", "y"]], [2], []);
+        Assert.Equal(HeatImport.Problems, HeatImport.ReadAny([h], null, null, "export.xlsx").Kind);
+    }
+
+    [Fact]
     public void Incident_Export_wird_an_typischen_Spalten_erkannt()
     {
         var t = new SourceTable("Data", ["Number", "Summary", "Status", "Urgency", "Impact"],

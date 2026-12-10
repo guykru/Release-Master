@@ -234,6 +234,7 @@ const routes = [
   [/^#\/listen(?:\/(\d+))?$/, 'listen', listsPage],
   [/^#\/heat$/, 'heat', () => heatChangesPage('changes')],
   [/^#\/heat\/incidents$/, 'heat', () => heatChangesPage('incidents')],
+  [/^#\/heat\/problems$/, 'heat', () => heatChangesPage('problems')],
   [/^#\/zeitleiste$/, '#/zeitleiste', timelinePage],
   [/^#\/import$/, '#/import', importPage],
   [/^#\/archiv$/, '#/archiv', archivePage],
@@ -1102,7 +1103,7 @@ async function cockpitPage(rid) {
         gateBtn),
       gateBox),
     h('div', { class: 'row wrap' }, h('h2', { class: 'grow', text: 'Was zu diesem Release gehört' }), onlyOpenBtn),
-    h('div', { class: 'cockpit three focus' }, releaseAppsCard(rid), heatCard(rid, 'changes', c.todos), heatCard(rid, 'incidents', c.todos)),
+    h('div', { class: 'cockpit three focus' }, releaseAppsCard(rid), heatCard(rid, 'changes', c.todos), heatCard(rid, 'incidents', c.todos), heatCard(rid, 'problems', c.todos)),
     h('section', { class: 'card more' },
       h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Was jetzt zu tun ist' }), h('span', { class: 'muted', text: c.todos.length + (c.todos.length === 1 ? ' Aufgabe' : ' Aufgaben') })),
         c.todos.length ? h('ul', { class: 'todos' }, ...c.todos.slice(0, 6).map(t => h('li', null, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(t.who) }),
@@ -2432,8 +2433,9 @@ async function listDetail(id) {
 /** Gespeicherte Changes und Incidents aus Heat mit allen Spalten des Exports und dem Release, in dem sie verwendet werden.
  *  Einzeln oder mehrere auf einmal als Einträge an ein Release hängen. */
 // Feld für das Heat-Ticket: freie Eingabe bleibt möglich; beim Tippen erscheinen passende importierte Changes und
-// Incidents (Nummer, Status, Betreff). Wählen setzt «4711» (Change) oder «INC 9001» (Incident).
+// Incidents und Problems (Nummer, Status, Betreff). Wählen setzt «4711» (Change), «INC 9001» (Incident) oder «PRB 2031» (Problem).
 let heatPickCache = null;
+const HEAT_PREFIX = { changes: '', incidents: 'INC ', problems: 'PRB ' }, HEAT_LABEL = { changes: 'CHG', incidents: 'INC', problems: 'PRB' };
 function heatPick(input) {
   input.setAttribute('autocomplete', 'off');
   input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
@@ -2443,9 +2445,9 @@ function heatPick(input) {
   const panel = h('div', { class: 'heatpick-panel card', hidden: true }, tabs, list);
   const load = async () => {
     // Kurz zwischengespeichert: ein neuer Import ist nach spätestens 30 Sekunden in der Liste.
-    if (!heatPickCache || Date.now() - heatPickCache.at > 30000) heatPickCache = { at: Date.now(), p: Promise.all(['changes', 'incidents'].map(k => api('/api/heat/' + k).then(x => (x.changes || []).map(c => ({
-      kind: k, ref: (k === 'incidents' ? 'INC ' : '') + c.number, number: c.number, status: c.status || '', subject: c.subject || '' }))).catch(() => [])))
-      .then(([c, i]) => c.concat(i)) };
+    if (!heatPickCache || Date.now() - heatPickCache.at > 30000) heatPickCache = { at: Date.now(), p: Promise.all(['changes', 'incidents', 'problems'].map(k => api('/api/heat/' + k).then(x => (x.changes || []).map(c => ({
+      kind: k, ref: HEAT_PREFIX[k] + c.number, number: c.number, status: c.status || '', subject: c.subject || '' }))).catch(() => [])))
+      .then(([c, i, pr]) => c.concat(i, pr)) };
     return heatPickCache.p;
   };
   const close = () => { panel.hidden = true; input.setAttribute('aria-expanded', 'false'); active = -1; };
@@ -2454,15 +2456,15 @@ function heatPick(input) {
     const all = await load();
     if (input.disabled || document.activeElement !== input && !panel.contains(document.activeElement)) return;
     if (!all.length) { close(); return; }
-    const q = input.value.trim().toLowerCase().replace(/^(inc|chg|change|incident)[\s#:-]*/, '');
-    const n = { changes: all.filter(x => x.kind === 'changes').length, incidents: all.filter(x => x.kind === 'incidents').length };
-    tabs.replaceChildren(...[['all', 'Alle'], ['changes', 'Changes (' + n.changes + ')'], ['incidents', 'Incidents (' + n.incidents + ')']].map(([k, t]) =>
+    const q = input.value.trim().toLowerCase().replace(/^(inc|chg|change|incident|prb|problem)[\s#:-]*/, '');
+    const n = { changes: all.filter(x => x.kind === 'changes').length, incidents: all.filter(x => x.kind === 'incidents').length, problems: all.filter(x => x.kind === 'problems').length };
+    tabs.replaceChildren(...[['all', 'Alle'], ['changes', 'Changes (' + n.changes + ')'], ['incidents', 'Incidents (' + n.incidents + ')'], ['problems', 'Problems (' + n.problems + ')']].map(([k, t]) =>
       h('button', { type: 'button', class: 'chip' + (kind === k ? ' on' : ''), text: t, 'aria-pressed': String(kind === k),
         onmousedown: ev => ev.preventDefault(), onclick: () => { kind = k; active = -1; draw(); } })));
     items = all.filter(x => (kind === 'all' || x.kind === kind) && (!q || (x.number + ' ' + x.subject + ' ' + x.status).toLowerCase().includes(q))).slice(0, 40);
     list.replaceChildren(...(items.length ? items.map((it, i) => h('li', { role: 'option', class: i === active ? 'on' : '', 'aria-selected': String(i === active),
       onmousedown: ev => ev.preventDefault(), onclick: () => choose(it) },
-      h('span', { class: 'heatpick-no', text: (it.kind === 'incidents' ? 'INC ' : 'CHG ') + it.number }),
+      h('span', { class: 'heatpick-no', text: HEAT_LABEL[it.kind] + ' ' + it.number }),
       h('span', { class: 'heatpick-st', text: it.status }),
       h('span', { class: 'heatpick-sub', text: it.subject || '–' }))) : [h('li', { class: 'muted', text: 'Kein passendes Ticket. Die Eingabe wird so übernommen.' })]));
     tabs.hidden = false; list.hidden = false; panel.hidden = false; input.setAttribute('aria-expanded', 'true');
@@ -2484,9 +2486,10 @@ function heatPick(input) {
 const HEAT_KINDS = {
   changes: { label: 'Changes', one: 'Change', cat: 'Neu', ref: 'Heat-Ticket', hash: '#/heat' },
   incidents: { label: 'Incidents', one: 'Incident', cat: 'Fehlerbehebung', ref: 'Heat-Ticket (als «INC …»)', hash: '#/heat/incidents' },
+  problems: { label: 'Problems', one: 'Problem', cat: 'Fehlerbehebung', ref: 'Heat-Ticket (als «PRB …»)', hash: '#/heat/problems' },
 };
 async function heatChangesPage(kindArg) {
-  const kind = kindArg === 'incidents' ? 'incidents' : 'changes';
+  const kind = kindArg === 'incidents' || kindArg === 'problems' ? kindArg : 'changes';
   const K = HEAT_KINDS[kind];
   const d = await api('/api/heat/' + kind);
   await ensureAssistant();
@@ -2494,11 +2497,11 @@ async function heatChangesPage(kindArg) {
   const actions = can('Administrator') ? [h('button', { type: 'button', class: 'btn' + (d.changes.length ? '' : ' p'), text: 'Heat-Export importieren', onclick: openImport })] : [];
   const tabs = h('nav', { class: 'tabs', 'aria-label': 'Art' }, ...Object.entries(HEAT_KINDS).map(([k, v]) =>
     h('a', { class: 'tab' + (k === kind ? ' on' : ''), href: v.hash, 'aria-current': k === kind ? 'page' : null, text: v.label })));
-  const sub = 'Changes und Incidents aus Heat (Ivanti Service Manager), nur lesend gespeichert, mit allen Spalten des letzten Exports. Einzeln oder mehrere auf einmal einem Release anhängen.';
+  const sub = 'Changes, Incidents und Problems aus Heat (Ivanti Service Manager), nur lesend gespeichert, mit allen Spalten des letzten Exports. Einzeln oder mehrere auf einmal einem Release anhängen.';
   if (!d.changes.length) {
     return setPage(head('Bibliothek', 'Heat', sub, ...actions), tabs,
       h('section', { class: 'card stack' }, h('p', { class: 'muted mt0', text: (can('Administrator')
-        ? 'Noch keine ' + K.label + ' gespeichert. Einen Export aus Heat importieren (Einstellungen › Heat-Anbindung › «Ohne Zugang: Export importieren»). Ob die Datei Changes oder Incidents enthält, erkennt das Tool selbst.'
+        ? 'Noch keine ' + K.label + ' gespeichert. Einen Export aus Heat importieren (Einstellungen › Heat-Anbindung › «Ohne Zugang: Export importieren»). Ob die Datei Changes, Incidents oder Problems enthält, erkennt das Tool selbst.'
         : 'Noch keine ' + K.label + ' gespeichert. Eine Person mit der Rolle Administrator kann einen Export aus Heat importieren.') })));
   }
   const colsKey = 'rm-heat-cols-' + kind;
@@ -2643,7 +2646,7 @@ function releaseAppsCard(rid) {
 
 /** Spalte im Cockpit: die Heat-Changes oder -Incidents, die in diesem Release stehen, mit Status und was noch fehlt. */
 function heatCard(rid, kind, todos) {
-  const isCh = kind === 'changes', label = isCh ? 'Changes' : 'Incidents';
+  const isCh = kind === 'changes', label = HEAT_KINDS[kind].label, one = HEAT_KINDS[kind].one;
   const card = h('section', { class: 'card stack focuscard' }, h('h2', { class: 'mt0', text: label }), h('p', { class: 'muted', text: 'Wird geladen …' }));
   (async () => {
     const d = await api('/api/heat/' + kind + '?release=' + Number(rid));
@@ -2654,13 +2657,13 @@ function heatCard(rid, kind, todos) {
     const nOk = rows.filter(x => isCh ? x.approved || noCab(x) : /gelöst|geschlossen|resolved|closed/i.test(x.status)).length;
     const pct = rows.length ? Math.round(100 * rows.filter(x => isCh ? x.approved : /gelöst|geschlossen|resolved|closed/i.test(x.status)).length / rows.length) : 0;
     card.replaceChildren(h('div', { class: 'fchead' }, h('h2', { class: 'grow mt0', text: label }), h('span', { class: 'cnt', text: String(rows.length) }),
-        can('Autor') ? h('a', { class: 'btn s', href: isCh ? '#/heat' : '#/heat/incidents', text: '+ Aus Heat' }) : null),
+        can('Autor') ? h('a', { class: 'btn s', href: HEAT_KINDS[kind].hash, text: '+ Aus Heat' }) : null),
       rows.length ? h('div', { class: 'fsum' }, h('span', { class: 'fbar' }, h('span', { style: 'width:' + pct + '%' })),
         isCh ? rows.filter(x => x.approved).length + ' von ' + rows.length + ' vom CAB genehmigt'
           + (rows.some(x => !x.approved && noCab(x)) ? ', ' + rows.filter(x => !x.approved && noCab(x)).length + ' als Ausnahme ohne CAB' : '')
           : nOk + ' von ' + rows.length + ' gelöst') : null,
       rows.length ? h('ul', { class: 'frows' }, ...rows.map(x => { const m = missing(x);
-        const title = (x.subject || (isCh ? 'Change ' : 'Incident ') + x.number).replace(/^[\s_\-–·.]+/, '');
+        const title = (x.subject || one + ' ' + x.number).replace(/^[\s_\-–·.]+/, '');
         const t = h('div', { class: 'ftitle', text: title });
         const li = h('li', { class: 'frow', title: x.original && x.original !== title ? title + '\nOriginal aus Heat: ' + x.original : title, onclick: () => t.classList.toggle('open') },
           h('span', { class: 'mono muted fnr', text: x.number }),
@@ -2671,9 +2674,12 @@ function heatCard(rid, kind, todos) {
             : noCab(x) ? pill('Ausnahme ohne CAB', 'ex') : pill(x.status || '–', done(x) ? 'ok' : ''));
         if (done(x)) li.dataset.done = '1';
         return li; }))
-        : h('p', { class: 'muted fempty', text: (d.total ? 'Noch kein ' : 'Noch keine Heat-Daten gespeichert. Noch kein ') + (isCh ? 'Change' : 'Incident') + ' in diesem Release.' }),
-      h('div', { class: 'ffoot' }, h('a', { href: isCh ? '#/heat' : '#/heat/incidents', text: isCh ? 'Alle Heat-Changes' : 'Alle Incidents' })));
+        : h('p', { class: 'muted fempty', text: (d.total ? 'Noch kein ' : 'Noch keine Heat-Daten gespeichert. Noch kein ') + one + ' in diesem Release.' }),
+      h('div', { class: 'ffoot' }, h('a', { href: HEAT_KINDS[kind].hash, text: isCh ? 'Alle Heat-Changes' : 'Alle ' + label })));
+    // Problems sind selten: die Spalte erscheint erst, wenn Problems gespeichert sind oder im Release stehen.
+    if (kind === 'problems' && !d.total && !rows.length) card.style.display = 'none';
   })().catch(fail);
+  if (kind === 'problems') card.classList.add('fullrow');
   return card;
 }
 
@@ -3248,8 +3254,9 @@ async function heatSection() {
   const exportPart = () => {
     const file = h('input', { type: 'file', accept: '.csv,.xlsx', 'aria-label': 'Export-Datei auswählen' });
     const out = h('div', { class: 'stack' });
-    const KL = { Changes: 'Changes', Incidents: 'Incidents' };
-    // Erst Vorschau: das Tool erkennt, ob die Datei Changes oder Incidents enthält. Die Erkennung lässt sich korrigieren.
+    const KL = { Changes: 'Changes', Incidents: 'Incidents', Problems: 'Problems' };
+    const ONE = { Changes: 'Change', Incidents: 'Incident', Problems: 'Problem' };
+    // Erst Vorschau: das Tool erkennt, ob die Datei Changes, Incidents oder Problems enthält. Die Erkennung lässt sich korrigieren.
     const preview = async (kind) => {
       const f = file.files[0]; if (!f) { toast('Bitte eine Datei wählen.', 'bad'); return; }
       out.replaceChildren(h('p', { class: 'muted', role: 'status', text: 'Datei wird gelesen … Bei grossen Exporten kann das einige Sekunden dauern.' }));
@@ -3265,16 +3272,16 @@ async function heatSection() {
             + (p.info.subjectColumn ? 'Betreff aus «' + p.info.subjectColumn + '».' : 'keine Spalte für den Betreff gefunden.')
             + ' ' + p.info.rows + ' Datenzeilen gelesen, ' + p.count + ' übernommen'
             + (p.info.noNumber ? ', ' + p.info.noNumber + ' ohne gültige Nummer' : '') + (p.info.noStatus ? ', ' + p.info.noStatus + ' ohne Status' : '')
-            + (p.info.duplicates ? ', ' + p.info.duplicates + ' weitere Zeilen zum gleichen ' + (p.kind === 'Incidents' ? 'Incident' : 'Change') + ' zusammengeführt' : '') + '.' }) : null,
+            + (p.info.duplicates ? ', ' + p.info.duplicates + ' weitere Zeilen zum gleichen ' + ONE[p.kind] + ' zusammengeführt' : '') + '.' }) : null,
           p.columns.length ? h('p', { class: 'muted', text: 'Weitere Spalten: ' + p.columns.join(', ') + (p.columns.length >= 30 ? ' …' : '') }) : null,
           p.removes ? note(p.removes + ' bisher gespeicherte ' + KL[p.kind] + ' stehen nicht mehr in dieser Datei und hängen an keinem Eintrag. Sie werden beim Importieren entfernt.', 'warn') : null,
-          p.kind === 'Incidents' ? note('Incidents zählen nicht für das Gate «Heat-Changes vom CAB genehmigt». Sie stehen unter Bibliothek › Heat › Incidents und lassen sich an Releases hängen.', 'ok') : null,
+          p.kind !== 'Changes' ? note(KL[p.kind] + ' zählen nicht für das Gate «Heat-Changes vom CAB genehmigt». Sie stehen unter Bibliothek › Heat › ' + KL[p.kind] + ' und lassen sich an Releases hängen.', 'ok') : null,
           h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => { file.value = ''; out.replaceChildren(); } }),
             h('button', { type: 'button', class: 'btn p', text: p.count + ' ' + KL[p.kind] + ' importieren', onclick: async (ev) => {
               ev.target.disabled = true;
               try { const x = await api('/api/heat/import?commit=true&kind=' + p.kind + '&name=' + encodeURIComponent(f.name), 'POST', undefined, f);
                 const rm = x.removed ? ' ' + x.removed + ' nicht mehr in der Datei, entfernt.' : '';
-                toast(x.kind === 'Incidents' ? x.count + ' Incidents übernommen, ' + x.changed + ' neu.' + rm + ' Zu sehen unter Bibliothek › Heat › Incidents.'
+                toast(x.kind === 'Incidents' || x.kind === 'Problems' ? x.count + ' ' + KL[x.kind] + ' übernommen, ' + x.changed + ' neu.' + rm + ' Zu sehen unter Bibliothek › Heat › ' + KL[x.kind] + '.'
                   : x.count + ' Changes übernommen, ' + x.changed + ' mit neuem Status.' + rm + ' Zu sehen unter Bibliothek › Heat.'); show(); }
               catch (e) { ev.target.disabled = false; fail(e); } } }))));
       } catch (e) { out.replaceChildren(note('Die Datei liess sich nicht lesen: ' + (e && e.message ? e.message : e), 'bad')); }
@@ -3282,19 +3289,19 @@ async function heatSection() {
     file.addEventListener('change', () => { out.replaceChildren(); if (file.files[0]) preview(); });
     const check = h('button', { type: 'button', class: 'btn p', text: 'Datei prüfen und importieren', onclick: () => preview() });
     return h('div', { class: 'card stack' }, h('h2', { text: 'Notlösung: Export aus Heat importieren' }),
-      h('p', { text: 'Ohne Schlüssel und ohne Zugang. Eine berechtigte Person exportiert Changes oder Incidents mit dem eigenen Heat-Konto und lädt die Datei hier hoch.' }),
+      h('p', { text: 'Ohne Schlüssel und ohne Zugang. Eine berechtigte Person exportiert Changes, Incidents oder Problems mit dem eigenen Heat-Konto und lädt die Datei hier hoch.' }),
       h('ol', { class: 'stack plain-ol' },
-        h('li', { text: 'In Heat die Liste der Changes oder Incidents als CSV oder Excel exportieren. Nötig sind die Nummer (z. B. «ChangeNumber» oder «IncidentNumber») und «Status»; alle weiteren Spalten (z. B. «All Columns») werden mitgespeichert.' }),
-        h('li', { text: 'Die Datei hier auswählen. Das Tool erkennt, ob es Changes oder Incidents sind, und zeigt eine Vorschau. Die Erkennung lässt sich dort ändern.' }),
+        h('li', { text: 'In Heat die Liste der Changes, Incidents oder Problems als CSV oder Excel exportieren. Nötig sind die Nummer (z. B. «ChangeNumber», «IncidentNumber» oder «ProblemNumber») und «Status»; alle weiteren Spalten (z. B. «All Columns») werden mitgespeichert.' }),
+        h('li', { text: 'Die Datei hier auswählen. Das Tool erkennt, ob es Changes, Incidents oder Problems sind, und zeigt eine Vorschau. Die Erkennung lässt sich dort ändern.' }),
         h('li', { text: 'Bestehende werden aktualisiert, neue ergänzt. Was aus einer früheren Datei stammt, in der neuen fehlt und an keinem Eintrag hängt, wird entfernt; die Vorschau nennt die Anzahl. Changes aus dem direkten Abgleich mit Heat ändert eine Datei nicht. Das Gate rechnet mit dem Stand der Changes. Datei, Person und jeder geänderte Status stehen im Audit-Trail.' })),
       note('Der Stand der Changes ist nur so aktuell wie der letzte Export. Ist er älter als 24 Stunden, ist das Gate nicht erfüllt, bis ein neuer Export importiert ist.'),
       h('div', { class: 'row' }, file, check), out,
-      (st.exportChanges || st.incidents) ? h('div', { class: 'stack' }, h('h3', { text: 'Importierte Daten löschen' }),
-        h('p', { class: 'muted mt0', text: 'Gespeichert aus Exporten: ' + st.exportChanges + ' Changes und ' + st.incidents + ' Incidents. Löschen entfernt sie aus Release Master. Einträge in Releases bleiben unverändert, auch die Nummer im Feld Heat-Ticket. Ohne importierte Changes ist das Gate «Heat-Changes vom CAB genehmigt» inaktiv, bis wieder importiert wird (ausser der API-Abgleich ist eingerichtet).' }),
+      (st.exportChanges || st.incidents || st.problems) ? h('div', { class: 'stack' }, h('h3', { text: 'Importierte Daten löschen' }),
+        h('p', { class: 'muted mt0', text: 'Gespeichert aus Exporten: ' + st.exportChanges + ' Changes, ' + st.incidents + ' Incidents und ' + (st.problems || 0) + ' Problems. Löschen entfernt sie aus Release Master. Einträge in Releases bleiben unverändert, auch die Nummer im Feld Heat-Ticket. Ohne importierte Changes ist das Gate «Heat-Changes vom CAB genehmigt» inaktiv, bis wieder importiert wird (ausser der API-Abgleich ist eingerichtet).' }),
         h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Alle importierten Heat-Daten löschen', onclick: async (ev) => {
-          if (!confirm('Wirklich ' + st.exportChanges + ' Changes und ' + st.incidents + ' Incidents aus Heat-Exporten löschen? Einträge in Releases bleiben unverändert.')) return;
+          if (!confirm('Wirklich ' + st.exportChanges + ' Changes, ' + st.incidents + ' Incidents und ' + (st.problems || 0) + ' Problems aus Heat-Exporten löschen? Einträge in Releases bleiben unverändert.')) return;
           ev.target.disabled = true;
-          try { const x = await api('/api/heat/imported', 'DELETE'); toast(x.changes + ' Changes und ' + x.incidents + ' Incidents gelöscht.', 'ok'); show(); }
+          try { const x = await api('/api/heat/imported', 'DELETE'); toast(x.changes + ' Changes, ' + x.incidents + ' Incidents und ' + x.problems + ' Problems gelöscht.', 'ok'); show(); }
           catch (e) { ev.target.disabled = false; fail(e); } } }))) : null);
   };
 
@@ -3659,7 +3666,7 @@ async function namesDialog(kind, rows) {
         inp: h('input', { value: x.title, maxlength: '120', 'aria-label': 'Kurzname für ' + x.number }) }));
       out.replaceChildren(h('span', { class: 'pill ai', text: 'Vorschlag, bitte prüfen' }),
         ...boxes.map(({ x, cb, inp }) => h('div', { class: 'checkline namehint' }, cb, h('div', { class: 'grow stack tight' },
-          h('span', { class: 'muted mono', text: (kind === 'incidents' ? 'INC ' : 'CHG ') + x.number + ' · ' + ((byNo[x.number] || {}).original || '') }), inp))),
+          h('span', { class: 'muted mono', text: HEAT_LABEL[kind] + ' ' + x.number + ' · ' + ((byNo[x.number] || {}).original || '') }), inp))),
         h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Angehakte übernehmen', onclick: async (ev) => {
           ev.target.disabled = true;
           let n = 0, moved = 0;

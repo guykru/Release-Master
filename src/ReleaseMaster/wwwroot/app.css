@@ -157,6 +157,7 @@ button.nv{width:100%;border:0;background:transparent;font:inherit;font-weight:60
 .phases li.now{background:var(--navy);border-color:var(--navy);color:#fff}.phases li.now .n{color:#93B4FF}
 .cockpit{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2.2fr);gap:20px;align-items:start}
 .cockpit.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cockpit.three .fullrow{grid-column:1/-1}
 .center{align-items:center;text-align:center}
 .phaseline{margin:0;font-size:14px;color:var(--muted)}.phaseline strong{color:var(--ink)}
 .readiness{padding:14px 18px}.row.wrap{flex-wrap:wrap}.stack.tight{gap:5px}

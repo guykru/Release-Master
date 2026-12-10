@@ -289,7 +289,8 @@ public static class ReleaseApi
     {
         var ch = HeatNames.Load(db, "changes");
         var inc = HeatNames.Load(db, "incidents");
-        return entries.Select(e => Seal.From(e) with { Original = HeatNames.OriginalFor(e, ch, inc) }).ToArray();
+        var prb = HeatNames.Load(db, "problems");
+        return entries.Select(e => Seal.From(e) with { Original = HeatNames.OriginalFor(e, ch, inc, prb) }).ToArray();
     }
 
     /// <summary>Applikationen des Release mit Version, Verantwortlichen und Kritikalität. null, wenn keine verknüpft ist:
