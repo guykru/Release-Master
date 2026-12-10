@@ -28,6 +28,41 @@ jobs:
           dotnet list src/ReleaseMaster package --vulnerable --include-transitive | tee vulnerable.txt
           ! grep -q "has the following vulnerable packages" vulnerable.txt
 
+  frontend:
+    # Das Frontend ist nur JavaScript ohne Bauschritt: eine Syntaxlücke liesse die .NET-Tests grün, die Oberfläche aber leer.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: JavaScript auf Syntaxfehler prüfen
+        run: for f in src/ReleaseMaster/wwwroot/*.js tools/*.js tools/logo/*.js; do node --check "$f" || exit 1; done
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Anwendung starten
+        run: |
+          export DataDir="$RUNNER_TEMP/data"
+          nohup dotnet run --project src/ReleaseMaster -c Release > app.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:5080/api/health && break; sleep 2; done
+
+      - name: Hauptseiten im Browser laden
+        working-directory: tools/ui-test
+        run: |
+          # Feste Version laut Lockfile, keine Installationsskripte, keine Secrets.
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          node smoke.js
+
+      - name: Anwendungslog bei Fehler
+        if: failure()
+        run: tail -50 app.log
+
   pdfa:
     # Prüft das PDF/A aus dem Archiv mit veraPDF. PDFsharp nennt seine PDF/A-Unterstützung selbst eine Vorschau.
     runs-on: ubuntu-latest

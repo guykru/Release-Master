@@ -1,0 +1,6 @@
+{
+  "name": "release-master-ui-test",
+  "private": true,
+  "description": "Rauchtest der Oberfläche in CI. Nur Test, wird nicht ausgeliefert.",
+  "dependencies": { "playwright": "1.63.0" }
+}
