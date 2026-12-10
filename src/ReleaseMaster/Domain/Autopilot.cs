@@ -5,7 +5,7 @@ using ReleaseMaster.Api;
 
 namespace ReleaseMaster.Domain;
 
-/// <summary>Ein Vorschlag des Autopiloten: ein Eintrag mit Quelle. Kind: heat, recurring, inventory, incident.</summary>
+/// <summary>Ein Vorschlag des Autopiloten: ein Eintrag mit Quelle. Kind: heat, rollout, recurring, inventory, incident.</summary>
 public sealed record AutoProposal(string Key, string Kind, string Source, string Title, string Detail, EntryIn Entry, string[] Open);
 
 /// <summary>Was der Autopilot für ein Release gefunden hat, und was er bewusst nicht vorschlägt (mit Grund).</summary>
@@ -132,6 +132,17 @@ public static class Autopilot
         }
         else notes.Add("Keine Heat-Daten: Heat-Anbindung einrichten oder einen Export importieren.");
 
+        // 2a Neue Zielversion einer Applikation, die dieser Kunde noch nicht hat (gleiche App bei mehreren Kunden).
+        var rolling = new HashSet<long>();
+        foreach (var d in Rollouts.Due(db, r))
+        {
+            if (text.Contains(d.Name, StringComparison.OrdinalIgnoreCase) && text.Contains(d.To, StringComparison.OrdinalIgnoreCase)) continue;
+            var e = Rollouts.EntryFor(d.Name, d.From, d.To, d.Owner);
+            rolling.Add(d.AppId);
+            list.Add(new(Rollouts.Key(d.AppId, d.To), "rollout", "Neue Version", e.Title!,
+                $"Zielversion {d.To} von {d.Name}, beim Kunden {(d.From.Length > 0 ? d.From : "ohne Version")}", e, Open(e)));
+        }
+
         // 2 Applikationen «Immer dabei», die im Release noch keinen Eintrag haben. Text vom letzten Mal, Testnachweis und Rollback nie.
         var recurring = db.Query("""
             SELECT a.id, a.name, a.owner FROM release_apps ra JOIN applications a ON a.id=ra.app_id
@@ -139,7 +150,8 @@ public static class Autopilot
             """, x => (Id: x.GetInt64(0), Name: x.GetString(1), Owner: x.GetString(2)), releaseId);
         foreach (var a in recurring)
         {
-            if (text.Contains(a.Name, StringComparison.OrdinalIgnoreCase)) continue;
+            // Mit neuer Version ersetzt deren Eintrag die wiederkehrende Wartung.
+            if (rolling.Contains(a.Id) || text.Contains(a.Name, StringComparison.OrdinalIgnoreCase)) continue;
             var prev = db.Query($"""
                 SELECT {string.Join(", ", Entry.Columns.Split(", ").Select(c => "e." + c))}, r.name FROM entries e JOIN releases r ON r.id=e.release_id
                 WHERE e.release_id<>$a AND e.impact LIKE $b AND lower(trim(r.customer))=lower(trim($c)) ORDER BY r.planned DESC, e.id DESC LIMIT 5
@@ -321,6 +333,13 @@ public static class Autopilot
                 var id = EntryApi.Create(tx, releaseId, p.Entry, User, $"Release #{releaseId}, Autopilot: {p.Detail}");
                 if (id is null) continue;
                 tx.Exec("UPDATE entries SET origin=$a WHERE id=$b", origin, id.Value);
+                // Neue Version: Applikation mit dem Release verknüpfen und beim Kunden als eingeplant vermerken.
+                if (p.Kind == "rollout" && Rollouts.ParseKey(p.Key) is { } rk
+                    && tx.Scalar("SELECT 1 FROM applications WHERE id=$a", rk.AppId) is not null)
+                {
+                    tx.Exec("INSERT OR IGNORE INTO release_apps(release_id, app_id) VALUES($a,$b)", releaseId, rk.AppId);
+                    Rollouts.Decide(tx, rk.AppId, rk.Version, Rollouts.Planned, releaseId, "", user);
+                }
                 ids.Add(id.Value);
             }
             tx.Exec("UPDATE releases SET autopilot=$a WHERE id=$b", DateTime.UtcNow.ToString("o"), releaseId);

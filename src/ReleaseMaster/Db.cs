@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 12;
+    public const int SchemaVersion = 13;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -57,6 +57,7 @@ public sealed class Db(string path, bool pooling = true)
             if (version < 10) MigrateV10(tx);
             if (version < 11) MigrateV11(tx);
             if (version < 12) MigrateV12(tx);
+            if (version < 13) MigrateV13(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -365,6 +366,28 @@ public sealed class Db(string path, bool pooling = true)
               SELECT customer, id, 2 FROM applications UNION ALL
               SELECT customer, id, 3 FROM auditor_links)
             WHERE trim(customer)<>'' ORDER BY t, o
+            """);
+    }
+
+    /// <summary>
+    /// Schema 13: gleiche Applikation bei mehreren Kunden. Jede Zeile der Applikationsliste bleibt die Zuordnung zu einem Kunden und
+    /// bekommt eine Sperre (bis, Grund). Pro Applikationsname gibt es eine Zielversion; Entscheide je Kunde (eingeplant, verschoben,
+    /// ausgelassen) stehen in app_rollouts. Bestehende Daten bleiben unverändert.
+    /// </summary>
+    private static void MigrateV13(Tx tx)
+    {
+        foreach (var col in new[] { "hold_until", "hold_reason" })
+            if (Convert.ToInt64(tx.Scalar($"SELECT COUNT(*) FROM pragma_table_info('applications') WHERE name='{col}'")) == 0)
+                tx.Exec($"ALTER TABLE applications ADD COLUMN {col} TEXT NOT NULL DEFAULT ''");
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS app_targets(
+              name TEXT PRIMARY KEY COLLATE NOCASE, version TEXT NOT NULL, source TEXT NOT NULL DEFAULT '',
+              set_at TEXT NOT NULL, set_by TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS app_rollouts(
+              app_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE, version TEXT NOT NULL COLLATE NOCASE,
+              state TEXT NOT NULL, release_id INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '',
+              decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', PRIMARY KEY(app_id, version));
+            CREATE INDEX IF NOT EXISTS app_rollouts_release ON app_rollouts(release_id);
             """);
     }
 

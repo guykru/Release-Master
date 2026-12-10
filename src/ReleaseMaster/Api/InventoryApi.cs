@@ -91,6 +91,8 @@ public static class InventoryApi
                     var f = new Dictionary<string, string>(rec.F) { ["version"] = v };
                     Apps.Update(tx, rec.Id, f, rec.Extra, origin, user);
                     changed.Add($"{rec.Name}: {(rec.F["version"].Length > 0 ? rec.F["version"] : "leer")} → {v}");
+                    // Neuere Version als bei allen anderen Kunden: wird Zielversion, die übrigen Kunden bekommen sie als Vorschlag.
+                    if (customer.Length > 0) Rollouts.NoteVersion(tx, rec.Name, v, $"Inventar {Truncate(input.Computer)}, Kunde {customer}", user);
                     if (!string.IsNullOrWhiteSpace(up.Found) && up.Found.Length <= 300 && !up.Found.Equals(rec.Name, StringComparison.OrdinalIgnoreCase))
                         tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", InventoryReader.AliasKey(customer, up.Found), rec.Id.ToString());
                 }
