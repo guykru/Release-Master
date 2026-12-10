@@ -229,6 +229,7 @@ const routes = [
   [/^#\/applikationen$/, 'applikationen', () => appsPage()],
   [/^#\/applikationen\/import$/, 'applikationen', appImportPage],
   [/^#\/applikationen\/inventar$/, 'applikationen', inventoryPage],
+  [/^#\/applikationen\/kunden$/, 'applikationen', appMatrixPage],
   [/^#\/applikationen\/(\d+)$/, 'applikationen', appsPage],
   [/^#\/listen(?:\/(\d+))?$/, 'listen', listsPage],
   [/^#\/heat$/, 'heat', () => heatChangesPage('changes')],
@@ -1620,7 +1621,7 @@ async function notesPage(rid) {
         n.apps.length && aud !== 'mgmt' ? h('section', { class: 'card stack tight' }, h('h2', { text: 'Applikationen (' + n.apps.length + ')' }),
           h('table', { class: 'napps' },
             h('thead', null, h('tr', null, ...['Applikation', 'Version', 'Verantwortlich', 'Kritikalität'].map(t => h('th', { text: t })))),
-            h('tbody', null, ...n.apps.map(a => h('tr', null, h('td', null, h('strong', { text: a.name })), h('td', { text: a.version || '–' }), h('td', { text: a.owner || '–' }), h('td', { text: a.criticality || '–' }))))))) : null,
+            h('tbody', null, ...n.apps.map(a => h('tr', null, h('td', null, h('strong', { text: a.name })), h('td', { text: a.version || '–' }), h('td', { text: a.owner || '–' }), h('td', { text: a.criticality || '–' })))))) : null,
         todo.length ? h('section', { class: 'card ntodo stack tight' }, h('h2', { text: 'Was Sie tun müssen' }),
           ...todo.map((e, i) => h('div', { text: (i + 1) + '. ' + e.title + (textOf(e) ? ': ' + textOf(e) : '') }))) : null,
         es.some(e => e.specialTest != null) ? h('section', { class: 'card ntodo stack tight' }, h('h2', { text: 'Speziell zu testen' }),
@@ -1785,6 +1786,7 @@ async function appsPage(selId) {
       can('Autor') ? h('button', { type: 'button', class: 'btn', text: 'Neue Applikation', onclick: () => { appEditing = 'neu'; appsPage(selId); } }) : null,
       can('Autor') ? link('#/applikationen/import', 'Aus Excel oder Word importieren', true) : null,
       can('Autor') ? link('#/applikationen/inventar', 'Server-Inventar einlesen') : null,
+      link('#/applikationen/kunden', 'Übersicht App × Kunde'),
       exportMenu()),
     h('div', { class: 'tiles' }, tile(active.length, 'Applikationen in Betrieb'), tile(active.filter(a => a.criticality === 'sehr hoch' || a.criticality === 'hoch').length, 'Kritikalität hoch oder sehr hoch'),
       tile(active.filter(a => !a.owner).length, 'Ohne Verantwortliche'), tile(active.filter(a => a.nextRelease && a.nextRelease <= soon).length, 'Mit Release in den nächsten 30 Tagen')),
@@ -1804,7 +1806,10 @@ function appDetail(a) {
   return h('aside', { class: 'panel', 'aria-label': 'Details zur Applikation' },
     h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'kicker', text: a.customer || 'Ohne Kunde' }), h('h2', { class: 'mt0', text: a.name })),
       h('a', { class: 'btn s', href: '#/applikationen', 'aria-label': 'Details schliessen', text: '×' })),
-    h('div', { class: 'row' }, critPill(a.criticality), a.status === 'Aktiv' ? null : pill('Ausser Betrieb')),
+    h('div', { class: 'row' }, critPill(a.criticality), a.status === 'Aktiv' ? null : pill('Ausser Betrieb'),
+      a.holdUntil ? pill('Gesperrt bis ' + dateCh(a.holdUntil), 'ro ro-gesperrt') : null),
+    a.holdUntil && a.holdReason ? h('p', { class: 'muted mt0', text: 'Sperre: ' + a.holdReason }) : null,
+    h('a', { href: '#/applikationen/kunden', text: 'Bei allen Kunden ansehen (App × Kunde)', onclick: () => { matrixState.sel = a.name; } }),
     a.description ? h('p', { class: 'mt0', text: a.description }) : null,
     can('Autor') ? h('label', { class: 'checkline', title: 'Gilt für alle künftigen Releases dieses Kunden. Bestehende Releases bleiben unverändert.' },
       h('input', { type: 'checkbox', checked: a.recurring, disabled: !a.customer, onchange: async e => {
@@ -1852,6 +1857,112 @@ function appForm(a, customers) {
       h('h3', { class: 'mt0', text: 'Weitere Angaben' }), extraBox,
       h('div', null, h('button', { type: 'button', class: 'btn s', text: 'Angabe hinzufügen', onclick: () => extraBox.append(extraRow('', '')) })),
       h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Speichern' }), h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: cancel }))));
+}
+
+// Gleiche Applikation bei mehreren Kunden: wer hat welche Version, Zielversion, Entscheid je Kunde, Sperre.
+const RO_LABEL = { aktuell: 'aktuell', offen: 'fehlt noch', eingeplant: 'eingeplant', verschoben: 'verschoben', ausgelassen: 'ausgelassen', gesperrt: 'gesperrt', 'ausser Betrieb': 'ausser Betrieb', 'ohne Ziel': '' };
+let matrixState = { gaps: false, q: '', sel: '' };
+async function appMatrixPage() {
+  const m = await api('/api/apps/matrix');
+  const again = () => appMatrixPage();
+  const sel = m.apps.find(a => a.name === matrixState.sel) || null;
+  const body = h('tbody');
+  const cellOf = (a, c) => a.cells.filter(x => x.customer.toLowerCase() === c.toLowerCase());
+  const draw = () => {
+    const q = matrixState.q.trim().toLowerCase();
+    const list = m.apps.filter(a => (!matrixState.gaps || a.open > 0) && (!q || a.name.toLowerCase().includes(q)));
+    body.replaceChildren(...list.map(a => h('tr', { class: 'clickrow' + (sel && sel.name === a.name ? ' on' : ''), onclick: () => { matrixState.sel = a.name; again(); } },
+      h('th', { scope: 'row' }, h('a', { href: '#/applikationen/kunden', text: a.name, onclick: e => { e.preventDefault(); e.stopPropagation(); matrixState.sel = a.name; again(); } }),
+        h('div', { class: 'muted small', text: a.target ? 'Ziel ' + a.target : 'kein Ziel' })),
+      ...m.customers.map(c => {
+        const cs = cellOf(a, c.name);
+        if (!cs.length) return h('td', { class: 'muted', text: '–', title: 'Bei ' + c.name + ' nicht im Einsatz' });
+        return h('td', null, ...cs.map(x => h('div', { class: 'rocell' }, pill(x.label, 'ro ro-' + x.state.replace(' ', '-')),
+          x.note ? h('div', { class: 'muted small', text: x.note }) : null)));
+      }))));
+    if (!list.length) body.append(h('tr', null, h('td', { colspan: String(m.customers.length + 1), class: 'muted',
+      text: m.apps.length ? 'Keine Applikation passt zum Filter.' : 'Noch keine Applikationen.' })));
+  };
+  const multi = m.apps.filter(a => a.cells.length > 1).length;
+  const due = m.apps.reduce((n, a) => n + a.open, 0);
+  const panel = sel ? matrixPanel(sel, again) : null;
+  setPage(
+    head('Stammdaten', 'Applikationen × Kunden', 'Eine Applikation, viele Kunden: jeder Kunde hat seine eigene Version, «Immer dabei» und Sperre. Eine Zielversion gilt für alle; wer sie noch nicht hat, bekommt sie als Vorschlag für sein nächstes Release.',
+      link('#/applikationen', 'Zur Applikationsliste')),
+    h('div', { class: 'tiles' },
+      h('div', { class: 'card tile' }, h('div', { class: 'muted', text: 'Applikationen bei mehreren Kunden' }), h('div', { class: 'n', text: String(multi) })),
+      h('div', { class: 'card tile' }, h('div', { class: 'muted', text: 'Kunden, die nachziehen müssen' }), h('div', { class: 'n', text: String(due) }))),
+    h('div', { class: 'boardwrap' + (panel ? ' withpanel' : '') },
+      h('section', { class: 'card stack' },
+        h('div', { class: 'row wrap' },
+          h('input', { type: 'search', value: matrixState.q, placeholder: 'Applikation suchen', 'aria-label': 'Applikation suchen', oninput: e => { matrixState.q = e.target.value; draw(); } }),
+          h('label', { class: 'checkline' }, h('input', { type: 'checkbox', checked: matrixState.gaps, onchange: e => { matrixState.gaps = e.target.checked; draw(); } }),
+            'Nur Applikationen, bei denen ein Kunde nachziehen muss')),
+        h('div', { class: 'row wrap rolegend' }, ...['aktuell', 'eingeplant', 'offen', 'verschoben', 'gesperrt', 'ausgelassen'].map(k => pill(RO_LABEL[k], 'ro ro-' + k))),
+        h('div', { class: 'scroll' }, h('table', { class: 'matrix' },
+          h('thead', null, h('tr', null, h('th', { scope: 'col', text: 'Applikation' }),
+            ...m.customers.map(c => h('th', { scope: 'col' }, c.name, c.rhythm ? h('div', { class: 'muted small', text: c.rhythm }) : null)))), body))),
+      panel));
+  draw();
+}
+
+function matrixPanel(a, again) {
+  const author = can('Autor');
+  const verInput = h('input', { value: a.target, placeholder: 'z. B. 8.5.0', 'aria-label': 'Zielversion', maxlength: '200' });
+  const saveTarget = async () => {
+    try { await api('/api/apps/target', 'PUT', { name: a.name, version: verInput.value.trim() }); toast(verInput.value.trim() ? 'Zielversion gesetzt.' : 'Zielversion entfernt.'); again(); }
+    catch (e) { fail(e); }
+  };
+  const act = async (c, action) => {
+    let reason = '';
+    if (action === 'skip') { reason = prompt(c.customer + ' lässt ' + a.name + ' ' + a.target + ' aus. Grund (steht im Audit-Trail):') || ''; if (!reason.trim()) return; }
+    try {
+      const r = await api('/api/apps/' + c.id + '/rollout', 'POST', { action, reason });
+      toast(action === 'take' ? 'Eingeplant in ' + r.release + '. Der Eintrag wartet auf Bestätigung.' : action === 'later' ? 'Nicht in ' + r.release + ', erst im Release danach.' : action === 'skip' ? 'Ausgelassen.' : 'Wieder offen.');
+      again();
+    } catch (e) { fail(e); }
+  };
+  const hold = async (c, on) => {
+    let until = '', reason = '';
+    if (on) {
+      until = prompt('Gesperrt bis (JJJJ-MM-TT), z. B. Ende eines Freeze:', new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)) || '';
+      if (!until.trim()) return;
+      reason = prompt('Grund der Sperre (z. B. Jahresabschluss, eigene Abnahme):') || '';
+      if (!reason.trim()) return;
+    }
+    try { await api('/api/apps/' + c.id + '/hold', 'PUT', { until: until.trim(), reason: reason.trim() }); toast(on ? 'Gesperrt.' : 'Sperre aufgehoben.'); again(); } catch (e) { fail(e); }
+  };
+  const recurring = async (c, on, box) => {
+    try { await api('/api/apps/' + c.id + '/recurring', 'PUT', { recurring: on }); toast(on ? 'Immer dabei bei ' + c.customer + '.' : 'Nicht mehr automatisch dabei.'); again(); }
+    catch (e) { box.checked = !on; fail(e); }
+  };
+  const btn = (text, onclick, primary) => h('button', { type: 'button', class: 'btn s' + (primary ? ' p' : ''), text, onclick });
+  const rows = a.cells.map(c => {
+    const open = c.state === 'offen';
+    const decided = ['eingeplant', 'verschoben', 'ausgelassen'].includes(c.state);
+    const recBox = h('input', { type: 'checkbox', checked: c.recurring, disabled: !author || !c.customer, onchange: e => recurring(c, e.target.checked, e.target) });
+    return h('div', { class: 'roline stack tight' },
+      h('div', { class: 'row' }, h('strong', { class: 'grow' }, c.customer ? h('a', { href: '#/applikationen/' + c.id, text: c.customer }) : 'Ohne Kunde'),
+        pill(c.label, 'ro ro-' + c.state.replace(' ', '-'))),
+      c.note ? h('div', { class: 'muted small', text: c.note }) : null,
+      c.release ? h('a', { class: 'small', href: '#/release/' + c.release.id, text: 'Zum Release ' + c.release.name }) : null,
+      author && (open || decided) ? h('div', { class: 'row wrap' },
+        open ? [btn('Übernehmen', () => act(c, 'take'), true), btn('Nächstes Release', () => act(c, 'later')), btn('Auslassen', () => act(c, 'skip'))] : null,
+        decided ? btn('Zurücksetzen', () => act(c, 'reset')) : null) : null,
+      h('div', { class: 'row wrap' },
+        h('label', { class: 'checkline' }, recBox, 'Immer dabei'),
+        author ? (c.holdUntil ? btn('Sperre aufheben', () => hold(c, false)) : btn('Sperren', () => hold(c, true))) : null));
+  });
+  return h('aside', { class: 'panel', 'aria-label': 'Verteilung ' + a.name },
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'kicker', text: a.cells.length + (a.cells.length === 1 ? ' Kunde' : ' Kunden') }), h('h2', { class: 'mt0', text: a.name })),
+      h('button', { type: 'button', class: 'btn s', 'aria-label': 'Schliessen', text: '×', onclick: () => { matrixState.sel = ''; again(); } })),
+    h('h3', { class: 'mt0', text: 'Zielversion' }),
+    author ? h('div', { class: 'row' }, verInput, h('button', { type: 'button', class: 'btn', text: 'Setzen', onclick: saveTarget })) : h('p', { class: 'mt0', text: a.target || 'keine' }),
+    h('p', { class: 'help mt0', text: a.target ? 'Gesetzt ' + (a.targetSource ? '(' + a.targetSource + ')' : '') + '. Liest das Inventar eine neuere Version ein, wird sie das neue Ziel.'
+      : 'Ohne Ziel schlägt der Autopilot nichts vor. Liest das Inventar bei einem Kunden eine neuere Version als bei allen anderen, wird sie von selbst das Ziel.' }),
+    h('h3', { class: 'mt0', text: 'Pro Kunde' }),
+    h('div', { class: 'stack' }, ...rows),
+    h('p', { class: 'help mt0', text: '«Übernehmen» legt im nächsten offenen Release des Kunden einen Eintrag an und verknüpft die Applikation. «Nächstes Release» überspringt dieses eine Release. «Auslassen» braucht einen Grund. Gesperrte Kunden bekommen keinen Vorschlag, bis die Sperre abläuft.' }));
 }
 
 // Server-Inventar (JSON aus dem PowerShell-Skript): Versionen der Applikationsliste aktualisieren, Windows-Updates ins Release.
@@ -3736,7 +3847,7 @@ function autopilotBanner(rid, r, detail) {
     link('#/autopilot/' + rid, 'Autopilot öffnen'));
 }
 
-const AP_SOURCES = [['Heat-Change', 'CAB genehmigt, geplant im Zeitfenster, Kunde passt.'], ['Immer dabei', 'Applikationen «Immer dabei» ohne Eintrag, Text vom letzten Mal.'],
+const AP_SOURCES = [['Heat-Change', 'CAB genehmigt, geplant im Zeitfenster, Kunde passt.'], ['Neue Version', 'Zielversion einer Applikation, die dieser Kunde noch nicht hat (nicht gesperrt, nicht ausgelassen).'], ['Immer dabei', 'Applikationen «Immer dabei» ohne Eintrag, Text vom letzten Mal.'],
   ['Inventar', 'Neue Windows-Updates und Versionen seit dem letzten Stand der Server.'], ['Gelöster Incident', 'Im Zeitfenster gelöst, die Lösung nennt ein Release oder Update.']];
 
 async function autopilotPage(rid) {

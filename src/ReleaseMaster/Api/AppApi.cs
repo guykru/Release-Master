@@ -24,13 +24,16 @@ public static class AppApi
 
     private static HashSet<long> Recurring(Db db) => db.Query("SELECT id FROM applications WHERE recurring=1", r => r.GetInt64(0)).ToHashSet();
 
-    private static object Dto(AppRecord a, IEnumerable<Linked> releases, bool recurring)
+    private static Dictionary<long, (string Until, string Reason)> Holds(Db db) => db.Query("SELECT id, hold_until, hold_reason FROM applications WHERE hold_until>=$a",
+        r => (r.GetInt64(0), r.GetString(1), r.GetString(2)), DateTime.Now.ToString("yyyy-MM-dd")).ToDictionary(x => x.Item1, x => (x.Item2, x.Item3));
+
+    private static object Dto(AppRecord a, IEnumerable<Linked> releases, bool recurring, (string Until, string Reason) hold = default)
     {
         var today = DateTime.Now.ToString("yyyy-MM-dd");
         var rel = releases.ToList();
         return new
         {
-            a.Id, recurring, name = a.F["name"], customer = a.F["customer"], version = a.F["version"], owner = a.F["owner"], criticality = a.F["criticality"],
+            a.Id, recurring, holdUntil = hold.Until ?? "", holdReason = hold.Reason ?? "", name = a.F["name"], customer = a.F["customer"], version = a.F["version"], owner = a.F["owner"], criticality = a.F["criticality"],
             status = a.F["status"], vendor = a.F["vendor"], dataClass = a.F["data_class"], operatingHours = a.F["operating_hours"],
             description = a.F["description"], extra = a.Extra.Select(e => new { key = e.Key, value = e.Value }), a.Origin, a.UpdatedAt, a.UpdatedBy,
             releases = rel.Select(r => new { r.Id, r.Name, r.Status, r.Planned }),
@@ -57,12 +60,12 @@ public static class AppApi
     {
         app.MapGet("/api/apps", (Db db) =>
         {
-            var links = Links(db); var rec = Recurring(db);
-            return Apps.All(db).Select(a => Dto(a, links[a.Id], rec.Contains(a.Id)));
+            var links = Links(db); var rec = Recurring(db); var holds = Holds(db);
+            return Apps.All(db).Select(a => Dto(a, links[a.Id], rec.Contains(a.Id), holds.GetValueOrDefault(a.Id)));
         });
 
         app.MapGet("/api/apps/{id:long}", (long id, Db db) =>
-            Apps.Get(db, id) is { } a ? Results.Ok(Dto(a, Links(db)[id], Recurring(db).Contains(id))) : Results.NotFound());
+            Apps.Get(db, id) is { } a ? Results.Ok(Dto(a, Links(db)[id], Recurring(db).Contains(id), Holds(db).GetValueOrDefault(id))) : Results.NotFound());
 
         // Export der angezeigten Liste (gleicher Filter wie die Seite) als Excel oder PDF. Darf, wer die Liste sieht.
         app.MapGet("/api/apps/export", (string? format, string? q, string? customer, bool? retired, ClaimsPrincipal u, Db db, HttpContext ctx) =>

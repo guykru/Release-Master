@@ -176,6 +176,7 @@ GoLiveApi.Map(app);
 LiveApi.Map(app);
 AuditorApi.Map(app);
 AppApi.Map(app);
+RolloutApi.Map(app);
 InventoryApi.Map(app);
 CustomerApi.Map(app);
 AutopilotApi.Map(app);

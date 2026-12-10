@@ -83,6 +83,8 @@ public static class ReleaseApi
                 tx.Exec("DELETE FROM comments WHERE entry_id IN (SELECT id FROM entries WHERE release_id=$a)", id);
                 foreach (var table in new[] { "authors", "recipients", "release_apps", "entry_history", "announcements", "golive_steps", "release_checks", "entries" })
                     tx.Exec($"DELETE FROM {table} WHERE release_id=$a", id);
+                // Verteilungen, die auf dieses Release zeigten, werden wieder offen (Auslassen gilt weiter).
+                tx.Exec("DELETE FROM app_rollouts WHERE release_id=$a AND state<>$b", id, Rollouts.Skipped);
                 tx.Exec("DELETE FROM releases WHERE id=$a", id);
                 tx.Audit(u.Login(), "Release gelöscht", $"Release #{id} «{r.Name}», Kunde {(r.Customer.Length > 0 ? r.Customer : "ohne")}, {entries} Einträge");
                 return Results.Ok();
