@@ -16,6 +16,13 @@ RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
     && rm -rf /var/lib/apt/lists/*
+# Beschreibung für Docker Desktop, GHCR und «docker inspect». Version und Commit setzt der Bau (workflow build.yml).
+LABEL org.opencontainers.image.title="Release Master" \
+      org.opencontainers.image.description="Release Notes, Freigaben und Audit-Trail für IT-Releases. Serverbetrieb mit Anmeldung, Daten im Volume /data." \
+      org.opencontainers.image.vendor="Release Master" \
+      org.opencontainers.image.source="https://github.com/guykru/release-master" \
+      org.opencontainers.image.url="https://github.com/guykru/release-master" \
+      org.opencontainers.image.documentation="https://github.com/guykru/release-master/blob/main/docs/DOCKER.md"
 WORKDIR /app
 COPY --from=build /app .
 # Datenordner: SQLite, config.json, Schlüssel, Sicherungen. Gehört dem Benutzer ohne root-Rechte («app»).

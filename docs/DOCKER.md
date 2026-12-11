@@ -195,3 +195,7 @@ Fehlt das Secret, wird das Image trotzdem veröffentlicht, der Lauf zeigt aber e
 docker build --build-arg VERSION=0.2.43 -t release-master .
 tools/container-smoke.sh release-master
 ```
+
+## Beschreibung und Logo des Images
+
+Das Image trägt Titel, Beschreibung, Quelle und Link zu dieser Anleitung als OCI-Labels (`docker inspect`). Auf der GHCR-Paketseite erscheinen Beschreibung und Quell-Repository (das Paket wird so mit dem Repository verknüpft). Ein eigenes Logo gibt es für ein gewöhnliches Image weder in Docker Desktop noch bei GHCR; Docker Desktop zeigt Logos nur bei Docker-Erweiterungen und Docker-Hub-Repositories.

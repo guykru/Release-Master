@@ -188,6 +188,12 @@ jobs:
             ${{ env.IMAGE }}:${{ env.VERSION }}
             ${{ env.IMAGE }}:${{ env.MINOR }}
             ${{ env.IMAGE }}:latest
+          # Beschreibung auch auf dem Mehrarchitektur-Index (nur dort liest GHCR sie für die Paketseite).
+          annotations: |
+            index:org.opencontainers.image.title=Release Master
+            index:org.opencontainers.image.description=Release Notes, Freigaben und Audit-Trail für IT-Releases. Serverbetrieb mit Anmeldung, Daten im Volume /data.
+            index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            index:org.opencontainers.image.documentation=${{ github.server_url }}/${{ github.repository }}/blob/main/docs/DOCKER.md
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ env.VERSION }}
