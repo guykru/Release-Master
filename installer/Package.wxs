@@ -40,10 +40,10 @@
     <!-- Verknüpfung «Release Master» (Startmenü und Desktop): öffnet die Oberfläche im Standardbrowser, wie die Mac-App.
          Einzelplatz: http://localhost:5080; Server: die eingegebene Adresse. Bei einem Update ohne Angaben bleibt es bei localhost. -->
     <Property Id="SHORTCUT_URL" Value="http://localhost:5080" />
-    <SetProperty Id="SHORTCUT_URL" Value="https://localhost" Before="InstallInitialize" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND NOT HOSTNAME AND NOT PORT" />
-    <SetProperty Id="SHORTCUT_URL" Value="https://localhost:[PORT]" Before="InstallInitialize" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND NOT HOSTNAME AND PORT" />
-    <SetProperty Id="SHORTCUT_URL" Value="https://[HOSTNAME]" Before="InstallInitialize" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND HOSTNAME AND NOT PORT" />
-    <SetProperty Id="SHORTCUT_URL" Value="https://[HOSTNAME]:[PORT]" Before="InstallInitialize" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND HOSTNAME AND PORT" />
+    <SetProperty Id="SHORTCUT_URL" Action="SetShortcutUrl1" Value="https://localhost" Before="InstallInitialize" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND NOT HOSTNAME AND NOT PORT" />
+    <SetProperty Id="SHORTCUT_URL" Action="SetShortcutUrl2" Value="https://localhost:[PORT]" After="SetShortcutUrl1" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND NOT HOSTNAME AND PORT" />
+    <SetProperty Id="SHORTCUT_URL" Action="SetShortcutUrl3" Value="https://[HOSTNAME]" After="SetShortcutUrl2" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND HOSTNAME AND NOT PORT" />
+    <SetProperty Id="SHORTCUT_URL" Action="SetShortcutUrl4" Value="https://[HOSTNAME]:[PORT]" After="SetShortcutUrl3" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND HOSTNAME AND PORT" />
 
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenuShortcut" Guid="3c1e9a52-8d47-4b6e-a0f3-6d2b7e91c845">
