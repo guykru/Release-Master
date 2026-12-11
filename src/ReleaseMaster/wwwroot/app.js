@@ -558,6 +558,7 @@ async function board(rid, openId) {
 
 // ---------- Einfacher Modus: ein Release auf einer Seite ----------
 /** Einträge erfassen und als PDF veröffentlichen. Ersetzt im einfachen Modus Cockpit und Board. */
+let simpleTab = 'eintraege';
 async function simpleRelease(rid, openId) {
   const data = await api('/api/releases/' + rid);
   const r = data.release, entries = data.entries;
@@ -600,18 +601,25 @@ async function simpleRelease(rid, openId) {
     gapsOf(e).length ? h('div', { class: 'gap', text: 'Fehlt: ' + gapsOf(e).join(', ') }) : null,
     e.lockedBy ? h('div', { class: 'lockinfo', text: e.lockedBy + ' bearbeitet diesen Eintrag gerade.' }) : null);
   const sel = entries.find(e => e.id === openId);
-  setPage(head((r.customer || 'Ohne Kunde') + (r.planned ? ' · Einführung ' + dateCh(r.planned) : ''), r.name, 'Einträge erfassen und als PDF veröffentlichen.',
-      can('Autor') ? link('#/import', 'Importieren') : null, can('Autor') ? h('button', { type: 'button', class: 'btn p', text: 'Eintrag hinzufügen', onclick: add }) : null),
+  if (sel) simpleTab = 'eintraege';
+  const TABS = [['eintraege', 'Einträge (' + entries.length + ')'], ['changes', 'Changes'], ['incidents', 'Incidents und Problems'], ['apps', 'Applikationen']];
+  const tabBar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Inhalt des Release' }, ...TABS.map(([k, t]) =>
+      h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === simpleTab), class: k === simpleTab ? 'on' : '', text: t, onclick: () => { simpleTab = k; simpleRelease(rid); } })),
+    h('a', { class: 'tab', href: '#/notes/' + rid, text: 'Release Notes' }));
+  const entriesView = h('div', { class: 'boardwrap' + (sel ? ' withpanel' : '') },
+    h('section', { class: 'stack', 'aria-label': 'Einträge' },
+      can('Autor') ? h('div', { class: 'row' }, h('span', { class: 'grow' }), link('#/import', 'Importieren'), h('button', { type: 'button', class: 'btn s', text: '+ Eintrag', onclick: add })) : null,
+      ...(entries.length ? entries.map(card) : [h('p', { class: 'muted', text: 'Noch keine Einträge. Fügen Sie den ersten hinzu oder importieren Sie eine Word-, Excel- oder PDF-Datei.' })])),
+    sel ? entryPanel(sel, rid) : null);
+  const view = simpleTab === 'changes' ? heatCard(rid, 'changes', [])
+    : simpleTab === 'incidents' ? h('div', { class: 'stack' }, heatCard(rid, 'incidents', []), heatCard(rid, 'problems', []))
+    : simpleTab === 'apps' ? releaseAppsCard(rid) : entriesView;
+  setPage(head((r.customer || 'Ohne Kunde') + (r.planned ? ' · Einführung ' + dateCh(r.planned) : ''), r.name, 'Einträge, Tickets und Applikationen sammeln und als PDF veröffentlichen.'),
     h('ol', { class: 'phases', 'aria-label': 'Ablauf des Release' }, ...['Entwurf', 'Veröffentlicht'].map((s, i) => {
       const now = published ? 1 : 0;
       return h('li', { class: i < now ? 'done' : i === now ? 'now' : '', 'aria-current': i === now ? 'step' : null }, h('span', { class: 'n', text: String(i + 1).padStart(2, '0') }), s);
     })),
-    pubCard,
-    h('div', { class: 'boardwrap' + (sel ? ' withpanel' : '') },
-      h('section', { class: 'card stack', 'aria-label': 'Einträge' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Einträge (' + entries.length + ')' })),
-        ...(entries.length ? entries.map(card) : [h('p', { class: 'muted', text: 'Noch keine Einträge. Fügen Sie oben den ersten hinzu oder importieren Sie eine Word-, Excel- oder PDF-Datei.' })])),
-      sel ? entryPanel(sel, rid) : null),
-    releaseAppsCard(rid));
+    h('div', { class: 'simplewrap' }, h('section', { class: 'card stack simplemain' }, tabBar, view), h('div', { class: 'simpleside' }, pubCard)));
 }
 
 let panelTab = 'texte', panelAudience = 'fach';
@@ -751,7 +759,7 @@ async function entryPage(eid) {
   const persist = async () => {
     const body = Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, v.value])); body.rev = e.rev; if (e.origin && !e.confirmedAt) body.confirm = true;
     if (cabShown) {
-      if (cabOn.checked && !cabWhy.value.trim()) { toast('Bitte begründen, warum der Eintrag ohne CAB-Freigabe ins Release darf.', 'bad'); cabWhy.focus(); return false; }
+      if (!simple() && cabOn.checked && !cabWhy.value.trim()) { toast('Bitte begründen, warum der Eintrag ohne CAB-Freigabe ins Release darf.', 'bad'); cabWhy.focus(); return false; }
       body.cabException = cabOn.checked ? cabWhy.value.trim() : '';
     }
     if (testShown) { body.specialTest = testOn.checked; body.testHint = testOn.checked ? testHint.value.trim() : ''; }
@@ -2598,14 +2606,14 @@ async function heatChangesPage(kindArg) {
     attachBtn.disabled = true;
     try {
       const x = await api('/api/heat/' + kind + '/entries', 'POST', { releaseId: Number(relSel.value), category: catSel.value, numbers,
-        cabException: cabOn.checked ? cabWhy.value.trim() : null, specialTest: testOn.checked, testHint: testOn.checked ? testHint.value.trim() : null });
+        cabException: !simple() && cabOn.checked ? cabWhy.value.trim() : null, specialTest: testOn.checked, testHint: testOn.checked ? testHint.value.trim() : null });
       const rel = d.releases.find(r => r.id === Number(relSel.value));
       toast(x.created.length + ' ' + (x.created.length === 1 ? 'Eintrag' : 'Einträge') + ' in «' + (rel ? rel.name : '') + '» angelegt' + (x.skipped.length ? '. Übersprungen: ' + x.skipped.map(s => s.reason).join(' ') : '.'), x.skipped.length ? 'warn' : 'ok');
       route();
     } catch (e) { attachBtn.disabled = false; fail(e); }
   } });
   const bar = author ? h('div', { class: 'row heat-bar' }, selInfo, h('span', { class: 'grow' }), field('Release', relSel), field('Kategorie', catSel),
-    h('label', { class: 'row cabx-bar', title: 'Das Gate «Heat-Changes vom CAB genehmigt» zählt diese Einträge als erledigt. Steht im Audit-Trail.' }, cabOn, h('span', { text: 'ohne CAB-Freigabe' })), cabWhy,
+    simple() ? null : h('label', { class: 'row cabx-bar', title: 'Das Gate «Heat-Changes vom CAB genehmigt» zählt diese Einträge als erledigt. Steht im Audit-Trail.' }, cabOn, h('span', { text: 'ohne CAB-Freigabe' })), simple() ? null : cabWhy,
     h('label', { class: 'row cabx-bar', title: 'Wird im Cockpit und im PDF hervorgehoben.' }, testOn, h('span', { text: 'speziell zu testen' })), testHint, attachBtn,
     helperOn('names') ? h('button', { type: 'button', class: 'btn', text: 'Kurznamen mit KI', onclick: () => namesDialog(kind, d.changes.filter(c => st.sel.has(c.number))) }) : null,
     h('button', { type: 'button', class: 'btn', text: 'Auswahl aufheben', onclick: () => { st.sel.clear(); draw(); } })) : null;
@@ -2721,7 +2729,7 @@ function heatCard(rid, kind, todos) {
     const pct = rows.length ? Math.round(100 * rows.filter(x => isCh ? x.approved : /gelöst|geschlossen|resolved|closed/i.test(x.status)).length / rows.length) : 0;
     card.replaceChildren(h('div', { class: 'fchead' }, h('h2', { class: 'grow mt0', text: label }), h('span', { class: 'cnt', text: String(rows.length) }),
         can('Autor') ? h('a', { class: 'btn s', href: HEAT_KINDS[kind].hash, text: '+ Aus Heat' }) : null),
-      rows.length ? h('div', { class: 'fsum' }, h('span', { class: 'fbar' }, h('span', { style: 'width:' + pct + '%' })),
+      rows.length && !simple() ? h('div', { class: 'fsum' }, h('span', { class: 'fbar' }, h('span', { style: 'width:' + pct + '%' })),
         isCh ? rows.filter(x => x.approved).length + ' von ' + rows.length + ' vom CAB genehmigt'
           + (rows.some(x => !x.approved && noCab(x)) ? ', ' + rows.filter(x => !x.approved && noCab(x)).length + ' als Ausnahme ohne CAB' : '')
           : nOk + ' von ' + rows.length + ' gelöst') : null,
@@ -2733,7 +2741,7 @@ function heatCard(rid, kind, todos) {
           h('div', { class: 'fmain' }, t,
             x.uses.some(u => u.releaseId === Number(rid) && u.specialTest) ? h('div', { class: 'fmiss' }, pill('Speziell testen', 'tst')) : null,
             m.length ? h('div', { class: 'fmiss' }, ...m.map(w => h('span', { class: 'fmc', text: w }))) : null),
-          isCh ? pill(x.approved ? '✓ genehmigt' : noCab(x) ? 'Ausnahme ohne CAB' : 'CAB offen', x.approved ? 'ok' : noCab(x) ? 'ex' : '')
+          simple() ? pill(x.status || '–', '') : isCh ? pill(x.approved ? '✓ genehmigt' : noCab(x) ? 'Ausnahme ohne CAB' : 'CAB offen', x.approved ? 'ok' : noCab(x) ? 'ex' : '')
             : noCab(x) ? pill('Ausnahme ohne CAB', 'ex') : pill(x.status || '–', done(x) ? 'ok' : ''));
         if (done(x)) li.dataset.done = '1';
         return li; }))
