@@ -161,7 +161,7 @@ const AREAS = [
     ['#/archiv', 'Archiv', () => '#/archiv']],
     action: () => can('Autor') ? link('#/import', 'Importieren') : null },
   { key: 'audit', label: 'Audit-Trail', icon: 'audit', href: () => '#/audit', tabs: [], also: ['#/audit'], show: canAudit },
-  { key: 'einstellungen', label: 'Einstellungen', icon: 'gear', href: () => '#/einstellungen', tabs: [], also: ['#/einstellungen'], show: () => can('Administrator') },
+  { key: 'einstellungen', label: 'Einstellungen', icon: 'gear', href: () => '#/einstellungen', tabs: [], also: ['#/einstellungen', '#/konto'], show: () => !!me },
 ];
 const areaOf = (active) => AREAS.find(a => a.tabs.some(t => t[0] === active) || (a.also || []).includes(active)) || null;
 let navActive = null;
@@ -262,7 +262,7 @@ const routes = [
   [/^#\/audit$/, '#/audit', auditPage],
   [/^#\/einstellungen$/, '#/einstellungen', settingsPage],
   [/^#\/hilfe$/, '#/hilfe', helpPage],
-  [/^#\/konto$/, '', accountPage],
+  [/^#\/konto$/, '#/konto', accountPage],
 ];
 
 async function route() {
@@ -520,7 +520,9 @@ const KEY_HELP = {
   OpenAI: 'Schlüssel aus dem Firmenkonto bei OpenAI (platform.openai.com › API keys), in der Organisation Ihrer Firma.',
 };
 
-async function accountPage() {
+/** «Mein Konto» ist ein Reiter der Einstellungen und für alle da. */
+async function accountPage() { settingsSection = 'Mein Konto'; await settingsPage(); }
+async function accountSection() {
   const cur = h('input', { type: 'password', autocomplete: 'current-password' });
   const nw = h('input', { type: 'password', autocomplete: 'new-password', minlength: '12' });
   const pw = me.canChangePassword && me.demo ? h('section', { class: 'card stack' }, h('h2', { text: 'Passwort ändern' }),
@@ -528,7 +530,7 @@ async function accountPage() {
     : me.canChangePassword ? h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/auth/password', 'POST', { current: cur.value, new: nw.value }); toast('Passwort geändert.'); cur.value = nw.value = ''; } catch (e) { fail(e); } } },
     h('h2', { text: 'Passwort ändern' }), field('Bisheriges Passwort', cur), field('Neues Passwort (mindestens 12 Zeichen)', nw), h('div', null, h('button', { class: 'btn p', text: 'Speichern' }))) : null;
-  setPage(head('', 'Mein Konto', me.display + ' · ' + me.login), h('div', { class: 'stack' }, await tipsCard(), await myKeyCard(), pw));
+  return h('div', { class: 'stack' }, await tipsCard(), await myKeyCard(), pw);
 }
 
 /** Eigener Schlüssel für den Assistenten. Er wird nie angezeigt, auch nicht teilweise. */
@@ -1694,7 +1696,7 @@ async function openPalette() {
   const list = h('ul', { class: 'pallist', role: 'listbox' });
   const base = [
     ['Seite', 'Alle Releases', '#/'], ['Seite', 'Kalender und Freeze-Fenster', '#/kalender'], ['Seite', 'Applikationen', '#/applikationen'], ['Seite', 'Listen', '#/listen'], ['Seite', 'Heat-Changes', '#/heat'], ['Seite', 'Heat-Incidents', '#/heat/incidents'], ['Seite', 'Excel oder Word importieren', '#/applikationen/import'], ['Seite', 'Import', '#/import'], ['Seite', 'Archiv', '#/archiv'],
-    ['Seite', 'Anleitung', '#/hilfe']].concat(canAudit() ? [['Seite', 'Audit-Trail', '#/audit']] : []).concat(can('Administrator') ? [['Seite', 'Einstellungen', '#/einstellungen']] : []);
+    ['Seite', 'Anleitung', '#/hilfe']].concat(canAudit() ? [['Seite', 'Audit-Trail', '#/audit']] : []).concat([['Seite', 'Einstellungen', '#/einstellungen']]);
   if (currentRelease && simple()) base.unshift(['Aktion', 'Release öffnen', '#/release/' + currentRelease]);
   else if (currentRelease) base.unshift(['Aktion', 'Cockpit öffnen', '#/release/' + currentRelease], ['Aktion', 'Board öffnen', '#/board/' + currentRelease],
     ['Aktion', 'Verteilen und Kenntnisnahme', '#/verteilen/' + currentRelease], ['Aktion', 'Prüfer-Modus und Nachweis-Paket', '#/pruefer/' + currentRelease],
@@ -3433,7 +3435,9 @@ async function updateSection() {
 }
 
 // ---------- Einstellungen ----------
-const SECTIONS = ['Allgemein', 'Arbeitsweise', 'Demo-Modus', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
+const ADMIN_SECTIONS = ['Allgemein', 'Arbeitsweise', 'Demo-Modus', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
+/** Nicht-Administrierende sehen nur, was sie selbst brauchen und ändern dürfen (die API prüft die Rolle ohnehin). */
+const sectionsFor = () => can('Administrator') ? ['Mein Konto', ...ADMIN_SECTIONS] : ['Mein Konto'];
 const SECTION_KEYS = {
   'Allgemein': [['General:Company', 'Firmenname'], ['General:Language', 'Sprache'], ['General:TimeZone', 'Zeitzone'], ['General:BaseUrl', 'Adresse des Tools für Links in E-Mails']],
   'E-Mail': [['Mail:Host', 'SMTP-Server'], ['Mail:Port', 'Port'], ['Mail:Ssl', 'Verschlüsselt (ja/nein)'], ['Mail:From', 'Absender'], ['Mail:PickupDirectory', 'Oder: Ablageordner statt SMTP']],
@@ -3451,13 +3455,16 @@ async function settingsPage() {
   const content = h('section', { class: 'stack' });
   const side = h('nav', { class: 'card side', 'aria-label': 'Bereiche der Einstellungen' });
   const show = async (s) => {
+    if (!sectionsFor().includes(s)) s = 'Mein Konto';
     settingsSection = s;
-    side.replaceChildren(...SECTIONS.filter(n => !(simple() && n === 'Freigabe')).map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
+    side.replaceChildren(...sectionsFor().filter(n => !(simple() && n === 'Freigabe')).map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
     if (me.demo && (s === 'Datenbank und Sicherung' || s === 'Updates')) { content.replaceChildren(note('Im Demo-Modus gesperrt: ' + s + ' betrifft die echten Daten. Bitte zuerst den Demo-Modus beenden.', 'info')); return; }
-    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Arbeitsweise' ? workflowSection() : s === 'Demo-Modus' ? demoSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Assistent' ? assistantSection() : s === 'Heat-Anbindung' ? heatSection() : keySection(s))); }
+    try { content.replaceChildren(await (s === 'Mein Konto' ? accountSection() : s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Arbeitsweise' ? workflowSection() : s === 'Demo-Modus' ? demoSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Assistent' ? assistantSection() : s === 'Heat-Anbindung' ? heatSection() : keySection(s))); }
     catch (e) { fail(e); }
   };
-  setPage(head('', 'Einstellungen', 'Alles, was ein Administrator einrichtet, an einem Ort. Jede Änderung steht im Audit-Trail.'), h('div', { class: 'settings' }, side, content));
+  const admin = can('Administrator');
+  setPage(head('', admin ? 'Einstellungen' : 'Mein Konto', admin ? 'Alles, was ein Administrator einrichtet, an einem Ort. Jede Änderung steht im Audit-Trail.' : me.display + ' · ' + me.login),
+    admin ? h('div', { class: 'settings' }, side, content) : h('div', { class: 'settings-one' }, content));
   await show(settingsSection);
 }
 
