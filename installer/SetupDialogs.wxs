@@ -28,11 +28,11 @@
       <Dialog Id="ModeDlg" Width="370" Height="270" Title="Release Master einrichten">
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Wo läuft Release Master?" />
-        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Später ändern: msiexec mit MODE=… oder ReleaseMaster.exe configure." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="330" Height="15" Transparent="yes" NoPrefix="yes" Text="Später änderbar mit «ReleaseMaster.exe configure»." />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="ModeGroup" Type="RadioButtonGroup" X="25" Y="60" Width="320" Height="110" Property="MODE_UI">
           <RadioButtonGroup Property="MODE_UI">
-            <RadioButton Value="Desktop" X="0" Y="0" Width="320" Height="16" Text="Einzelplatz: nur auf diesem Computer, ohne Anmeldung" />
+            <RadioButton Value="Desktop" X="0" Y="0" Width="320" Height="16" Text="Einzelplatz: nur auf diesem Computer, mit Benutzer und Passwort" />
             <RadioButton Value="Server" X="0" Y="40" Width="320" Height="16" Text="Server: mehrere Personen arbeiten über den Browser" />
           </RadioButtonGroup>
         </Control>
@@ -89,7 +89,7 @@
       <Dialog Id="DbDlg" Width="370" Height="270" Title="Release Master einrichten">
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Datenbank" />
-        <Control Id="Description" Type="Text" X="25" Y="23" Width="330" Height="15" Transparent="yes" NoPrefix="yes" Text="Die Verbindung wird vor dem Start geprüft. Anleitung: docs/SQLSERVER.md" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="330" Height="15" Transparent="yes" NoPrefix="yes" Text="Leere Felder: Datenbank «ReleaseMaster», Computerkonto." />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
 
         <Control Id="DbGroup" Type="RadioButtonGroup" X="20" Y="50" Width="330" Height="30" Property="DB_UI">
@@ -98,9 +98,9 @@
             <RadioButton Value="SqlServer" X="0" Y="15" Width="330" Height="13" Text="Microsoft SQL Server (auch auf einer anderen Maschine)" />
           </RadioButtonGroup>
         </Control>
-        <Control Id="ServerLabel" Type="Text" X="20" Y="88" Width="110" Height="12" Text="SQL Server (Name\Instanz):" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
+        <Control Id="ServerLabel" Type="Text" X="20" Y="88" Width="110" Height="12" Text="SQL Server:" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
         <Control Id="ServerEdit" Type="Edit" X="135" Y="86" Width="215" Height="15" Property="DB_SERVER" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
-        <Control Id="NameLabel" Type="Text" X="20" Y="106" Width="110" Height="12" Text="Datenbank (leer = ReleaseMaster):" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
+        <Control Id="NameLabel" Type="Text" X="20" Y="106" Width="110" Height="12" Text="Datenbank:" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
         <Control Id="NameEdit" Type="Edit" X="135" Y="104" Width="215" Height="15" Property="DB_NAME" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
         <Control Id="DbAuthLabel" Type="Text" X="20" Y="124" Width="110" Height="12" Text="Anmeldung:" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
         <Control Id="DbAuthGroup" Type="RadioButtonGroup" X="135" Y="122" Width="215" Height="30" Property="DB_AUTH_UI" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;">
@@ -109,7 +109,7 @@
             <RadioButton Value="Sql" X="0" Y="15" Width="215" Height="13" Text="SQL-Login mit Passwort" />
           </RadioButtonGroup>
         </Control>
-        <Control Id="GmsaLabel" Type="Text" X="20" Y="156" Width="110" Height="24" Text="Dienstkonto (gMSA, leer = Computerkonto):" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" HideCondition="DB_AUTH_UI = &quot;Sql&quot;" ShowCondition="DB_AUTH_UI &lt;&gt; &quot;Sql&quot;" />
+        <Control Id="GmsaLabel" Type="Text" X="20" Y="156" Width="110" Height="24" Text="Dienstkonto (gMSA):" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" HideCondition="DB_AUTH_UI = &quot;Sql&quot;" ShowCondition="DB_AUTH_UI &lt;&gt; &quot;Sql&quot;" />
         <Control Id="GmsaEdit" Type="Edit" X="135" Y="158" Width="215" Height="15" Property="SERVICE_ACCOUNT" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" HideCondition="DB_AUTH_UI = &quot;Sql&quot;" ShowCondition="DB_AUTH_UI &lt;&gt; &quot;Sql&quot;" />
         <Control Id="UserLabel" HideCondition="DB_AUTH_UI &lt;&gt; &quot;Sql&quot;" ShowCondition="DB_AUTH_UI = &quot;Sql&quot;" Type="Text" X="20" Y="158" Width="110" Height="12" Text="SQL-Login:" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot; OR DB_AUTH_UI &lt;&gt; &quot;Sql&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot; AND DB_AUTH_UI = &quot;Sql&quot;" />
         <Control Id="UserEdit" HideCondition="DB_AUTH_UI &lt;&gt; &quot;Sql&quot;" ShowCondition="DB_AUTH_UI = &quot;Sql&quot;" Type="Edit" X="135" Y="156" Width="215" Height="15" Property="DB_USER" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot; OR DB_AUTH_UI &lt;&gt; &quot;Sql&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot; AND DB_AUTH_UI = &quot;Sql&quot;" />
