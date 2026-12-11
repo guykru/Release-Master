@@ -45,9 +45,10 @@ public static class PasswordResets
         return new string(chars, 0, 4) + "-" + new string(chars, 4, 4);
     }
 
-    /// <summary>Code aus der Eingabe so, wie er geprüft wird: Gross/klein, Leerzeichen und Bindestriche spielen keine Rolle.</summary>
+    /// <summary>Code aus der Eingabe so, wie er geprüft wird: Gross/klein, Leerzeichen, Bindestriche und unsichtbare Zeichen
+    /// (aus Chat oder Mail kopiert) spielen keine Rolle. Es zählen nur Buchstaben A–Z und Ziffern.</summary>
     public static string NormalizeCode(string code) =>
-        new string(code.Where(c => !char.IsWhiteSpace(c) && c != '-').ToArray()).ToUpperInvariant();
+        new string(code.ToUpperInvariant().Where(c => c is >= 'A' and <= 'Z' or >= '0' and <= '9').ToArray());
 
     public static string Now() => DateTime.UtcNow.ToString("o");
 

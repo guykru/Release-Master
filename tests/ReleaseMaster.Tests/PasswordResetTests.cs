@@ -61,7 +61,8 @@ public sealed class PasswordResetTests
         Assert.Equal(HttpStatusCode.BadRequest, (await Redeem(person, "anna", "AAAA-AAAA")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await Redeem(person, "anna", code, "zu-kurz")).StatusCode);
         // Klein geschrieben und ohne Bindestrich geht auch: am Telefon diktiert.
-        var ok = await Redeem(person, "anna", code.Replace("-", " ").ToLowerInvariant());
+        // Aus dem Chat kopiert: unsichtbare Zeichen davor und dazwischen stören nicht.
+        var ok = await Redeem(person, "anna", "\u200B" + code.Replace("-", " \u00A0").ToLowerInvariant() + "\uFEFF");
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await person.GetAsync("/api/auth/me")).StatusCode);
 
