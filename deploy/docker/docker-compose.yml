@@ -59,7 +59,7 @@ services:
   # Zum Einschalten die Zeilen einkommentieren (und Update__Watchtower… oben). Bei privatem GHCR zusätzlich
   # /root/.docker/config.json (Ergebnis von «docker login ghcr.io») als Volume einhängen.
   # updater:
-  #   image: nickfedor/watchtower:latest
+  #   image: nickfedor/watchtower:1.25.0@sha256:319ead263bd498962c50c15fa7ba829cbbda002ca59a059847e72b3668c7f907
   #   restart: unless-stopped
   #   command: --http-api-update --label-enable --cleanup
   #   environment:
