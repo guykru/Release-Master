@@ -284,12 +284,12 @@ public static partial class Backups
     {
         using var c = OpenPlain(dbFile);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, content, hash, prev_hash FROM seals ORDER BY id";
+        cmd.CommandText = Domain.Seal.ChainSql;
         using var r = cmd.ExecuteReader();
         var prev = "";
         while (r.Read())
         {
-            if (r.GetString(3) != prev || Domain.Seal.Hash(prev, r.GetString(1)) != r.GetString(2))
+            if (!Domain.Seal.LinkOk(prev, r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2), r.GetString(3)))
                 throw new BackupException($"Die Kette der versiegelten Fassungen in der Sicherung ist nicht lückenlos (Fassung {r.GetInt64(0)}). Die Sicherung wird nicht verwendet.");
             prev = r.GetString(2);
         }

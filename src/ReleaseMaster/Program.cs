@@ -179,6 +179,7 @@ AuthApi.Map(app, dataDir);
 ReleaseApi.Map(app);
 EntryApi.Map(app);
 CockpitApi.Map(app);
+ArchiveDeleteApi.Map(app);
 MyDayApi.Map(app);
 CalendarApi.Map(app);
 DistributionApi.Map(app);
