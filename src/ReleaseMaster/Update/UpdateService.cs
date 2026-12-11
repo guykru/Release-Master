@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using ReleaseMaster.Backup;
 
@@ -29,7 +30,8 @@ public interface IUpdateLauncher
 /// Sucht neue Versionen im GitHub-Repository, lädt sie, prüft die Signatur und startet die Installation.
 /// Vorher wird die Datenbank gesichert (backups/Vor-Update_…). Ob das Update geklappt hat, zeigt sich nach dem Neustart.
 /// </summary>
-public sealed partial class UpdateService(Db db, string dataDir, Func<string?, HttpClient> http, IUpdateLauncher launcher, UpdateEnvironment env)
+public sealed partial class UpdateService(Db db, string dataDir, Func<string?, HttpClient> http, IUpdateLauncher launcher, UpdateEnvironment env,
+    IDataProtectionProvider? dp = null)
 {
     public const string SafetyPrefix = "Vor-Update_";
     public const long MaxSetupBytes = 1024L * 1024 * 1024;
@@ -45,6 +47,8 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
     public string Installed => UpdatePlatform.Display(env.Installed);
     public bool KeysConfigured => env.Keys.Count > 0;
     public string UpdatesDir => Path.Combine(dataDir, "updates");
+    /// <summary>Lese-Token für ein privates Repository (oder null), und ob ein gespeicherter Token nicht lesbar ist.</summary>
+    public (string? Token, bool Unreadable) Token() => dp is null ? (null, false) : UpdateToken.Load(db, dp);
 
     [GeneratedRegex("^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")]
     public static partial Regex RepositoryPattern();
@@ -59,17 +63,26 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
         try
         {
             using var client = http(settings.Proxy);
-            using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{settings.Repository}/releases/latest");
+            var (token, unreadable) = Token();
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{GitHubApi}repos/{settings.Repository}/releases/latest");
             req.Headers.UserAgent.ParseAdd("ReleaseMaster-Update");
             req.Headers.Accept.ParseAdd("application/vnd.github+json");
+            Authorize(req, token);
             using var res = await client.SendAsync(req, ct);
+            if (res.StatusCode is System.Net.HttpStatusCode.Unauthorized)
+                throw new HttpRequestException("GitHub lehnt den Lese-Token ab (ungültig oder abgelaufen). Bitte unter Einstellungen einen neuen eintragen.");
             if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
-                message = "Im Repository gibt es noch keine veröffentlichte Version.";
+                // GitHub meldet ein privates Repository ohne Berechtigung als «nicht gefunden».
+                message = unreadable ? "Der gespeicherte Lese-Token lässt sich auf diesem Server nicht entschlüsseln. Bitte unter Einstellungen neu eintragen."
+                    : token is null ? "Keine veröffentlichte Version gefunden. Ist das Repository privat, braucht es unter Einstellungen einen Lese-Token."
+                    : "Keine veröffentlichte Version gefunden, oder der Lese-Token hat keinen Zugriff auf dieses Repository.";
                 db.Write(tx => tx.Exec("DELETE FROM meta WHERE key=$a", LatestKey));
             }
             else
             {
+                if (res.StatusCode == System.Net.HttpStatusCode.Forbidden)
+                    throw new HttpRequestException("GitHub verweigert den Zugriff (Token ohne Leserecht auf «Contents» oder zu viele Anfragen).");
                 res.EnsureSuccessStatusCode();
                 var gh = JsonSerializer.Deserialize<GhRelease>(await res.Content.ReadAsStringAsync(ct), Json)
                     ?? throw new JsonException("leer");
@@ -79,7 +92,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
                 var asset = gh.Assets?.FirstOrDefault(a => a.Name == name);
                 var sig = gh.Assets?.FirstOrDefault(a => a.Name == name + ".sig");
                 latest = new UpdateRelease(version, gh.Name ?? version, gh.Body ?? "", gh.HtmlUrl ?? "", gh.PublishedAt,
-                    asset is null || sig is null ? null : name, asset?.BrowserDownloadUrl, sig?.BrowserDownloadUrl, asset?.Size ?? 0);
+                    asset is null || sig is null ? null : name, asset?.DownloadUrl, sig?.DownloadUrl, asset?.Size ?? 0);
                 message = Describe(latest);
             }
         }
@@ -142,8 +155,9 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
             try
             {
                 using var client = http(settings.Proxy);
-                sig = await DownloadText(client, r.SigUrl, ct);
-                await Download(client, r.AssetUrl, setup, ct);
+                var token = Token().Token;
+                sig = await DownloadText(client, r.SigUrl, token, ct);
+                await Download(client, r.AssetUrl, setup, token, ct);
             }
             catch (Exception e) when (e is HttpRequestException or IOException or UpdateException or UnauthorizedAccessException or TaskCanceledException && !ct.IsCancellationRequested)
             {
@@ -327,28 +341,61 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
         foreach (var f in Directory.GetFiles(UpdatesDir, "*.exit")) Backups.TryDelete(f);
     }
 
-    private static async Task<string> DownloadText(HttpClient client, string url, CancellationToken ct)
+    private static async Task<string> DownloadText(HttpClient client, string url, string? token, CancellationToken ct)
     {
         using var ms = new MemoryStream();
-        await DownloadTo(client, url, ms, MaxSigBytes, ct);
+        await DownloadTo(client, url, ms, MaxSigBytes, token, ct);
         return System.Text.Encoding.UTF8.GetString(ms.ToArray());
     }
 
-    private static async Task Download(HttpClient client, string url, string target, CancellationToken ct)
+    private static async Task Download(HttpClient client, string url, string target, string? token, CancellationToken ct)
     {
         await using var f = File.Create(target);
-        await DownloadTo(client, url, f, MaxSetupBytes, ct);
+        await DownloadTo(client, url, f, MaxSetupBytes, token, ct);
     }
 
-    private static async Task DownloadTo(HttpClient client, string url, Stream target, long max, CancellationToken ct)
+    public const string GitHubApi = "https://api.github.com/";
+    public const int MaxRedirects = 5;
+
+    /// <summary>Der Token geht nur an die GitHub-API, nie an eine andere Adresse und nie an das Ziel einer Weiterleitung.</summary>
+    private static void Authorize(HttpRequestMessage req, string? token)
     {
-        if (!url.StartsWith("https://", StringComparison.Ordinal)) throw new HttpRequestException("Nur HTTPS-Adressen sind erlaubt.");
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.UserAgent.ParseAdd("ReleaseMaster-Update");
-        using var res = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-        res.EnsureSuccessStatusCode();
-        await using var s = await res.Content.ReadAsStreamAsync(ct);
-        await CopyLimited(s, target, ct, max);
+        if (token is not null && req.RequestUri is { } u && u.AbsoluteUri.StartsWith(GitHubApi, StringComparison.Ordinal))
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+    }
+
+    /// <summary>
+    /// Lädt eine Datei. Adressen der GitHub-API (privates Repository) liefern die Datei mit «Accept: application/octet-stream» als
+    /// Weiterleitung auf einen kurzlebigen Speicher-Link. Weiterleitungen folgen wir selbst: nur HTTPS, höchstens fünf, ohne Token.
+    /// </summary>
+    private static async Task DownloadTo(HttpClient client, string url, Stream target, long max, string? token, CancellationToken ct)
+    {
+        var uri = new Uri(url);
+        for (var hop = 0; ; hop++)
+        {
+            if (uri.Scheme != Uri.UriSchemeHttps) throw new HttpRequestException("Nur HTTPS-Adressen sind erlaubt.");
+            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+            req.Headers.UserAgent.ParseAdd("ReleaseMaster-Update");
+            if (hop == 0 && uri.AbsoluteUri.StartsWith(GitHubApi, StringComparison.Ordinal))
+            {
+                req.Headers.Accept.ParseAdd("application/octet-stream");
+                Authorize(req, token);
+            }
+            using var res = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            if ((int)res.StatusCode is >= 300 and < 400 && res.Headers.Location is { } loc)
+            {
+                if (hop >= MaxRedirects) throw new HttpRequestException("Zu viele Weiterleitungen.");
+                uri = loc.IsAbsoluteUri ? loc : new Uri(uri, loc);
+                continue;
+            }
+            if (res.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.NotFound && hop == 0 && uri.Host == "api.github.com")
+                throw new HttpRequestException(token is null ? "GitHub verweigert den Download. Ist das Repository privat, braucht es einen Lese-Token."
+                    : "GitHub verweigert den Download mit diesem Lese-Token (ungültig, abgelaufen oder ohne Zugriff).");
+            res.EnsureSuccessStatusCode();
+            await using var s = await res.Content.ReadAsStreamAsync(ct);
+            await CopyLimited(s, target, ct, max);
+            return;
+        }
     }
 
     private static async Task CopyLimited(Stream source, Stream target, CancellationToken ct, long max = MaxSetupBytes)
@@ -369,7 +416,12 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
     private static void SetMeta(Db.Tx tx, string key, string value) =>
         tx.Exec("INSERT INTO meta(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value);
 
-    private sealed record GhAsset(string Name, [property: JsonPropertyName("browser_download_url")] string BrowserDownloadUrl, long Size);
+    private sealed record GhAsset(string Name, [property: JsonPropertyName("browser_download_url")] string BrowserDownloadUrl, long Size,
+        [property: JsonPropertyName("url")] string? ApiUrl = null)
+    {
+        /// <summary>Die API-Adresse funktioniert auch für private Repositories (mit Token); die Browser-Adresse nur für öffentliche.</summary>
+        public string DownloadUrl => ApiUrl is { } u && u.StartsWith(GitHubApi + "repos/", StringComparison.Ordinal) ? u : BrowserDownloadUrl;
+    }
     private sealed record GhRelease(
         [property: JsonPropertyName("tag_name")] string? TagName, string? Name, string? Body,
         [property: JsonPropertyName("html_url")] string? HtmlUrl,
@@ -392,4 +444,32 @@ public sealed record UpdateSettings(bool Check, bool AutoInstall, TimeOnly Time,
             v.GetValueOrDefault("Update:Repository") is { Length: > 0 } repo ? repo : defaultRepository,
             v.GetValueOrDefault("Update:Proxy") ?? "");
     }
+}
+
+/// <summary>
+/// Lese-Token für Updates aus einem privaten GitHub-Repository. Gespeichert mit Data Protection geschützt (unter Windows mit DPAPI
+/// des Computers), nie an den Browser zurückgegeben, nie ins Protokoll oder Audit geschrieben. Eine Sicherung enthält nur den
+/// verschlüsselten Wert; auf einem anderen Server ist er nicht lesbar und muss neu eingetragen werden.
+/// </summary>
+public static partial class UpdateToken
+{
+    public const string Key = "Update:Token", Purpose = "ReleaseMaster.Update.Token";
+
+    [GeneratedRegex("^[A-Za-z0-9_]{20,255}$")]
+    private static partial Regex Pattern();
+
+    public static bool Valid(string token) => Pattern().IsMatch(token);
+
+    public static (string? Token, bool Unreadable) Load(Db db, IDataProtectionProvider dp)
+    {
+        var stored = db.Query("SELECT value FROM settings WHERE key=$a", r => r.GetString(0), Key).FirstOrDefault() ?? "";
+        if (stored.Length == 0) return (null, false);
+        try { return (dp.CreateProtector(Purpose).Unprotect(stored), false); }
+        catch (System.Security.Cryptography.CryptographicException) { return (null, true); }
+    }
+
+    public static void Save(Db.Tx tx, IDataProtectionProvider dp, string token) =>
+        tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", Key, dp.CreateProtector(Purpose).Protect(token));
+
+    public static void Remove(Db.Tx tx) => tx.Exec("DELETE FROM settings WHERE key=$a", Key);
 }

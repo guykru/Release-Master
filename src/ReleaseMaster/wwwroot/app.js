@@ -3028,12 +3028,19 @@ async function updateSection() {
   const time = h('input', { type: 'time', value: st.time });
   const repo = h('input', { value: st.repository });
   const proxy = h('input', { value: st.proxy, placeholder: 'z. B. http://proxy.bank.local:8080' });
+  const token = h('input', { type: 'password', autocomplete: 'new-password', spellcheck: false,
+    placeholder: st.hasToken ? 'Gespeichert. Leer lassen, um ihn zu behalten.' : 'github_pat_… (nur bei privatem Repository)' });
   const settingsCard = h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
-      try { await api('/api/update/settings', 'PUT', { check: check.checked, autoInstall: auto.checked, time: time.value, repository: repo.value, proxy: proxy.value }); toast('Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } },
+      try { await api('/api/update/settings', 'PUT', { check: check.checked, autoInstall: auto.checked, time: time.value, repository: repo.value, proxy: proxy.value, token: token.value.trim() }); toast('Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } },
     h('h2', { text: 'Einstellungen' }),
     h('label', { class: 'checkline' }, check, 'Täglich nach Updates suchen'),
     h('div', { class: 'row' }, h('label', { class: 'checkline' }, auto, 'Automatisch installieren, nachts um'), time),
     h('div', { class: 'grid2' }, field('Quelle (GitHub-Repository)', repo), field('Proxy (falls nötig)', proxy)),
+    field('Lese-Token für privates Repository', token),
+    st.tokenUnreadable ? note('Der gespeicherte Token lässt sich auf diesem Server nicht entschlüsseln (z. B. nach einem Umzug). Bitte neu eintragen.', 'bad') : null,
+    h('p', { class: 'muted', text: 'Nur nötig, wenn das Repository privat ist. Auf GitHub einen «Fine-grained token» nur für dieses Repository mit dem einzigen Recht «Contents: Read-only» anlegen. Der Token wird verschlüsselt gespeichert, nie angezeigt und nur an api.github.com gesendet.' }),
+    st.hasToken ? h('div', null, h('button', { type: 'button', class: 'btn s danger', text: 'Gespeicherten Token entfernen', onclick: async () => {
+      try { await api('/api/update/settings', 'PUT', { removeToken: true }); toast('Token entfernt.'); settingsPage(); } catch (e) { fail(e); } } })) : null,
     h('p', { class: 'muted', text: 'Ausgeschaltet nimmt der Dienst keine Verbindung ins Internet auf. Für Server ohne Internetzugang gibt es das Update per Datei.' }),
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
 

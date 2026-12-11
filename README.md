@@ -282,7 +282,8 @@ ohne root und ohne Update-Helfer. HTTPS übernimmt ein Reverse Proxy davor.
 ![Aufbau der Docker-Variante: Browser, Reverse Proxy, Container, Volume](docs/docker-aufbau.svg)
 
 - **Image:** `ghcr.io/guykru/release-master` für `linux/amd64` und `linux/arm64`. Tags: genaue Version (z. B. `0.2.43`), `0.2`, `latest`.
-  Das Paket auf GHCR ist zuerst privat und muss einmal unter «Package settings» auf Public gestellt werden, damit es sich ohne Anmeldung laden lässt.
+  Das Image ist privat. Vor dem ersten `docker compose pull` einmal anmelden, mit einem «Personal access token (classic)»
+  nur mit dem Recht **read:packages**: `echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-benutzer> --password-stdin`.
 - **Start in fünf Schritten** (Vorlage in [deploy/docker/](deploy/docker/), Release Master mit Caddy als Proxy):
   1. `docker-compose.yml` und `Caddyfile` kopieren, `rm.firma.ch` durch den eigenen Namen ersetzen.
   2. Zertifikat und Schlüssel als `certs/cert.pem` und `certs/key.pem` ablegen.
@@ -461,6 +462,11 @@ wer wann von welcher auf welche Version aktualisiert hat.
   der App abgeschaltet. Einrichtung für den Herausgeber: [docs/UPDATES.md](docs/UPDATES.md).
 - **Einstellungen:** täglich suchen (Vorgabe ein), nachts automatisch installieren (Vorgabe aus, Uhrzeit
   wählbar), Quelle (`Besitzer/Repository`) und Proxy. Ohne Suche baut der Dienst keine Verbindung ins Internet auf.
+- **Privates Repository:** Ist das Repository privat, braucht die App einen **Lese-Token**. Auf GitHub unter
+  Settings › Developer settings › Fine-grained tokens einen Token nur für dieses Repository mit dem einzigen Recht
+  **Contents: Read-only** anlegen und unter Einstellungen › Updates eintragen. Er liegt verschlüsselt in der
+  Datenbank (unter Windows mit DPAPI des Servers), wird nie angezeigt, nie protokolliert und nur an
+  `api.github.com` gesendet, nicht an die Download-Weiterleitung. Die Signaturprüfung bleibt unverändert Pflicht.
 - **Ohne Internet:** Setup-Datei und `.sig`-Datei aus dem GitHub-Release herunterladen und unter «Update per
   Datei» hochladen. Gleiche Prüfung wie beim Download.
 

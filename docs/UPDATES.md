@@ -18,6 +18,31 @@ prüft dort Signatur (eingebaute Schlüssel und `Update:TrustedKeys` aus `config
 einmal und installiert erst dann. Protokolle: `C:\ProgramData\ReleaseMaster-Update\status` bzw.
 `/Library/Application Support/ReleaseMaster-Update/status`.
 
+## Privates Repository
+
+Ist das Repository privat, liefert GitHub Release-Infos und Dateien nur mit Anmeldung. Die App holt sie dann über die
+API (`/repos/…/releases/latest`, Dateien über `/releases/assets/{id}` mit `Accept: application/octet-stream`) und
+sendet dazu einen **Lese-Token**:
+
+1. Auf GitHub: Settings › Developer settings › Personal access tokens › **Fine-grained tokens** › Generate new token.
+   Resource owner: Besitzer des Repositorys. Repository access: **Only select repositories**, nur dieses.
+   Permissions: Repository › **Contents: Read-only** (Metadata: Read-only kommt automatisch). Sonst nichts. Ablaufdatum setzen.
+2. In Release Master unter Einstellungen › Updates in «Lese-Token für privates Repository» einfügen und speichern.
+3. «Jetzt suchen». Meldet die Suche «Lese-Token nötig» oder «kein Zugriff», passt der Token nicht zum Repository.
+
+Schutz des Tokens:
+
+- Gespeichert mit ASP.NET Data Protection in der Tabelle `settings` (unter Windows sind die Schlüssel mit DPAPI des
+  Computers geschützt). Er wird nie an den Browser zurückgegeben; im Audit steht nur «Lese-Token gesetzt/entfernt».
+- Gesendet wird er nur an `https://api.github.com/`. Die Datei selbst liefert GitHub als Weiterleitung auf einen
+  kurzlebigen Speicher-Link; dieser Weiterleitung folgt die App selbst, nur über HTTPS und **ohne** Token.
+- Eine Sicherung enthält nur den verschlüsselten Wert. Auf einem anderen Server ist er nicht lesbar; die Seite meldet
+  das, und der Token muss neu eingetragen werden.
+- Am Update-Helfer ändert sich nichts: Er bekommt die fertig geladene Datei und prüft die Signatur wie bisher.
+  Ein Token öffnet nur den Download, er ersetzt keine Signaturprüfung.
+
+Ohne Internet oder ohne Token geht weiterhin «Update per Datei» (Setup und `.sig` aus dem Release hochladen).
+
 ## Einmalig: Schlüssel erzeugen
 
 Auf dem eigenen Rechner (macOS oder Linux, `openssl` ist dabei):

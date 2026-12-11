@@ -73,10 +73,11 @@ public sealed class UnsupportedUpdateLauncher : IUpdateLauncher
 
 public static class UpdateHttp
 {
-    /// <summary>HttpClient für GitHub; mit Proxy aus den Einstellungen, sonst dem des Systems.</summary>
+    /// <summary>HttpClient für GitHub; mit Proxy aus den Einstellungen, sonst dem des Systems.
+    /// Weiterleitungen folgt der UpdateService selbst, damit der Lese-Token nie an ein Weiterleitungsziel geht.</summary>
     public static HttpClient Create(string? proxy)
     {
-        var h = new SocketsHttpHandler { AllowAutoRedirect = true, MaxAutomaticRedirections = 5 };
+        var h = new SocketsHttpHandler { AllowAutoRedirect = false };
         if (!string.IsNullOrWhiteSpace(proxy)) { h.Proxy = new System.Net.WebProxy(proxy); h.UseProxy = true; }
         return new HttpClient(h) { Timeout = TimeSpan.FromMinutes(30) };
     }
