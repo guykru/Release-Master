@@ -196,14 +196,11 @@ public static class BackupApi
     private static IResult? Denied(HttpContext ctx, Db db, AuthState state, string dataDir)
     {
         if (ctx.User.HasClaim(c => c.Type == AuthSetup.ActiveClaim) && ctx.User.IsInRole(Roles.Admin)) return null;
-        var setup = state.Mode == AuthModes.Local && !Users.Any(db);
-        if (!setup) return ctx.User.Identity?.IsAuthenticated == true ? Http.Fail(403, "Nur für Administratoren.") : Results.Unauthorized();
-        if (AuthSetup.TrustedLocal(ctx, ctx.RequestServices.GetRequiredService<IConfiguration>())) return null;
-        var code = ctx.Request.Headers[SetupCodeHeader].ToString().Trim().ToUpperInvariant();
-        var expected = AuthSetup.EnsureSetupCode(dataDir);
-        return code.Length > 0 && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
-            System.Text.Encoding.UTF8.GetBytes(code), System.Text.Encoding.UTF8.GetBytes(expected)) ? null
-            : Http.Fail(403, "Der Code für die Ersteinrichtung stimmt nicht. Er steht in der Datei ersteinrichtung.txt im Datenverzeichnis.");
+        var cfg = ctx.RequestServices.GetRequiredService<IConfiguration>();
+        // Dieselbe Regel wie der Assistent: Nach dem Abschluss mit Firmenkonto oder Windows ist auch dieser Weg zu,
+        // schon vor dem Neustart. Und dieselbe Bremse für Fehlversuche.
+        if (!SetupWizard.Open(db, cfg, state)) return ctx.User.Identity?.IsAuthenticated == true ? Http.Fail(403, "Nur für Administratoren.") : Results.Unauthorized();
+        return SetupWizard.CodeProblem(ctx, cfg, dataDir, ctx.Request.Headers[SetupCodeHeader].ToString(), ctx.RequestServices.GetRequiredService<LoginThrottle>());
     }
 
     private static Dictionary<string, string?> CarriedAuthMode(string settingsJson) =>

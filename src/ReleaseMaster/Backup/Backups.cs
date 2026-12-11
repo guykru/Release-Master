@@ -170,6 +170,8 @@ public static partial class Backups
         // Zuerst der Eintrag im Audit-Trail: Er darf nicht fehlen, falls danach das Schreiben der Einstellungen scheitert.
         db.Write(tx =>
         {
+            // Eine Sicherung aus der Zeit einer Demo trägt deren Merker: Ohne das hier ginge beim nächsten Neustart die Demo an.
+            tx.Exec("DELETE FROM meta WHERE key IN ($a,$b)", DemoMode.ActiveKey, DemoMode.ByKey);
             tx.Audit(user, "Sicherung wiederhergestellt",
                 $"Stand vom {p.CreatedUtc:yyyy-MM-dd HH:mm} UTC, Server {p.Machine}, Version {p.AppVersion}. Vorheriger Stand: {Path.GetFileName(safety)}. "
                 + "Herkunft: " + (p.OwnServer ? "von diesem Server, unverändert" : p.Encrypted ? "anderer Server, mit Passwort geschützt" : "nicht prüfbar (anderer Server oder verändert, ohne Passwort)")

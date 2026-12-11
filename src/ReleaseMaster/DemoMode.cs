@@ -35,6 +35,17 @@ public sealed class DemoMode
 
     public bool Active => _demo is not null;
 
+    /// <summary>Für öffentliche Links (Empfänger, Prüfer): Ein Link aus dem echten Betrieb gilt auch während der Demo und
+    /// arbeitet mit der echten Datenbank. Die Vorankündigungen laufen ja weiter; ihre Empfänger sollen bestätigen können.
+    /// Links, die in der Demo entstanden sind, bleiben in der Demo.</summary>
+    public Db ForLink(Func<Db, bool> knownInReal) => Active && knownInReal(Real) ? Real : Current;
+
+    /// <summary>Merker in der Demo-Datenbank: Die Beispieldaten sind vollständig angelegt.</summary>
+    private const string SeededKey = "demo_seeded";
+
+    private static bool Seeded(Db demo) =>
+        demo.Query("SELECT 1 FROM meta WHERE key=$a", r => 1, SeededKey).Count > 0;
+
     /// <summary>Seit wann und von wem eingeschaltet (aus der echten Datenbank), oder null.</summary>
     public (string Since, string By)? Started()
     {
@@ -61,6 +72,8 @@ public sealed class DemoMode
                     demo = Open(latest);
                     demo.Init();
                     demo.UseWal();
+                    // Beim Aufbau unterbrochen (Dienst beendet): nicht mit halben Daten oder ohne Benutzer weiterlaufen.
+                    if (!Seeded(demo)) demo = Build(s.By.Length > 0 ? s.By : "System");
                 }
                 else demo = Build(s.By.Length > 0 ? s.By : "System");
                 _demo = demo;
@@ -147,6 +160,7 @@ public sealed class DemoMode
             demo.Init();
             demo.UseWal();
             DemoSeed.Run(demo, Real, user);
+            demo.Write(tx => { tx.SetMeta(SeededKey, DateTime.UtcNow.ToString("o")); return 0; });
             return demo;
         }
         catch
@@ -180,6 +194,7 @@ public sealed class DemoMode
         var p = r.Path;
         if (p.StartsWithSegments("/api/backup") || p.StartsWithSegments("/api/update")) return true;
         if (p.StartsWithSegments("/api/heat/test") || p.StartsWithSegments("/api/heat/sync")) return true;
-        return p.Equals("/api/heat", StringComparison.OrdinalIgnoreCase) && !HttpMethods.IsGet(r.Method);
+        // Auch mit Schrägstrich am Ende: Das Routing nimmt «/api/heat/» wie «/api/heat».
+        return string.Equals((p.Value ?? "").TrimEnd('/'), "/api/heat", StringComparison.OrdinalIgnoreCase) && !HttpMethods.IsGet(r.Method);
     }
 }

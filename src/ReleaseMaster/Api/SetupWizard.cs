@@ -87,8 +87,9 @@ public static class SetupWizard
         var state = app.Services.GetRequiredService<AuthState>();
 
         // Erst mit dem richtigen Code zeigt der Assistent, was schon feststeht. Ohne Code verrät er nichts über den Server.
-        app.MapPost("/api/setup/check", (SetupCheckIn input, HttpContext ctx, Db db, IConfiguration cfg, LoginThrottle throttle) =>
+        app.MapPost("/api/setup/check", (SetupCheckIn input, HttpContext ctx, DemoMode demo, IConfiguration cfg, LoginThrottle throttle) =>
         {
+            var db = demo.Real;
             if (!Open(db, cfg, state)) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
             if (CodeProblem(ctx, cfg, dataDir, input.Code, throttle) is { } fail) return fail;
             var detected = $"{ctx.Request.Scheme}://{ctx.Request.Host}";

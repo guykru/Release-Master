@@ -77,6 +77,7 @@ public static class ReleaseApi
             r.Id, version, ts, user, content, hash, prev);
         Customers.KeepLogo(tx, sid, r.Customer);
         tx.Exec("UPDATE releases SET status=$a, version=$b, nogo_reason='' WHERE id=$c", Statuses.Approved, version, r.Id);
+        ArchiveDeleteApi.DropOnSeal(tx, r, user);
         return (sid, version, hash);
     }
 

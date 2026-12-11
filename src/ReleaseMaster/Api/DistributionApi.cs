@@ -190,8 +190,9 @@ public static class DistributionApi
         }).RequireAuthorization(Roles.Author);
 
         // Öffentliche Seite für Empfänger: nur mit gültigem persönlichem Link.
-        app.MapGet("/api/public/recipient", (HttpContext ctx, Db db) =>
+        app.MapGet("/api/public/recipient", (HttpContext ctx, DemoMode demo) =>
         {
+            var db = demo.ForLink(real => ByToken(real, ctx) is not null);
             var p = ByToken(db, ctx);
             if (p is null) return Results.Unauthorized();
             if (p.OpenedAt.Length == 0)
@@ -208,8 +209,9 @@ public static class DistributionApi
             return Results.Ok(new { p.Name, p.Audience, audienceLabel = Audiences[p.Audience], p.AckAt, p.Question, release = view.Head, items = view.Items, live });
         }).AllowAnonymous();
 
-        app.MapPost("/api/public/recipient/ack", (HttpContext ctx, Db db) =>
+        app.MapPost("/api/public/recipient/ack", (HttpContext ctx, DemoMode demo) =>
         {
+            var db = demo.ForLink(real => ByToken(real, ctx) is not null);
             var p = ByToken(db, ctx);
             if (p is null) return Results.Unauthorized();
             var ts = p.AckAt;
@@ -226,8 +228,9 @@ public static class DistributionApi
             return Results.Ok(new { ackAt = ts });
         }).AllowAnonymous();
 
-        app.MapPost("/api/public/recipient/question", (QuestionIn q, HttpContext ctx, Db db) =>
+        app.MapPost("/api/public/recipient/question", (QuestionIn q, HttpContext ctx, DemoMode demo) =>
         {
+            var db = demo.ForLink(real => ByToken(real, ctx) is not null);
             var p = ByToken(db, ctx);
             if (p is null) return Results.Unauthorized();
             var text = q.Text?.Trim() ?? "";

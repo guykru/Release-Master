@@ -156,6 +156,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [container, release]
     runs-on: ubuntu-latest
+    # Zwei Läufe für dasselbe Tag (Nachliefern, von Hand) veröffentlichen nacheinander, nie gleichzeitig.
+    concurrency:
+      group: image-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
@@ -181,11 +185,25 @@ jobs:
 
       - name: Schon veröffentlicht?
         id: exists
+        # Ein vorhandenes Image wird nicht neu gebaut. Signiert und geprüft wird es unten trotzdem: Scheiterte im
+        # ersten Lauf nur das Signieren, holt der zweite es für denselben Digest nach.
         run: |
-          if docker buildx imagetools inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Image $IMAGE:$VERSION ist schon veröffentlicht, bleibt unverändert." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          set -uo pipefail
+          for i in 1 2 3; do
+            if out=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' 2>&1); then
+              digest=$(jq -r '.digest // empty' <<< "$out")
+              case "$digest" in sha256:*) ;; *) echo "::error::Digest von $IMAGE:$VERSION nicht lesbar."; exit 1 ;; esac
+              { echo "skip=true"; echo "digest=$digest"; } >> "$GITHUB_OUTPUT"
+              echo "Image $IMAGE:$VERSION ist schon veröffentlicht ($digest), bleibt unverändert." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            # Eindeutig «gibt es nicht»: bauen. Alles andere (Zeitüberschreitung, Anmeldung) erst noch einmal versuchen,
+            # damit ein kurzer Ausfall der Registry kein veröffentlichtes Image durch einen Neubau ersetzt.
+            if grep -qiE 'not found|manifest unknown' <<< "$out"; then exit 0; fi
+            echo "::warning::Abfrage von $IMAGE:$VERSION fehlgeschlagen (Versuch $i von 3): $out"
+            sleep $((i * 15))
+          done
+          echo "::warning::Registry antwortet nicht eindeutig; das Image gilt als noch nicht veröffentlicht."
 
       - name: Image bauen und veröffentlichen
         id: push
@@ -216,16 +234,23 @@ jobs:
           sbom: true
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: steps.exists.outputs.skip != 'true'
 
       - name: Image signieren (cosign, schlüssellos)
-        if: steps.exists.outputs.skip != 'true'
         # Schlüssellos über die OIDC-Identität dieses Laufs (Fulcio-Zertifikat, Eintrag im öffentlichen Rekor-Protokoll).
         # Bei kurzen Ausfällen von Sigstore bis zu 5 Versuche mit wachsender Pause; schlägt es dennoch fehl, bricht der Lauf ab.
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest || steps.exists.outputs.digest }}
           COSIGN_YES: "true"
         run: |
+          case "$DIGEST" in sha256:*) ;; *) echo "::error::Kein Digest für $IMAGE:$VERSION."; exit 1 ;; esac
+          # Schon gültig signiert (zweiter Lauf für dasselbe Tag): nichts zu tun.
+          if cosign verify \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/build\.yml@refs/tags/v" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$IMAGE@$DIGEST" > /dev/null 2>&1; then
+            echo "Image ist bereits signiert." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           for i in 1 2 3 4 5; do
             if cosign sign "$IMAGE@$DIGEST"; then
               echo "**Image signiert** (cosign, schlüssellos, Versuch $i)." >> "$GITHUB_STEP_SUMMARY"
@@ -238,9 +263,8 @@ jobs:
           exit 1
 
       - name: Signatur prüfen
-        if: steps.exists.outputs.skip != 'true'
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest || steps.exists.outputs.digest }}
         run: |
           cosign verify \
             --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/build\.yml@refs/tags/v" \
@@ -248,9 +272,8 @@ jobs:
             "$IMAGE@$DIGEST" > /dev/null
 
       - name: Zusammenfassung
-        if: steps.exists.outputs.skip != 'true'
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest || steps.exists.outputs.digest }}
         run: |
           echo "Image: $IMAGE:$VERSION (Digest $DIGEST)" >> "$GITHUB_STEP_SUMMARY"
 
@@ -731,6 +754,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [test, test-sqlserver, frontend, windows]
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-assets-${{ github.ref }}
+      cancel-in-progress: false
     # Der Signierschlüssel liegt nur in dieser Umgebung. In den Einstellungen des Repositorys lässt sie sich so schützen,
     # dass jeder Lauf eine Freigabe braucht und nur von Tags v* starten darf (siehe docs/SIGNIERUNG.md).
     environment: release
@@ -768,6 +794,12 @@ jobs:
       - name: Signierprogramm bauen
         run: dotnet build src/ReleaseMaster -c Release -o signer
 
+      # Ohne den Schlüssel: Liegt das Setup schon im Release (zweiter Lauf), gilt die Signatur der veröffentlichten Datei.
+      - name: Veröffentlichte Setups übernehmen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/release-take-published.sh "$GITHUB_REF_NAME" "dist/ReleaseMaster-${GITHUB_REF_NAME#v}.msi"
+
       - name: Setups signieren
         env:
           RM_UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
@@ -800,6 +832,9 @@ jobs:
     if: always() && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success'
     needs: [release, macos]
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-assets-${{ github.ref }}
+      cancel-in-progress: false
     environment: release
     permissions:
       contents: write
@@ -818,6 +853,13 @@ jobs:
 
       - name: Signierprogramm bauen
         run: dotnet build src/ReleaseMaster -c Release -o signer
+
+      - name: Veröffentlichte Mac-Pakete übernehmen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          bash .github/scripts/release-take-published.sh "$GITHUB_REF_NAME" "dist/ReleaseMaster-$VERSION-osx-arm64.pkg" "dist/ReleaseMaster-$VERSION-osx-x64.pkg"
 
       - name: Mac-Pakete signieren und anhängen
         env:
@@ -895,6 +937,10 @@ jobs:
     # Nur auf die Tests warten, nicht auf die Installer-Bauten (macOS ist davon unabhängig).
     needs: [test]
     runs-on: ubuntu-latest
+    # Auf main nacheinander: Zwei Merges kurz hintereinander ergaben sonst zwei Bilder-PRs, die sich gegenseitig sperrten.
+    concurrency:
+      group: readme-bilder-${{ github.event_name == 'push' && 'main' || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: write
       pull-requests: write
@@ -930,14 +976,27 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Auf dem neuesten main aufsetzen: Inzwischen kann ein anderer Merge (auch ein Bilder-PR) dazugekommen sein.
+          rm -rf "$RUNNER_TEMP/bilder" && cp -r docs/screenshots "$RUNNER_TEMP/bilder"
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then echo "main wurde umgeschrieben, keine Bilder."; exit 0; fi
+          branch="readme-bilder/${GITHUB_SHA::12}"
+          git checkout --quiet --force -B "$branch" FETCH_HEAD
+          rm -rf docs/screenshots && cp -r "$RUNNER_TEMP/bilder" docs/screenshots
           git add docs/screenshots
           git diff --cached --quiet && exit 0
-          branch="readme-bilder/${GITHUB_SHA::12}"
-          git switch -c "$branch"
           git commit -m "README-Bilder aktualisiert [skip ci]"
-          git push origin "$branch"
+          git push --force origin "$branch"
+          pr=""
+          # Was auch scheitert: kein offener PR und kein Branch bleiben liegen.
+          cleanup() {
+            code=$?
+            if [ "$code" != 0 ] && [ -n "$pr" ]; then gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$pr" -f state=closed > /dev/null 2>&1 || true; fi
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" > /dev/null 2>&1 || true
+            exit "$code"
+          }
+          trap cleanup EXIT
           pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="README-Bilder aktualisiert [skip ci]" \
             -f head="$branch" -f base=main -f body="Automatisch vom Job screenshots nach ${GITHUB_SHA::12}." --jq .number)
           gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pr/merge" -f merge_method=squash \
             -f commit_title="README-Bilder aktualisiert [skip ci]" > /dev/null
-          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" > /dev/null 2>&1 || true
