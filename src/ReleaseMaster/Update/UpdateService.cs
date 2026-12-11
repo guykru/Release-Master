@@ -88,15 +88,16 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
                     ?? throw new JsonException("leer");
                 var version = (gh.TagName ?? "").TrimStart('v', 'V');
                 if (!UpdatePlatform.IsValidVersion(version)) throw new JsonException($"Unbekannte Versionsangabe «{gh.TagName}»");
-                var name = UpdatePlatform.AssetName(env.Os, env.Arch, version);
-                var asset = gh.Assets?.FirstOrDefault(a => a.Name == name);
-                var sig = gh.Assets?.FirstOrDefault(a => a.Name == name + ".sig");
+                // Linux/Container: Version nur anzeigen, es gibt keine Setup-Datei (Update per neuem Image).
+                var name = env.Os is "windows" or "macos" ? UpdatePlatform.AssetName(env.Os, env.Arch, version) : null;
+                var asset = name is null ? null : gh.Assets?.FirstOrDefault(a => a.Name == name);
+                var sig = name is null ? null : gh.Assets?.FirstOrDefault(a => a.Name == name + ".sig");
                 latest = new UpdateRelease(version, gh.Name ?? version, gh.Body ?? "", gh.HtmlUrl ?? "", gh.PublishedAt,
                     asset is null || sig is null ? null : name, asset?.DownloadUrl, sig?.DownloadUrl, asset?.Size ?? 0);
                 message = Describe(latest);
             }
         }
-        catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException && !ct.IsCancellationRequested)
+        catch (Exception e) when (e is HttpRequestException or JsonException or UpdateException or TaskCanceledException && !ct.IsCancellationRequested)
         {
             message = $"Suche fehlgeschlagen: {e.Message}";
             // Das zuletzt Gefundene bleibt sichtbar.
@@ -124,7 +125,9 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
 
     private string Describe(UpdateRelease r) =>
         !UpdatePlatform.IsNewer(env.Installed, r.Version) ? $"Version {Installed} ist aktuell."
-        : UpdatePlatform.InContainer && env.Os == "linux" ? $"Version {r.Version} ist verfügbar. Im Container: neues Image beziehen (docker compose pull, dann docker compose up -d)."
+        : env.Os is not ("windows" or "macos") ? (UpdatePlatform.InContainer
+            ? $"Version {r.Version} ist verfügbar. Im Container: zuerst Sicherung machen (Einstellungen > Sicherung), dann im Ordner der compose-Datei «docker compose pull» und «docker compose up -d» ausführen."
+            : $"Version {r.Version} ist verfügbar. Updates aus der App gibt es nur unter Windows und macOS.")
         : r.AssetName is null ? $"Version {r.Version} enthält noch keine Setup-Datei mit Signatur für dieses System. Version {Installed} bleibt installiert."
         : $"Version {r.Version} ist verfügbar.";
 
