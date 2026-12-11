@@ -79,7 +79,7 @@ public sealed class DemoTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.Equal(0, app.ScalarLong("SELECT COUNT(*) FROM seals"));
         Assert.Equal(realAudit + 1, app.ScalarLong("SELECT COUNT(*) FROM audit"));
         Assert.Equal("Demo-Modus eingeschaltet", app.Strings("SELECT action FROM audit ORDER BY id DESC LIMIT 1")[0]);
-        Assert.Equal(realHead, app.Strings("SELECT hash FROM audit ORDER BY id DESC LIMIT 1 OFFSET 1")[0]);
+        Assert.Equal(realHead, app.Strings("SELECT hash FROM audit ORDER BY id DESC LIMIT 2")[1]);
 
         // Gesperrt, weil es echte Dateien oder Systeme beträfe.
         Assert.Equal(HttpStatusCode.Conflict, (await admin.GetAsync("/api/backup/settings")).StatusCode);
