@@ -232,6 +232,7 @@ CustomerApi.Map(app);
 AutopilotApi.Map(app);
 PilotApi.Map(app);
 AskApi.Map(app);
+AppSuggestApi.Map(app);
 ListApi.Map(app);
 AssistantApi.Map(app);
 TipsApi.Map(app);

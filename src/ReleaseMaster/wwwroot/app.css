@@ -353,6 +353,7 @@ div.f{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;
 .daytile{display:flex;flex-direction:column;gap:8px}.daytile .n{font-size:28px;font-weight:700}
 /* Assistent: Tipps als Popup, Tipp-Center und KI-Hilfen */
 .tipstack{position:fixed;right:20px;bottom:20px;z-index:60;width:min(390px,calc(100vw - 32px));display:flex;flex-direction:column;gap:10px}
+.tipstack:has(~ aside.panel),body:has(aside.panel) .tipstack,body:has(dialog[open]) .tipstack{display:none}
 .tippop{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;box-shadow:0 16px 40px rgba(15,27,45,.18);animation:tipin .18s ease-out}
 .tippop.ai{border-color:#C4B5FD}.tippop.important{border-left:0;box-shadow:0 0 0 2px #F59E0B,0 16px 40px rgba(15,27,45,.18)}
 .tiptitle{font-size:15px;line-height:1.35}.tipbody{margin:0;font-size:13.5px;color:#3A4554;line-height:1.45}
@@ -527,3 +528,5 @@ table.matrix td,table.matrix th{vertical-align:top}
 .notesdraft{border:1px solid var(--line);border-radius:12px;padding:14px 18px}.notesdraft h3{margin:0 0 8px;font-size:18px}.notesdraft ul{margin:0;padding-left:20px;line-height:1.55}
 ul.checks{list-style:none;margin:0;padding:0;font-size:13px}ul.checks li.ok{color:#14532D}ul.checks li.open{color:#8A4B00;font-weight:600}
 .textdraft{border-top:1px solid var(--soft);padding-top:10px}.textdraft textarea{width:100%}
+
+.fsug{padding:10px 16px;border-top:1px solid #EEF1F5}.fsug .fhead2{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.fsug .fhead2 .btn{margin-left:auto}.fsug details{padding-top:6px}
