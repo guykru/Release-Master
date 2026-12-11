@@ -245,8 +245,9 @@ public static class CustomerApi
         }).RequireAuthorization(Roles.Author);
 
         // Rhythmus sofort prüfen statt auf den stündlichen Lauf zu warten.
-        app.MapPost("/api/rhythms/run", (Db db) =>
-            Results.Ok(Autopilot.RunRhythms(db, DateOnly.FromDateTime(DateTime.Now))
+        app.MapPost("/api/rhythms/run", (Db db, ILoggerFactory logs) =>
+            // Ein Fehler bei einem Kunden hält die anderen nicht auf (wie beim stündlichen Lauf).
+            Results.Ok(Autopilot.RunRhythms(db, DateOnly.FromDateTime(DateTime.Now), (customer, e) => logs.CreateLogger("Rhythmus").LogError(e, "Rhythmus für {Customer} fehlgeschlagen", customer))
                 .Select(x => new { customer = x.Customer, releaseId = x.ReleaseId, planned = x.Planned, entries = x.Entries })))
             .RequireAuthorization(Roles.Admin);
     }

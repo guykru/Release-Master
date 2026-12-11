@@ -50,6 +50,8 @@ public static class ReleaseApi
                 return Results.BadRequest("Einführung muss ein Datum im Format JJJJ-MM-TT sein");
             var id = d.Write(tx =>
             {
+                // Schreibweise der Karteikarte übernehmen («acme ag» → «Acme AG»): Vergleich, Prüfer-Link und Umbenennen vergleichen genau.
+                if (Customers.Find(tx, customer) is { } known) customer = known.Name;
                 var rid = tx.Insert("INSERT INTO releases(name, customer, version, status, planned) VALUES($a,$b,'v0.1','Entwurf',$c)", name, customer, planned);
                 // Ohne Auswahl kommen die «Immer dabei»-Applikationen des Kunden automatisch mit. Mit Auswahl gilt genau diese (nur Applikationen dieses Kunden).
                 var apps = input.AppIds is null

@@ -84,9 +84,9 @@ public static class InventoryApi
                 var changed = new List<string>();
                 foreach (var up in updates)
                 {
-                    if (!all.TryGetValue(up.AppId, out var rec)) return Results.BadRequest("Unbekannte Applikation");
+                    if (!all.TryGetValue(up.AppId, out var rec)) return tx.Abort(Results.BadRequest("Unbekannte Applikation"));
                     var v = (up.Version ?? "").Trim();
-                    if (v.Length == 0 || v.Length > 200) return Results.BadRequest($"Version von {rec.Name} ist leer oder zu lang.");
+                    if (v.Length == 0 || v.Length > 200) return tx.Abort(Results.BadRequest($"Version von {rec.Name} ist leer oder zu lang."));
                     if (v == rec.F["version"]) continue;
                     var f = new Dictionary<string, string>(rec.F) { ["version"] = v };
                     Apps.Update(tx, rec.Id, f, rec.Extra, origin, user);
@@ -100,7 +100,7 @@ public static class InventoryApi
                 foreach (var n in news)
                 {
                     var f = new Dictionary<string, string> { ["name"] = n.Name!.Trim(), ["customer"] = customer, ["version"] = (n.Version ?? "").Trim(), ["status"] = "Aktiv" };
-                    if (Apps.Check(f, []) is { } bad) return Results.BadRequest(bad + ".");
+                    if (Apps.Check(f, []) is { } bad) return tx.Abort(Results.BadRequest(bad + "."));
                     if (all.Values.Any(x => x.Key == Apps.Key(f["name"], customer))) continue;
                     Apps.Insert(tx, f, [], origin, user);
                     added.Add(f["name"]);
@@ -116,8 +116,8 @@ public static class InventoryApi
                         var e = new EntryIn("Sicherheit", ("Windows-Updates " + month).Trim(),
                             "Installierte Windows-Updates: " + string.Join(", ", fresh.Select(k => k.Id + (string.IsNullOrWhiteSpace(k.Kind) ? "" : " (" + k.Kind + ")"))) + ".",
                             "Windows Server", "");
-                        if (Limits.Check(e) is { } err) return Results.BadRequest(err);
-                        if (EntryApi.Create(tx, rid, e, user, $"Release #{rid}, aus Inventar {file}") is null) return Results.NotFound();
+                        if (Limits.Check(e) is { } err) return tx.Abort(Results.BadRequest(err));
+                        if (EntryApi.Create(tx, rid, e, user, $"Release #{rid}, aus Inventar {file}") is null) return tx.Abort(Results.NotFound());
                         kbText = $", {fresh.Count} KBs ins Release #{rid}";
                     }
                 }

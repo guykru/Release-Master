@@ -38,6 +38,9 @@ public static class Rollouts
 
     public static bool Same(string a, string b) => a.Trim().Equals(b.Trim(), StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Der Kunde hat das Ziel schon: gleiche Schreibweise, gleichwertig (8.5 und 8.5.0) oder neuer.</summary>
+    public static bool UpToDate(string have, string target) => Same(have, target) || have.Trim().Length > 0 && Compare(have, target) >= 0;
+
     public sealed record Target(string Name, string Version, string Source, string SetAt, string SetBy);
 
     public static Dictionary<string, Target> Targets(Db db) => db.Query("SELECT name, version, source, set_at, set_by FROM app_targets",
@@ -81,7 +84,7 @@ public static class Rollouts
                 if (a.Status == "Ausser Betrieb") return Cell(Retired, "ausser Betrieb", "");
                 if (!targets.TryGetValue(a.Name, out var t)) return Cell(NoTarget, a.Version.Length > 0 ? a.Version : "–", "", null);
                 if (Same(a.Version, t.Version)) return Cell(Current, a.Version, "");
-                if (a.Version.Length > 0 && Compare(a.Version, t.Version) > 0) return Cell(Current, a.Version, "neuer als das Ziel " + t.Version);
+                if (a.Version.Length > 0 && Compare(a.Version, t.Version) >= 0) return Cell(Current, a.Version, Compare(a.Version, t.Version) > 0 ? "neuer als das Ziel " + t.Version : "");
                 if (held) return Cell(Held, a.Version.Length > 0 ? a.Version : "–", $"gesperrt bis {Ch(a.HoldUntil)}" + (a.HoldReason.Length > 0 ? ": " + a.HoldReason : ""));
                 if (dec.TryGetValue((a.Id, t.Version.ToLowerInvariant()), out var d))
                 {
@@ -149,7 +152,7 @@ public static class Rollouts
         foreach (var a in apps)
         {
             if (!targets.TryGetValue(a.Name, out var t)) continue;
-            if (Same(a.Version, t.Version) || a.Version.Length > 0 && Compare(a.Version, t.Version) > 0) continue;
+            if (UpToDate(a.Version, t.Version)) continue;
             // Gesperrt bis nach dem Einführungstag dieses Release: nicht vorschlagen.
             if (a.Hold.Length > 0 && string.CompareOrdinal(a.Hold, holdDay) >= 0) continue;
             if (dec.TryGetValue((a.Id, t.Version.ToLowerInvariant()), out var d))

@@ -260,7 +260,7 @@ async function route() {
       if (rid && rid !== (currentReleaseInfo && currentReleaseInfo.id)) { try { setCurrentRelease((await api('/api/releases/' + rid)).release); } catch { /* still */ } }
       else if (!currentReleaseInfo && currentRelease) { try { setCurrentRelease((await api('/api/releases/' + currentRelease)).release); } catch { currentRelease = null; localStorage.removeItem('rm-release'); } }
       renderTop(active);
-      try { await page(...args); } catch (e) { fail(e); }
+      try { await page(...args); } catch (e) { if (!(e instanceof ApiError)) console.error(e); fail(e); }
       tipsAfterRoute();
       return;
     }

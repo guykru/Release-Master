@@ -90,12 +90,12 @@ public static class RolloutApi
             if (action == "skip" && reason.Length == 0) return Results.BadRequest("Bitte begründen, warum dieser Kunde die Version auslässt.");
             return db.Write(tx =>
             {
-                var a = tx.Read("SELECT name, customer, version, owner, status FROM applications WHERE id=$a",
-                    r => (Name: r.GetString(0), Customer: r.GetString(1).Trim(), Version: r.GetString(2), Owner: r.GetString(3), Status: r.GetString(4)), id).FirstOrDefault();
+                var a = tx.Read("SELECT name, customer, version, owner, status, hold_until, hold_reason FROM applications WHERE id=$a",
+                    r => (Name: r.GetString(0), Customer: r.GetString(1).Trim(), Version: r.GetString(2), Owner: r.GetString(3), Status: r.GetString(4), Hold: r.GetString(5), HoldReason: r.GetString(6)), id).FirstOrDefault();
                 if (a.Name is null) return Results.NotFound();
                 var t = Rollouts.TargetOf(tx, a.Name);
                 if (t is null) return Results.BadRequest("Für diese Applikation ist keine Zielversion gesetzt.");
-                if (Rollouts.Same(a.Version, t.Version)) return Results.BadRequest($"{a.Customer} hat {t.Version} bereits.");
+                if (Rollouts.UpToDate(a.Version, t.Version)) return Results.BadRequest($"{a.Customer} hat {t.Version} bereits.");
                 if (a.Customer.Length == 0) return Results.BadRequest("Die Applikation hat keinen Kunden.");
                 var who = u.Login();
                 switch (action)
@@ -113,6 +113,10 @@ public static class RolloutApi
                 var next = Rollouts.NextRelease(tx, a.Customer);
                 if (next is not { } rel)
                     return Http.Fail(409, $"{a.Customer} hat kein offenes Release ab heute. Legen Sie eines an; der Autopilot schlägt {a.Name} {t.Version} dort vor.");
+                // Wie beim Autopiloten: gesperrt bis nach dem Einführungstag des Release heisst nicht einplanen.
+                var holdDay = rel.Planned.Length > 0 ? rel.Planned : DateTime.Now.ToString("yyyy-MM-dd");
+                if (action == "take" && a.Hold.Length > 0 && string.CompareOrdinal(a.Hold, holdDay) >= 0)
+                    return Http.Fail(409, $"{a.Name} ist bei {a.Customer} bis {a.Hold} gesperrt" + (a.HoldReason.Length > 0 ? $": {a.HoldReason}" : "") + ". Sperre zuerst aufheben.");
                 if (action == "later")
                 {
                     Rollouts.Decide(tx, id, t.Version, Rollouts.Later, rel.Id, reason, who);

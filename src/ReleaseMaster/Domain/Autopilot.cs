@@ -163,13 +163,13 @@ public static class Autopilot
             {
                 e = new EntryIn(p.Category, p.Title, p.Description, p.Impact, "", Owner: p.Owner.Length > 0 ? p.Owner : a.Owner,
                     ImpactLevel: NullIfEmpty(p.ImpactLevel), Downtime: NullIfEmpty(p.Downtime), TextBusiness: p.TextBusiness, TextTech: p.TextTech, TextMgmt: p.TextMgmt);
-                src = $"«Immer dabei», Text aus Release {prev.Release} übernommen";
+                src = $"«Immer dabei» {a.Name}, Text aus Release {prev.Release} übernommen";
             }
             else
             {
                 e = new EntryIn("Fehlerbehebung", Cut($"{a.Name}: wiederkehrende Wartung", Limits.Title), $"Wiederkehrende Wartung von {a.Name}.", a.Name, "",
                     Owner: NullIfEmpty(a.Owner));
-                src = "«Immer dabei», erster Eintrag für diese Applikation";
+                src = $"«Immer dabei» {a.Name}, erster Eintrag für diese Applikation";
             }
             list.Add(new("app:" + a.Id, "recurring", "Immer dabei", e.Title!, src, e, Open(e)));
         }
@@ -299,7 +299,7 @@ public static class Autopilot
                 var e = new EntryIn("Neu", Cut($"{app.Name} {old} → {ver}", Limits.Title),
                     $"Laut Inventar von {latest.Computer} wurde {app.Name} von Version {old} auf {ver} aktualisiert.", app.Name, "",
                     Owner: NullIfEmpty(app.F["owner"]));
-                list.Add(new(key, "inventory", "Inventar", e.Title!, $"Inventar {latest.Computer}: {before.File} ({D(DayOf(before))}) → {latest.File} ({D(DayOf(latest))})", e, Open(e)));
+                list.Add(new(key, "inventory", "Inventar", e.Title!, $"Inventar {latest.Computer}, {app.Name}: {before.File} ({D(DayOf(before))}) → {latest.File} ({D(DayOf(latest))})", e, Open(e)));
             }
         }
         if (kbs.Count > 0)
@@ -323,6 +323,7 @@ public static class Autopilot
         return db.Write(tx =>
         {
             var ids = new List<long>();
+            var made = new List<AutoProposal>();
             // Gleichzeitige Läufe (Doppelklick, zwei Personen, Rhythmus): erst in der Schreib-Transaktion prüfen, was schon da ist.
             if (tx.Scalar("SELECT status FROM releases WHERE id=$a AND archived_at=''", releaseId) is not string st || st == Statuses.Approved) return ids;
             foreach (var p in chosen)
@@ -341,10 +342,11 @@ public static class Autopilot
                     Rollouts.Decide(tx, rk.AppId, rk.Version, Rollouts.Planned, releaseId, "", user);
                 }
                 ids.Add(id.Value);
+                made.Add(p);
             }
             tx.Exec("UPDATE releases SET autopilot=$a WHERE id=$b", DateTime.UtcNow.ToString("o"), releaseId);
             tx.Audit(user, "Autopilot: Entwurf zusammengestellt", $"Release #{releaseId}, Zeitfenster {plan.From} bis {plan.To}: {ids.Count} Vorschläge übernommen"
-                + (ids.Count > 0 ? " (" + string.Join(", ", chosen.GroupBy(p => p.Source).Select(g => $"{g.Count()} {g.Key}")) + ")" : "") + ", alle warten auf Bestätigung");
+                + (ids.Count > 0 ? " (" + string.Join(", ", made.GroupBy(p => p.Source).Select(g => $"{g.Count()} {g.Key}")) + ")" : "") + ", alle warten auf Bestätigung");
             return ids;
         });
     }
@@ -394,8 +396,13 @@ public static class Autopilot
                 return id;
             });
             if (rid == 0) return null;
-            var ids = Apply(db, rid, null, User);
-            return new(c.Name, rid, iso, ids.Count);
+            // Das Release steht schon (der Termin wird nie zweimal angelegt): ein Fehler beim Zusammenstellen darf es nicht verschweigen.
+            try { return new(c.Name, rid, iso, Apply(db, rid, null, User).Count); }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                db.Write(tx => { tx.Audit(User, "Autopilot fehlgeschlagen", $"Release #{rid}, Kunde {c.Name}: {Cut(e.Message, 300)}. Vorschläge im Cockpit von Hand übernehmen."); return 0; });
+                return new(c.Name, rid, iso, 0);
+            }
         }
     }
 
