@@ -473,7 +473,9 @@ const KEY_HELP = {
 async function accountPage() {
   const cur = h('input', { type: 'password', autocomplete: 'current-password' });
   const nw = h('input', { type: 'password', autocomplete: 'new-password', minlength: '12' });
-  const pw = me.canChangePassword ? h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
+  const pw = me.canChangePassword && me.demo ? h('section', { class: 'card stack' }, h('h2', { text: 'Passwort ändern' }),
+      note('Im Demo-Modus nicht möglich: Ein neues Passwort würde nur in der Demo gelten und beim Beenden verfallen.', 'warn'))
+    : me.canChangePassword ? h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/auth/password', 'POST', { current: cur.value, new: nw.value }); toast('Passwort geändert.'); cur.value = nw.value = ''; } catch (e) { fail(e); } } },
     h('h2', { text: 'Passwort ändern' }), field('Bisheriges Passwort', cur), field('Neues Passwort (mindestens 12 Zeichen)', nw), h('div', null, h('button', { class: 'btn p', text: 'Speichern' }))) : null;
   setPage(head('', 'Mein Konto', me.display + ' · ' + me.login), h('div', { class: 'stack' }, await tipsCard(), await myKeyCard(), pw));
@@ -516,7 +518,7 @@ async function overview() {
   const delCell = (r) => {
     if (!r.deletable && r.status !== 'Freigegeben' && !r.archived && can('Administrator'))
       return [h('a', { class: 'btn s', href: '#/release/' + r.id, title: 'Hat eine versiegelte Fassung. Löschen geht nur im Vier-Augen-Prinzip im Cockpit («Versiegeltes Release löschen …»).', 'aria-label': 'Versiegeltes Release ' + r.name + ' im Cockpit löschen' }, svg(ICONS.trash)), null];
-    if (!r.deletable) { const why = r.status === 'Freigegeben' ? 'Freigegeben: bleibt als Nachweis erhalten. Archivieren im Cockpit.' : 'Hat eine versiegelte Fassung: bleibt als Nachweis erhalten. Archivieren im Cockpit.'; return [h('span', { class: 'muted', title: why, 'aria-label': why }, svg(ICONS.lock)), null]; }
+    if (!r.deletable) { const why = r.status === 'Freigegeben' ? 'Freigegeben: bleibt als Nachweis erhalten. Archivieren im Cockpit.' : 'Hat eine versiegelte Fassung: bleibt als Nachweis erhalten. Löschen nur durch Administrierende im Cockpit, im Vier-Augen-Prinzip.'; return [h('span', { class: 'muted', title: why, 'aria-label': why }, svg(ICONS.lock)), null]; }
     if (!can('Autor') && !can('Administrator')) return [null, null];
     const name = h('input', { 'aria-label': 'Name des Release zur Bestätigung', placeholder: r.name, autocomplete: 'off' });
     const form = h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
@@ -1299,7 +1301,7 @@ function archiveDeleteCard(rid, r, c) {
     const cancel = h('button', { type: 'button', class: 'btn', text: mine ? 'Antrag zurückziehen' : 'Ablehnen', onclick: async () => {
       try { await api('/api/releases/' + rid + '/delete-request', 'DELETE'); toast(mine ? 'Antrag zurückgezogen.' : 'Löschung abgelehnt.'); cockpitPage(rid); } catch (e) { fail(e); } } });
     return h('section', { class: 'card stack', 'aria-label': 'Löschung beantragt' },
-      h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Löschung beantragt. ' }), p.by + ' am ' + dt(p.at) + ': ' + p.reason),
+      h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Löschung beantragt. ' }), p.by + ' am ' + dt(p.at) + ': ' + p.reason + ' Bis zur Entscheidung lässt sich das Release nicht ändern.'),
       mine ? h('p', { class: 'muted', text: 'Eine andere administrierende Person muss die Löschung bestätigen.' })
         : h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
             try { await api('/api/releases/' + rid + '/delete-confirm', 'POST', { confirm: name.value }); done('Release «' + r.name + '» gelöscht. Prüfwerte und Audit-Trail bleiben.'); } catch (e) { fail(e); } } },
@@ -1313,10 +1315,10 @@ function archiveDeleteCard(rid, r, c) {
     try { const x = await api('/api/releases/' + rid + '/delete-request', 'POST', { confirm: name.value, reason: reason.value });
       if (x.deleted) done('Release «' + r.name + '» gelöscht (keine zweite administrierende Person vorhanden). Prüfwerte und Audit-Trail bleiben.');
       else { toast('Löschung beantragt. Eine zweite administrierende Person muss bestätigen.'); cockpitPage(rid); } } catch (e) { fail(e); } } },
-    note('Archivierte Releases sind Nachweise. Löschen braucht eine zweite administrierende Person. Im Archiv bleibt pro Fassung ein Platzhalter mit Prüfwert; der Audit-Trail behält Antrag und Bestätigung.', 'warn'),
+    note((c.archived ? 'Archivierte Releases sind Nachweise.' : 'Versiegelte Fassungen sind Nachweise.') + ' Löschen braucht eine zweite administrierende Person. Bis sie entscheidet, lässt sich das Release nicht ändern. Im Archiv bleibt pro Fassung ein Platzhalter mit Prüfwert; der Audit-Trail behält Antrag und Bestätigung.', 'warn'),
     field('Grund', reason), field('Zur Bestätigung den Namen eingeben: ' + r.name, name),
     h('div', null, h('button', { class: 'btn danger', text: 'Löschung beantragen' })));
-  return h('section', { class: 'card stack', 'aria-label': 'Archiviertes Release löschen' },
+  return h('section', { class: 'card stack', 'aria-label': c.archived ? 'Archiviertes Release löschen' : 'Versiegeltes Release löschen' },
     h('div', { class: 'row' }, h('span', { class: 'muted grow', text: 'Nur für Administrierende, im Vier-Augen-Prinzip.' }),
       h('button', { type: 'button', class: 'btn s', text: (c.archived ? 'Archiviertes Release löschen …' : 'Versiegeltes Release löschen …'), onclick: () => { form.hidden = !form.hidden; if (!form.hidden) reason.focus(); } })),
     form);

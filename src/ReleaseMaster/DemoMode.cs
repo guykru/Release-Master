@@ -15,6 +15,20 @@ public sealed class DemoMode
     /// <summary>Merker in der echten Datenbank (Tabelle meta): eingeschaltet seit, von wem. So überlebt die Demo einen Neustart.</summary>
     public const string ActiveKey = "demo_active", ByKey = "demo_by";
 
+    public const string AccountsBlocked = "Im Demo-Modus nicht möglich: Passwörter und Sperren würden nur in der Demo gelten und beim Beenden verfallen. Bitte zuerst den Demo-Modus beenden (Einstellungen › Demo-Modus).";
+
+    private const string RequestKey = "rm_db";
+
+    /// <summary>Die Datenbank dieser Anfrage: beim ersten Zugriff festgelegt und bis zum Ende der Anfrage dieselbe. So gelten
+    /// Rollenprüfung, Sperren und die Arbeit selbst immer für dieselbe Datenbank, auch wenn gerade umgeschaltet wird.</summary>
+    public Db For(HttpContext ctx)
+    {
+        if (ctx.Items[RequestKey] is Db db) return db;
+        db = Current;
+        ctx.Items[RequestKey] = db;
+        return db;
+    }
+
     public const string Blocked = "Im Demo-Modus nicht verfügbar. Bitte zuerst den Demo-Modus beenden (Einstellungen › Demo-Modus).";
 
     private readonly object _gate = new();
@@ -129,8 +143,32 @@ public sealed class DemoMode
             });
             _demo = null;
             Cleanup(null);
+            RetryCleanup();
         }
     }
+
+    /// <summary>Die Demo-Datei enthält Kopien der Konten samt Passwort-Prüfwerten. Hält eine noch laufende Anfrage sie
+    /// offen, scheitert das Löschen; dann später noch einmal, und ein endgültiger Fehlschlag steht im Protokoll.</summary>
+    private void RetryCleanup()
+    {
+        if (!Leftover()) return;
+        _ = Task.Run(async () =>
+        {
+            foreach (var wait in new[] { 2, 15, 60 })
+            {
+                await Task.Delay(TimeSpan.FromSeconds(wait));
+                lock (_gate)
+                {
+                    if (Active) return;
+                    Cleanup(null);
+                    if (!Leftover()) return;
+                }
+            }
+            Console.Error.WriteLine($"Demo-Modus: Die Demo-Datei in {_folder} liess sich nicht löschen. Sie enthält Kopien der Konten; bitte von Hand löschen oder den Dienst neu starten.");
+        });
+    }
+
+    private bool Leftover() => Directory.Exists(_folder) && Directory.GetFiles(_folder, "demo-*.db*").Length > 0;
 
     /// <summary>Baut die Demo-Daten neu auf. Was in der Demo erfasst wurde, geht verloren.</summary>
     public DemoSummary Reset(string user)
