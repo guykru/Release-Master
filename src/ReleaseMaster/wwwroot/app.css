@@ -530,3 +530,6 @@ ul.checks{list-style:none;margin:0;padding:0;font-size:13px}ul.checks li.ok{colo
 .textdraft{border-top:1px solid var(--soft);padding-top:10px}.textdraft textarea{width:100%}
 
 .fsug{padding:10px 16px;border-top:1px solid #EEF1F5}.fsug .fhead2{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.fsug .fhead2 .btn{margin-left:auto}.fsug details{padding-top:6px}
+/* Demo-Modus: Band über allem */
+.demobar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;background:#B45309;color:#fff;padding:10px 24px;font-size:14px}
+.demobar a{color:#fff;font-weight:600;text-decoration:underline}.demobar a:hover{color:#FFEFCF}

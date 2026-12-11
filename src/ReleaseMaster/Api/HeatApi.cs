@@ -132,20 +132,8 @@ public static class HeatApi
                     removes = HeatStore.RemoveMissing(db, HeatImport.Table(kind), changes, dryRun: true).Length,
                     columns = changes.SelectMany(c => c.Extra?.Keys ?? []).Distinct().Take(30),
                     sample = changes.Take(5).Select(c => new { c.Number, c.Status, c.Subject }) });
-            if (kind is HeatImport.Incidents or HeatImport.Problems)
-            {
-                var isPrb = kind == HeatImport.Problems;
-                var added = isPrb ? HeatStore.SaveProblems(db, changes) : HeatStore.SaveIncidents(db, changes);
-                var goneI = HeatStore.RemoveMissing(db, HeatImport.Table(kind), changes);
-                db.Write(tx => { tx.Audit(u.Login(), isPrb ? "Heat-Problems importiert" : "Heat-Incidents importiert", $"{file} (SHA-256 {sha}): {changes.Count} {kind}, {added} neu"
-                    + (goneI.Length > 0 ? $", {goneI.Length} nicht mehr in der Datei und ohne Eintrag entfernt ({string.Join(", ", goneI.Take(20))})" : "")); return 0; });
-                return Results.Ok(new { kind, count = changes.Count, changed = added, removed = goneI.Length });
-            }
-            var changed = HeatStore.Save(db, changes, "Export", u.Login(), $"{changes.Count} Changes aus {file}");
-            var gone = HeatStore.RemoveMissing(db, false, changes);
-            db.Write(tx => { tx.Audit(u.Login(), "Heat-Export importiert", $"{file} (SHA-256 {sha}): {changes.Count} Changes, {changed} mit neuem Status"
-                + (gone.Length > 0 ? $", {gone.Length} nicht mehr in der Datei und ohne Eintrag entfernt ({string.Join(", ", gone.Take(20))})" : "")); return 0; });
-            return Results.Ok(new { kind, count = changes.Count, changed, removed = gone.Length });
+            var (changed, removed) = HeatImport.Commit(db, kind, changes, file, sha, u.Login());
+            return Results.Ok(new { kind, count = changes.Count, changed, removed });
         }).RequireAuthorization(Roles.Admin);
     }
 }
@@ -232,6 +220,27 @@ public static class HeatImport
         return best;
     }
     public const string Changes = "Changes", Incidents = "Incidents", Problems = "Problems";
+
+    /// <summary>Speichert gelesene Tickets wie der Import in den Einstellungen: neue und geänderte übernehmen, fehlende ohne
+    /// Eintrag entfernen, alles mit Dateiname und Prüfwert im Audit-Trail. Gibt geänderte (bei Incidents und Problems: neue)
+    /// und entfernte zurück.</summary>
+    public static (int Changed, int Removed) Commit(Db db, string kind, List<HeatChange> changes, string file, string sha, string user)
+    {
+        if (kind is Incidents or Problems)
+        {
+            var isPrb = kind == Problems;
+            var added = isPrb ? HeatStore.SaveProblems(db, changes) : HeatStore.SaveIncidents(db, changes);
+            var goneI = HeatStore.RemoveMissing(db, Table(kind), changes);
+            db.Write(tx => { tx.Audit(user, isPrb ? "Heat-Problems importiert" : "Heat-Incidents importiert", $"{file} (SHA-256 {sha}): {changes.Count} {kind}, {added} neu"
+                + (goneI.Length > 0 ? $", {goneI.Length} nicht mehr in der Datei und ohne Eintrag entfernt ({string.Join(", ", goneI.Take(20))})" : "")); return 0; });
+            return (added, goneI.Length);
+        }
+        var changed = HeatStore.Save(db, changes, "Export", user, $"{changes.Count} Changes aus {file}");
+        var gone = HeatStore.RemoveMissing(db, false, changes);
+        db.Write(tx => { tx.Audit(user, "Heat-Export importiert", $"{file} (SHA-256 {sha}): {changes.Count} Changes, {changed} mit neuem Status"
+            + (gone.Length > 0 ? $", {gone.Length} nicht mehr in der Datei und ohne Eintrag entfernt ({string.Join(", ", gone.Take(20))})" : "")); return 0; });
+        return (changed, gone.Length);
+    }
 
     /// <summary>Tabellenart der Heat-Tickets: «changes», «incidents» oder «problems».</summary>
     public static string Table(string? kind) => kind == Incidents ? "incidents" : kind == Problems ? "problems" : "changes";

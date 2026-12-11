@@ -46,6 +46,9 @@ public sealed class Db
     /// <summary>Angaben, mit denen diese Datenbank geöffnet wurde.</summary>
     public DbSettings Settings { get; }
 
+    /// <summary>Die Demo-Datenbank mit erfundenen Beispieldaten (siehe <see cref="DemoMode"/>). Aus ihr geht nichts nach aussen.</summary>
+    public bool IsDemo { get; init; }
+
     /// <summary>Hinweis aus der Einrichtung, z. B. wenn Lesen ohne Warten nicht eingeschaltet werden konnte.</summary>
     public string? Warning { get; private set; }
 

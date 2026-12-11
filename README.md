@@ -63,6 +63,7 @@ und läuft on-premise.
 | **Go und No-Go** | Das Go versiegelt die Fassung. Ein No-Go braucht eine Begründung, die im Audit-Trail steht. Wird das Einführungsdatum nach dem Go verschoben, ist das Release wieder offen und braucht ein neues Go. |
 | **Vier-Augen-Prinzip** | Wer mitgeschrieben hat, darf nicht freigeben, auch nicht als Administrator. Unter Einstellungen › Freigabe einstellbar: «Streng» (Standard), «Mit Begründung» oder «Aus». Jede Ausnahme steht im Audit-Trail und im Siegel; eine Lockerung bestätigt eine zweite administrierende Person. Für Bankkunden unter FINMA ist «Streng» meist Pflicht. |
 | **Einfacher Modus** | Unter Einstellungen › Arbeitsweise umschaltbar: nur Releases anlegen, Einträge mit Titel und Beschreibung erfassen und mit «Als PDF veröffentlichen» eine versiegelte Fassung ins Archiv legen. Zwei Phasen (Entwurf, Veröffentlicht); Gates, Vier-Augen-Freigabe, Go-Live, Verteilen und Prüfer-Modus sind ausgeblendet, nicht gelöscht. Veröffentlichen darf jeder Autor; PDF und Siegel vermerken «einfacher Modus». Einschalten bestätigt eine zweite administrierende Person, zurück zum vollen Ablauf gilt sofort. Für Bankkunden unter FINMA meist nicht geeignet. |
+| **Demo-Modus** | Unter Einstellungen › Demo-Modus (nur Administratoren, Bestätigung durch Eintippen von «DEMO»): Alle arbeiten mit erfundenen Beispieldaten in einer eigenen Demo-Datenbank (Ordner `demo` im Datenverzeichnis). Die sieben Dateien aus `tools/beispiele/ReleaseMaster-Testdaten.zip` laufen durch die normalen Importe; dazu kommen drei Releases (versiegelt, in Prüfung, Entwurf), «Immer dabei»-Applikationen, Kurznamen und ein Freeze-Fenster. Die echte Datenbank, ihre Audit-Kette, Siegel und Kundenkartei bleiben unberührt; Sicherungen, Heat-Abgleich und Vorankündigungen laufen im Hintergrund auf den echten Daten weiter. Aus der Demo gehen keine E-Mails, Heat- oder KI-Anfragen hinaus, Sicherung und Updates sind gesperrt, jede Seite trägt ein oranges Band und jedes PDF das Wasserzeichen «DEMO». Nur Ein- und Ausschalten steht im echten Audit-Trail. |
 | **Risiko-Ampel** | Aus Auswirkung, Unterbrechung und Rollback: Niedrig, Mittel oder Hoch. |
 | **Vollständigkeits-Check** | Heat-Ticket, Testnachweis, verantwortliche Person und Rollback je Eintrag. |
 | **Speziell zu testen** | Häkchen mit Testhinweis pro Eintrag, auch beim Anhängen aus Heat. Erscheint hervorgehoben im Cockpit, in den Release Notes und im PDF. |
@@ -516,7 +517,8 @@ dotnet test tests/ReleaseMaster.Tests
 E-Mail-Adressen sind erfunden), mit denen sich die Importe ohne echte Daten testen lassen: 7 Excel-Dateien mit
 Applikationsliste samt Kunden, Changes (zwei Stände für den Nachimport), Incidents, Problems sowie Kunden und
 Kontakten, dazu eine eigene `README.md` mit der Zuordnung, welche Datei wo importiert wird. Reihenfolge: zuerst die
-Applikationsliste, dann die Heat-Dateien. Die Kunden- und Kontaktdateien lassen sich in der App noch nicht importieren.
+Applikationsliste, dann die Kunden- und Kontaktdateien (Kunden › Import), dann die Heat-Dateien. Die Datei ist auch ins Programm
+eingebettet: Der Demo-Modus (Einstellungen › Demo-Modus) lädt alle sieben Dateien auf Knopfdruck in eine eigene Demo-Datenbank.
 
 ## Logo
 

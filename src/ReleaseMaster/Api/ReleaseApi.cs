@@ -39,6 +39,47 @@ public static class ReleaseApi
     public static string[] Authors(Db db, long releaseId) =>
         db.Query("SELECT DISTINCT user FROM authors WHERE release_id=$a ORDER BY user", r => r.GetString(0), releaseId).ToArray();
 
+    /// <summary>Legt ein Release an, mit Applikationen, Empfängern und Vorankündigung aus der Kundenkartei und Audit-Eintrag.
+    /// Die Angaben müssen vorher geprüft sein. Ohne Auswahl (<paramref name="appIds"/> null) kommen die «Immer dabei»-Applikationen mit.</summary>
+    internal static long Create(Db.Tx tx, string name, string customer, string planned, long[]? appIds, string user)
+    {
+        // Schreibweise der Karteikarte übernehmen («acme ag» → «Acme AG»): Vergleich, Prüfer-Link und Umbenennen vergleichen genau.
+        if (Customers.Find(tx, customer) is { } known) customer = known.Name;
+        var rid = tx.Insert("INSERT INTO releases(name, customer, version, status, planned) VALUES($a,$b,'v0.1','Entwurf',$c)", name, customer, planned);
+        // Ohne Auswahl kommen die «Immer dabei»-Applikationen des Kunden automatisch mit. Mit Auswahl gilt genau diese (nur Applikationen dieses Kunden).
+        var apps = appIds is null
+            ? tx.Read("SELECT id FROM applications WHERE recurring=1 AND status='Aktiv' AND customer<>'' AND customer=$a", r => r.GetInt64(0), customer)
+            : appIds.Distinct().Where(id => (long)tx.Scalar("SELECT COUNT(*) FROM applications WHERE id=$a AND customer=$b", id, customer)! > 0).ToList();
+        foreach (var a in apps) tx.Exec("INSERT INTO release_apps(release_id, app_id) VALUES($a,$b)", rid, a);
+        // Kundenkartei: Karte anlegen, falls neu; Kontakte als Empfänger und Vorankündigung des Kunden übernehmen.
+        Customers.Ensure(tx, customer);
+        var card = Customers.Find(tx, customer);
+        var contacts = Autopilot.AddContacts(tx, rid, card);
+        if (card is { Announce.Length: > 0 }) tx.Exec("UPDATE releases SET announce=$a WHERE id=$b", card.Announce, rid);
+        tx.Audit(user, "Release erstellt", $"#{rid} {name}" + (apps.Count > 0 ? $", {apps.Count} Applikationen verknüpft" : "")
+            + (contacts > 0 ? $", {contacts} Empfänger aus der Kundenkartei" : ""));
+        return rid;
+    }
+
+    /// <summary>Versiegelt den aktuellen Stand als neue Fassung (Prüfwert-Kette, Logo) und setzt das Release auf freigegeben.
+    /// Prüfungen (Vier-Augen, Gates, Vollständigkeit) macht, wer aufruft.</summary>
+    internal static (long SealId, string Version, string Hash) WriteSeal(Db.Tx tx, Db db, ReleaseRow r, List<Entry> entries, string user,
+        string? exception, string? mark)
+    {
+        var count = (long)tx.Scalar("SELECT COUNT(*) FROM seals WHERE release_id=$a", r.Id)!;
+        var version = $"v{count + 1}.0";
+        var ts = DateTime.UtcNow.ToString("o");
+        var content = Seal.Serialize(new SealedRelease(r.Id, r.Name, r.Customer, version, r.Planned, user, Authors(db, r.Id), ts,
+            Sealed(db, entries), exception, mark, SealedApps(db, r.Id)));
+        var prev = Seal.LastHash(tx);
+        var hash = Seal.Hash(prev, content);
+        var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
+            r.Id, version, ts, user, content, hash, prev);
+        Customers.KeepLogo(tx, sid, r.Customer);
+        tx.Exec("UPDATE releases SET status=$a, version=$b, nogo_reason='' WHERE id=$c", Statuses.Approved, version, r.Id);
+        return (sid, version, hash);
+    }
+
     public static void Map(WebApplication app)
     {
         app.MapGet("/api/releases", (Db db) =>
@@ -71,25 +112,7 @@ public static class ReleaseApi
             if (customer.Length > Limits.Name) return Results.BadRequest($"Kunde ist länger als {Limits.Name} Zeichen");
             if (planned.Length > 0 && !DateOnly.TryParseExact(planned, "yyyy-MM-dd", out _))
                 return Results.BadRequest("Einführung muss ein Datum im Format JJJJ-MM-TT sein");
-            var id = d.Write(tx =>
-            {
-                // Schreibweise der Karteikarte übernehmen («acme ag» → «Acme AG»): Vergleich, Prüfer-Link und Umbenennen vergleichen genau.
-                if (Customers.Find(tx, customer) is { } known) customer = known.Name;
-                var rid = tx.Insert("INSERT INTO releases(name, customer, version, status, planned) VALUES($a,$b,'v0.1','Entwurf',$c)", name, customer, planned);
-                // Ohne Auswahl kommen die «Immer dabei»-Applikationen des Kunden automatisch mit. Mit Auswahl gilt genau diese (nur Applikationen dieses Kunden).
-                var apps = input.AppIds is null
-                    ? tx.Read("SELECT id FROM applications WHERE recurring=1 AND status='Aktiv' AND customer<>'' AND customer=$a", r => r.GetInt64(0), customer)
-                    : input.AppIds.Distinct().Where(id => (long)tx.Scalar("SELECT COUNT(*) FROM applications WHERE id=$a AND customer=$b", id, customer)! > 0).ToList();
-                foreach (var a in apps) tx.Exec("INSERT INTO release_apps(release_id, app_id) VALUES($a,$b)", rid, a);
-                // Kundenkartei: Karte anlegen, falls neu; Kontakte als Empfänger und Vorankündigung des Kunden übernehmen.
-                Customers.Ensure(tx, customer);
-                var card = Customers.Find(tx, customer);
-                var contacts = Autopilot.AddContacts(tx, rid, card);
-                if (card is { Announce.Length: > 0 }) tx.Exec("UPDATE releases SET announce=$a WHERE id=$b", card.Announce, rid);
-                tx.Audit(u.Login(), "Release erstellt", $"#{rid} {name}" + (apps.Count > 0 ? $", {apps.Count} Applikationen verknüpft" : "")
-                    + (contacts > 0 ? $", {contacts} Empfänger aus der Kundenkartei" : ""));
-                return rid;
-            });
+            var id = d.Write(tx => Create(tx, name, customer, planned, input.AppIds, u.Login()));
             return Results.Ok(new { id });
         }).RequireAuthorization(Roles.Author);
 
@@ -157,17 +180,7 @@ public static class ReleaseApi
                 var failed = CockpitApi.GatesFor(db, r, entries).Where(g => g.Active && !g.Ok).ToArray();
                 if (failed.Length > 0) return Http.Fail(409, "Offene Gates: " + string.Join("; ", failed.Select(g => $"{g.Title} ({g.Detail})")));
 
-                var count = (long)tx.Scalar("SELECT COUNT(*) FROM seals WHERE release_id=$a", id)!;
-                var version = $"v{count + 1}.0";
-                var ts = DateTime.UtcNow.ToString("o");
-                var content = Seal.Serialize(new SealedRelease(id, r.Name, r.Customer, version, r.Planned, user, authors, ts,
-                    Sealed(db, entries), exception, null, SealedApps(db, id)));
-                var prev = Seal.LastHash(tx);
-                var hash = Seal.Hash(prev, content);
-                var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
-                    id, version, ts, user, content, hash, prev);
-                Customers.KeepLogo(tx, sid, r.Customer);
-                tx.Exec("UPDATE releases SET status=$a, version=$b, nogo_reason='' WHERE id=$c", Statuses.Approved, version, id);
+                var (sid, version, hash) = WriteSeal(tx, db, r, entries, user, exception, null);
                 if (exception is not null) tx.Audit(user, "Vier-Augen-Ausnahme", $"Release #{id} {version}: {exception}");
                 var noCab = entries.Where(e => e.CabExempt).ToArray();
                 if (noCab.Length > 0) tx.Audit(user, "Go mit Ausnahmen ohne CAB-Freigabe", $"Release #{id} {version}: "
@@ -196,17 +209,7 @@ public static class ReleaseApi
                     .Select(e => $"«{(e.Title.Length > 0 ? e.Title : "ohne Titel")}»: {string.Join(", ", Workflow.Gaps(e))} fehlt").ToArray();
                 if (gaps.Length > 0) return Http.Fail(409, "Noch nicht vollständig: " + string.Join("; ", gaps));
 
-                var count = (long)tx.Scalar("SELECT COUNT(*) FROM seals WHERE release_id=$a", id)!;
-                var version = $"v{count + 1}.0";
-                var ts = DateTime.UtcNow.ToString("o");
-                var content = Seal.Serialize(new SealedRelease(id, r.Name, r.Customer, version, r.Planned, user, Authors(db, id), ts,
-                    Sealed(db, entries), null, Workflow.SealMark, SealedApps(db, id)));
-                var prev = Seal.LastHash(tx);
-                var hash = Seal.Hash(prev, content);
-                var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
-                    id, version, ts, user, content, hash, prev);
-                Customers.KeepLogo(tx, sid, r.Customer);
-                tx.Exec("UPDATE releases SET status=$a, version=$b, nogo_reason='' WHERE id=$c", Statuses.Approved, version, id);
+                var (sid, version, hash) = WriteSeal(tx, db, r, entries, user, null, Workflow.SealMark);
                 tx.Audit(user, "Release veröffentlicht (einfacher Modus)", $"Release #{id} {version}, Fassung #{sid}, Prüfwert {hash}");
                 return Results.Ok(new { id = sid, version, hash });
             });
@@ -256,7 +259,7 @@ public static class ReleaseApi
             var s = db.Query("SELECT content, hash, version FROM seals WHERE id=$a", x => (Content: x.GetString(0), Hash: x.GetString(1), Version: x.GetString(2)), id).FirstOrDefault();
             if (s.Content is null) return Results.NotFound();
             var sealedRel = Seal.Parse(s.Content);
-            return PdfFile(sealedRel, s.Hash, s.Version, fassung, false, Customers.SealLogo(db, id));
+            return PdfFile(sealedRel, s.Hash, s.Version, fassung, false, Customers.SealLogo(db, id), db.IsDemo);
         });
 
         // PDF eines Release, jederzeit: die zuletzt veröffentlichte Fassung, sonst ein Entwurf mit Wasserzeichen.
@@ -265,7 +268,7 @@ public static class ReleaseApi
             var n = Notes(db, id);
             if (n is null) return Results.NotFound();
             return PdfFile(n.Value.Release, n.Value.Hash, n.Value.Release.Version, fassung, n.Value.Draft,
-                n.Value.SealId is { } sid && !n.Value.Draft ? Customers.SealLogo(db, sid) : Customers.Logo(db, n.Value.Release.Customer));
+                n.Value.SealId is { } sid && !n.Value.Draft ? Customers.SealLogo(db, sid) : Customers.Logo(db, n.Value.Release.Customer), db.IsDemo);
         });
 
         // Daten für die Ansicht «Fertige Release Notes».
@@ -342,11 +345,11 @@ public static class ReleaseApi
         return (draft, "", null, true);
     }
 
-    private static IResult PdfFile(SealedRelease r, string hash, string version, string? fassung, bool draft, byte[]? logo)
+    private static IResult PdfFile(SealedRelease r, string hash, string version, string? fassung, bool draft, byte[]? logo, bool demo)
     {
         var aud = PdfArchive.NormAudience(fassung);
-        var suffix = (aud == "voll" ? "" : "-" + aud) + (draft ? "-Entwurf" : "");
+        var suffix = (aud == "voll" ? "" : "-" + aud) + (draft ? "-Entwurf" : "") + (demo ? "-DEMO" : "");
         var name = string.Concat($"ReleaseNotes-{r.Name}-{version}{suffix}".Select(c => char.IsLetterOrDigit(c) || c is '-' or '.' ? c : '_'));
-        return Results.File(PdfArchive.Render(r, hash, aud, draft, logo), "application/pdf", name + ".pdf");
+        return Results.File(PdfArchive.Render(r, hash, aud, draft, logo, demo), "application/pdf", name + ".pdf");
     }
 }

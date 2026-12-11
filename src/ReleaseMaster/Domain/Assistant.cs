@@ -132,7 +132,10 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
     public bool ReadyFor(long userId) => Configured && KeyState(userId) is "ok" or "nicht nötig";
 
     /// <summary>Vom Administrator eingerichtet (ohne Blick auf Schlüssel).</summary>
-    public bool Configured => MissingSetup() is null;
+    public bool Configured => !db.IsDemo && MissingSetup() is null;
+
+    /// <summary>Im Demo-Modus ist der Assistent aus: Beispieldaten gehen an keinen Anbieter.</summary>
+    public const string DemoOff = "Im Demo-Modus ist der Assistent aus: Aus der Demo geht nichts an einen KI-Anbieter.";
 
     private static readonly Dictionary<string, string> Goals = new()
     {
@@ -163,6 +166,7 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
     /// <summary>Prüft Einrichtung und eigenen Schlüssel und gibt den Schlüssel zurück (leer bei «Lokal»).</summary>
     private string Ready(long userId)
     {
+        if (db.IsDemo) throw new AssistantException(DemoOff);
         if (MissingSetup() is { } missing)
             throw new AssistantException($"Der Assistent ist nicht eingerichtet (es fehlt {missing}). Ein Administrator kann ihn unter Einstellungen › Assistent einrichten.");
         if (Local) return "";
@@ -176,6 +180,7 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
 
     private async Task<string> Ask(string system, string user, string key, CancellationToken ct, int maxTokens = 2000)
     {
+        if (db.IsDemo) throw new AssistantException(DemoOff);
         try
         {
             return Provider == AssistantProviders.Claude ? await AskClaude(system, user, key, maxTokens, ct) : await AskOpenAICompatible(system, user, key, ct);

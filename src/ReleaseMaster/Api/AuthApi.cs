@@ -20,7 +20,7 @@ public static class AuthApi
         {
             var needsSetup = state.Mode == AuthModes.Local && !Users.Any(db);
             // Der vorgegebene Benutzername wird nur für die Ersteinrichtung gebraucht; danach geht er Unangemeldete nichts an.
-            return new { mode = state.Mode, needsSetup, initialAdmin = needsSetup ? cfg["Auth:InitialAdmin"] ?? "" : "" };
+            return new { mode = state.Mode, needsSetup, initialAdmin = needsSetup ? cfg["Auth:InitialAdmin"] ?? "" : "", demo = db.IsDemo };
         }).AllowAnonymous();
 
         // Ersteinrichtung: der erste Administrator. Von einem anderen Rechner aus braucht es den Code aus dem Datenverzeichnis.
@@ -101,6 +101,7 @@ public static class AuthApi
                 pendingRoles = Roles.Parse(user?.PendingRoles ?? ""), mode = state.Mode,
                 canChangePassword = state.Mode == AuthModes.Local,
                 workflow = Domain.Workflow.Current(db),
+                demo = db.IsDemo,
             };
         });
 

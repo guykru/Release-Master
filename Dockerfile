@@ -8,6 +8,7 @@ COPY src/ReleaseMaster/ReleaseMaster.csproj src/ReleaseMaster/
 RUN dotnet restore src/ReleaseMaster/ReleaseMaster.csproj
 COPY src/ src/
 COPY installer/icons/ installer/icons/
+COPY tools/beispiele/ReleaseMaster-Testdaten.zip tools/beispiele/
 RUN dotnet publish src/ReleaseMaster -c Release --no-restore -o /app -p:Version=$VERSION -p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0

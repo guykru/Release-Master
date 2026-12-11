@@ -71,7 +71,9 @@ public static class AuthSetup
             o.Events.OnSigningIn = c =>
             {
                 c.Properties.Items[StartItem] = DateTimeOffset.UtcNow.ToString("o");
-                c.Properties.Items[StampItem] = Users.Find(db, c.Principal?.Identity?.Name ?? "")?.SessionStamp ?? "";
+                // Die Datenbank der Anfrage: im Demo-Modus die Demo-Datenbank (mit denselben Benutzern).
+                var current = c.HttpContext.RequestServices.GetRequiredService<Db>();
+                c.Properties.Items[StampItem] = Users.Find(current, c.Principal?.Identity?.Name ?? "")?.SessionStamp ?? "";
                 return Task.CompletedTask;
             };
             o.Events.OnValidatePrincipal = async c =>
@@ -79,7 +81,7 @@ public static class AuthSetup
                 var started = c.Properties.Items.TryGetValue(StartItem, out var s)
                     && DateTimeOffset.TryParse(s, null, System.Globalization.DateTimeStyles.RoundtripKind, out var t) ? t : (DateTimeOffset?)null;
                 c.Properties.Items.TryGetValue(StampItem, out var stamp);
-                var current = Users.Find(db, c.Principal?.Identity?.Name ?? "")?.SessionStamp ?? "";
+                var current = Users.Find(c.HttpContext.RequestServices.GetRequiredService<Db>(), c.Principal?.Identity?.Name ?? "")?.SessionStamp ?? "";
                 if (started is null || DateTimeOffset.UtcNow - started > MaxSession || (stamp ?? "") != current)
                 {
                     c.RejectPrincipal();

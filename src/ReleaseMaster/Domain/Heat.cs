@@ -333,6 +333,7 @@ public sealed class HeatScheduler(Db db, IDataProtectionProvider dp, IServicePro
 
     public static async Task<(bool Ok, string Message, int Count)> SyncNow(Db db, HeatClient client, HeatSettings s, string user, CancellationToken ct)
     {
+        if (db.IsDemo) return (false, "Im Demo-Modus fragt die App Heat nicht ab.", 0);
         if (!s.Configured) return (false, "Die Heat-Anbindung ist nicht eingerichtet.", 0);
         var numbers = HeatStore.OpenNumbers(db);
         try
