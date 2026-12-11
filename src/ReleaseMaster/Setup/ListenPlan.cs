@@ -17,15 +17,36 @@ public sealed record ListenPlan(bool AnyIp, int Port, X509Certificate2? Certific
     /// <summary>Im Servermodus ohne Anmeldung darf auch eine von Hand gesetzte «Urls» den Dienst nicht ins Netz bringen.</summary>
     public bool UrlsIgnored { get; init; }
 
+    /// <summary>Hinter einem Reverse Proxy: HTTP ohne eigenes Zertifikat, nur für diese Proxys (sonst null).</summary>
+    public ProxyPlan? Proxy { get; init; }
+
+    /// <summary>Standardport hinter einem Proxy (im Container darf ein Benutzer ohne root keine Ports unter 1024 öffnen).</summary>
+    public const int ProxyPort = 8080;
+
     public static ListenPlan Resolve(IConfiguration c, bool authAvailable, Func<string, X509Certificate2?> loadByThumbprint)
     {
         var isServer = string.Equals(c["Server:Mode"], "Server", StringComparison.OrdinalIgnoreCase);
+        var behindProxy = isServer && ProxyPlan.Enabled(c);
         var port = int.TryParse(c["Server:Port"], out var p) && p is >= 1 and <= 65535
             ? p
-            : isServer ? ConfigureCommand.ServerPort : ConfigureCommand.DesktopPort;
+            : behindProxy ? ProxyPort : isServer ? ConfigureCommand.ServerPort : ConfigureCommand.DesktopPort;
         if (!isServer) return new(false, port, null, null);
+        if (behindProxy) return ResolveProxy(c, port, authAvailable);
         if (!authAvailable) return ResolveServer(c, port, false, loadByThumbprint) with { UrlsIgnored = true };
         return ResolveServer(c, port, true, loadByThumbprint);
+    }
+
+    private static ListenPlan ResolveProxy(IConfiguration c, int port, bool authAvailable)
+    {
+        var (proxy, error) = ProxyPlan.Parse(c[ProxyPlan.TrustedKey]);
+        if (proxy is null)
+            return new(false, ConfigureCommand.DesktopPort, null,
+                $"Servermodus hinter Proxy, aber {error} Der Dienst ist nur lokal über http://127.0.0.1:{ConfigureCommand.DesktopPort} erreichbar.");
+        if (!authAvailable)
+            return new(false, port, null,
+                $"Servermodus: Die Anmeldung ist in dieser Version noch nicht verfügbar. Der Dienst ist deshalb nur lokal über http://127.0.0.1:{port} erreichbar.")
+            { UrlsIgnored = true };
+        return new(true, port, null, null) { Proxy = proxy };
     }
 
     private static ListenPlan ResolveServer(IConfiguration c, int port, bool authAvailable, Func<string, X509Certificate2?> loadByThumbprint)

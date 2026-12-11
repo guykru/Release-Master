@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+.git/
+.github/
+docs/
+installer/
+!installer/icons/
+tests/
+tools/
+**/*.md
