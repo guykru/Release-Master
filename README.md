@@ -503,6 +503,10 @@ dotnet run --project src/ReleaseMaster
 dotnet test tests/ReleaseMaster.Tests
 ```
 
+## Testdaten zum Ausprobieren
+
+Unter `tools/beispiele/ReleaseMaster-Testdaten.zip` liegen frei erfundene Testdaten (keine echten Namen, Firmen oder Adressen), um die Importe ohne Heat-Zugang zu testen: Applikationsliste mit 5 Kunden, Heat-Exporte für Changes (zwei Stände für den Nachimport), Incidents und Problems sowie Kunden und Kontakte. Die ZIP entpacken. Eine `README.md` darin sagt, welche Datei wo importiert wird. Zuerst die Applikationsliste importieren, dann die Heat-Dateien (Einstellungen › Heat-Anbindung › «Ohne Zugang: Export importieren»). Die beiden Kundendateien lassen sich noch nicht importieren.
+
 ## Logo
 
 Das Zeichen ist ein Schild mit einer Zeitleiste: frühere Versionen und die aktuelle, freigegebene Fassung.
