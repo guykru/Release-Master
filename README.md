@@ -120,6 +120,15 @@ und läuft on-premise.
 | **Audit-Trail** | Jede Änderung mit Person und Zeit, als Hash-Kette, die sich nur ergänzen lässt. |
 | **Prüfer-Modus** | Siegel und Kette prüfen, Nachweis-Paket als ZIP (versiegelter Stand, Fassungen je Zielgruppe, Audit-Trail, Freigaben, Kenntnisnahmen, Verlauf, `SHA256SUMS.txt`), Zeitreise zu jedem früheren Stand. |
 | **Zugang für externe Prüfer** | Administratoren erstellen einen Lese-Link für einen Kunden, gültig höchstens 90 Tage und jederzeit widerrufbar. Der Prüfer sieht nur die versiegelten Releases dieses Kunden; jeder Aufruf steht im Audit-Trail. |
+| **Schutz der Nachweise** | Das Nachweis-Paket laden nur Prüfer, Freigeber und Administratoren. Ein gesperrtes Konto wieder zu aktivieren oder ein neues Passwort zu vergeben, bestätigt eine zweite administrierende Person. Ein archiviertes Release ist gesperrt. Wird eine Applikation nach dem Go geändert, ist das Release wieder offen und braucht ein neues Go. Die Vorankündigung geht erst, wenn alle Vorschläge des Autopiloten bestätigt sind. |
+| **Archivierte Releases löschen** | Nur Administrierende, im Vier-Augen-Prinzip: Eine Person beantragt die Löschung mit Grund und Namen des Releases, eine zweite administrierende Person bestätigt (oder lehnt ab). Im Archiv bleibt pro Fassung ein Platzhalter mit Prüfwert, damit die Siegel-Kette prüfbar bleibt; der Audit-Trail behält Antrag und Bestätigung. |
+
+**Archivierte Releases löschen**
+
+<table>
+<tr><td><img src="docs/screenshots/archiv-loeschen-antrag.png" alt="Löschung eines archivierten Releases beantragen, mit Grund und Namen"><br><sub>1. Antrag mit Grund</sub></td>
+<td><img src="docs/screenshots/archiv-loeschen-bestaetigen.png" alt="Zweite administrierende Person bestätigt die Löschung"><br><sub>2. Zweite Person bestätigt</sub></td></tr>
+</table>
 
 ### Betreiben
 
@@ -261,9 +270,32 @@ werden auch die Daten gelöscht). Daten liegen in `/Library/Application Support/
 Solange keine Zertifikate hinterlegt sind, sind die Installer unsigniert und beide Systeme warnen beim
 Öffnen. Was zu hinterlegen ist, steht in [docs/SIGNIERUNG.md](docs/SIGNIERUNG.md).
 
-**Als Docker-Container:** Image `ghcr.io/guykru/release-master` mit Compose-Vorlage und Reverse Proxy, siehe [docs/DOCKER.md](docs/DOCKER.md).
+**Als Docker-Container:** siehe [Docker-Variante](#docker-variante) unten und die Einzelheiten in [docs/DOCKER.md](docs/DOCKER.md).
 
 **Betrieb im Unternehmen:** Die vollständige Checkliste für eine sichere Einführung auf einem Server (Netzwerk, Firewall, Proxy, Anmeldung, KI-Anbieter, Heat, Mail, Sicherung, Updates, Härtung, Abnahmetest) steht in [docs/BETRIEB.md](docs/BETRIEB.md).
+
+## Docker-Variante
+
+Für Server mit Docker oder Kubernetes. Das Image enthält dieselbe Anwendung wie MSI und macOS-Paket, läuft aber
+ohne root und ohne Update-Helfer. HTTPS übernimmt ein Reverse Proxy davor.
+
+![Aufbau der Docker-Variante: Browser, Reverse Proxy, Container, Volume](docs/docker-aufbau.svg)
+
+- **Image:** `ghcr.io/guykru/release-master` für `linux/amd64` und `linux/arm64`. Tags: genaue Version (z. B. `0.2.43`), `0.2`, `latest`.
+  Das Paket auf GHCR ist zuerst privat und muss einmal unter «Package settings» auf Public gestellt werden, damit es sich ohne Anmeldung laden lässt.
+- **Start in fünf Schritten** (Vorlage in [deploy/docker/](deploy/docker/), Release Master mit Caddy als Proxy):
+  1. `docker-compose.yml` und `Caddyfile` kopieren, `rm.firma.ch` durch den eigenen Namen ersetzen.
+  2. Zertifikat und Schlüssel als `certs/cert.pem` und `certs/key.pem` ablegen.
+  3. `docker compose up -d`
+  4. Code lesen: `docker compose exec releasemaster cat /data/ersteinrichtung.txt`
+  5. `https://rm.firma.ch` öffnen und den ersten Administrator anlegen.
+- **Daten:** alles im Volume `/data` (Datenbank, `config.json`, Schlüssel, Sicherungen). Nur **ein** Container pro Volume, nicht auf NFS oder SMB.
+- **Konfiguration:** Umgebungsvariablen, `:` wird zu `__` (z. B. `Auth__Mode`). Pflicht sind `AllowedHosts` (Name des Dienstes) und `Server__TrustedProxies` (feste Adresse des Proxys). Geheimnisse als Datei über `Auth__Oidc__ClientSecret_FILE` und `Https__CertificatePassword_FILE`.
+- **Anmeldung:** lokal und OIDC (Entra ID) gehen ohne Weiteres. Windows (Kerberos) geht, liest im Container aber keine AD-Gruppen; den ersten Administrator legt `Auth__InitialAdmin` fest. Auf einem Server wird sonst niemand automatisch Administrator.
+- **Sicher:** Port 8080 nicht veröffentlichen. Der Container nimmt nur Anfragen vom eingetragenen Proxy an, und nur mit `X-Forwarded-Proto: https`; alles andere gibt 403.
+- **Updates:** durch ein neues Image, nicht aus der App: `docker compose pull && docker compose up -d`. Vorher eine Sicherung machen.
+- **Herkunft prüfen:** jedes Image trägt eine von GitHub signierte Herkunftsangabe und eine SBOM:
+  `gh attestation verify oci://ghcr.io/guykru/release-master:0.2.43 --owner guykru`
 
 ## Erster Start
 
