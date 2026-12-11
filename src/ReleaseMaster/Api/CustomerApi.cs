@@ -227,6 +227,20 @@ public static class CustomerApi
             catch (ImportException e) { return Results.BadRequest(e.Message); }
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(AdminApi.ImportMaxBytes)).RequireAuthorization(Roles.Author);
 
+        // Vorschläge für «Verantwortliche Person» im Eintrag: erst die Kontakte des Kunden dieses Release, dann Benutzer, dann Kontakte anderer Kunden.
+        app.MapGet("/api/releases/{id:long}/owner-suggestions", (long id, Db db) =>
+        {
+            var customer = (db.Query("SELECT customer FROM releases WHERE id=$a", r => r.GetString(0), id).FirstOrDefault() ?? "").Trim();
+            var contacts = db.Query("SELECT k.name, k.role, c.name FROM customer_contacts k JOIN customers c ON c.id=k.customer_id ORDER BY k.name", r => (Name: r.GetString(0), Role: r.GetString(1), Customer: r.GetString(2)));
+            var users = db.Query("SELECT display FROM users WHERE display<>'' ORDER BY display", r => r.GetString(0));
+            var own = contacts.Where(k => string.Equals(k.Customer, customer, StringComparison.OrdinalIgnoreCase)).ToList();
+            var list = new List<(string Name, string Detail, string Group)>();
+            list.AddRange(own.Select(k => (k.Name, string.Join(" · ", new[] { k.Role, k.Customer }.Where(x => x.Length > 0)), "Kontakt " + k.Customer)));
+            list.AddRange(users.Select(u => (u, "Benutzer", "Benutzer")));
+            list.AddRange(contacts.Except(own).Select(k => (k.Name, string.Join(" · ", new[] { k.Role, k.Customer }.Where(x => x.Length > 0)), "Kontakt andere Kunden")));
+            return list.GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).Take(300).Select(x => new { name = x.Name, detail = x.Detail, group = x.Group });
+        }).RequireAuthorization(Roles.Author);
+
         app.MapPut("/api/customers/{id:long}/logo", (long id, CustomerLogoIn input, ClaimsPrincipal u, Db db) =>
         {
             var logo = input.Logo?.Trim() ?? "";

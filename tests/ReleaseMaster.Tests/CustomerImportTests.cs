@@ -95,3 +95,22 @@ public sealed class CustomerImportTests(AppFactory app) : IClassFixture<AppFacto
         Assert.DoesNotContain((await admin.GetFromJsonAsync<JsonElement[]>("/api/customers"))!, c => c.GetProperty("name").GetString() == "Leerbank");
     }
 }
+
+public sealed class OwnerSuggestionTests(AppFactory app) : IClassFixture<AppFactory>
+{
+    [Fact]
+    public async Task Verantwortliche_Vorschlaege_nennen_zuerst_Kontakte_des_Kunden()
+    {
+        var admin = app.Admin();
+        var a = await Flow.Id(await admin.PostAsJsonAsync("/api/customers", new { name = "Vorschlagbank" }));
+        var b = await Flow.Id(await admin.PostAsJsonAsync("/api/customers", new { name = "Andere Bank" }));
+        (await admin.PostAsJsonAsync($"/api/customers/{a}/contacts", new { name = "Zora Eigen", email = "z@vb.example", audience = "it", role = "Betrieb" })).EnsureSuccessStatusCode();
+        (await admin.PostAsJsonAsync($"/api/customers/{b}/contacts", new { name = "Yan Fremd", email = "y@ab.example", audience = "it" })).EnsureSuccessStatusCode();
+        var rid = await Flow.Release(admin, "Vorschlag 1", "2027-04-01", "Vorschlagbank");
+        var list = (await admin.GetFromJsonAsync<System.Text.Json.JsonElement[]>($"/api/releases/{rid}/owner-suggestions"))!;
+        Assert.Equal("Zora Eigen", list[0].GetProperty("name").GetString());
+        Assert.Contains("Betrieb", list[0].GetProperty("detail").GetString());
+        Assert.Contains(list, x => x.GetProperty("name").GetString() == "Yan Fremd");
+        Assert.True(Array.FindIndex(list, x => x.GetProperty("name").GetString() == "Yan Fremd") > 0);
+    }
+}

@@ -702,13 +702,15 @@ async function entryPage(eid) {
     const t = setInterval(lock, 60000);
     cleanup.push(() => { clearInterval(t); fetch('/api/entries/' + eid + '/unlock', { method: 'POST', keepalive: true }); });
   }
+  const owners = editable ? await api('/api/releases/' + e.releaseId + '/owner-suggestions').catch(() => []) : [];
+  const ownerList = h('datalist', { id: 'ownerlist' }, ...owners.map(o => h('option', { value: o.name, label: o.detail })));
   const inp = {
     category: select(CATS, e.category), title: h('input', { value: e.title }), description: h('textarea', { rows: '3', value: e.description }),
     textBusiness: h('textarea', { rows: '3', value: e.textBusiness, placeholder: 'Leer lassen: dann gilt die Beschreibung' }),
     textTech: h('textarea', { rows: '2', value: e.textTech, placeholder: 'Komponenten, Konfiguration, Migrationen' }),
     textMgmt: h('textarea', { rows: '2', value: e.textMgmt, placeholder: 'Nutzen und Risiko in ein bis zwei Sätzen' }),
     impact: h('input', { value: e.impact, placeholder: 'z. B. E-Banking, Zahlungsverkehr' }), reference: h('input', { value: e.reference, placeholder: 'Nummer oder Betreff suchen, z. B. 10490', autocomplete: 'off' }),
-    owner: h('input', { value: e.owner }), testEvidence: h('input', { value: e.testEvidence, placeholder: 'z. B. Testprotokoll vom 05.12.2026' }),
+    owner: h('input', { value: e.owner, list: 'ownerlist', autocomplete: 'off', placeholder: 'Name tippen oder aus der Liste wählen' }), testEvidence: h('input', { value: e.testEvidence, placeholder: 'z. B. Testprotokoll vom 05.12.2026' }),
     impactLevel: select(IMPACT, e.impactLevel), downtime: select(DOWNTIME, e.downtime), rollback: select(ROLLBACK, e.rollback),
   };
   Object.values(inp).forEach(i => { i.disabled = !editable; });
@@ -881,7 +883,7 @@ async function entryPage(eid) {
         cabBox()),
       step(2, 'Ist die Änderung sicher?', 'Diese Angaben braucht die zweite Person, um den Eintrag freizugeben.',
         editable && helperOn('fields') ? fieldsAssist(inp, eid) : null,
-        h('div', { class: 'grid2' }, lf('Verantwortliche Person', inp.owner, 'Wer bei Fragen am Go-Live-Tag erreichbar ist.', badge['Verantwortliche Person']),
+        h('div', { class: 'grid2' }, ownerList, lf('Verantwortliche Person', inp.owner, 'Wer bei Fragen am Go-Live-Tag erreichbar ist. Vorschläge: Kontakte des Kunden, Benutzer; eigener Text bleibt möglich.', badge['Verantwortliche Person']),
           lf('Testnachweis', inp.testEvidence, 'Dokument, Ticket oder Datum genügt.', badge['Testnachweis'])),
         testBox(),
         h('div', { class: 'riskarea stack' },
