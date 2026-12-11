@@ -419,9 +419,13 @@ async function overview() {
   const appBox = h('div', { class: 'stack tight', hidden: true });
   const drawApps = () => {
     appBox.hidden = !custApps.length;
-    appBox.replaceChildren(h('div', { class: 'kicker', text: 'Applikationen dieses Kunden' }),
-      ...custApps.map(a => h('label', { class: 'checkline' }, h('input', { type: 'checkbox', name: 'app', value: String(a.id), checked: a.recurring }),
-        a.name, a.version ? h('span', { class: 'muted', text: ' ' + a.version }) : null, a.recurring ? pill('Immer dabei') : null)));
+    const row = a => h('label', { class: 'checkline' }, h('input', { type: 'checkbox', name: 'app', value: String(a.id), checked: a.recurring }),
+      a.name, a.version ? h('span', { class: 'muted', text: ' ' + a.version }) : null, a.recurring ? pill('Immer dabei') : null);
+    const fixed = custApps.filter(a => a.recurring), other = custApps.filter(a => !a.recurring);
+    appBox.replaceChildren(h('div', { class: 'kicker', text: fixed.length ? 'Kommt automatisch dazu (immer dabei bei diesem Kunden)' : 'Applikationen dieses Kunden' }),
+      ...fixed.map(row),
+      fixed.length && other.length ? h('details', null, h('summary', { text: 'Weitere ' + other.length + ' Applikationen dieses Kunden dazunehmen' }), h('div', { class: 'stack tight' }, ...other.map(row))) : null,
+      !fixed.length ? h('div', { class: 'stack tight' }, ...other.map(row)) : null);
   };
   const loadApps = () => {
     const c = (form.elements.customer.value || '').trim().toLowerCase();
@@ -436,7 +440,7 @@ async function overview() {
       const r = await api('/api/releases', 'POST', body); location.hash = (simple() ? '#/board/' : '#/autopilot/') + r.id; } catch (e) { fail(e); } } },
     h('div', { class: 'row end' },
       h('div', { class: 'grow' }, field('Neues Release', h('input', { name: 'name', placeholder: 'z. B. Kernbankenplattform 2027.01', required: true }))),
-      h('div', { class: 'grow' }, field('Kunde', h('input', { name: 'customer', placeholder: 'z. B. Musterbank AG', oninput: loadApps, onchange: loadApps }))),
+      h('div', { class: 'grow' }, field('Kunde', customerPicker({ name: 'customer', oninput: loadApps, onchange: loadApps }))),
       field('Einführung', h('input', { name: 'planned', type: 'date' })), h('button', { class: 'btn p', text: 'Release anlegen' })),
     h('div', { class: 'row wrap' }, h('button', { type: 'button', class: 'btn s', text: 'Name und Datum vorschlagen', onclick: async () => {
       try { const p = await api('/api/releases/prefill?customer=' + encodeURIComponent(form.elements.customer.value || ''));
@@ -1889,6 +1893,65 @@ function appDetail(a) {
       can('Administrator') ? h('button', { type: 'button', class: 'btn', text: 'Löschen', onclick: del }) : null));
 }
 
+/** Kundenauswahl: Suchliste der Kundenkartei statt Freitext. Das Feld bleibt ein normales Eingabefeld (Name aus attrs, «input» und «change» feuern bei der Wahl).
+ *  Ein Name, den es nicht gibt, ist ungültig; neue Kunden entstehen nur über «Neuer Kunde …» mit Bestätigung (Autoren). */
+function customerPicker(attrs, value, opts) {
+  opts = opts || {};
+  let list = [], loaded = false, open = false, idx = -1, asking = false;
+  const input = h('input', Object.assign({ role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', autocomplete: 'off', maxlength: '200', placeholder: 'Kunde suchen …', value: value || '' }, attrs || {}));
+  const pop = h('div', { class: 'cpop', hidden: true });
+  const box = h('div', { class: 'cpick' }, input, pop);
+  const find = (v) => list.find(c => c.name.toLowerCase() === v.trim().toLowerCase());
+  const validate = () => {
+    const v = input.value.trim();
+    input.setCustomValidity(loaded && v && !find(v) ? 'Bitte einen Kunden aus der Liste wählen oder «Neuer Kunde …» nutzen.' : '');
+  };
+  const fire = () => { input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); };
+  const pick = (c) => { input.value = c.name; asking = false; open = false; validate(); draw(); fire(); };
+  const shown = () => { const q = input.value.trim().toLowerCase(); return list.filter(c => !q || c.name.toLowerCase().includes(q) || (c.shortName || '').toLowerCase().includes(q)); };
+  function draw() {
+    pop.hidden = !open && !asking;
+    input.setAttribute('aria-expanded', String(open));
+    if (!open && !asking) return;
+    const rows = shown();
+    const kids = [];
+    if (open) {
+      if (!rows.length) kids.push(h('div', { class: 'help cnone', text: loaded ? 'Kein Kunde gefunden.' : 'Kunden werden geladen …' }));
+      rows.forEach((c, i) => kids.push(h('button', { type: 'button', role: 'option', class: 'copt' + (i === idx ? ' on' : ''), 'aria-selected': String(i === idx), onmousedown: e => e.preventDefault(), onclick: () => pick(c) },
+        h('span', { class: 'grow' }, h('strong', { text: c.name }), h('span', { class: 'muted', text: ' · ' + c.apps + (c.apps === 1 ? ' Applikation' : ' Applikationen') })),
+        h('span', { class: 'pill', text: c.recurring ? c.recurring + ' immer dabei' : 'keine fest' }))));
+      if (can('Autor')) kids.push(h('button', { type: 'button', class: 'copt cnew', onmousedown: e => e.preventDefault(), onclick: () => { asking = true; open = false; draw(); } }, '+ Neuer Kunde …'));
+    }
+    if (asking) {
+      const n = input.value.trim();
+      kids.push(h('div', { class: 'cask' },
+        h('strong', { text: n ? 'Neuen Kunden «' + n + '» in der Kundenkartei anlegen?' : 'Zuerst den Namen des neuen Kunden ins Feld tippen.' }),
+        h('span', { class: 'help', text: 'Er erscheint danach in allen Auswahllisten. Gibt es ihn schon, bitte aus der Liste wählen. Steht im Audit-Trail.' }),
+        h('div', { class: 'row tight' }, h('button', { type: 'button', class: 'btn p s', text: 'Ja, anlegen', disabled: !n, onclick: async () => {
+          try { await api('/api/customers', 'POST', { name: n }); await load(); const c = find(n); if (c) pick(c); } catch (e) { fail(e); } } }),
+          h('button', { type: 'button', class: 'btn s', text: 'Abbrechen', onclick: () => { asking = false; draw(); } }))));
+    }
+    pop.replaceChildren(...kids);
+  }
+  async function load() {
+    try { list = await api('/api/customers'); loaded = true; } catch { loaded = false; }
+    validate(); draw();
+  }
+  input.addEventListener('focus', () => { open = true; idx = -1; draw(); });
+  input.addEventListener('input', e => { if (e.isTrusted) { open = true; idx = -1; asking = false; } validate(); draw(); });
+  input.addEventListener('change', () => { const c = find(input.value); if (c && c.name !== input.value) input.value = c.name; validate(); });
+  input.addEventListener('keydown', e => {
+    const rows = shown();
+    if (e.key === 'ArrowDown') { e.preventDefault(); open = true; idx = Math.min(rows.length - 1, idx + 1); draw(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); idx = Math.max(0, idx - 1); draw(); }
+    else if (e.key === 'Enter' && open) { e.preventDefault(); if (rows[idx] || rows.length === 1) pick(rows[idx] || rows[0]); }
+    else if (e.key === 'Escape' && (open || asking)) { open = false; asking = false; draw(); }
+  });
+  box.addEventListener('focusout', e => { if (!box.contains(e.relatedTarget)) { open = false; draw(); } });
+  load();
+  return box;
+}
+
 function appForm(a, customers) {
   const v = a || { name: '', customer: appsFilter.customer, version: '', owner: '', criticality: '', status: 'Aktiv', vendor: '', dataClass: '', operatingHours: '', description: '', extra: [] };
   const inp = (name, value, extra) => h('input', Object.assign({ name, value: value || '' }, extra || {}));
@@ -1896,7 +1959,6 @@ function appForm(a, customers) {
   const extraRow = (k, val) => h('div', { class: 'row tight extra' }, h('input', { value: k, placeholder: 'Bezeichnung', 'aria-label': 'Bezeichnung' }),
     h('input', { value: val, placeholder: 'Wert', 'aria-label': 'Wert' }), h('button', { type: 'button', class: 'btn s', 'aria-label': 'Angabe entfernen', text: '×', onclick: e => e.target.closest('.extra').remove() }));
   v.extra.forEach(e => extraBox.append(extraRow(e.key, e.value)));
-  const list = h('datalist', { id: 'custlist' }, ...customers.map(c => h('option', { value: c })));
   const cancel = () => { appEditing = null; appsPage(a ? a.id : undefined); };
   const save = async (ev) => {
     ev.preventDefault();
@@ -1911,7 +1973,7 @@ function appForm(a, customers) {
   return h('aside', { class: 'panel', 'aria-label': a ? 'Applikation bearbeiten' : 'Neue Applikation' },
     h('h2', { class: 'mt0', text: a ? a.name + ' bearbeiten' : 'Neue Applikation' }),
     h('form', { class: 'stack', onsubmit: save },
-      field('Name', inp('name', v.name, { required: true, maxlength: '200' })), field('Kunde', inp('customer', v.customer, { list: 'custlist', maxlength: '200' })), list,
+      field('Name', inp('name', v.name, { required: true, maxlength: '200' })), field('Kunde', customerPicker({ name: 'customer' }, v.customer)),
       h('div', { class: 'grid2' }, field('Version', inp('version', v.version)), field('Verantwortlich', inp('owner', v.owner)),
         field('Kritikalität', select(CRIT, v.criticality, { name: 'criticality' })), field('Status', h('select', { name: 'status' }, ...APP_STATUS.map(s => h('option', { value: s, text: s, selected: s === v.status })))),
         field('Lieferant', inp('vendor', v.vendor)), field('Datenklasse', inp('dataClass', v.dataClass)), field('Betriebszeit', inp('operatingHours', v.operatingHours))),
