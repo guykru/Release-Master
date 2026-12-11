@@ -125,7 +125,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
     private string Describe(UpdateRelease r) =>
         !UpdatePlatform.IsNewer(env.Installed, r.Version) ? $"Version {Installed} ist aktuell."
         : UpdatePlatform.InContainer && env.Os == "linux" ? $"Version {r.Version} ist verfügbar. Im Container: neues Image beziehen (docker compose pull, dann docker compose up -d)."
-        : r.AssetName is null ? $"Version {r.Version} enthält keine Setup-Datei mit Signatur für dieses System."
+        : r.AssetName is null ? $"Version {r.Version} enthält noch keine Setup-Datei mit Signatur für dieses System. Version {Installed} bleibt installiert."
         : $"Version {r.Version} ist verfügbar.";
 
     private UpdateRelease? Stored()
