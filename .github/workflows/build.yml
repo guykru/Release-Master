@@ -123,7 +123,7 @@ jobs:
 
   container-publish:
     # Bei einem Versions-Tag, nach dem GitHub-Release: Image für amd64 und arm64 nach GHCR, mit SBOM und einer von
-    # GitHub signierten Herkunftsangabe (prüfbar mit «gh attestation verify», siehe docs/DOCKER.md).
+    # Signatur (cosign, keyless über Sigstore; prüfbar mit «cosign verify», siehe docs/DOCKER.md).
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [container, release]
     runs-on: ubuntu-latest
@@ -131,7 +131,6 @@ jobs:
       contents: read
       packages: write
       id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -170,12 +169,14 @@ jobs:
           provenance: mode=max
           sbom: true
 
-      - name: Herkunft signieren
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Image signieren (cosign, keyless)
+        # Attestations von GitHub gibt es für private Repositories eines persönlichen Kontos nicht.
+        # Die Signatur hängt am Digest und nutzt die Identität dieses Workflows (OIDC); sie landet im öffentlichen Sigstore-Protokoll.
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
 
       - name: Zusammenfassung
         env:
@@ -754,7 +755,8 @@ jobs:
 
   screenshots:
     # Hält die Bilder im README aktuell: startet die Anwendung und fotografiert sie.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Auf Pull Requests läuft er zur Probe mit (ohne zu schreiben), damit ein Fehler vor dem Merge auffällt.
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     # Nur auf die Tests warten, nicht auf die Installer-Bauten (macOS ist davon unabhängig).
     needs: [test]
     runs-on: ubuntu-latest
@@ -782,6 +784,7 @@ jobs:
           node tools/screenshots.js
 
       - name: Bilder ins Repository schreiben
+        if: github.event_name == 'push'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
