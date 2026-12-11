@@ -69,6 +69,20 @@ def render(jobs):
         return [Image.open(s['out']).convert('RGBA').copy() for s in spec]
 
 
+def setup_bitmaps(shield, tile_img):
+    """Bilder im Windows-Setup (WixUIBannerBmp 493x58, WixUIDialogBmp 493x312), 24-Bit-BMP ohne Transparenz."""
+    banner = Image.new('RGB', (493, 58), 'white')
+    small = shield.resize((44, 44), Image.LANCZOS)
+    banner.paste(small, (493 - 44 - 14, 7), small)
+    banner.save(os.path.join(ICONS, 'setup-banner.bmp'), format='BMP')
+    dialog = Image.new('RGB', (493, 312), 'white')
+    panel = Image.new('RGB', (164, 312), NAVY)
+    dialog.paste(panel, (0, 0))
+    big = tile_img.resize((112, 112), Image.LANCZOS)
+    dialog.paste(big, (26, 28), big)
+    dialog.save(os.path.join(ICONS, 'setup-dialog.bmp'), format='BMP')
+
+
 def main():
     os.makedirs(ICONS, exist_ok=True)
     files = {
@@ -91,6 +105,8 @@ def main():
     jobs += [(WIN_SMALL, 180, None)]
     imgs = render(jobs)
     win, mac, favs, touch = imgs[:9], imgs[9:16], imgs[16:19], imgs[19]
+    shield = render([(svg(body(NAVY, '#fff', BLUE)), 96, None), (WIN_LARGE, 128, None)])
+    setup_bitmaps(*shield)
 
     win[-1].save(os.path.join(ICONS, 'ReleaseMaster.ico'), format='ICO',
                  sizes=[(s, s) for s in win_sizes], append_images=win[:-1])

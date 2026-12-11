@@ -7,6 +7,9 @@
     <!-- Symbol in "Apps und Features" / "Programme und Features"; erzeugt von tools/logo/logo.py. -->
     <Icon Id="AppIcon" SourceFile="$(sys.SOURCEFILEDIR)icons\ReleaseMaster.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <!-- Bilder im Setup-Fenster (statt des WiX-Standardbilds); erzeugt von tools/logo/logo.py. -->
+    <WixVariable Id="WixUIBannerBmp" Value="$(sys.SOURCEFILEDIR)icons\setup-banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(sys.SOURCEFILEDIR)icons\setup-dialog.bmp" />
 
     <!--
       Angaben zur Einrichtung. Leer heisst «nicht angegeben»: Dann bleibt die bestehende config.json unverändert.

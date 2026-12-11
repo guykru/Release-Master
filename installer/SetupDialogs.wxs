@@ -13,7 +13,7 @@
     <UI Id="ReleaseMasterUI">
       <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9" />
       <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12" />
-      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="11" Bold="yes" />
       <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
 
       <DialogRef Id="ErrorDlg" />
@@ -39,7 +39,8 @@
         <Control Id="ServerHint" Type="Text" X="42" Y="118" Width="300" Height="40" NoPrefix="yes" Text="Im Servermodus läuft der Dienst über HTTPS. Ohne eigenes Zertifikat wird ein selbstsigniertes erzeugt; Browser zeigen dann eine Warnung, bis ein Zertifikat hinterlegt ist." />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
-        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" HideCondition="MODE_UI = &quot;Desktop&quot;" ShowCondition="MODE_UI &lt;&gt; &quot;Desktop&quot;" />
+        <Control Id="Install" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="Installieren" HideCondition="MODE_UI &lt;&gt; &quot;Desktop&quot;" ShowCondition="MODE_UI = &quot;Desktop&quot;" />
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
         </Control>
@@ -119,7 +120,7 @@
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
-        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="Installieren" />
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
         </Control>
@@ -140,7 +141,9 @@
       <Publish Dialog="ModeDlg" Control="Next" Property="MODE" Value="[MODE_UI]" Order="1" />
       <Publish Dialog="ModeDlg" Control="Next" Property="WixShellExecTarget" Value="http://localhost:5080" Order="1" />
       <Publish Dialog="ModeDlg" Control="Next" Event="NewDialog" Value="ServerDlg" Order="2" Condition="MODE_UI = &quot;Server&quot;" />
-      <Publish Dialog="ModeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="2" Condition="MODE_UI &lt;&gt; &quot;Server&quot;" />
+      <Publish Dialog="ModeDlg" Control="Install" Property="MODE" Value="[MODE_UI]" Order="1" />
+      <Publish Dialog="ModeDlg" Control="Install" Property="WixShellExecTarget" Value="http://localhost:5080" Order="1" />
+      <Publish Dialog="ModeDlg" Control="Install" Event="EndDialog" Value="Return" Order="2" />
 
       <Publish Dialog="ServerDlg" Control="Back" Event="NewDialog" Value="ModeDlg" />
       <Publish Dialog="ServerDlg" Control="Next" Property="AUTH" Value="[AUTH_UI]" Order="1" />
@@ -155,7 +158,7 @@
       <Publish Dialog="DbDlg" Control="Next" Property="DB_ENCRYPT" Value="Strict" Order="1" Condition="DB_UI = &quot;SqlServer&quot; AND DB_STRICT" />
       <Publish Dialog="DbDlg" Control="Next" Property="DB_ENCRYPT" Value="Mandatory" Order="1" Condition="DB_UI = &quot;SqlServer&quot; AND NOT DB_STRICT" />
       <Publish Dialog="DbDlg" Control="Next" Event="SpawnDialog" Value="DbMissingDlg" Order="2" Condition="(DB_UI = &quot;SqlServer&quot; AND NOT DB_SERVER) OR (DB_UI = &quot;SqlServer&quot; AND DB_AUTH_UI = &quot;Sql&quot; AND (NOT DB_USER OR NOT DB_PASSWORD))" />
-      <Publish Dialog="DbDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="NOT ((DB_UI = &quot;SqlServer&quot; AND NOT DB_SERVER) OR (DB_UI = &quot;SqlServer&quot; AND DB_AUTH_UI = &quot;Sql&quot; AND (NOT DB_USER OR NOT DB_PASSWORD)))" />
+      <Publish Dialog="DbDlg" Control="Next" Event="EndDialog" Value="Return" Order="3" Condition="NOT ((DB_UI = &quot;SqlServer&quot; AND NOT DB_SERVER) OR (DB_UI = &quot;SqlServer&quot; AND DB_AUTH_UI = &quot;Sql&quot; AND (NOT DB_USER OR NOT DB_PASSWORD)))" />
 
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="DbDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND MODE_UI = &quot;Server&quot;" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ModeDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND MODE_UI &lt;&gt; &quot;Server&quot;" />
