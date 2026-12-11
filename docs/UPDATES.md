@@ -99,24 +99,28 @@ RM_UPDATE_SIGNING_KEY="$(cat rm-update.pem)" ReleaseMaster sign-update ReleaseMa
 
 Wer mit diesem Schlüssel signieren kann, kann auf allen installierten Servern Software mit vollen Rechten
 ausführen. Deshalb liegt er nur in der Umgebung `release`, und nur der Release-Schritt des Baus bekommt ihn.
-Einmalig in GitHub einzurichten (nur der Besitzer des Repositorys kann das):
+Eingerichtet am 11.12.2026 (Entscheid Guy: ohne Required reviewers):
 
-1. Settings › Environments › `release` öffnen (neu anlegen, falls sie fehlt).
-2. «Required reviewers» einschalten und sich selbst eintragen. Jeder Release-Lauf wartet dann auf eine Freigabe.
-3. «Deployment branches and tags» auf «Selected branches and tags» stellen und eine Regel vom Typ **Tag** mit
-   dem Muster `v*` hinzufügen. Läufe von Branches bekommen den Schlüssel dann nie.
-4. Unter «Environment secrets» das Secret `UPDATE_SIGNING_KEY` mit dem Inhalt von `rm-update.pem` anlegen.
-5. Danach unter Settings › Secrets and variables › Actions das gleichnamige **Repository**-Secret löschen.
-   Solange es dort steht, kann jeder Lauf es lesen, auch von einem Branch.
-6. Settings › Rules › Rulesets › New tag ruleset: Ziel `v*`, «Restrict creations», «Restrict updates» und
-   «Restrict deletions» einschalten, sich selbst als Ausnahme (Bypass) eintragen. So legt niemand sonst ein
-   Versions-Tag an. Weil die Tags nach einem Merge vom Bau selbst kommen, muss auch «GitHub Actions» als
-   Ausnahme eingetragen sein; sonst bricht der Job `version-tag` ab und es entsteht keine Version.
-7. Empfohlen: Settings › Rules › Ruleset für `main` mit «Require a pull request before merging», und unter
-   Settings › Code security «Dependabot security updates» einschalten.
+- **Umgebung `release`:** «Deployment branches and tags» = nur Tags `v*`. Läufe von Branches bekommen die
+  Secrets der Umgebung nie. Keine Required reviewers: Releases laufen nach dem Merge automatisch durch. Wer
+  doch jede Version freigeben will: Settings › Environments › `release` › «Required reviewers».
+- **Ruleset «Main Branch»:** kein Löschen, kein Force-Push, Änderungen nur per Pull Request (0 Freigaben
+  nötig, damit Guy als einziger Autor mergen kann). Der Job `screenshots` schreibt die README-Bilder darum
+  per eigenem, sofort gemergtem PR; dafür muss unter Settings › Actions › General «Allow GitHub Actions to
+  create and approve pull requests» an sein.
+- **Ruleset «Versions-Tags v\*»:** Tags `v*` können nicht verschoben, gelöscht oder per Force überschrieben
+  werden; Ausnahme nur Repository-Admin. «Restrict creations» ist bewusst aus: GitHub bietet «GitHub Actions»
+  in persönlichen Repositorys nicht als Ausnahme an, und der Job `version-tag` muss Tags anlegen können.
+  Neue Tags kann also jeder mit Schreibrecht anlegen; heute ist das nur Guy (und von ihm beauftragte Apps).
 
-Prüfen: Ein Merge auf `main` (oder ein Tag von Hand) startet den Versions-Bau; der Schritt «release» zeigt «Waiting for review» und läuft erst
-nach der Freigabe. Die übrigen Schritte laufen ohne Schlüssel.
+Noch von Hand (nur Guy, Secret-Werte sind nicht lesbar): Unter Settings › Environments › `release` ›
+«Environment secrets» das Secret `UPDATE_SIGNING_KEY` (Inhalt von `rm-update.pem`) anlegen und danach das
+gleichnamige **Repository**-Secret unter Settings › Secrets and variables › Actions löschen. Solange es dort steht, kann jeder Lauf es lesen, auch
+von einem Branch. Achtung: Der Windows- und der Mac-Bau laufen ohne `environment: release`; ihre
+Signier-Secrets müssen bis zu einem Umbau als Repository-Secrets bleiben.
+
+Prüfen: Ein Merge auf `main` startet den Versions-Bau; nur der Schritt «release» läuft in der Umgebung
+`release` (mit Required reviewers zeigt er «Waiting for review»). Die übrigen Schritte laufen ohne Schlüssel.
 
 ## Schlüssel wechseln
 

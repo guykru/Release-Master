@@ -817,6 +817,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -838,13 +839,25 @@ jobs:
           npx playwright install --with-deps chromium
           node tools/screenshots.js
 
-      - name: Bilder ins Repository schreiben
+      - name: Bilder per Pull Request nach main
+        # main nimmt Änderungen nur per Pull Request an (Ruleset «Main Branch»). Darum legt der Job einen kurzen
+        # PR an und mergt ihn selbst. Mit GITHUB_TOKEN gestartete PRs und Merges lösen keinen neuen Lauf aus.
+        # Braucht Settings › Actions › General › «Allow GitHub Actions to create and approve pull requests».
         if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/screenshots
           git diff --cached --quiet && exit 0
+          branch="readme-bilder/${GITHUB_SHA::12}"
+          git switch -c "$branch"
           git commit -m "README-Bilder aktualisiert [skip ci]"
-          git pull --rebase
-          git push
+          git push origin "$branch"
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="README-Bilder aktualisiert [skip ci]" \
+            -f head="$branch" -f base=main -f body="Automatisch vom Job screenshots nach ${GITHUB_SHA::12}." --jq .number)
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pr/merge" -f merge_method=squash \
+            -f commit_title="README-Bilder aktualisiert [skip ci]" > /dev/null
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" > /dev/null 2>&1 || true
