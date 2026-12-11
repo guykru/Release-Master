@@ -332,13 +332,17 @@ public static class Autopilot
 
     /// <summary>Legt die gewählten Vorschläge als Einträge an (alle, wenn <paramref name="keys"/> null ist). Jeder Eintrag trägt seine Quelle
     /// und gilt als unbestätigt. Gibt die neuen Eintrags-IDs zurück.</summary>
-    public static List<long> Apply(Db db, long releaseId, IReadOnlyCollection<string>? keys, string user)
+    public static List<long> Apply(Db db, long releaseId, IReadOnlyCollection<string>? keys, string user) =>
+        ApplyKeys(db, releaseId, keys, user).Select(x => x.Id).ToList();
+
+    /// <summary>Wie <see cref="Apply"/>, mit dem Schlüssel des Vorschlags zu jedem angelegten Eintrag.</summary>
+    public static List<(string Key, long Id)> ApplyKeys(Db db, long releaseId, IReadOnlyCollection<string>? keys, string user)
     {
         var plan = Plan(db, releaseId);
         var chosen = plan.Proposals.Where(p => keys is null || keys.Contains(p.Key)).ToList();
         return db.Write(tx =>
         {
-            var ids = new List<long>();
+            var ids = new List<(string Key, long Id)>();
             var made = new List<AutoProposal>();
             // Gleichzeitige Läufe (Doppelklick, zwei Personen, Rhythmus): erst in der Schreib-Transaktion prüfen, was schon da ist.
             if (tx.Scalar("SELECT status FROM releases WHERE id=$a AND archived_at=''", releaseId) is not string st || st == Statuses.Approved) return ids;
@@ -357,7 +361,7 @@ public static class Autopilot
                     tx.InsertIgnore("release_apps", ["release_id", "app_id"], ["release_id", "app_id"], releaseId, rk.AppId);
                     Rollouts.Decide(tx, rk.AppId, rk.Version, Rollouts.Planned, releaseId, "", user);
                 }
-                ids.Add(id.Value);
+                ids.Add((p.Key, id.Value));
                 made.Add(p);
             }
             tx.Exec("UPDATE releases SET autopilot=$a WHERE id=$b", DateTime.UtcNow.ToString("o"), releaseId);

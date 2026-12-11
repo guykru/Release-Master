@@ -130,4 +130,20 @@ public sealed class AiReleaseTests : IDisposable
         Assert.Equal("Person 1 und Person 2", masked);
         Assert.Equal("Anna Muster fragt Person 3", m.Unmask("Person 1 fragt Person 3"));
     }
+
+    [Fact]
+    public async Task Frag_das_Release_sendet_keine_Testnachweise_und_verwirft_kaputte_Antworten()
+    {
+        var (admin, rid) = await Setup();
+        HeatStore.Save(Db, [new HeatChange("71001", "Approved", "Firewall-Regel", new Dictionary<string, string> { ["Owner"] = "M. Keller", ["Test Plan"] = "Geheimer Testplan INT" })],
+            "Export", "test", "1 Change");
+        await Flow.Entry(admin, rid, new { category = "Neu", title = "Firewall", description = "Regel", impact = "Firewall", reference = "CHG 71001" });
+        var dry = await Ok(await admin.PostAsJsonAsync("/api/assist/ask", new { releaseId = rid, question = "Was fehlt?", dryRun = true }));
+        var request = dry.GetProperty("request").GetString()!;
+        Assert.Contains("Testnachweis fehlt", request);
+        Assert.DoesNotContain("Geheimer Testplan", request);
+
+        _model.Answer = "```json\n{\"answer\": \"kaputt\"\n```";
+        Assert.Equal(HttpStatusCode.BadGateway, (await admin.PostAsJsonAsync("/api/assist/ask", new { releaseId = rid, question = "Was fehlt?" })).StatusCode);
+    }
 }

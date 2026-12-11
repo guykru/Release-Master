@@ -93,6 +93,34 @@ public sealed class PilotTests : IDisposable
     }
 
     [Fact]
+    public async Task Alle_uebernehmen_bestaetigt_nicht_und_Rueckgaengig_bringt_den_Vorschlag_zurueck()
+    {
+        var (admin, rid) = await InventoryRelease();
+        var keys = (await Pilot(admin, rid)).GetProperty("inbox").GetProperty("items").EnumerateArray().Select(i => i.GetProperty("key").GetString()).ToArray();
+        var ids = (await Json(await admin.PostAsJsonAsync($"/api/releases/{rid}/pilot/take", new { keys }))).GetProperty("created").EnumerateArray().Select(x => x.GetInt64()).ToList();
+        Assert.Equal(2, ids.Count);
+        // Bestätigt wird einzeln, nicht im Sammelklick.
+        Assert.All(ids, id => Assert.Equal("", Db.Query("SELECT confirmed_at FROM entries WHERE id=$a", r => r.GetString(0), id).Single()));
+        Assert.Empty((await Pilot(admin, rid)).GetProperty("inbox").GetProperty("items").EnumerateArray());
+
+        // Rückgängig (Eintrag gelöscht): der Vorschlag ist wieder da.
+        (await admin.DeleteAsync($"/api/entries/{ids[0]}")).EnsureSuccessStatusCode();
+        Assert.Single((await Pilot(admin, rid)).GetProperty("inbox").GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Archiviertes_Release_und_Nie_mehr_ohne_Kunde()
+    {
+        var admin = _app.Admin();
+        var rid = await Flow.Release(admin, "Ohne Kunde", "2027-01-21", "");
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsJsonAsync($"/api/releases/{rid}/pilot/skip", new { key = "kb:KB1", never = true })).StatusCode);
+        Db.Write(tx => tx.Exec("UPDATE releases SET archived_at='2026-12-01T00:00:00Z' WHERE id=$a", rid));
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"/api/releases/{rid}/pilot/skip", new { key = "kb:KB1" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"/api/releases/{rid}/pilot/take", new { keys = new[] { "kb:KB1" } })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"/api/releases/{rid}/hypercare/dismiss", new { number = "1" })).StatusCode);
+    }
+
+    [Fact]
     public async Task Neu_gilt_nur_einen_Tag_lang()
     {
         var (admin, rid) = await InventoryRelease();
@@ -166,6 +194,18 @@ public sealed class PilotTests : IDisposable
         var alpina = new List<AutoProposal> { list[0] with { Entry = new EntryIn("Neu", "x", "", "Virenschutz", "") } };
         PilotLearn.ApplyTo(Db, "Alpina Bank", alpina, notes);
         Assert.Equal("Neu", alpina[0].Entry.Category);
+
+        // Spätere Änderungen (länger als einen Tag nach der Bestätigung) gelten nur für dieses Release.
+        Db.Write(tx => tx.Exec("UPDATE entries SET confirmed_at='2026-01-01T00:00:00Z' WHERE id=$a", eid));
+        var rev = Db.Query("SELECT rev FROM entries WHERE id=$a", r => r.GetInt64(0), eid).Single();
+        (await admin.PutAsJsonAsync($"/api/entries/{eid}", new
+        {
+            category = "Fehlerbehebung", title = e.GetProperty("title").GetString(), description = e.GetProperty("description").GetString(), impact = "Virenschutz",
+            reference = "", owner = "IT Security", impactLevel = "Gering", downtime = "Keine", testEvidence = "", rollback = "", rev,
+        })).EnsureSuccessStatusCode();
+        var later = new List<AutoProposal> { list[0] with { Entry = new EntryIn("Neu", "x", "", "Virenschutz", "") } };
+        PilotLearn.ApplyTo(Db, "musterbank ag", later, notes);
+        Assert.Equal("Sicherheit", later[0].Entry.Category);
     }
 
     // ---------- 2 Bis Go fehlt noch ----------

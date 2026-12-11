@@ -29,6 +29,8 @@ public static class PilotApi
         };
     }
 
+    private static bool Archived(Db db, long id) => db.Query("SELECT archived_at FROM releases WHERE id=$a", x => x.GetString(0), id).FirstOrDefault() is { Length: > 0 };
+
     public static void Map(WebApplication app)
     {
         app.MapPost("/api/releases/{id:long}/pilot/take", (long id, PilotTakeIn input, ClaimsPrincipal u, Db db) =>
@@ -36,8 +38,8 @@ public static class PilotApi
             var r = ReleaseApi.Get(db, id);
             if (r is null) return Results.NotFound();
             if (r.Status == Statuses.Approved) return Http.Fail(409, "Das Release ist freigegeben. Neue Einträge öffnen es wieder; bitte einzeln ergänzen.");
-            if (db.Query("SELECT archived_at FROM releases WHERE id=$a", x => x.GetString(0), id).First().Length > 0) return Http.Fail(409, "Das Release ist archiviert.");
-            var keys = (input.Keys ?? []).Where(k => !string.IsNullOrWhiteSpace(k)).Distinct().Take(500).ToArray();
+            if (Archived(db, id)) return Http.Fail(409, "Das Release ist archiviert.");
+            var keys = (input.Keys ?? []).Where(k => !string.IsNullOrWhiteSpace(k) && k.Length <= 200).Distinct().Take(500).ToArray();
             if (keys.Length == 0) return Results.BadRequest("Welche Vorschläge?");
             return Results.Ok(new { created = PilotInboxes.Take(db, id, keys, u.Login()) });
         }).RequireAuthorization(Roles.Author);
@@ -46,14 +48,16 @@ public static class PilotApi
         {
             var r = ReleaseApi.Get(db, id);
             if (r is null) return Results.NotFound();
-            if (string.IsNullOrWhiteSpace(input.Key)) return Results.BadRequest("Welcher Vorschlag?");
-            return PilotInboxes.Skip(db, r, input.Key, input.Never == true, u.Login()) ? Results.Ok() : Http.Fail(404, "Diesen Vorschlag gibt es nicht mehr.");
+            if (Archived(db, id)) return Http.Fail(409, "Das Release ist archiviert.");
+            if (string.IsNullOrWhiteSpace(input.Key) || input.Key.Length > 200) return Results.BadRequest("Welcher Vorschlag?");
+            return PilotInboxes.Skip(db, r, input.Key, input.Never == true, u.Login()) is { } never ? Results.Ok(new { never }) : Http.Fail(404, "Diesen Vorschlag gibt es nicht mehr.");
         }).RequireAuthorization(Roles.Author);
 
         app.MapPost("/api/releases/{id:long}/pilot/restore", (long id, PilotKeyIn input, ClaimsPrincipal u, Db db) =>
         {
             if (ReleaseApi.Get(db, id) is null) return Results.NotFound();
-            if (string.IsNullOrWhiteSpace(input.Key)) return Results.BadRequest("Welcher Vorschlag?");
+            if (Archived(db, id)) return Http.Fail(409, "Das Release ist archiviert.");
+            if (string.IsNullOrWhiteSpace(input.Key) || input.Key.Length > 200) return Results.BadRequest("Welcher Vorschlag?");
             PilotInboxes.Restore(db, id, input.Key, u.Login());
             return Results.Ok();
         }).RequireAuthorization(Roles.Author);
@@ -124,7 +128,7 @@ public static class PilotApi
                 tx.InsertIgnore("authors", ["release_id", "entry_id", "user"], ["release_id", "entry_id", "user"], e.ReleaseId, id, user);
                 EntryApi.Snapshot(tx, id, user);
                 EntryApi.Reopen(tx, e.ReleaseId, user);
-                tx.Audit(user, "Eintrag geändert", $"Eintrag #{id}, Revision {e.Rev + 1}, als «speziell testen» markiert" + (text.Length > 0 ? $": {text}" : "")
+                tx.Audit(user, "Eintrag geändert", $"Eintrag #{id}, Revision {e.Rev + 1}, als «speziell testen» markiert" + (text.Length > 0 ? $", mit Testhinweis ({text.Length} Zeichen)" : "")
                     + (e.Status == Statuses.Approved ? $", Freigabe aufgehoben: {Statuses.Approved} → {Statuses.Review}" : ""));
                 return Results.Ok(new { rev = e.Rev + 1 });
             });
@@ -133,6 +137,7 @@ public static class PilotApi
         app.MapPost("/api/releases/{id:long}/hypercare/dismiss", (long id, NumberIn input, ClaimsPrincipal u, Db db) =>
         {
             if (ReleaseApi.Get(db, id) is null) return Results.NotFound();
+            if (Archived(db, id)) return Http.Fail(409, "Das Release ist archiviert.");
             var n = (input.Number ?? "").Trim();
             if (n.Length == 0 || n.Length > 40) return Results.BadRequest("Welcher Incident?");
             Hypercare.Dismiss(db, id, n, u.Login());

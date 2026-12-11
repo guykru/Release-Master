@@ -118,7 +118,7 @@ public static class AskApi
             {
                 var answer = await a.Complete(system, user, me.Id, 900, ct);
                 Used(db, u, a, $"Frage an Release #{r.Id}: {question.Length} Zeichen, {entries.Count} Einträge im Kontext", masker);
-                return AiRelease.ParseAsk(answer, r, entries, u, today, masker) is { } res ? Results.Ok(res)
+                return AiRelease.ParseAsk(answer, r, entries, u, today, masker, CockpitApi.Freezes(db, r.Customer)) is { } res ? Results.Ok(res)
                     : Http.Fail(502, "Der Assistent hat keine brauchbare Antwort geliefert. Bitte anders fragen.");
             }
             catch (AssistantException x) { return Http.Fail(503, x.Message); }

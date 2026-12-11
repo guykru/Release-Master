@@ -19,7 +19,7 @@ public sealed record AskAnswer(string Answer, List<string> Sources, AskAction? A
 public sealed record AskAction(string Label, string? Href = null, List<TipCall>? Calls = null, string? Done = null, string? Client = null);
 
 /// <summary>
-/// KI-Hilfen für das ganze Release: Release Notes für drei Leser, fehlende Fachtexte auf einmal und «Frag das Release».
+/// KI-Hilfen für das ganze Release: Release Notes für drei Leser, fehlende Fachtexte auf einmal und «Fragen Sie das Release».
 /// Wie überall: Personen, E-Mail-Adressen und Telefonnummern sind maskiert, gespeichert wird erst mit einem Klick über die
 /// gewohnten Schnittstellen, Antworten werden streng geprüft.
 /// </summary>
@@ -125,7 +125,7 @@ public static class AiRelease
         {
             if (x.ValueKind != JsonValueKind.Object || !x.TryGetProperty("id", out var idv) || !long.TryParse(idv.ToString(), out var id) || !byId.TryGetValue(id, out var e)) continue;
             if (list.Any(d => d.EntryId == id)) continue;
-            string Clean(string s) => HasPlaceholder(s) || s.Contains("Person ", StringComparison.Ordinal) ? "" : Short(s, Limits.Text);
+            string Clean(string s) => HasPlaceholder(s) || s.Contains("Person ", StringComparison.Ordinal) ? "" : Short(s, Limits.Text - 2);
             var business = e.TextBusiness.Trim().Length == 0 ? Clean(Str(x, "business")) : "";
             var mgmt = Gates.InManagementView(e) && e.TextMgmt.Trim().Length == 0 ? Clean(Str(x, "mgmt")) : "";
             if (business.Length + mgmt.Length == 0) continue;
@@ -134,7 +134,7 @@ public static class AiRelease
         return list;
     }
 
-    // ---------- Frag das Release ----------
+    // ---------- Fragen Sie das Release ----------
 
     /// <summary>Was das Modell über das Release wissen darf: Einträge (gekürzt), was bis Go fehlt, Warnungen, Hypercare und die
     /// letzten drei Releases desselben Kunden. Alles maskiert, ohne Testnachweise und ohne Kontakte.</summary>
@@ -148,15 +148,15 @@ public static class AiRelease
         sb.Append("\nEinträge:\n");
         foreach (var e in entries.Take(AiHelp.MaxEntries))
             sb.Append($"- E{e.Id} [{e.Category}] {m.Mask(Short(e.Title, 160))} | Status {e.Status} | Risiko {e.Risk} | Unterbruch {(e.Downtime.Length > 0 ? e.Downtime : "offen")}" +
-                $" | Systeme {m.Mask(Short(e.Impact, 100))} | Ticket {Short(e.Reference, 40)}" + (e.Owner.Length > 0 ? $" | verantwortlich {m.Mask(Short(e.Owner, 80))}" : "") + (e.Origin.Length > 0 ? $" | vom Autopiloten: {m.Mask(Short(e.Origin, 160))}" : "") +
+                $" | Systeme {m.Mask(Short(e.Impact, 100))} | Ticket {m.Mask(Short(e.Reference, 40))}" + (e.Owner.Length > 0 ? $" | verantwortlich {m.Mask(Short(e.Owner, 80))}" : "") + (e.Origin.Length > 0 ? $" | vom Autopiloten: {m.Mask(Short(e.Origin, 160))}" : "") +
                 (Completeness.Gaps(e) is { Length: > 0 } g ? " | fehlt: " + string.Join(", ", g) : "") + (e.SpecialTest ? " | speziell testen" : "") +
                 $" | Fachtext: {m.Mask(Short(e.TextBusiness.Length > 0 ? e.TextBusiness : e.Description, 240))}\n");
         var go = GoList.For(db, cfg, r, entries, gates, u, DateOnly.FromDateTime(DateTime.Now));
-        if (go.Count > 0) sb.Append("\nBis Go fehlt noch:\n" + string.Join("\n", go.Select(i => "- " + m.Mask(i.Title) + ": " + m.Mask(Short(i.How, 200)))) + "\n");
+        if (go.Count > 0) sb.Append("\nBis Go fehlt noch:\n" + string.Join("\n", go.Select(i => "- " + m.Mask(i.Title) + (i.Id.StartsWith("gap:", StringComparison.Ordinal) ? "" : ": " + m.Mask(Short(i.How, 200))))) + "\n");
         var warn = History.For(db, cfg, r, entries, u, DateTime.UtcNow);
         if (warn.Count > 0) sb.Append("\nWarnungen aus früheren Releases:\n" + string.Join("\n", warn.Select(w => $"- {m.Mask(w.Title)}: {m.Mask(Short(w.Why, 300))}")) + "\n");
         if (Hypercare.For(db, r, DateTime.UtcNow) is { Incidents.Count: > 0 } hc)
-            sb.Append("\nIncidents nach dem Go-Live:\n" + string.Join("\n", hc.Incidents.Select(i => $"- {i.Number} ({i.App}, {i.Status}): {m.Mask(Short(i.Subject, 160))}")) + "\n");
+            sb.Append("\nIncidents nach dem Go-Live:\n" + string.Join("\n", hc.Incidents.Select(i => $"- {i.Number} ({m.Mask(i.App)}, {i.Status})")) + "\n");
         var past = db.Query("SELECT id, name, planned, live_state, rollback_reason, review_lesson FROM releases WHERE id<>$a AND lower(customer)=lower($b) AND planned<>'' AND planned<$c ORDER BY planned DESC LIMIT 3",
             x => (Id: x.GetInt64(0), Name: x.GetString(1), Planned: x.GetString(2), Live: x.GetString(3), Reason: x.GetString(4), Lesson: x.GetString(5)), r.Id, r.Customer, r.Planned.Length > 0 ? r.Planned : "9999");
         if (past.Count > 0)
@@ -184,9 +184,12 @@ public static class AiRelease
 
     /// <summary>Liest die Antwort. Aktionen nur für Einträge dieses Release, mit gültigen Werten und nur, wenn die Person sie
     /// ausführen darf; ausgeführt wird erst mit ihrem Klick über die gewohnten Schnittstellen.</summary>
-    public static AskAnswer? ParseAsk(string answer, ReleaseRow r, IReadOnlyList<Entry> entries, ClaimsPrincipal u, DateOnly today, AiHelp.Masker m)
+    public static AskAnswer? ParseAsk(string answer, ReleaseRow r, IReadOnlyList<Entry> entries, ClaimsPrincipal u, DateOnly today, AiHelp.Masker m,
+        IReadOnlyList<(string Start, string End, string Name)>? freezes = null)
     {
         var x = Json(answer);
+        // Kaputtes JSON nicht als Antwort zeigen.
+        if (x is null && answer.Contains('{')) return null;
         var text = x is { } j ? Str(j, "answer") : answer.Trim().Replace("ß", "ss");
         if (text.Length == 0 || text.StartsWith('{')) return null;
         text = m.Unmask(Short(text, 1500));
@@ -201,8 +204,9 @@ public static class AiRelease
             {
                 "open" when E() is { } e => new("Eintrag öffnen: " + Short(e.Title, 60), Href: $"#/eintrag/{e.Id}"),
                 "special-test" when author && E() is { SpecialTest: false } e => new("«Speziell testen» setzen: " + Short(e.Title, 50), null,
-                    [new TipCall("POST", $"/api/entries/{e.Id}/special-test", new() { ["hint"] = Short(m.Unmask(Str(act, "hint")), Limits.TestHint - 4) })], "Als «speziell testen» markiert."),
-                "move" when author && DateOnly.TryParseExact(Str(act, "date"), "yyyy-MM-dd", out var d) && d >= today && d.ToString("yyyy-MM-dd") != r.Planned =>
+                    [new TipCall("POST", $"/api/entries/{e.Id}/special-test", new() { ["hint"] = Short(Str(act, "hint"), Limits.TestHint - 4) })], "Als «speziell testen» markiert."),
+                "move" when author && DateOnly.TryParseExact(Str(act, "date"), "yyyy-MM-dd", out var d) && d >= today && d.ToString("yyyy-MM-dd") != r.Planned
+                    && Tips.FreezeAt(freezes ?? [], d.ToString("yyyy-MM-dd")) is null =>
                     new($"Einführung auf {d:dd.MM.yyyy} verschieben", null, [new TipCall("PUT", $"/api/releases/{r.Id}/planned", new() { ["planned"] = d.ToString("yyyy-MM-dd") })], $"Einführung auf {d:dd.MM.yyyy} verschoben."),
                 "notes" when Audiences.ContainsKey(Str(act, "audience")) => new("Release Notes entwerfen: " + Audiences[Str(act, "audience")].Label, Client: "notes:" + Str(act, "audience")),
                 "texts" when author && MissingTexts(entries).Count > 0 => new("Fehlende Fachtexte entwerfen", Client: "texts"),

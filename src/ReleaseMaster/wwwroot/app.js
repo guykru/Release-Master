@@ -3676,7 +3676,7 @@ async function usersSection() {
 const AI_HELPERS = [['text', 'Fach- und Management-Text formulieren'], ['check', 'Kundentext prüfen (Fachjargon, interne Namen)'],
   ['fields', 'Kategorie und Auswirkung vorschlagen'], ['heat', 'Passende Heat-Changes zu einem Release finden'], ['summary', 'Zusammenfassung für die Geschäftsleitung'],
   ['names', 'Kurznamen für Heat-Tickets vorschlagen'], ['notes', 'Release Notes für drei Leser und fehlende Fachtexte entwerfen'],
-  ['ask', '«Frag das Release» (Fragen mit Quellen, Aktionen als Vorschlag)']];
+  ['ask', '«Fragen Sie das Release» (Fragen mit Quellen, Aktionen als Vorschlag)']];
 const TIP_LIMIT = 3, TIP_QUIET_MS = 4000, TIP_SNOOZE_MS = 4 * 3600000, TIP_HIDE_MS = 20000, TIP_REFRESH_MS = 60000;
 let tipData = null, tipLoadedAt = 0, tipShowing = null, tipTimer = null, lastTyping = 0;
 document.addEventListener('input', () => { lastTyping = Date.now(); }, true);
@@ -3938,7 +3938,7 @@ function fieldsAssist(inp, eid) {
 
 /** Karte im Cockpit: die KI-Hilfen für das ganze Release. Fragen mit Kontext, Release Notes für drei Leser, fehlende Fachtexte. */
 function assistCard(rid, c) {
-  const ask = helperOn('ask'), notes = helperOn('notes') && (can('Autor') || can('Freigeber'));
+  const ask = helperOn('ask') && canWork(), notes = helperOn('notes') && (can('Autor') || can('Freigeber'));
   if (!ask && !notes) return null;
   const q = h('input', { type: 'text', placeholder: 'Fragen Sie das Release, z. B. «Was ändert sich für die Filialen?»', 'aria-label': 'Frage an das Release', maxlength: '500' });
   const missing = c.pilot.goList ? c.pilot.goList.find(i => i.id === 'texte') : null;
@@ -4001,9 +4001,13 @@ async function textsDialog(rid) {
           m ? h('label', { class: 'stack tight' }, h('span', { class: 'muted', text: 'Management' }), m) : null,
           d.issues.length ? note('Regel: ' + d.issues.map(i => '«' + i.text + '» ' + i.reason).join(' · '), 'warn') : null))),
         h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Angehakte übernehmen', onclick: async ev => {
-          ev.currentTarget.disabled = true; let n = 0;
-          try { for (const x of rows.filter(x => x.cb.checked)) { const res = await api('/api/entries/' + x.d.entryId + '/texts', 'POST', { business: x.b ? x.b.value : '', mgmt: x.m ? x.m.value : '' }); if (res.filled) n++; }
-            dlg.close(); toast(n === 1 ? '1 Eintrag ergänzt.' : n + ' Einträge ergänzt.', 'ok'); route(); } catch (e) { fail(e); } } })));
+          const picked = rows.filter(x => x.cb.checked);
+          if (!picked.length) { toast('Nichts angehakt.'); return; }
+          const b = ev.currentTarget; b.disabled = true; let n = 0;
+          try { for (const x of picked) { const res = await api('/api/entries/' + x.d.entryId + '/texts', 'POST', { business: x.b ? x.b.value : '', mgmt: x.m ? x.m.value : '' }); if (res.filled) n++; }
+            dlg.close(); toast(n === 1 ? '1 Eintrag ergänzt.' : n + ' Einträge ergänzt.', 'ok'); }
+          catch (e) { b.disabled = false; fail(n ? new Error(e.message + ' (' + n + ' davor schon ergänzt)') : e); }
+          finally { route(); } } })));
     } catch (e) { out.replaceChildren(note(e.message, 'bad')); btn.disabled = false; }
   };
   const dlg = assistDialog('Fehlende Fachtexte entwerfen', sentLine('Titel, Beschreibung, technische Details, Systeme und Unterbruch der Einträge ohne Fachtext (höchstens 20).'),
@@ -4011,12 +4015,13 @@ async function textsDialog(rid) {
       h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest('/api/assist/texts', { releaseId: rid }, req); } }, 'Anzeigen, was gesendet wird')), req, out);
 }
 
-/** «Frag das Release»: Chat mit dem Kontext des Release. Antworten mit Quellen, höchstens eine Aktion als Vorschlag. */
+/** «Fragen Sie das Release»: Chat mit dem Kontext des Release. Antworten mit Quellen, höchstens eine Aktion als Vorschlag. */
 function askDialog(rid, first) {
   const turns = [], log = h('div', { class: 'stack asklog' }), req = h('div');
   const q = h('input', { type: 'text', 'aria-label': 'Frage an das Release', maxlength: '500', placeholder: 'Weitere Frage …' });
   const act = (a) => a.client
     ? h('button', { type: 'button', class: 'btn s p', text: a.label, onclick: () => { dlg.close(); a.client === 'texts' ? textsDialog(rid) : notesDialog(rid, a.client.split(':')[1]); } })
+    : a.href ? h('button', { type: 'button', class: 'btn s p', text: a.label, onclick: () => { dlg.close(); location.hash = a.href; } })
     : fixBtn(a, true);
   const ask = async (text) => {
     log.append(h('div', { class: 'askq', text }));
@@ -4031,7 +4036,7 @@ function askDialog(rid, first) {
     } catch (e) { wait.replaceWith(note(e.message, 'bad')); }
     log.scrollTop = log.scrollHeight;
   };
-  const dlg = assistDialog('Frag das Release', sentLine('Einträge (gekürzt, ohne Testnachweise), was bis Go fehlt, Warnungen, Incidents nach dem Go-Live und die letzten drei Releases des Kunden.'),
+  const dlg = assistDialog('Fragen Sie das Release', sentLine('Einträge (gekürzt, ohne Testnachweise), was bis Go fehlt, Warnungen, Incidents nach dem Go-Live und die letzten drei Releases des Kunden.'),
     h('div', null, h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest('/api/assist/ask', { releaseId: rid, question: q.value || first }, req); } }, 'Anzeigen, was gesendet wird')), req,
     log, h('form', { class: 'row askrow', onsubmit: ev => { ev.preventDefault(); const t = q.value.trim(); if (t) { q.value = ''; ask(t); } } },
       h('div', { class: 'grow' }, q), h('button', { class: 'btn ai', text: 'Fragen' })));
@@ -4173,24 +4178,26 @@ function pilotCard(rid, p) {
     if (btn) btn.disabled = true;
     try { const res = await api('/api/releases/' + rid + '/pilot/take', 'POST', { keys });
       const n = res.created.length;
-      doneToast(n ? (n === 1 ? '1 Eintrag übernommen und bestätigt.' : n + ' Einträge übernommen und bestätigt.') : 'Schon im Release.',
+      doneToast(n ? (keys.length === 1 ? 'Übernommen und bestätigt.' : n + ' Einträge übernommen. Bitte einzeln bestätigen.') : 'Schon im Release.',
         n ? async () => { for (const id of res.created) await api('/api/entries/' + id, 'DELETE'); route(); } : null);
       await loadTips(true); reload();
     } catch (e) { if (btn) btn.disabled = false; fail(e); }
   };
-  const skip = async (key, never) => {
-    try { await api('/api/releases/' + rid + '/pilot/skip', 'POST', { key, never });
+  const skip = async (key, never, btn) => {
+    if (btn) btn.disabled = true;
+    try { const res = await api('/api/releases/' + rid + '/pilot/skip', 'POST', { key, never });
+      never = never && res && res.never;
       doneToast(never ? 'Gemerkt: kommt für diesen Kunden nicht mehr.' : 'Ausgelassen.', never ? null : async () => { await api('/api/releases/' + rid + '/pilot/restore', 'POST', { key }); reload(); });
-      reload(); } catch (e) { fail(e); }
+      reload(); } catch (e) { if (btn) btn.disabled = false; fail(e); }
   };
   const row = (i) => {
     const btns = h('div', { class: 'row pilotbtns' });
     const plain = () => btns.replaceChildren(
-      h('button', { type: 'button', class: 'btn s', text: 'Nicht dabei', onclick: () => i.never ? choose() : skip(i.key, false) }),
+      h('button', { type: 'button', class: 'btn s', text: 'Nicht dabei', onclick: ev => i.never ? choose() : skip(i.key, false, ev.currentTarget) }),
       h('button', { type: 'button', class: 'btn s p', text: 'Übernehmen', onclick: ev => take([i.key], ev.currentTarget) }));
     const choose = () => btns.replaceChildren(
-      h('button', { type: 'button', class: 'btn s', text: 'Nur diesmal', onclick: () => skip(i.key, false) }),
-      h('button', { type: 'button', class: 'btn s', text: 'Nie mehr für diesen Kunden', title: i.never, onclick: () => skip(i.key, true) }),
+      h('button', { type: 'button', class: 'btn s', text: 'Nur diesmal', onclick: ev => skip(i.key, false, ev.currentTarget) }),
+      h('button', { type: 'button', class: 'btn s', text: 'Nie mehr: ' + i.never, title: 'Gilt für alle Releases dieses Kunden', onclick: ev => skip(i.key, true, ev.currentTarget) }),
       h('button', { type: 'button', class: 'btn s', text: 'Abbrechen', onclick: plain }));
     plain();
     return h('li', { class: 'pilotrow' }, h('span', { class: 'pilotico', 'aria-hidden': 'true', text: PILOT_ICON[i.kind] || '•' }),
@@ -4207,7 +4214,8 @@ function pilotCard(rid, p) {
       const draw = (rules) => d.append(rules.length ? h('ul', { class: 'aplist' }, ...rules.map(x => h('li', { class: 'row' },
         h('div', { class: 'grow' }, h('strong', { text: x.text }), h('div', { class: 'muted', text: x.by + ' · ' + dt(x.at) })),
         can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Vergessen', onclick: async ev => {
-          try { await api('/api/releases/' + rid + '/pilot/forget', 'POST', { key: x.key }); ev.currentTarget.closest('li').remove(); toast('Vergessen.'); } catch (e) { fail(e); } } }) : null)))
+          const li = ev.currentTarget.closest('li'); ev.currentTarget.disabled = true;
+          try { await api('/api/releases/' + rid + '/pilot/forget', 'POST', { key: x.key }); li.remove(); toast('Vergessen.'); route(); } catch (e) { ev.target.disabled = false; fail(e); } } }) : null)))
         : h('p', { class: 'muted', text: 'Noch nichts.' }));
       d.append(h('p', { class: 'muted', text: 'Für den Kunden ' + (l.customer || '(ohne)') + '. Der Autopilot lernt, wenn jemand «Nie mehr für diesen Kunden» wählt oder bei einem seiner Einträge Art, Auswirkung, Unterbrechung oder Verantwortlich ändert. Testnachweis und Rollback lernt er nie.' }));
       draw(l.rules);

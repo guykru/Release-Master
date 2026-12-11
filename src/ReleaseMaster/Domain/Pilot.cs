@@ -78,9 +78,9 @@ public static class PilotInboxes
         {
             marks.TryGetValue(p.Key, out var m);
             if (m is { Decision: "skip" }) { skipped.Add(m with { Title = p.Title }); continue; }
-            if (m is { Decision: "take" }) continue;
+            // «take» blendet nicht aus: der Plan lässt Vorschläge mit Eintrag ohnehin weg. Taucht einer wieder auf, wurde der Eintrag gelöscht.
             var first = m?.First ?? "";
-            var isNew = m is null || !DateTime.TryParse(first, null, System.Globalization.DateTimeStyles.RoundtripKind, out var f) || (nowUtc - f.ToUniversalTime()).TotalHours < NewHours;
+            var isNew = m is null || (m.Decision != "take" && (!DateTime.TryParse(first, null, System.Globalization.DateTimeStyles.RoundtripKind, out var f) || (nowUtc - f.ToUniversalTime()).TotalHours < NewHours));
             items.Add(new(p.Key, p.Kind, p.Source, p.Title, p.Detail, p.Open, isNew, first, PilotLearn.Subject(p)?.Label));
         }
         return new(items.OrderByDescending(i => i.New).ToList(), skipped, plan.Notes, PilotLearn.Count(db, r.Customer), plan.From, plan.To);
@@ -95,7 +95,9 @@ public static class PilotInboxes
         var found = 0;
         foreach (var rid in open)
         {
-            var plan = Autopilot.Plan(db, rid);
+            AutoPlan plan;
+            try { plan = Autopilot.Plan(db, rid); }
+            catch (Exception ex) { Console.Error.WriteLine($"Autopilot: Release {rid} übersprungen: {ex.Message}"); continue; }
             var marks = Marks(db, rid);
             var fresh = plan.Proposals.Where(p => !marks.ContainsKey(p.Key)).ToList();
             if (fresh.Count == 0) continue;
@@ -109,10 +111,14 @@ public static class PilotInboxes
             found += fresh.Count;
         }
         // Marken von Releases, die es nicht mehr gibt.
-        var known = db.Query("SELECT id FROM releases", x => x.GetInt64(0)).ToHashSet();
-        var orphans = PilotStore.Read(db, PilotStore.Prefix + "m:").Select(x => x.Key)
-            .Where(k => long.TryParse(k.Split(':')[2], out var id) && !known.Contains(id)).ToList();
-        if (orphans.Count > 0) db.Write(tx => { foreach (var k in orphans) tx.Exec("DELETE FROM settings WHERE key=$a", k); return 0; });
+        db.Write(tx =>
+        {
+            var known = tx.Read("SELECT id FROM releases", x => x.GetInt64(0)).ToHashSet();
+            foreach (var kind in new[] { "m:", "h:" })
+                foreach (var k in PilotStore.Read(tx, PilotStore.Prefix + kind).Select(x => x.Key).ToList())
+                    if (long.TryParse(k.Split(':')[2], out var id) && !known.Contains(id)) tx.Exec("DELETE FROM settings WHERE key=$a", k);
+            return 0;
+        });
         return found;
     }
 
@@ -120,7 +126,10 @@ public static class PilotInboxes
     /// bestätigt damit den Vorschlag: der Eintrag braucht keinen zweiten Durchgang im Stapel, aber wie jeder Eintrag die Prüfung.</summary>
     public static List<long> Take(Db db, long rid, IReadOnlyCollection<string> keys, string user)
     {
-        var ids = Autopilot.Apply(db, rid, keys, user);
+        var made = Autopilot.ApplyKeys(db, rid, keys, user);
+        var ids = made.Select(x => x.Id).ToList();
+        // Bestätigen heisst: diesen einen Vorschlag mit Quelle gesehen. «Alle übernehmen» legt nur an; bestätigt wird im Stapel.
+        if (keys.Count != 1) { db.Write(tx => { foreach (var (k, _) in made) Decide(tx, rid, k, "take", user); return 0; }); return ids; }
         db.Write(tx =>
         {
             var now = DateTime.UtcNow.ToString("o");
@@ -132,7 +141,7 @@ public static class PilotInboxes
                 var origin = tx.Scalar("SELECT origin FROM entries WHERE id=$a", id) as string ?? "";
                 tx.Audit(user, "Vorschlag des Autopiloten übernommen und bestätigt", $"Eintrag #{id} im Cockpit, Quelle: {origin}");
             }
-            foreach (var k in keys) Decide(tx, rid, k, "take", user);
+            foreach (var (k, _) in made) Decide(tx, rid, k, "take", user);
             return 0;
         });
         return ids;
@@ -148,11 +157,11 @@ public static class PilotInboxes
 
     /// <summary>«Nicht dabei»: für dieses Release ausblenden; mit <paramref name="never"/> für den Kunden nie mehr vorschlagen
     /// (nur bei Vorschlägen, die sich dafür eignen). False, wenn es den Vorschlag nicht gibt.</summary>
-    public static bool Skip(Db db, ReleaseRow r, string key, bool never, string user)
+    public static bool? Skip(Db db, ReleaseRow r, string key, bool never, string user)
     {
         var p = Autopilot.Plan(db, r.Id).Proposals.FirstOrDefault(x => x.Key == key);
-        if (p is null) return false;
-        var subject = never ? PilotLearn.Subject(p) : null;
+        if (p is null) return null;
+        var subject = never && r.Customer.Trim().Length > 0 ? PilotLearn.Subject(p) : null;
         db.Write(tx =>
         {
             Decide(tx, r.Id, key, "skip", user, p.Title);
@@ -161,7 +170,7 @@ public static class PilotInboxes
                 + (subject is not null && r.Customer.Trim().Length > 0 ? $"; für {r.Customer} nie mehr: {subject.Value.Label}" : ""));
             return 0;
         });
-        return true;
+        return subject is not null;
     }
 
     /// <summary>Ausgelassenen Vorschlag wieder zeigen.</summary>
@@ -231,8 +240,9 @@ public static class PilotLearn
         for (var i = 0; i < list.Count; i++)
         {
             var p = list[i];
-            var app = PilotStore.AppsIn(p.Entry.Impact ?? "").FirstOrDefault(a => learned.ContainsKey(a));
-            if (app is null) continue;
+            var apps = PilotStore.AppsIn(p.Entry.Impact ?? "").ToList();
+            if (apps.Count != 1 || !learned.ContainsKey(apps[0])) continue;
+            var app = apps[0];
             var e = p.Entry;
             var used = new List<string>();
             foreach (var (field, value) in learned[app])
@@ -263,21 +273,27 @@ public static class PilotLearn
 
     /// <summary>Merkt sich, was eine Person an einem Vorschlag des Autopiloten geändert hat, pro Kunde und Applikation.
     /// Nächstes Mal schlägt der Autopilot es so vor. Steht im Audit-Trail.</summary>
+    public const int LearnHours = 24;
+
     public static void LearnFromEdit(Db.Tx tx, Entry cur, EntryIn next, string user)
     {
-        if (cur.Origin.Length == 0) return;
+        // Nur Korrekturen am Vorschlag selbst: solange er unbestätigt ist, beim Speichern, das ihn bestätigt,
+        // oder kurz nach «Übernehmen» im Cockpit (bis 24 Stunden). Spätere Änderungen gelten nur für dieses Release.
+        var fresh = DateTime.TryParse(cur.ConfirmedAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var at) && (DateTime.UtcNow - at.ToUniversalTime()).TotalHours < LearnHours;
+        if (cur.Origin.Length == 0 || !(cur.Unconfirmed || next.Confirm == true || fresh)) return;
         var customer = tx.Scalar("SELECT customer FROM releases WHERE id=$a", cur.ReleaseId) as string ?? "";
-        var app = PilotStore.AppsIn(next.Impact ?? cur.Impact).FirstOrDefault() ?? "";
-        if (customer.Trim().Length == 0 || app.Length < 2) return;
-        var after = new Dictionary<string, string>
+        var apps = PilotStore.AppsIn(next.Impact ?? cur.Impact).ToList();
+        if (customer.Trim().Length == 0 || apps.Count != 1 || apps[0].Length < 2) return;
+        var app = apps[0];
+        var after = new Dictionary<string, string?>
         {
-            ["category"] = next.Category ?? Limits.Categories[0], ["impactLevel"] = next.ImpactLevel ?? "", ["downtime"] = next.Downtime ?? "", ["owner"] = (next.Owner ?? "").Trim(),
+            ["category"] = next.Category, ["impactLevel"] = next.ImpactLevel, ["downtime"] = next.Downtime, ["owner"] = next.Owner?.Trim(),
         };
         var learned = new List<string>();
         foreach (var (field, label) in Fields)
         {
             var v = after[field];
-            if (v.Length == 0 || v == Value(cur, field)) continue;
+            if (string.IsNullOrEmpty(v) || v == Value(cur, field)) continue;
             PilotStore.Put(tx, $"{Prefix(customer)}f:{PilotStore.H(app)}:{field}", new PilotRule(customer.Trim(), "field", app, field, v, user, DateTime.UtcNow.ToString("o")));
             learned.Add($"{label} «{v}»");
         }
@@ -350,12 +366,14 @@ public static class GoList
             if (author && GapField.TryGetValue(gap, out var field))
                 foreach (var e in missing)
                     if (Prefill.ForEntry(db, e.Id, r.Id, Fields(e)).FirstOrDefault(p => p.Field == field) is { } p) fill.Add((e, p));
+            // Testnachweis und Rollback gelten nur für die eine Änderung: nur einzeln mit sichtbarem Wert übernehmen.
+            if ((gap == Completeness.Test || gap == Completeness.Rollback) && fill.Count > 1) fill = fill.Take(1).ToList();
             GoFix? fix = fill.Count > 0
                 ? new(fill.Count == 1 ? "Übernehmen" : $"{fill.Count} übernehmen", null,
                     fill.Select(x => new TipCall("POST", $"/api/entries/{x.E.Id}/fill", new() { ["field"] = x.P.Field })).ToList(),
                     fill.Count == 1 ? $"{gap} übernommen." : $"{gap} bei {fill.Count} Einträgen übernommen.")
                 : author ? new("Ergänzen", $"#/eintrag/{missing[0].Id}") : null;
-            var how = fill.Count > 0 ? $"Vorschlag: «{PilotStore.Cut(fill[0].P.Value, 80)}» ({fill[0].P.From})" + (fill.Count > 1 ? $" und {fill.Count - 1} weitere" : "")
+            var how = fill.Count > 0 ? $"Vorschlag{(missing.Count > 1 ? " für " + T(fill[0].E) : "")}: «{PilotStore.Cut(fill[0].P.Value, 80)}» ({fill[0].P.From})" + (fill.Count > 1 ? $" und {fill.Count - 1} weitere" : "")
                 + (fill.Count < missing.Count ? $". {missing.Count - fill.Count} ohne Vorschlag, bitte im Eintrag ergänzen." : "")
                 : gap == Completeness.Test || gap == Completeness.Rollback ? "Gilt nur für diese Änderung, darum nie aus früheren Releases. Im Eintrag ergänzen."
                 : "Im Eintrag ergänzen.";
@@ -497,7 +515,7 @@ public static class Hypercare
         var live = LiveApi.StateOf(db, r.Id);
         if (Window(r, live) is not { } w) return null;
         var found = Matches(db, r, w, AppsOf(db, r.Id, ReleaseApi.Entries(db, r.Id)), incidents ?? Incidents(db), DismissedOf(db, r.Id));
-        var now = new DateTimeOffset(nowUtc);
+        var now = new DateTimeOffset(DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc));
         var active = now >= w.From && now <= w.Until;
         return new(active, w.From.ToString("o"), w.Until.ToString("o"), found,
             active && live.Live != LiveApi.RolledBack && found.Count(i => i.Open) >= RollbackAt);
@@ -531,7 +549,7 @@ public static class History
         var list = new List<PilotWarning>();
         if (entries.Count == 0 && r.Planned.Length == 0) return list;
         var author = u.IsInRole(Roles.Author) && r.Status != Statuses.Approved;
-        var before = r.Planned.Length > 0 ? r.Planned : DateOnly.FromDateTime(nowUtc).ToString("yyyy-MM-dd");
+        var before = r.Planned.Length > 0 ? r.Planned : DateOnly.FromDateTime(nowUtc.ToLocalTime()).ToString("yyyy-MM-dd");
         var past = db.Query("SELECT id, name, customer, planned, live_state, rollback_reason, status FROM releases WHERE id<>$a AND planned<>'' AND planned<$b ORDER BY planned DESC",
             x => new Past(x.GetInt64(0), x.GetString(1), x.GetString(2), x.GetString(3), x.GetString(4), x.GetString(5), x.GetString(6)), r.Id, before);
         var incidents = Hypercare.Incidents(db);
@@ -564,7 +582,8 @@ public static class History
             bool Concerns(string s) => Verify.Mentions(s, app);
             var mine = entries.Where(e => Concerns(Text(e))).ToList();
             if (mine.Count == 0) continue;
-            var same = past.Where(p => p.Customer.Equals(r.Customer, StringComparison.OrdinalIgnoreCase) && E(p.Id).Any(e => Concerns(Text(e)))).Take(Recent).ToList();
+            // Ohne Kunde gibt es kein «gleicher Kunde».
+            var same = r.Customer.Trim().Length == 0 ? [] : past.Where(p => p.Customer.Equals(r.Customer, StringComparison.OrdinalIgnoreCase) && E(p.Id).Any(e => Concerns(Text(e)))).Take(Recent).ToList();
             var bad = same.Select(p => (p, t: Trouble(p, Concerns))).Where(x => x.t.Count > 0).ToList();
             if (bad.Count > 0)
             {
@@ -596,7 +615,7 @@ public static class History
             {
                 bool Concerns(string s) => s.Contains(kb, StringComparison.OrdinalIgnoreCase);
                 var hit = past.Where(p => string.CompareOrdinal(p.Planned, since) >= 0 && E(p.Id).Any(e => Concerns(Text(e))))
-                    .Select(p => (p, t: Trouble(p, s => true))).FirstOrDefault(x => x.t.Count > 0);
+                    .Select(p => (p, t: Trouble(p, s => Concerns(s) || E(p.Id).Any(e => Concerns(Text(e)) && PilotStore.AppsIn(e.Impact).Any(a => Verify.Mentions(s, a)))))).FirstOrDefault(x => x.t.Count > 0);
                 if (hit.p is null) continue;
                 list.Add(new($"kb:{kb}", hit.p.Live == LiveApi.RolledBack ? "hoch" : "mittel", $"{kb} war in einem Release mit Problemen",
                     $"{hit.p.Name}, Kunde {hit.p.Customer} ({D(hit.p.Planned)}): {string.Join(", ", hit.t)}", null));
@@ -646,7 +665,7 @@ public static class Briefing
 
         foreach (var r in releases)
         {
-            var day = DateOnly.ParseExact(r.Planned, "yyyy-MM-dd");
+            if (!DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var day)) continue;
             var cockpit = $"#/release/{r.Id}";
             var entries = ReleaseApi.Entries(db, r.Id);
             if (day >= today && r.Status != Statuses.Approved)
@@ -657,7 +676,7 @@ public static class Briefing
                     list.Add(new(day.DayNumber - today.DayNumber <= 3 ? "rot" : "orange", $"«{r.Name}» geht {In(day)} live, {open.Count} {(open.Count == 1 ? "Punkt fehlt" : "Punkte fehlen")}",
                         string.Join(" · ", open.Take(2).Select(i => i.Title)), cockpit, "Bis Go ansehen"));
                 else list.Add(new("gruen", $"«{r.Name}» ist bereit für das Go", $"Einführung {In(day)}, alle Gates erfüllt.", cockpit, "Cockpit"));
-                if (!simple && PilotInboxes.For(db, r, nowUtc) is { } inbox && inbox.Items.Count(i => i.New) is var n and > 0)
+                if (!simple && u.IsInRole(Roles.Author) && PilotInboxes.For(db, r, nowUtc) is { } inbox && inbox.Items.Count(i => i.New) is var n and > 0)
                     list.Add(new("orange", $"{(r.Customer.Length > 0 ? r.Customer + ": " : "")}{n} {(n == 1 ? "neuer Vorschlag" : "neue Vorschläge")} vom Autopiloten",
                         $"Für «{r.Name}». " + string.Join(" · ", inbox.Items.Where(i => i.New).Take(2).Select(i => i.Title)), cockpit, "Ansehen"));
             }
@@ -678,8 +697,10 @@ public static class Briefing
         var week = today.AddDays(7).ToString("yyyy-MM-dd");
         foreach (var (start, end, name) in db.Query("SELECT start_date, end_date, name || CASE WHEN customer<>'' THEN ' (' || customer || ')' ELSE '' END FROM freeze_windows WHERE start_date>=$a AND start_date<=$b ORDER BY start_date",
                      x => (x.GetString(0), x.GetString(1), x.GetString(2)), iso, week))
-            list.Add(new("blau", $"Freeze «{name}» beginnt {In(DateOnly.ParseExact(start, "yyyy-MM-dd"))}", $"Vom {DateOnly.ParseExact(start, "yyyy-MM-dd"):dd.MM.} bis {DateOnly.ParseExact(end, "yyyy-MM-dd"):dd.MM.yyyy}.",
-                "#/kalender/" + start[..7], "Kalender"));
+        {
+            if (!DateOnly.TryParseExact(start, "yyyy-MM-dd", out var sd) || !DateOnly.TryParseExact(end, "yyyy-MM-dd", out var ed)) continue;
+            list.Add(new("blau", $"Freeze «{name}» beginnt {In(sd)}", $"Vom {sd:dd.MM.} bis {ed:dd.MM.yyyy}.", "#/kalender/" + start[..7], "Kalender"));
+        }
 
         var order = new[] { "rot", "orange", "blau", "gruen" };
         return list.OrderBy(i => Array.IndexOf(order, i.Level)).Take(12).ToList();

@@ -29,7 +29,7 @@ public static class AiHelp
         [Text] = "Fach- und Management-Text formulieren", [Check] = "Kundentext prüfen (Fachjargon, interne Namen)",
         [Fields] = "Kategorie und Auswirkung vorschlagen", [Heat] = "Passende Heat-Changes zu einem Release finden",
         [Summary] = "Zusammenfassung für die Geschäftsleitung", [Names] = "Kurznamen für Heat-Tickets vorschlagen",
-        [Notes] = "Release Notes für drei Leser und fehlende Fachtexte entwerfen", [Ask] = "«Frag das Release» (Fragen mit Quellen, Aktionen als Vorschlag)",
+        [Notes] = "Release Notes für drei Leser und fehlende Fachtexte entwerfen", [Ask] = "«Fragen Sie das Release» (Fragen mit Quellen, Aktionen als Vorschlag)",
     };
     public const string SettingKey = "Assistant:Helpers";
     public static readonly string DefaultSetting = string.Join(",", All);
@@ -79,6 +79,7 @@ public static class AiHelp
     public static Masker MaskerFor(Db db, IEnumerable<string>? more = null) =>
         new(db.Query("SELECT login, display FROM users", r => new[] { r.GetString(0), r.GetString(1) }).SelectMany(x => x)
             .Concat(db.Query("SELECT DISTINCT owner FROM entries WHERE owner<>''", r => r.GetString(0)))
+            .Concat(db.Query("SELECT DISTINCT owner FROM applications WHERE owner<>''", r => r.GetString(0)))
             .Concat(more ?? []));
 
     private static string Cut(string? s, int max) { s = (s ?? "").Trim(); return s.Length > max ? s[..max] + " …" : s; }
