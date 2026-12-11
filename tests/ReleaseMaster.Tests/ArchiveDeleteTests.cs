@@ -94,6 +94,8 @@ public sealed class ArchiveDeleteTests(AppFactory app) : IClassFixture<AppFactor
         (await app.Admin().PutAsJsonAsync($"/api/releases/{rid}/planned", new { planned = "2026-12-18" })).EnsureSuccessStatusCode();
         var cockpit = await app.Admin().GetFromJsonAsync<System.Text.Json.JsonElement>($"/api/releases/{rid}/cockpit");
         Assert.True(cockpit.GetProperty("hasSeal").GetBoolean());
+        // Nie allein: Der Antrag braucht eine zweite administrierende Person.
+        app.As("admin2", "Administrator");
         (await Request(app.Admin(), rid, "Reopen 1.0")).EnsureSuccessStatusCode();
     }
 }

@@ -35,6 +35,10 @@ public static class ArchiveDeleteApi
         tx.Audit(user, "Löschantrag verfallen", $"Release #{r.Id} «{r.Name}», beantragt von {by}: Das Release wurde neu freigegeben");
     }
 
+    /// <summary>Wie der Vorgang im Audit-Trail heisst: Ein wieder geöffneter Entwurf war nie archiviert.</summary>
+    private static string Kind(bool archived, bool capital = false) =>
+        archived ? (capital ? "Archiviertes Release" : "archiviertes Release") : (capital ? "Versiegelter Entwurf" : "versiegelter Entwurf");
+
     private static bool Archived(Db db, long id) =>
         db.Query("SELECT archived_at FROM releases WHERE id=$a", r => r.GetString(0), id).FirstOrDefault() is { Length: > 0 };
 
@@ -54,14 +58,18 @@ public static class ArchiveDeleteApi
                 if (Protected(db, r)) return Http.Fail(409, "Löschen auf diesem Weg geht nur für archivierte Releases oder wieder geöffnete Entwürfe. Archivieren Sie dieses Release zuerst.");
                 if ((input?.Confirm ?? "") != r.Name) return Results.BadRequest("Zur Bestätigung den Namen des Release genau eingeben.");
                 if (Pending(db, id) is { } p) return Http.Fail(409, $"Die Löschung ist bereits von {p.By} beantragt und wartet auf Bestätigung.");
+                var archived = Archived(db, id);
                 if (!AdminApi.OtherAdminExists(db, me))
                 {
+                    // Allein löschen geht nur nach dem regulären Weg (freigeben, Nachbetrachtung, archivieren). Sonst liesse
+                    // sich ein freigegebenes Release durch blosses Wiederöffnen von einer Person allein entfernen.
+                    if (!archived) return Http.Fail(409, "Einen wieder geöffneten Entwurf mit versiegelter Fassung löscht nur, wer eine zweite administrierende Person zur Bestätigung hat. Allein: das Release neu freigeben, archivieren und dann löschen.");
                     Delete(tx, r, me, me, reason, alone: true);
                     return Results.Ok(new { deleted = true });
                 }
                 tx.Exec("UPDATE releases SET delete_requested_by=$a, delete_requested_at=$b, delete_reason=$c WHERE id=$d",
                     me, DateTime.UtcNow.ToString("o"), reason, id);
-                tx.Audit(me, "Löschung archiviertes Release beantragt",
+                tx.Audit(me, $"Löschung {Kind(archived)} beantragt",
                     $"Release #{id} «{r.Name}», Kunde {Customer(r)}, Grund: {reason}. Wartet auf eine zweite administrierende Person");
                 return Results.Ok(new { deleted = false });
             });
@@ -95,7 +103,7 @@ public static class ArchiveDeleteApi
                 if (Pending(db, id) is not { } p) return Http.Fail(409, "Für dieses Release wartet keine Löschung auf Bestätigung.");
                 tx.Exec("UPDATE releases SET delete_requested_by='', delete_requested_at='', delete_reason='' WHERE id=$a", id);
                 var own = p.By.Equals(me, StringComparison.OrdinalIgnoreCase);
-                tx.Audit(me, own ? "Löschung archiviertes Release zurückgezogen" : "Löschung archiviertes Release abgelehnt",
+                tx.Audit(me, $"Löschung {Kind(Archived(db, id))} " + (own ? "zurückgezogen" : "abgelehnt"),
                     $"Release #{id} «{r.Name}», beantragt von {p.By}");
                 return Results.Ok();
             });
@@ -108,6 +116,7 @@ public static class ArchiveDeleteApi
     private static void Delete(Db.Tx tx, ReleaseRow r, string requestedBy, string deletedBy, string reason, bool alone)
     {
         var now = DateTime.UtcNow.ToString("o");
+        var kind = Kind(tx.Read("SELECT archived_at FROM releases WHERE id=$a", x => x.GetString(0), r.Id).FirstOrDefault() is { Length: > 0 }, capital: true);
         var seals = tx.Read("SELECT id, version, ts, approved_by, hash, prev_hash FROM seals WHERE release_id=$a ORDER BY id",
             x => (Id: x.GetInt64(0), Version: x.GetString(1), Ts: x.GetString(2), By: x.GetString(3), Hash: x.GetString(4), Prev: x.GetString(5)), r.Id);
         foreach (var s in seals)
@@ -118,7 +127,7 @@ public static class ArchiveDeleteApi
         var entries = ReleaseApi.Purge(tx, r.Id);
         var who = alone ? $"gelöscht von {deletedBy} ohne zweite Person (keine andere aktive administrierende Person)"
             : $"beantragt von {requestedBy}, bestätigt von {deletedBy}";
-        tx.Audit(deletedBy, "Archiviertes Release gelöscht",
+        tx.Audit(deletedBy, kind + " gelöscht",
             $"Release #{r.Id} «{r.Name}», Kunde {Customer(r)}, {entries} Einträge, {who}. Grund: {reason}. "
             + "Fassungen (Platzhalter mit Prüfwert bleiben in der Kette): "
             + (seals.Count == 0 ? "keine" : string.Join("; ", seals.Select(s => $"#{s.Id} {s.Version} {s.Hash}"))));

@@ -153,7 +153,8 @@ jobs:
     # Signatur (cosign schlüssellos; prüfbar mit «cosign verify», siehe docs/DOCKER.md).
     # Hängt nicht an den Mac-Jobs (siehe release). Läuft der Bau für ein Tag ein zweites Mal (Mac-Paket nachreichen),
     # bleibt ein schon veröffentlichtes Image unverändert.
-    if: startsWith(github.ref, 'refs/tags/v')
+    # always(): Wurde windows übersprungen (Setup schon im Release), gälte der Job sonst ebenfalls als übersprungen.
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.container.result == 'success' && needs.release.result == 'success'
     needs: [container, release]
     runs-on: ubuntu-latest
     # Zwei Läufe für dasselbe Tag (Nachliefern, von Hand) veröffentlichen nacheinander, nie gleichzeitig.
@@ -277,9 +278,34 @@ jobs:
         run: |
           echo "Image: $IMAGE:$VERSION (Digest $DIGEST)" >> "$GITHUB_STEP_SUMMARY"
 
+  published:
+    # Zweiter Lauf für dasselbe Tag (Mac-Paket nachliefern): Liegt das Windows-Setup samt Signatur schon im Release,
+    # wird es nicht noch einmal gebaut und signiert. Das spart Signier-Kontingent, und die Schlüssel werden nicht
+    # für ein Ergebnis benutzt, das danach verworfen würde. In allen anderen Läufen meldet der Job «nein».
+    runs-on: ubuntu-latest
+    outputs:
+      msi: ${{ steps.check.outputs.msi }}
+    steps:
+      - name: Windows-Setup schon im Release?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          msi=false
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq '.assets[].name' 2>/dev/null || true)
+            if grep -qxF "ReleaseMaster-$version.msi" <<< "$assets" && grep -qxF "ReleaseMaster-$version.msi.sig" <<< "$assets"; then
+              msi=true
+              echo "Windows-Setup und Signatur liegen schon im Release $GITHUB_REF_NAME: kein neuer Bau." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "msi=$msi" >> "$GITHUB_OUTPUT"
+
   windows:
     # Auf main baut der Versions-Tag-Lauf die Setups (siehe version-tag); Pull Requests haben sie schon geprüft.
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: [published]
+    if: (github.event_name != 'push' || github.ref != 'refs/heads/main') && needs.published.outputs.msi != 'true'
     runs-on: windows-latest
     env:
       RUN_VERSION: 0.1.${{ github.run_number }}
@@ -751,8 +777,12 @@ jobs:
     # Bei einem Versions-Tag (v1.2.3): Setups signieren und als GitHub-Release veröffentlichen. Die App findet sie dort.
     # Wartet nicht auf die Mac-Pakete (Entscheid Guy, 11.12.2026): Bekommt GitHub keinen Mac-Runner, erscheinen
     # Windows-Setup und Docker-Image trotzdem. Die Mac-Pakete hängt release-macos an, sobald sie gebaut sind.
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, test-sqlserver, frontend, windows]
+    # always(): Der Job läuft auch, wenn windows übersprungen wurde, weil das Setup schon im Release liegt.
+    if: >-
+      always() && startsWith(github.ref, 'refs/tags/v')
+      && needs.test.result == 'success' && needs.test-sqlserver.result == 'success' && needs.frontend.result == 'success'
+      && (needs.windows.result == 'success' || needs.published.outputs.msi == 'true')
+    needs: [published, test, test-sqlserver, frontend, windows]
     runs-on: ubuntu-latest
     concurrency:
       group: release-assets-${{ github.ref }}
@@ -785,6 +815,7 @@ jobs:
           dotnet-version: 10.0.x
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.published.outputs.msi != 'true'
         with:
           path: dist
           pattern: ReleaseMaster-*
@@ -796,11 +827,13 @@ jobs:
 
       # Ohne den Schlüssel: Liegt das Setup schon im Release (zweiter Lauf), gilt die Signatur der veröffentlichten Datei.
       - name: Veröffentlichte Setups übernehmen
+        if: needs.published.outputs.msi != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/release-take-published.sh "$GITHUB_REF_NAME" "dist/ReleaseMaster-${GITHUB_REF_NAME#v}.msi"
 
       - name: Setups signieren
+        if: needs.published.outputs.msi != 'true'
         env:
           RM_UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
@@ -811,6 +844,7 @@ jobs:
           dotnet signer/ReleaseMaster.dll sign-update "$f" "$VERSION"
 
       - name: GitHub-Release erstellen
+        if: needs.published.outputs.msi != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

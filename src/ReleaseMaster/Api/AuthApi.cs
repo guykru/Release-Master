@@ -91,8 +91,14 @@ public static class AuthApi
 
         SetupWizard.Map(app, dataDir);
 
-        app.MapPost("/api/auth/login", async (LoginIn input, HttpContext ctx, Db db, LoginThrottle throttle) =>
+        app.MapPost("/api/auth/login", async (LoginIn input, HttpContext ctx, Db db, DemoMode demo, LoginThrottle throttle) =>
         {
+            // Im Demo-Modus prüft die Anmeldung Kopien der echten Konten. Darum steht sie auch im echten Audit-Trail:
+            // Die Demo-Kette verschwindet beim Beenden, Rateversuche sollen aber eine Spur hinterlassen.
+            void AlsoReal(string who, string action)
+            {
+                if (db.IsDemo) demo.Real.Write(tx => { tx.Audit(who, action, "Im Demo-Modus"); return 0; });
+            }
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Die Anmeldung läuft über " + (state.Mode == AuthModes.Windows ? "Windows" : "das Firmenkonto") + ".");
             var login = input.Login?.Trim() ?? "";
             // Überlange Namen gibt es nicht; sie sollen weder den Audit-Trail noch die Sperrliste füllen.
@@ -112,22 +118,29 @@ public static class AuthApi
                 throttle.Fail(name);
                 throttle.Fail(sender);
                 db.Write(tx => { tx.Audit(login.Length > 0 ? login : "unbekannt", "Anmeldung fehlgeschlagen", ""); return 0; });
+                AlsoReal(login.Length > 0 ? login : "unbekannt", "Anmeldung fehlgeschlagen");
                 return Http.Fail(401, "Benutzername oder Passwort stimmt nicht.");
             }
             throttle.Success(name);
             await SignIn(ctx, user.Login);
             db.Write(tx => { tx.Audit(user.Login, "Angemeldet", ""); return 0; });
+            AlsoReal(user.Login, "Angemeldet");
             return Results.Ok();
         }).AllowAnonymous();
 
         app.MapGet("/api/auth/oidc", () => Results.Challenge(new AuthenticationProperties { RedirectUri = "/" }, [AuthSetup.OidcScheme]))
             .AllowAnonymous();
 
-        app.MapPost("/api/auth/logout", async (HttpContext ctx, Db db) =>
+        app.MapPost("/api/auth/logout", async (HttpContext ctx, Db db, DemoMode demo) =>
         {
             // Abmelden beendet alle Sitzungen dieser Person, auch auf anderen Geräten und in kopierten Cookies.
             if (ctx.User.HasClaim(c => c.Type == AuthSetup.ActiveClaim) && Users.Find(db, ctx.User.Login()) is { } user)
+            {
                 db.Write(tx => { Users.EndSessions(tx, user.Id); return 0; });
+                // Auch für das echte Konto: Sonst gälte ein kopiertes Cookie nach dem Ende der Demo wieder.
+                if (db.IsDemo && Users.Find(demo.Real, user.Login) is { } real)
+                    demo.Real.Write(tx => { Users.EndSessions(tx, real.Id); return 0; });
+            }
             await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return Results.Ok();
         }).AllowAnonymous();
@@ -149,6 +162,7 @@ public static class AuthApi
         {
             var user = Users.Find(db, u.Login());
             if (state.Mode != AuthModes.Local || user is null) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
+            if (db.IsDemo) return Http.Fail(409, DemoMode.AccountsBlocked);
             if (!Passwords.Verify(input.Current ?? "", user.PasswordHash)) return Http.Fail(403, "Das bisherige Passwort stimmt nicht.");
             if ((input.New ?? "").Length < Passwords.MinLength) return Http.Fail(400, $"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
             db.Write(tx =>

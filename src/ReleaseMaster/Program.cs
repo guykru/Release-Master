@@ -101,7 +101,9 @@ if (demo.Resume() is { } demoNote) Console.WriteLine(demoNote);
 builder.Services.AddSingleton(demo);
 // Wer eine Anfrage bearbeitet, bekommt die Datenbank, die gerade gilt. Der Betrieb im Hintergrund (Sicherung, Heat,
 // Vorankündigung, Rhythmus, Autopilot, Updates) bekommt unten ausdrücklich die echte.
-builder.Services.AddTransient(_ => demo.Current);
+// Innerhalb einer Anfrage bleibt es dieselbe (DemoMode.For), auch wenn währenddessen umgeschaltet wird.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddTransient(sp => sp.GetRequiredService<IHttpContextAccessor>().HttpContext is { } c ? demo.For(c) : demo.Current);
 builder.Services.AddTransient<ReleaseMaster.Domain.Mailer>();
 // Keine Weiterleitungen: Schlüssel in Kopfzeilen (api-key, x-api-key) gingen sonst an die neue Adresse mit.
 builder.Services.AddHttpClient<ReleaseMaster.Domain.Assistant>(c => { c.Timeout = TimeSpan.FromSeconds(90); c.MaxResponseContentBufferSize = 8 * 1024 * 1024; })
@@ -200,9 +202,9 @@ app.UseAuthorization();
 // Archivierte Releases bleiben unverändert, auf jedem Schreibweg (nach der Anmeldung geprüft, damit Unangemeldete nichts erfahren).
 app.Use(async (ctx, next) =>
 {
-    if (ctx.User.Identity?.IsAuthenticated == true && ReleaseMaster.Api.ArchiveGuard.Blocks(demo.Current, ctx.Request.Method, ctx.Request.Path.Value ?? ""))
+    if (ctx.User.Identity?.IsAuthenticated == true && ReleaseMaster.Api.ArchiveGuard.Reason(demo.For(ctx), ctx.Request.Method, ctx.Request.Path.Value ?? "") is { } locked)
     {
-        await ReleaseMaster.Api.Http.Fail(409, ReleaseMaster.Api.ArchiveGuard.Message).ExecuteAsync(ctx);
+        await ReleaseMaster.Api.Http.Fail(409, locked).ExecuteAsync(ctx);
         return;
     }
     await next();
@@ -210,7 +212,7 @@ app.Use(async (ctx, next) =>
 // Im Demo-Modus gesperrt, was echte Dateien oder Systeme beträfe: Sicherung, Updates, Heat einrichten und abfragen.
 app.Use(async (ctx, next) =>
 {
-    if (demo.Active && DemoMode.Blocks(ctx.Request))
+    if (demo.For(ctx).IsDemo && DemoMode.Blocks(ctx.Request))
     {
         await ReleaseMaster.Api.Http.Fail(409, DemoMode.Blocked).ExecuteAsync(ctx);
         return;

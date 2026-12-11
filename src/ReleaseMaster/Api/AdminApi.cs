@@ -319,6 +319,7 @@ public static class AdminApi
             var current = Roles.Parse(u.Roles);
             var wanted = input.Roles is null ? current : Roles.Parse(string.Join(',', input.Roles));
             var active = input.Active ?? u.Active;
+            if (db.IsDemo && active != u.Active) return Http.Fail(409, DemoMode.AccountsBlocked);
             var display = string.IsNullOrWhiteSpace(input.Display) ? u.Display : input.Display.Trim();
             if (display.Length > Limits.Name) return Results.BadRequest("Name ist zu lang");
             // Gewährte privilegierte Rollen bleiben, neue warten auf Bestätigung.
@@ -359,6 +360,8 @@ public static class AdminApi
             var u = Users.Get(db, id);
             if (u is null) return Results.NotFound();
             if (u.PendingRoles.Length == 0 && u.PendingChange.Length == 0) return Http.Fail(409, "Es wartet nichts auf Bestätigung.");
+            // Aus dem echten Betrieb mitkopierte Anträge (Sperren, Passwort) lassen sich in der Demo nicht bestätigen.
+            if (db.IsDemo && u.PendingChange is PendingChanges.Deactivate or PendingChanges.Reactivate or PendingChanges.Password) return Http.Fail(409, DemoMode.AccountsBlocked);
             bool Same(string a) => a.Equals(me.Login(), StringComparison.OrdinalIgnoreCase);
             // Neue Rechte bestätigt nie die Person selbst. Dem Entzug der eigenen Rechte darf sie dagegen zustimmen.
             var rolesOk = u.PendingRoles.Length > 0 && !Same(u.PendingBy) && !Same(u.Login);
@@ -410,6 +413,7 @@ public static class AdminApi
             var u = Users.Get(db, id);
             if (u is null) return Results.NotFound();
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
+            if (db.IsDemo) return Http.Fail(409, DemoMode.AccountsBlocked);
             if ((input.New ?? "").Length < Passwords.MinLength) return Results.BadRequest($"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
             // Mit dem Passwort einer anderen administrierenden Person könnte man sich als sie anmelden und sich selbst bestätigen.
             // Dasselbe gilt für Freigeber (eigenes Release freigeben) und für gesperrte Konten mit diesen Rollen.

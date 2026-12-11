@@ -13,7 +13,7 @@ public sealed class ReviewPackage6Tests(AppFactory app) : IClassFixture<AppFacto
         c.PostAsJsonAsync($"/api/releases/{rid}/delete-confirm", new { confirm = name });
 
     [Fact]
-    public async Task Alter_Loeschantrag_verfaellt_mit_der_neuen_Freigabe()
+    public async Task Loeschantrag_friert_den_Stand_ein_und_loescht_nie_ein_freigegebenes_Release()
     {
         var (rid, approver) = await Flow.SealedRelease(app, "Antrag 1.0");
         var admin = app.Admin();
@@ -24,12 +24,19 @@ public sealed class ReviewPackage6Tests(AppFactory app) : IClassFixture<AppFacto
         asked.EnsureSuccessStatusCode();
         Assert.False((await asked.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("deleted").GetBoolean());
 
-        // Danach wird das Release normal neu freigegeben: Der Antrag galt dem Entwurf und verfällt.
+        // Solange der Antrag offen ist, bleibt der Stand eingefroren: keine Änderung, keine Freigabe.
+        var frozen = await admin.PutAsJsonAsync($"/api/releases/{rid}/planned", new { planned = "2026-12-20" });
+        Assert.Equal(HttpStatusCode.Conflict, frozen.StatusCode);
+        Assert.Contains("Löschung beantragt", await frozen.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"/api/releases/{rid}/entries", new { title = "Nachgeschoben" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await approver.PostAsync($"/api/releases/{rid}/approve", null)).StatusCode);
+        Assert.Equal(1, app.ScalarLong("SELECT COUNT(*) FROM audit WHERE action='Löschung versiegelter Entwurf beantragt'"));
+
+        // Zurückgezogen: wieder änderbar, und die normale Freigabe geht.
+        (await admin.DeleteAsync($"/api/releases/{rid}/delete-request")).EnsureSuccessStatusCode();
+        Assert.Equal(1, app.ScalarLong("SELECT COUNT(*) FROM audit WHERE action='Löschung versiegelter Entwurf zurückgezogen'"));
         var approved = await approver.PostAsync($"/api/releases/{rid}/approve", null);
         Assert.True(approved.IsSuccessStatusCode, await approved.Content.ReadAsStringAsync());
-        Assert.Equal("", app.Strings($"SELECT delete_requested_by FROM releases WHERE id={rid}")[0]);
-        Assert.Contains("Löschantrag verfallen", app.Strings("SELECT action FROM audit ORDER BY id DESC LIMIT 5"));
-        Assert.Equal(HttpStatusCode.Conflict, (await Confirm(second, rid, "Antrag 1.0")).StatusCode);
 
         // Auch ein Antrag, der trotzdem noch in der Datenbank stünde, löscht kein freigegebenes Release.
         app.Sql($"UPDATE releases SET delete_requested_by='admin', delete_requested_at='2026-12-11T10:00:00Z', delete_reason='Alter Antrag aus dem Entwurf' WHERE id={rid}");
@@ -116,6 +123,18 @@ public sealed class ReviewPackage6DemoTests(AppFactory app) : IClassFixture<AppF
         Assert.True(demo.Active);
         Assert.Equal(realAudit, app.ScalarLong("SELECT COUNT(*) FROM audit"));
 
+        // Passwörter und Sperren gälten nur in der Demo und verfielen beim Beenden: gesperrt.
+        var uid = demo.Current.Query("SELECT id FROM users WHERE login='nur-leser'", r => r.GetInt64(0))[0];
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync("/api/auth/password", new { current = AppFactory.Password, @new = "ein-ganz-neues-passwort" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"/api/users/{uid}/password", new { @new = "ein-ganz-neues-passwort" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PutAsJsonAsync($"/api/users/{uid}", new { active = false })).StatusCode);
+        // Rollen ändern geht in der Demo weiter.
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/users/{uid}", new { roles = new[] { "Leser", "Autor" } })).StatusCode);
+        // Anmeldeversuche während der Demo stehen auch im echten Audit-Trail.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await app.CreateClient().PostAsJsonAsync("/api/auth/login", new { login = "admin", password = "geraten-geraten" })).StatusCode);
+        Assert.Equal(1, app.ScalarLong("SELECT COUNT(*) FROM audit WHERE action='Anmeldung fehlgeschlagen' AND detail='Im Demo-Modus'"));
+        Assert.True((await admin.GetFromJsonAsync<JsonElement>("/api/audit/verify")).GetProperty("ok").GetBoolean());
+
         // Heat einrichten bleibt gesperrt, auch mit Schrägstrich am Ende.
         Assert.Equal(HttpStatusCode.Conflict, (await admin.PutAsJsonAsync("/api/heat/", new { })).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync("/api/heat/test", null)).StatusCode);
@@ -153,5 +172,21 @@ public sealed class ReviewPackage6DemoTests(AppFactory app) : IClassFixture<AppF
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(dir, true); } catch (IOException) { }
         }
+    }
+}
+
+/// <summary>Nur eine administrierende Person: Ein wieder geöffneter Entwurf mit Siegel lässt sich nicht allein löschen.</summary>
+public sealed class ReviewPackage6AloneTests(AppFactory app) : IClassFixture<AppFactory>
+{
+    [Fact]
+    public async Task Wieder_geoeffneter_Entwurf_braucht_immer_eine_zweite_Person()
+    {
+        var (rid, _) = await Flow.SealedRelease(app, "Umweg 1.0");
+        var admin = app.Admin();
+        (await admin.PutAsJsonAsync($"/api/releases/{rid}/planned", new { planned = "2026-12-18" })).EnsureSuccessStatusCode();
+        var r = await admin.PostAsJsonAsync($"/api/releases/{rid}/delete-request", new { confirm = "Umweg 1.0", reason = "Allein über den Umweg löschen" });
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Contains("zweite administrierende Person", await r.Content.ReadAsStringAsync());
+        Assert.Equal(1, app.ScalarLong($"SELECT COUNT(*) FROM releases WHERE id={rid}"));
     }
 }
