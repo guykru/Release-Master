@@ -122,6 +122,10 @@ Gilt für den Stand von `main`. Wo etwas noch nicht gebaut ist, steht es ausdrü
       Rolle Freigeber nur an Personen, die Releases verantworten.
 - [ ] Sitzungen enden nach 30 Minuten ohne Aktivität und spätestens nach 12 Stunden; Sperren und Passwortwechsel
       beenden alle Sitzungen sofort. Für Austritte einen Ablauf festlegen: Person sperren (oder im Verzeichnis deaktivieren).
+- [ ] **Passwort vergessen:** festlegen, wie Administratoren die Identität prüfen, bevor sie einen Einmal-Code
+      erstellen (Rückruf auf die bekannte Nummer, persönlich), und dass der Code nur mündlich weitergeht.
+      Link per Mail (Einstellungen › Anmeldung) nur einschalten, wenn die Mailadressen der Benutzer gepflegt sind
+      und das zur Sicherheitsvorgabe passt; für Administratoren und Freigeber gilt er nie.
 - [ ] **Notfallzugang testen und beschreiben:** `ReleaseMaster.exe notfall-admin <Anmeldename>` am Server als
       Administrator. Wer darf das, wo steht die Anleitung, wie wird es nachträglich geprüft (Audit-Trail)?
 - [ ] **Freigaberegel** unter Einstellungen › Freigabe gesetzt; Wechsel auf eine lockerere Regel braucht eine zweite

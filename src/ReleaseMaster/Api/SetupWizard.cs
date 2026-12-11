@@ -30,7 +30,8 @@ public static class SetupWizard
         if (AuthSetup.TrustedLocal(ctx, cfg)) return null;
         var sender = "setup:" + ctx.Connection.RemoteIpAddress;
         if (throttle.Blocked(sender)) return Http.Fail(429, "Zu viele Fehlversuche. Bitte in 5 Minuten erneut versuchen.");
-        var given = Encoding.UTF8.GetBytes((code ?? "").Trim().Replace("-", "").ToUpperInvariant());
+        // Nur Hex-Ziffern zählen: Aus Chat oder Mail kopiert, hängen oft unsichtbare Zeichen (z. B. Zero-Width-Space) daran.
+        var given = Encoding.UTF8.GetBytes(new string((code ?? "").ToUpperInvariant().Where(char.IsAsciiHexDigit).ToArray()));
         if (!CryptographicOperations.FixedTimeEquals(given, Encoding.UTF8.GetBytes(AuthSetup.EnsureSetupCode(dataDir))))
         {
             throttle.Fail(sender);
