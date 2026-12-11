@@ -107,8 +107,7 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
         : Key(userId) is null ? "unlesbar" : "ok";
 
     public void SetKey(Db.Tx tx, long userId, string key) =>
-        tx.Exec("INSERT INTO assistant_keys(user_id, provider, value, updated_at) VALUES($a,$b,$c,$d) " +
-                "ON CONFLICT(user_id) DO UPDATE SET provider=excluded.provider, value=excluded.value, updated_at=excluded.updated_at",
+        tx.Upsert("assistant_keys", ["user_id"], ["user_id", "provider", "value", "updated_at"],
             userId, Target, Protector(userId).Protect(key), DateTime.UtcNow.ToString("O"));
 
     public static void DeleteKey(Db.Tx tx, long userId) => tx.Exec("DELETE FROM assistant_keys WHERE user_id=$a", userId);

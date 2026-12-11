@@ -1,6 +1,8 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
+using ReleaseMaster.Data;
 
 namespace ReleaseMaster;
 
@@ -12,6 +14,11 @@ public sealed class Db(string path, bool pooling = true)
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
     private readonly object _lock = new();
+    private readonly SqlDialect _dialect = SqlDialect.Sqlite;
+
+    /// <summary>Welche Datenbank dahinter steht.</summary>
+    public DbKind Kind => _dialect.Kind;
+    public SqlDialect Dialect => _dialect;
     // Lesen darf nebeneinander und neben einer Änderung laufen (WAL). Nur das Ersetzen der ganzen Datenbank schliesst alle aus.
     private readonly ReaderWriterLockSlim _whole = new(LockRecursionPolicy.SupportsRecursion);
 
@@ -32,7 +39,7 @@ public sealed class Db(string path, bool pooling = true)
 
     public string Path { get; } = path;
 
-    private SqliteConnection Open()
+    private DbConnection Open()
     {
         var c = new SqliteConnection(_cs);
         c.Open();
@@ -431,21 +438,28 @@ public sealed class Db(string path, bool pooling = true)
             """);
     }
 
-    private static void Bind(SqliteCommand cmd, object[] args)
+    private DbCommand Command(DbConnection c, string sql, object[] args, DbTransaction? t = null)
     {
+        var cmd = c.CreateCommand();
+        cmd.Transaction = t;
+        cmd.CommandText = _dialect.Translate(sql);
         for (var i = 0; i < args.Length; i++)
-            cmd.Parameters.AddWithValue("$" + (char)('a' + i), args[i]);
+        {
+            var p = cmd.CreateParameter();
+            p.ParameterName = _dialect.ParamPrefix + (char)('a' + i);
+            p.Value = args[i] ?? DBNull.Value;
+            cmd.Parameters.Add(p);
+        }
+        return cmd;
     }
 
-    public List<T> Query<T>(string sql, Func<SqliteDataReader, T> map, params object[] args)
+    public List<T> Query<T>(string sql, Func<DbDataReader, T> map, params object[] args)
     {
         _whole.EnterReadLock();
         try
         {
             using var c = Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = sql;
-            Bind(cmd, args);
+            using var cmd = Command(c, sql, args);
             using var r = cmd.ExecuteReader();
             var list = new List<T>();
             while (r.Read()) list.Add(map(r));
@@ -467,7 +481,7 @@ public sealed class Db(string path, bool pooling = true)
             {
                 using var c = Open();
                 using var t = c.BeginTransaction();
-                var tx = new Tx(c, t);
+                var tx = new Tx(this, c, t);
                 var result = work(tx);
                 if (tx.Aborted) t.Rollback(); else t.Commit();
                 return result;
@@ -482,9 +496,7 @@ public sealed class Db(string path, bool pooling = true)
         lock (_lock)
         {
             using var c = Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "VACUUM INTO $a";
-            cmd.Parameters.AddWithValue("$a", target);
+            using var cmd = Command(c, "VACUUM INTO $a", [target]);
             cmd.ExecuteNonQuery();
         }
     }
@@ -502,7 +514,7 @@ public sealed class Db(string path, bool pooling = true)
             {
                 using var src = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = source, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
                 src.Open();
-                using var dst = Open();
+                using var dst = (SqliteConnection)Open();
                 src.BackupDatabase(dst);
             }
             finally { _whole.ExitWriteLock(); }
@@ -558,10 +570,14 @@ public sealed class Db(string path, bool pooling = true)
     /// <summary>Eine laufende Änderung. Wird nur von <see cref="Write{T}"/> erzeugt.</summary>
     public sealed class Tx
     {
-        private readonly SqliteConnection _c;
-        private readonly SqliteTransaction _t;
+        private readonly Db _db;
+        private readonly DbConnection _c;
+        private readonly DbTransaction _t;
 
-        internal Tx(SqliteConnection c, SqliteTransaction t) => (_c, _t) = (c, t);
+        internal Tx(Db db, DbConnection c, DbTransaction t) => (_db, _c, _t) = (db, c, t);
+
+        /// <summary>Welche Datenbank dahinter steht.</summary>
+        public DbKind Kind => _db.Kind;
 
         internal bool Aborted { get; private set; }
 
@@ -569,14 +585,7 @@ public sealed class Db(string path, bool pooling = true)
         /// (Fehlerantwort nach den ersten Änderungen: nichts davon darf gespeichert bleiben).</summary>
         public T Abort<T>(T result) { Aborted = true; return result; }
 
-        private SqliteCommand Command(string sql, object[] args)
-        {
-            var cmd = _c.CreateCommand();
-            cmd.Transaction = _t;
-            cmd.CommandText = sql;
-            Bind(cmd, args);
-            return cmd;
-        }
+        private DbCommand Command(string sql, object[] args) => _db.Command(_c, sql, args, _t);
 
         public int Exec(string sql, params object[] args)
         {
@@ -590,7 +599,7 @@ public sealed class Db(string path, bool pooling = true)
             return cmd.ExecuteScalar();
         }
 
-        public List<T> Read<T>(string sql, Func<SqliteDataReader, T> map, params object[] args)
+        public List<T> Read<T>(string sql, Func<DbDataReader, T> map, params object[] args)
         {
             using var cmd = Command(sql, args);
             using var r = cmd.ExecuteReader();
@@ -600,7 +609,21 @@ public sealed class Db(string path, bool pooling = true)
         }
 
         public long Insert(string sql, params object[] args) =>
-            (long)Scalar(sql + "; SELECT last_insert_rowid();", args)!;
+            Convert.ToInt64(Scalar(_db._dialect.InsertReturningId(sql), args));
+
+        /// <summary>Fügt ein oder ändert, je nachdem ob es <paramref name="keys"/> schon gibt. Werte in der Reihenfolge von <paramref name="columns"/>.</summary>
+        public int Upsert(string table, string[] keys, string[] columns, params object[] values) =>
+            Exec(_db._dialect.Upsert(table, keys, columns), values);
+
+        /// <summary>Fügt ein, ausser es gibt <paramref name="keys"/> schon. Gibt die Zahl eingefügter Zeilen zurück.</summary>
+        public int InsertIgnore(string table, string[] keys, string[] columns, params object[] values) =>
+            Exec(_db._dialect.InsertIgnore(table, keys, columns), values);
+
+        /// <summary>Setzt eine Einstellung (Tabelle settings).</summary>
+        public int SetSetting(string key, string value) => Upsert("settings", ["key"], ["key", "value"], key, value);
+
+        /// <summary>Setzt einen internen Wert (Tabelle meta).</summary>
+        public int SetMeta(string key, string value) => Upsert("meta", ["key"], ["key", "value"], key, value);
 
         /// <summary>Hängt einen Audit-Eintrag an. Jeder Eintrag enthält den Prüfwert des vorherigen.</summary>
         public void Audit(string user, string action, string detail)

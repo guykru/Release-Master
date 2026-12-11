@@ -187,7 +187,7 @@ public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : ICl
         var display = p.FindFirst("name")?.Value ?? login;
         db.Write(tx =>
         {
-            tx.Exec("INSERT OR IGNORE INTO users(login, display, roles) VALUES($a,$b,$c)", login, display, roles);
+            tx.InsertIgnore("users", ["login"], ["login", "display", "roles"], login, display, roles);
             tx.Audit(login, "Benutzer angelegt", $"{login} bei der ersten Anmeldung, Rollen: {roles}");
             return 0;
         });

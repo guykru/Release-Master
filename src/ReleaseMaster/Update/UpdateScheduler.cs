@@ -41,7 +41,7 @@ public sealed class UpdateScheduler(UpdateService svc, Db db, ILogger<UpdateSche
                 var now = DateTime.Now;
                 if (InstallDue(s, now, Meta(AutoAttemptKey), status.Available, svc.Pending() is not null))
                 {
-                    db.Write(tx => tx.Exec("INSERT INTO meta(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", AutoAttemptKey, now.ToString("o")));
+                    db.Write(tx => tx.SetMeta(AutoAttemptKey, now.ToString("o")));
                     try { await svc.InstallLatestAsync(AutoUser, stop); }
                     catch (UpdateException e) { log.LogError("Automatisches Update abgelehnt: {Message}", e.Message); }
                 }

@@ -53,7 +53,7 @@ public static class AdminApi
     }
 
     private static void SetValue(Db.Tx tx, string key, string value) =>
-        tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value);
+        tx.SetSetting(key, value);
 
     public const int ImportMaxBytes = 20 * 1024 * 1024;
 
@@ -119,7 +119,7 @@ public static class AdminApi
             {
                 foreach (var (k, v) in values)
                 {
-                    tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v);
+                    tx.SetSetting(k, v);
                     tx.Audit(u.Login(), "Einstellung geändert", $"{k} = {v}");
                 }
                 return 0;

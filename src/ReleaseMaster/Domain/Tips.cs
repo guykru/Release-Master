@@ -287,6 +287,6 @@ public static class TipPrefs
     }
 
     public static void Set(Db.Tx tx, long userId, string key, string value) =>
-        tx.Exec("INSERT INTO assistant_tip_prefs(user_id, key, value) VALUES($a,$b,$c) ON CONFLICT(user_id, key) DO UPDATE SET value=excluded.value",
+        tx.Upsert("assistant_tip_prefs", ["user_id", "key"], ["user_id", "key", "value"],
             userId, key, value);
 }

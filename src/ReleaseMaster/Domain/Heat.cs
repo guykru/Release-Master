@@ -241,12 +241,15 @@ public static class HeatStore
                     continue;
                 }
                 var extra = c.Extra is null ? "" : JsonSerializer.Serialize(c.Extra);
-                tx.Exec("""
-                    INSERT INTO heat_changes(number, status, subject, source, fetched_at, extra) VALUES($a,$b,$c,$d,$e,CASE WHEN $f='' THEN '{}' ELSE $f END)
-                    ON CONFLICT(number) DO UPDATE SET status=excluded.status, subject=excluded.subject, fetched_at=excluded.fetched_at,
-                      source=CASE WHEN heat_changes.source='Heat' AND excluded.source='Export' THEN 'Heat' ELSE excluded.source END,
-                      extra=CASE WHEN $f='' THEN heat_changes.extra ELSE excluded.extra END
-                    """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, source, now, extra);
+                // Gibt es den Change schon, bleibt die Quelle «Heat» gegenüber einem Export, und ohne neue Spalten die bisherigen.
+                tx.Exec(old is null
+                    ? "INSERT INTO heat_changes(number, status, subject, source, fetched_at, extra) VALUES($a,$b,$c,$d,$e,CASE WHEN $f='' THEN '{}' ELSE $f END)"
+                    : """
+                      UPDATE heat_changes SET status=$b, subject=$c, fetched_at=$e,
+                        source=CASE WHEN source='Heat' AND $d='Export' THEN 'Heat' ELSE $d END,
+                        extra=CASE WHEN $f='' THEN extra ELSE $f END
+                      WHERE number=$a
+                      """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, source, now, extra);
                 if (old != c.Status)
                 {
                     changed++;
@@ -293,10 +296,7 @@ public static class HeatStore
             foreach (var c in incidents)
             {
                 if (tx.Scalar($"SELECT 1 FROM {table} WHERE number=$a", c.Number) is null) added++;
-                tx.Exec($"""
-                    INSERT INTO {table}(number, status, subject, fetched_at, extra) VALUES($a,$b,$c,$d,$e)
-                    ON CONFLICT(number) DO UPDATE SET status=excluded.status, subject=excluded.subject, fetched_at=excluded.fetched_at, extra=excluded.extra
-                    """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, now, JsonSerializer.Serialize(c.Extra ?? new Dictionary<string, string>()));
+                tx.Upsert(table, ["number"], ["number", "status", "subject", "fetched_at", "extra"], c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, now, JsonSerializer.Serialize(c.Extra ?? new Dictionary<string, string>()));
             }
             return added;
         });

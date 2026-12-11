@@ -26,7 +26,7 @@ public static class GoLiveApi
     /// <summary>Lehren aus früheren Releases, die eine Applikation mit diesem Release teilen. Die jüngsten zuerst.</summary>
     public static List<Lesson> Lessons(Db db, long id) => db.Query("""
         SELECT r.id, r.name, r.review_lesson, r.review_by, r.review_at,
-               (SELECT group_concat(a.name, ', ') FROM release_apps x JOIN applications a ON a.id = x.app_id
+               (SELECT string_agg(a.name, ', ') FROM release_apps x JOIN applications a ON a.id = x.app_id
                  WHERE x.release_id = r.id AND x.app_id IN (SELECT app_id FROM release_apps WHERE release_id = $a))
         FROM releases r
         WHERE r.id <> $a AND r.review_lesson <> ''

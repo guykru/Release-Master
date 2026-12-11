@@ -65,7 +65,7 @@ public static class UpdateApi
             db.Write(tx =>
             {
                 foreach (var (k, v) in values)
-                    tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v);
+                    tx.SetSetting(k, v);
                 if (token.Length > 0) UpdateToken.Save(tx, dp, token);
                 else if (input.RemoveToken == true) UpdateToken.Remove(tx);
                 // Nur «gesetzt» oder «entfernt», nie der Token selbst.

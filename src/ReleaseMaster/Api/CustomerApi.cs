@@ -145,12 +145,12 @@ public static class CustomerApi
                     n += tx.Exec($"UPDATE {t} SET customer=$a WHERE trim(customer)=$b COLLATE NOCASE", name, c.Name);
                 // Gemerkte Zuordnungen aus dem Inventar hängen am Kundennamen.
                 var prefix = InventoryReader.AliasPrefix + c.Name.Trim().ToLowerInvariant() + "|";
-                var aliases = tx.Read("SELECT key, value FROM settings WHERE key LIKE $a", r => (r.GetString(0), r.GetString(1)), prefix + "%")
+                var aliases = tx.Read("SELECT key, value FROM settings WHERE lower(key) LIKE lower($a) ESCAPE '!'", r => (r.GetString(0), r.GetString(1)), Data.SqlDialect.LikeLiteral(prefix) + "%")
                     .Where(x => x.Item1.StartsWith(prefix, StringComparison.Ordinal)).ToList();
                 foreach (var (k, v) in aliases)
                 {
                     tx.Exec("DELETE FROM settings WHERE key=$a", k);
-                    tx.Exec("INSERT OR REPLACE INTO settings(key, value) VALUES($a,$b)", InventoryReader.AliasPrefix + name.ToLowerInvariant() + "|" + k[prefix.Length..], v);
+                    tx.SetSetting(InventoryReader.AliasPrefix + name.ToLowerInvariant() + "|" + k[prefix.Length..], v);
                 }
                 tx.Exec("UPDATE customers SET name=$a, updated_at=$b, updated_by=$c WHERE id=$d", name, DateTime.UtcNow.ToString("o"), u.Login(), id);
                 tx.Audit(u.Login(), "Kunde umbenannt", $"#{id} «{c.Name}» → «{name}», {n} Datensätze angepasst. Versiegelte Fassungen behalten den alten Namen.");

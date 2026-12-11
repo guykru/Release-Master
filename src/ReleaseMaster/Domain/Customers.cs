@@ -8,7 +8,7 @@ public sealed record Customer(long Id, string Name, string ShortName, string Hea
 {
     public const string Columns = "id, name, short_name, heat_names, notes, logo<>'', rhythm_nth, rhythm_weekday, rhythm_lead, announce, updated_at, updated_by";
 
-    public static Customer Read(Microsoft.Data.Sqlite.SqliteDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3),
+    public static Customer Read(System.Data.Common.DbDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3),
         r.GetString(4), r.GetInt64(5) != 0, r.GetInt32(6), r.GetInt32(7), r.GetInt32(8), r.GetString(9), r.GetString(10), r.GetString(11));
 
     public bool HasRhythm => RhythmNth is >= 1 and <= 5 && RhythmWeekday is >= 1 and <= 7;
@@ -42,14 +42,14 @@ public static class Customers
     public static void Ensure(Db.Tx tx, string? name)
     {
         var n = name?.Trim() ?? "";
-        if (n.Length is > 0 and <= Limits.Name) tx.Exec("INSERT OR IGNORE INTO customers(name) VALUES($a)", n);
+        if (n.Length is > 0 and <= Limits.Name) tx.InsertIgnore("customers", ["name"], ["name"], n);
     }
 
     /// <summary>Nimmt Kundennamen auf, die in Releases, Applikationen oder Prüfer-Links stehen, aber noch keine Karte haben (z. B. aus einer Sicherung).</summary>
     public static void Sync(Db db)
     {
         var missing = db.Query("""
-            SELECT DISTINCT trim(customer) FROM (SELECT customer FROM releases UNION ALL SELECT customer FROM applications UNION ALL SELECT customer FROM auditor_links)
+            SELECT DISTINCT trim(customer) FROM (SELECT customer FROM releases UNION ALL SELECT customer FROM applications UNION ALL SELECT customer FROM auditor_links) u
             WHERE trim(customer)<>'' AND trim(customer) NOT IN (SELECT name FROM customers)
             """, r => r.GetString(0));
         if (missing.Count > 0) db.Write(tx => { foreach (var m in missing) Ensure(tx, m); return 0; });
@@ -137,7 +137,7 @@ public static class Customers
     public static void KeepLogo(Db.Tx tx, long sealId, string customer)
     {
         var s = tx.Read("SELECT logo FROM customers WHERE name=$a", r => r.GetString(0), customer.Trim()).FirstOrDefault();
-        if (!string.IsNullOrEmpty(s)) tx.Exec("INSERT OR IGNORE INTO seal_logos(seal_id, logo) VALUES($a,$b)", sealId, s);
+        if (!string.IsNullOrEmpty(s)) tx.InsertIgnore("seal_logos", ["seal_id"], ["seal_id", "logo"], sealId, s);
     }
 
     /// <summary>Logo, wie es beim Versiegeln galt (null: ohne Logo versiegelt).</summary>

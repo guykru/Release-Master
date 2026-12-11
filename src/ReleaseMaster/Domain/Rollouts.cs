@@ -55,8 +55,8 @@ public static class Rollouts
     /// <summary>Entscheide je Zuordnung und Version, mit dem Release, auf das sie sich beziehen (fehlt es, gilt der Entscheid nicht mehr).</summary>
     private static Dictionary<(long, string), Row> Decisions(Db db) => db.Query("""
         SELECT o.app_id, o.version, o.state, o.release_id, o.reason, COALESCE(r.name, ''), COALESCE(r.planned, ''),
-               CASE WHEN r.id IS NOT NULL AND r.archived_at='' AND r.status<>'Freigegeben' THEN 1 ELSE 0 END, r.id IS NOT NULL,
-               EXISTS(SELECT 1 FROM release_apps ra WHERE ra.release_id=o.release_id AND ra.app_id=o.app_id)
+               CASE WHEN r.id IS NOT NULL AND r.archived_at='' AND r.status<>'Freigegeben' THEN 1 ELSE 0 END, CASE WHEN r.id IS NOT NULL THEN 1 ELSE 0 END,
+               CASE WHEN EXISTS(SELECT 1 FROM release_apps ra WHERE ra.release_id=o.release_id AND ra.app_id=o.app_id) THEN 1 ELSE 0 END
         FROM app_rollouts o LEFT JOIN releases r ON r.id=o.release_id
         """, r => (Row: new Row(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt64(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetInt64(7) == 1),
             Exists: r.GetInt64(8) == 1, Linked: r.GetInt64(9) == 1))
@@ -128,11 +128,8 @@ public static class Rollouts
     private static string Cut(string s, int max) { s = (s ?? "").Trim(); return s.Length > max ? s[..max] : s; }
 
     /// <summary>Hält einen Entscheid fest (ersetzt einen früheren für dieselbe Zuordnung und Version).</summary>
-    public static void Decide(Db.Tx tx, long appId, string version, string state, long releaseId, string reason, string user) => tx.Exec("""
-        INSERT INTO app_rollouts(app_id, version, state, release_id, reason, decided_by, decided_at) VALUES($a,$b,$c,$d,$e,$f,$g)
-        ON CONFLICT(app_id, version) DO UPDATE SET state=excluded.state, release_id=excluded.release_id, reason=excluded.reason,
-          decided_by=excluded.decided_by, decided_at=excluded.decided_at
-        """, appId, version.Trim(), state, releaseId, reason, user, DateTime.UtcNow.ToString("o"));
+    public static void Decide(Db.Tx tx, long appId, string version, string state, long releaseId, string reason, string user) => tx.Upsert("app_rollouts", ["app_id", "version"],
+        ["app_id", "version", "state", "release_id", "reason", "decided_by", "decided_at"], appId, version.Trim(), state, releaseId, reason, user, DateTime.UtcNow.ToString("o"));
 
     /// <summary>
     /// Vorschläge des Autopiloten für ein Release: Applikationen des Kunden, die die Zielversion noch nicht haben, nicht gesperrt sind,
@@ -192,10 +189,7 @@ public static class Rollouts
     public static void SetTarget(Db.Tx tx, string name, string version, string source, string user)
     {
         var old = TargetOf(tx, name);
-        tx.Exec("""
-            INSERT INTO app_targets(name, version, source, set_at, set_by) VALUES($a,$b,$c,$d,$e)
-            ON CONFLICT(name) DO UPDATE SET version=excluded.version, source=excluded.source, set_at=excluded.set_at, set_by=excluded.set_by
-            """, name.Trim(), version.Trim(), Cut(source, 300), DateTime.UtcNow.ToString("o"), user);
+        tx.Upsert("app_targets", ["name"], ["name", "version", "source", "set_at", "set_by"], name.Trim(), version.Trim(), Cut(source, 300), DateTime.UtcNow.ToString("o"), user);
         var n = (long)tx.Scalar("""
             SELECT COUNT(*) FROM applications WHERE name=$a AND status='Aktiv' AND lower(trim(version))<>lower(trim($b))
             """, name.Trim(), version.Trim())!;

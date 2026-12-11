@@ -212,9 +212,10 @@ UpdateApi.Map(app);
 
 // Neueste zuerst, 200 je Abruf. «before» blättert zu älteren, «q» sucht in Benutzer, Ereignis und Detail.
 app.MapGet("/api/audit", (long? before, string? q, Db d) => d.Query(
-    "SELECT id, ts, user, action, detail, hash FROM audit WHERE ($a=0 OR id<$a) AND ($b='' OR instr(lower(user||' '||action||' '||detail), lower($b))>0) ORDER BY id DESC LIMIT 200",
+    "SELECT id, ts, user, action, detail, hash FROM audit WHERE ($a=0 OR id<$a) AND ($b='' OR lower(user||' '||action||' '||detail) LIKE lower($c) ESCAPE '!') ORDER BY id DESC LIMIT 200",
     r => new AuditDto(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)),
-    before ?? 0, (q ?? "").Trim() is { Length: <= 200 } s ? s : ""))
+    before ?? 0, (q ?? "").Trim() is { Length: <= 200 } s ? s : "",
+    "%" + ReleaseMaster.Data.SqlDialect.LikeLiteral((q ?? "").Trim()) + "%"))
     .RequireAuthorization(AuthSetup.AuditPolicy);
 
 // Rechnet die Kette des Audit-Trails nach und meldet den ersten Eintrag, der nicht mehr stimmt.

@@ -414,7 +414,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
     private string? GetMeta(string key) => db.Query("SELECT value FROM meta WHERE key=$a", r => r.GetString(0), key).FirstOrDefault();
 
     private static void SetMeta(Db.Tx tx, string key, string value) =>
-        tx.Exec("INSERT INTO meta(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value);
+        tx.SetMeta(key, value);
 
     private sealed record GhAsset(string Name, [property: JsonPropertyName("browser_download_url")] string BrowserDownloadUrl, long Size,
         [property: JsonPropertyName("url")] string? ApiUrl = null)
@@ -469,7 +469,7 @@ public static partial class UpdateToken
     }
 
     public static void Save(Db.Tx tx, IDataProtectionProvider dp, string token) =>
-        tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", Key, dp.CreateProtector(Purpose).Protect(token));
+        tx.SetSetting(Key, dp.CreateProtector(Purpose).Protect(token));
 
     public static void Remove(Db.Tx tx) => tx.Exec("DELETE FROM settings WHERE key=$a", Key);
 }
