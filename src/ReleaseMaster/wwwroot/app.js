@@ -1109,6 +1109,7 @@ async function cockpitPage(rid) {
     r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
       c.sent ? c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Nächster Schritt: verteilen.') : null,
     msg, nogoForm,
+    c.archived && can('Administrator') ? archiveDeleteCard(rid, r, c) : null,
     autopilotBanner(rid, r, detail),
     r.status !== 'Freigegeben' ? assistCard(rid) : null,
     c.live.live === 'Läuft' ? h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Go-Live läuft. ' }), 'Seit ' + dt(c.live.startedAt) + '. ', h('a', { href: '#/golive/' + rid, text: 'Zum Ablauf' })) : null,
@@ -1143,6 +1144,40 @@ async function cockpitPage(rid) {
       h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Gerade aktiv' })), h('div', { id: 'pres', class: 'muted' }),
         h('div', { class: 'stack' }, link('#/kalender', 'Kalender und Freeze-Fenster')))));
   pollPresence('Cockpit ' + r.name, document.getElementById('pres'));
+}
+
+/** Archiviertes Release löschen: Vier-Augen. Eine administrierende Person beantragt mit Name und Grund, eine zweite bestätigt. */
+function archiveDeleteCard(rid, r, c) {
+  const done = (text) => { if (currentRelease === Number(rid)) { currentRelease = null; currentReleaseInfo = null; localStorage.removeItem('rm-release'); }
+    toast(text); location.hash = '#/'; };
+  const name = h('input', { 'aria-label': 'Name des Release zur Bestätigung', placeholder: r.name, autocomplete: 'off' });
+  const p = c.deleteRequest;
+  if (p) {
+    const mine = p.by.toLowerCase() === me.login.toLowerCase();
+    const cancel = h('button', { type: 'button', class: 'btn', text: mine ? 'Antrag zurückziehen' : 'Ablehnen', onclick: async () => {
+      try { await api('/api/releases/' + rid + '/delete-request', 'DELETE'); toast(mine ? 'Antrag zurückgezogen.' : 'Löschung abgelehnt.'); cockpitPage(rid); } catch (e) { fail(e); } } });
+    return h('section', { class: 'card stack', 'aria-label': 'Löschung beantragt' },
+      h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Löschung beantragt. ' }), p.by + ' am ' + dt(p.at) + ': ' + p.reason),
+      mine ? h('p', { class: 'muted', text: 'Eine andere administrierende Person muss die Löschung bestätigen.' })
+        : h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
+            try { await api('/api/releases/' + rid + '/delete-confirm', 'POST', { confirm: name.value }); done('Release «' + r.name + '» gelöscht. Prüfwerte und Audit-Trail bleiben.'); } catch (e) { fail(e); } } },
+            note('Löscht das Release mit allen versiegelten Fassungen, PDFs und Nachweisen. Das lässt sich nicht rückgängig machen. Im Archiv bleibt pro Fassung ein Platzhalter mit Prüfwert, damit die Kette prüfbar bleibt.', 'warn'),
+            field('Zur Bestätigung den Namen eingeben: ' + r.name, name),
+            h('div', { class: 'row' }, h('button', { class: 'btn danger', text: 'Löschung bestätigen' }), cancel)),
+      mine ? h('div', null, cancel) : null);
+  }
+  const reason = h('textarea', { rows: '2', 'aria-label': 'Grund für die Löschung', placeholder: 'Warum wird das Release gelöscht? Mindestens 10 Zeichen, steht im Audit-Trail.' });
+  const form = h('form', { class: 'stack', hidden: true, onsubmit: async ev => { ev.preventDefault();
+    try { const x = await api('/api/releases/' + rid + '/delete-request', 'POST', { confirm: name.value, reason: reason.value });
+      if (x.deleted) done('Release «' + r.name + '» gelöscht (keine zweite administrierende Person vorhanden). Prüfwerte und Audit-Trail bleiben.');
+      else { toast('Löschung beantragt. Eine zweite administrierende Person muss bestätigen.'); cockpitPage(rid); } } catch (e) { fail(e); } } },
+    note('Archivierte Releases sind Nachweise. Löschen braucht eine zweite administrierende Person. Im Archiv bleibt pro Fassung ein Platzhalter mit Prüfwert; der Audit-Trail behält Antrag und Bestätigung.', 'warn'),
+    field('Grund', reason), field('Zur Bestätigung den Namen eingeben: ' + r.name, name),
+    h('div', null, h('button', { class: 'btn danger', text: 'Löschung beantragen' })));
+  return h('section', { class: 'card stack', 'aria-label': 'Archiviertes Release löschen' },
+    h('div', { class: 'row' }, h('span', { class: 'muted grow', text: 'Nur für Administrierende, im Vier-Augen-Prinzip.' }),
+      h('button', { type: 'button', class: 'btn s', text: 'Archiviertes Release löschen …', onclick: () => { form.hidden = !form.hidden; if (!form.hidden) reason.focus(); } })),
+    form);
 }
 
 /** Nachbetrachtung in drei Fragen. Vor dem Archivieren Pflicht; die Lehre erscheint bei späteren Releases derselben Applikation. */
@@ -2715,6 +2750,9 @@ function heatCard(rid, kind, todos) {
 async function archivePage() {
   const list = await api('/api/archive');
   const body = h('tbody', null, ...list.map(s => {
+    if (s.deletedAt) return h('tr', { class: 'muted' }, h('td', null, h('s', { text: s.name }), h('div', { class: 'muted', text: s.customer })), h('td', { text: s.version }),
+      h('td', null, dt(s.ts), h('div', { class: 'muted', text: s.approvedBy })), h('td', { class: 'mono', text: s.hash.slice(0, 8) + ' … ' + s.hash.slice(-8), title: s.hash }),
+      h('td', null, pill('Gelöscht', 'bad')), h('td', { text: dt(s.deletedAt) + ' · ' + s.deletedBy + ' · ' + s.deleteReason }));
     const st = h('td', null, pill('Versiegelt', 's-Freigegeben'));
     return h('tr', null, h('td', null, h('strong', { text: s.name }), h('div', { class: 'muted', text: s.customer })), h('td', { text: s.version }),
       h('td', null, dt(s.ts), h('div', { class: 'muted', text: s.approvedBy })), h('td', { class: 'mono', text: s.hash.slice(0, 8) + ' … ' + s.hash.slice(-8), title: s.hash }), st,
@@ -3852,7 +3890,7 @@ function helpPage() {
     ['Wie finde ich schnell etwas?', 'Strg K (auf dem Mac Cmd K) öffnet die Suche. Sie findet Releases, Einträge des aktuellen Release und alle Seiten. Pfeiltasten und Enter genügen.'],
     ['Jemand anderes bearbeitet denselben Eintrag.', 'Der Eintrag ist während der Bearbeitung für zwei Minuten gesperrt. Sie sehen, wer daran arbeitet, und können kommentieren. Speichert jemand eine veraltete Fassung, zeigt die App den aktuellen Stand statt ihn zu überschreiben.'],
     ['Wie entferne ich einen Eintrag?', 'Im Board auf der Karte «Entfernen» drücken und bestätigen, als Autor oder Administrator. Das steht im Audit-Trail. Ein Heat-Ticket bleibt dabei im Heat unverändert. War das Release schon freigegeben, braucht es danach eine neue Freigabe.'],
-    ['Wie lösche ich ein Release?', 'In der Release-Liste mit dem Papierkorb oder im Cockpit mit «Entwurf löschen …», als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Das geht nur, solange das Release nie versiegelt wurde. Versiegelte Releases bleiben als Nachweis erhalten und lassen sich archivieren.'],
+    ['Wie lösche ich ein Release?', 'In der Release-Liste mit dem Papierkorb oder im Cockpit mit «Entwurf löschen …», als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Das geht nur, solange das Release nie versiegelt wurde. Versiegelte Releases bleiben als Nachweis erhalten und lassen sich archivieren. Archivierte Releases kann eine administrierende Person im Cockpit mit «Archiviertes Release löschen …» zum Löschen beantragen; eine zweite bestätigt. Im Archiv bleibt pro Fassung ein Platzhalter mit Prüfwert.'],
     ['Kann ich eine freigegebene Fassung korrigieren?', 'Die versiegelte Fassung bleibt unverändert im Archiv. Eine Korrektur öffnet das Release wieder und braucht ein neues Go. «Änderungen seit Freigabe» zeigt den Unterschied.'],
     ['Was geht per E-Mail hinaus?', 'Nur der persönliche Link für die Empfänger, wenn ein SMTP-Server eingerichtet ist. Ohne Mailserver zeigt das Tool die Links zum Kopieren.'],
     ['Verlassen Daten unser Netz?', 'Nur wenn Sie es so einrichten. Die App läuft auf Ihrem Server mit eigener Datenbank. Der Import arbeitet nur in Ihrem Netz. Den Assistenten richtet Ihr Administrator ein: entweder im eigenen Netz oder über das Firmenkonto eines KI-Anbieters wie Claude. Dann gehen die Texte des Eintrags, den Sie formulieren lassen, an diesen Anbieter. Beim Import hilft er nur auf Klick: Dann gehen Spaltenköpfe, höchstens fünf Beispielzeilen mit maskierten Personen sowie Applikationsnamen an den Anbieter, nie die ganze Datei.'],

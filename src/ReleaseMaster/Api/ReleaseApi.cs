@@ -12,6 +12,23 @@ public sealed record DeleteReleaseIn(string? Confirm);
 
 public static class ReleaseApi
 {
+    /// <summary>
+    /// Entfernt ein Release mit allem, was daran hängt. Versiegelte Fassungen lassen sich nur entfernen, wenn vorher ihr
+    /// Platzhalter geschrieben wurde (siehe ArchiveDeleteApi); sonst bricht die Datenbank ab. Gibt die Zahl der Einträge zurück.
+    /// </summary>
+    public static long Purge(Db.Tx tx, long id)
+    {
+        var entries = (long)tx.Scalar("SELECT COUNT(*) FROM entries WHERE release_id=$a", id)!;
+        tx.Exec("DELETE FROM comments WHERE entry_id IN (SELECT id FROM entries WHERE release_id=$a)", id);
+        tx.Exec("DELETE FROM seal_logos WHERE seal_id IN (SELECT id FROM seals WHERE release_id=$a)", id);
+        foreach (var table in new[] { "authors", "recipients", "release_apps", "entry_history", "announcements", "golive_steps", "release_checks", "entries", "seals" })
+            tx.Exec($"DELETE FROM {table} WHERE release_id=$a", id);
+        // Verteilungen, die auf dieses Release zeigten, werden wieder offen (Auslassen gilt weiter).
+        tx.Exec("DELETE FROM app_rollouts WHERE release_id=$a AND state<>$b", id, Rollouts.Skipped);
+        tx.Exec("DELETE FROM releases WHERE id=$a", id);
+        return entries;
+    }
+
     public static ReleaseRow? Get(Db db, long id) => db.Query(
         "SELECT id, name, customer, version, status, planned FROM releases WHERE id=$a",
         r => new ReleaseRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)), id).FirstOrDefault();
@@ -81,13 +98,7 @@ public static class ReleaseApi
                 if (r.Status == Statuses.Approved || (long)tx.Scalar("SELECT COUNT(*) FROM seals WHERE release_id=$a", id)! > 0)
                     return Http.Fail(409, "Dieses Release hat eine versiegelte Fassung und bleibt als Nachweis erhalten. Archivieren Sie es im Cockpit.");
                 if ((input?.Confirm ?? "") != r.Name) return Results.BadRequest("Zur Bestätigung den Namen des Release genau eingeben.");
-                var entries = (long)tx.Scalar("SELECT COUNT(*) FROM entries WHERE release_id=$a", id)!;
-                tx.Exec("DELETE FROM comments WHERE entry_id IN (SELECT id FROM entries WHERE release_id=$a)", id);
-                foreach (var table in new[] { "authors", "recipients", "release_apps", "entry_history", "announcements", "golive_steps", "release_checks", "entries" })
-                    tx.Exec($"DELETE FROM {table} WHERE release_id=$a", id);
-                // Verteilungen, die auf dieses Release zeigten, werden wieder offen (Auslassen gilt weiter).
-                tx.Exec("DELETE FROM app_rollouts WHERE release_id=$a AND state<>$b", id, Rollouts.Skipped);
-                tx.Exec("DELETE FROM releases WHERE id=$a", id);
+                var entries = Purge(tx, id);
                 tx.Audit(u.Login(), "Release gelöscht", $"Release #{id} «{r.Name}», Kunde {(r.Customer.Length > 0 ? r.Customer : "ohne")}, {entries} Einträge");
                 return Results.Ok();
             });
@@ -145,7 +156,7 @@ public static class ReleaseApi
                 var ts = DateTime.UtcNow.ToString("o");
                 var content = Seal.Serialize(new SealedRelease(id, r.Name, r.Customer, version, r.Planned, user, authors, ts,
                     Sealed(db, entries), exception, null, SealedApps(db, id)));
-                var prev = tx.Scalar("SELECT hash FROM seals ORDER BY id DESC LIMIT 1") as string ?? "";
+                var prev = Seal.LastHash(tx);
                 var hash = Seal.Hash(prev, content);
                 var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
                     id, version, ts, user, content, hash, prev);
@@ -184,7 +195,7 @@ public static class ReleaseApi
                 var ts = DateTime.UtcNow.ToString("o");
                 var content = Seal.Serialize(new SealedRelease(id, r.Name, r.Customer, version, r.Planned, user, Authors(db, id), ts,
                     Sealed(db, entries), null, Workflow.SealMark, SealedApps(db, id)));
-                var prev = tx.Scalar("SELECT hash FROM seals ORDER BY id DESC LIMIT 1") as string ?? "";
+                var prev = Seal.LastHash(tx);
                 var hash = Seal.Hash(prev, content);
                 var sid = tx.Insert("INSERT INTO seals(release_id, version, ts, approved_by, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f,$g)",
                     id, version, ts, user, content, hash, prev);
@@ -209,20 +220,26 @@ public static class ReleaseApi
             return Results.Ok(new { baseLabel = $"{b.Name} {b.Version}", rows = ReleaseDiff.Compare(Seal.Parse(b.Content).Entries, current) });
         });
 
-        app.MapGet("/api/archive", (Db db) => db.Query(
-            "SELECT s.id, s.release_id, r.name, r.customer, s.version, s.ts, s.approved_by, s.hash FROM seals s JOIN releases r ON r.id=s.release_id ORDER BY s.id DESC",
+        // Gelöschte Fassungen erscheinen als Platzhalter, damit die Lücke in der Kette erklärt ist.
+        app.MapGet("/api/archive", (Db db) => db.Query("""
+            SELECT s.id, s.release_id, r.name, r.customer, s.version, s.ts, s.approved_by, s.hash, '', '', '' FROM seals s JOIN releases r ON r.id=s.release_id
+            UNION ALL
+            SELECT seal_id, release_id, release_name, customer, version, ts, approved_by, hash, deleted_at, requested_by || ' / ' || deleted_by, reason FROM seal_tombstones
+            ORDER BY 1 DESC
+            """,
             x => new { id = x.GetInt64(0), releaseId = x.GetInt64(1), name = x.GetString(2), customer = x.GetString(3), version = x.GetString(4),
-                ts = x.GetString(5), approvedBy = x.GetString(6), hash = x.GetString(7) }));
+                ts = x.GetString(5), approvedBy = x.GetString(6), hash = x.GetString(7),
+                deletedAt = x.GetString(8), deletedBy = x.GetString(9), deleteReason = x.GetString(10) }));
 
         // Rechnet den Prüfwert nach und prüft, ob die Fassung richtig in der Kette steht.
         app.MapGet("/api/archive/{id:long}/verify", (long id, Db db) =>
         {
-            var rows = db.Query("SELECT id, content, hash, prev_hash FROM seals WHERE id<=$a ORDER BY id DESC LIMIT 2",
-                x => (Id: x.GetInt64(0), Content: x.GetString(1), Hash: x.GetString(2), Prev: x.GetString(3)), id);
-            if (rows.Count == 0 || rows[0].Id != id) return Results.NotFound();
+            var rows = db.Query($"SELECT * FROM ({Seal.ChainSql}) WHERE id<=$a ORDER BY id DESC LIMIT 2",
+                x => (Id: x.GetInt64(0), Content: x.IsDBNull(1) ? null : x.GetString(1), Hash: x.GetString(2), Prev: x.GetString(3)), id);
+            if (rows.Count == 0 || rows[0].Id != id || rows[0].Content is null) return Results.NotFound();
             var s = rows[0];
             var expectedPrev = rows.Count > 1 ? rows[1].Hash : "";
-            var ok = Seal.Hash(s.Prev, s.Content) == s.Hash && s.Prev == expectedPrev;
+            var ok = Seal.LinkOk(expectedPrev, s.Content, s.Hash, s.Prev);
             return Results.Ok(new { ok, hash = s.Hash });
         });
 

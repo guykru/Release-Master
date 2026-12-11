@@ -467,7 +467,7 @@ public static class AdminApi
 
     private static bool HasPrivileged(User u) => Roles.Parse(u.Roles).Intersect(Roles.Privileged).Any();
 
-    private static bool OtherAdminExists(Db db, string me) => db.Query("SELECT login, roles, active FROM users", r => (r.GetString(0), r.GetString(1), r.GetInt64(2)))
+    internal static bool OtherAdminExists(Db db, string me) => db.Query("SELECT login, roles, active FROM users", r => (r.GetString(0), r.GetString(1), r.GetInt64(2)))
         .Any(x => x.Item3 == 1 && !x.Item1.Equals(me, StringComparison.OrdinalIgnoreCase) && Roles.Parse(x.Item2).Contains(Roles.Admin));
 
     private static int AdminCount(Db db) => db.Query("SELECT roles, active FROM users", r => (r.GetString(0), r.GetInt64(1)))

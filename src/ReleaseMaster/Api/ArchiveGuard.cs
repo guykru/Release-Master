@@ -5,7 +5,8 @@ namespace ReleaseMaster.Api;
 /// <summary>
 /// Ein archiviertes Release ist abgeschlossen: kein Schreibweg ändert es mehr (Einträge, Applikationen, Empfänger,
 /// Termin, Go-Live-Ablauf, Kommentare). Zentral geprüft, damit ein neuer Endpunkt die Sperre nicht vergessen kann.
-/// Erlaubt bleiben: Release Notes verschicken und erinnern, Soll/Ist nach dem Go-Live, Bearbeitungssperre lösen.
+/// Erlaubt bleiben: Release Notes verschicken und erinnern, Soll/Ist nach dem Go-Live, Bearbeitungssperre lösen,
+/// Löschen im Vier-Augen-Prinzip durch Administrierende (ArchiveDeleteApi).
 /// </summary>
 public static partial class ArchiveGuard
 {
@@ -18,7 +19,7 @@ public static partial class ArchiveGuard
     [GeneratedRegex(@"^/api/recipients/(\d{1,18})/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RecipientPath();
 
-    private static readonly HashSet<string> Allowed = new(StringComparer.OrdinalIgnoreCase) { "send", "remind", "verify/read", "verify/seal" };
+    private static readonly HashSet<string> Allowed = new(StringComparer.OrdinalIgnoreCase) { "send", "remind", "verify/read", "verify/seal", "delete-request", "delete-confirm" };
 
     /// <summary>Wahr, wenn die schreibende Anfrage ein archiviertes Release ändern würde.</summary>
     public static bool Blocks(Db db, string method, string path)

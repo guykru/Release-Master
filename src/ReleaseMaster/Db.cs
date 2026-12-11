@@ -7,7 +7,7 @@ namespace ReleaseMaster;
 /// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
 public sealed class Db(string path, bool pooling = true)
 {
-    public const int SchemaVersion = 13;
+    public const int SchemaVersion = 14;
     private const string LegacyAuditKey = "audit_legacy_max_id";
 
     private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
@@ -58,6 +58,7 @@ public sealed class Db(string path, bool pooling = true)
             if (version < 11) MigrateV11(tx);
             if (version < 12) MigrateV12(tx);
             if (version < 13) MigrateV13(tx);
+            if (version < 14) MigrateV14(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -393,6 +394,40 @@ public sealed class Db(string path, bool pooling = true)
               state TEXT NOT NULL, release_id INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '',
               decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', PRIMARY KEY(app_id, version));
             CREATE INDEX IF NOT EXISTS app_rollouts_release ON app_rollouts(release_id);
+            """);
+    }
+
+    /// <summary>
+    /// Schema 14: Administrierende dürfen archivierte Releases im Vier-Augen-Prinzip löschen. Eine versiegelte Fassung
+    /// verschwindet nur, wenn vorher ihr Platzhalter (seal_tombstones) mit Prüfwert und Vorgänger-Prüfwert geschrieben wurde:
+    /// So bleibt die Kette der Fassungen lückenlos prüfbar, und der Platzhalter selbst ist unveränderlich.
+    /// </summary>
+    private static void MigrateV14(Tx tx)
+    {
+        foreach (var col in new[] { "delete_requested_by", "delete_requested_at", "delete_reason" })
+            if (Convert.ToInt64(tx.Scalar($"SELECT COUNT(*) FROM pragma_table_info('releases') WHERE name='{col}'")) == 0)
+                tx.Exec($"ALTER TABLE releases ADD COLUMN {col} TEXT NOT NULL DEFAULT ''");
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS seal_tombstones(
+              seal_id INTEGER PRIMARY KEY, release_id INTEGER NOT NULL, release_name TEXT NOT NULL, customer TEXT NOT NULL,
+              version TEXT NOT NULL, ts TEXT NOT NULL, approved_by TEXT NOT NULL, hash TEXT NOT NULL, prev_hash TEXT NOT NULL,
+              deleted_at TEXT NOT NULL, requested_by TEXT NOT NULL, deleted_by TEXT NOT NULL, reason TEXT NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS seal_tombstones_no_update BEFORE UPDATE ON seal_tombstones
+              BEGIN SELECT RAISE(ABORT, 'Platzhalter gelöschter Fassungen sind unveränderlich'); END;
+            CREATE TRIGGER IF NOT EXISTS seal_tombstones_no_delete BEFORE DELETE ON seal_tombstones
+              BEGIN SELECT RAISE(ABORT, 'Platzhalter gelöschter Fassungen sind unveränderlich'); END;
+            DROP TRIGGER IF EXISTS seals_no_delete;
+            CREATE TRIGGER seals_no_delete BEFORE DELETE ON seals
+              WHEN NOT EXISTS (SELECT 1 FROM seal_tombstones t WHERE t.seal_id=OLD.id AND t.hash=OLD.hash AND t.prev_hash=OLD.prev_hash)
+              BEGIN SELECT RAISE(ABORT, 'Versiegelte Fassungen sind unveränderlich'); END;
+            DROP TRIGGER IF EXISTS seal_logos_no_delete;
+            CREATE TRIGGER seal_logos_no_delete BEFORE DELETE ON seal_logos
+              WHEN NOT EXISTS (SELECT 1 FROM seal_tombstones t WHERE t.seal_id=OLD.seal_id)
+              BEGIN SELECT RAISE(ABORT, 'Versiegelte Fassungen sind unveränderlich'); END;
+            DROP TRIGGER IF EXISTS release_checks_no_delete;
+            CREATE TRIGGER release_checks_no_delete BEFORE DELETE ON release_checks
+              WHEN NOT EXISTS (SELECT 1 FROM seal_tombstones t WHERE t.release_id=OLD.release_id)
+              BEGIN SELECT RAISE(ABORT, 'Versiegelte Soll/Ist-Nachweise sind unveränderlich'); END;
             """);
     }
 
