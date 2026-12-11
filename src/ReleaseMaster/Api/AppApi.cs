@@ -219,6 +219,10 @@ public static class AppApi
             var current = tx.Read("SELECT app_id FROM release_apps WHERE release_id=$a", r => r.GetInt64(0), id).ToHashSet();
             var add = wanted.Except(current).ToList();
             var remove = current.Except(wanted).ToList();
+            // Ein Release zeigt nur Applikationen seines Kunden (schon verknüpfte bleiben, bis man sie entfernt).
+            var relCustomer = (tx.Scalar("SELECT customer FROM releases WHERE id=$a", id) as string ?? "").Trim();
+            if (relCustomer.Length > 0 && add.FirstOrDefault(a => !string.Equals(all[a].Customer.Trim(), relCustomer, StringComparison.OrdinalIgnoreCase)) is var bad && bad != 0)
+                return Results.BadRequest($"«{all[bad].Name}» gehört zu {(all[bad].Customer.Length > 0 ? all[bad].Customer : "keinem Kunden")}, das Release zu {relCustomer}.");
             foreach (var a in add) tx.Exec("INSERT INTO release_apps(release_id, app_id) VALUES($a,$b)", id, a);
             foreach (var a in remove) tx.Exec("DELETE FROM release_apps WHERE release_id=$a AND app_id=$b", id, a);
             // Die Applikationen gehören zur freigegebenen Fassung: wie bei einem Eintrag braucht die Änderung ein neues Go.

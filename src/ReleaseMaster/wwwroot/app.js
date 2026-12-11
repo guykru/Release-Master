@@ -154,6 +154,7 @@ const AREAS = [
     ['#/zeitleiste', 'Zeitleiste', () => '#/zeitleiste']] },
   { key: 'bibliothek', label: 'Bibliothek', icon: 'apps', href: () => '#/applikationen', also: ['#/import'], tabs: [
     ['kunden', 'Kunden', () => '#/kunden'],
+    ['uebersicht', 'Alles pro Kunde', () => '#/uebersicht'],
     ['applikationen', 'Applikationen', () => '#/applikationen'],
     ['listen', 'Listen', () => '#/listen'],
     ['heat', 'Heat', () => '#/heat'],
@@ -245,6 +246,7 @@ const routes = [
   [/^#\/bestaetigen\/(\d+)$/, 'cockpit', confirmPage],
   [/^#\/sollist\/(\d+)$/, 'sollist', verifyPage],
   [/^#\/kunden(?:\/(\d+))?$/, 'kunden', customersPage],
+  [/^#\/uebersicht(?:\/(.+))?$/, 'uebersicht', customerOverviewPage],
   [/^#\/applikationen$/, 'applikationen', () => appsPage()],
   [/^#\/applikationen\/import$/, 'applikationen', appImportPage],
   [/^#\/applikationen\/inventar$/, 'applikationen', inventoryPage],
@@ -976,7 +978,7 @@ async function entryPage(eid) {
     lockMsg,
     h('div', { class: 'two' },
       h('form', { class: 'stack', onsubmit: save },
-        h('div', { class: 'card stack' }, h('div', { class: 'grid2' }, field('Kategorie', inp.category), field('Ticketnummer (freiwillig)', heatPick(inp.reference))),
+        h('div', { class: 'card stack' }, h('div', { class: 'grid2' }, field('Kategorie', inp.category), field('Ticketnummer (freiwillig)', heatPick(inp.reference, e.releaseId))),
           field('Titel', inp.title), field('Beschreibung', inp.description), testBox()),
         editable ? h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Speichern' }), h('button', { type: 'button', class: 'btn', text: 'Eintrag entfernen', onclick: del })) : null),
       h('aside', { class: 'stack' },
@@ -1057,7 +1059,7 @@ async function entryPage(eid) {
         lf('Titel', inp.title, 'Kurz und verständlich, so erscheint er in den Release Notes.'),
         h('div', { class: 'f' }, h('span', { class: 'lbl', text: 'Art der Änderung' }), chipSelect(inp.category, CATS, 'Art der Änderung')),
         lf('Beschreibung für den Kunden', inp.description, 'Was ändert sich für den Kunden? Gilt für alle Zielgruppen, solange Sie unten nichts anderes eintragen.'),
-        h('div', { class: 'narrow' }, lf('Heat-Ticket', heatPick(inp.reference), 'Change oder Incident aus Heat: tippen zum Suchen oder aus der Liste wählen. Damit sind CAB-Status und Eintrag verbunden.', badge['Heat-Ticket'])),
+        h('div', { class: 'narrow' }, lf('Heat-Ticket', heatPick(inp.reference, e.releaseId), 'Change oder Incident aus Heat: tippen zum Suchen oder aus der Liste wählen. Damit sind CAB-Status und Eintrag verbunden.', badge['Heat-Ticket'])),
         cabBox()),
       step(2, 'Ist die Änderung sicher?', 'Diese Angaben braucht die zweite Person, um den Eintrag freizugeben.',
         editable && helperOn('fields') ? fieldsAssist(inp, eid) : null,
@@ -2790,7 +2792,7 @@ async function listDetail(id) {
 // Incidents und Problems (Nummer, Status, Betreff). Wählen setzt «4711» (Change), «INC 9001» (Incident) oder «PRB 2031» (Problem).
 let heatPickCache = null;
 const HEAT_PREFIX = { changes: '', incidents: 'INC ', problems: 'PRB ' }, HEAT_LABEL = { changes: 'CHG', incidents: 'INC', problems: 'PRB' };
-function heatPick(input) {
+function heatPick(input, releaseId) {
   input.setAttribute('autocomplete', 'off');
   input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
   let kind = 'all', items = [], active = -1;
@@ -2799,7 +2801,7 @@ function heatPick(input) {
   const panel = h('div', { class: 'heatpick-panel card', hidden: true }, tabs, list);
   const load = async () => {
     // Kurz zwischengespeichert: ein neuer Import ist nach spätestens 30 Sekunden in der Liste.
-    if (!heatPickCache || Date.now() - heatPickCache.at > 30000) heatPickCache = { at: Date.now(), p: Promise.all(['changes', 'incidents', 'problems'].map(k => api('/api/heat/' + k).then(x => (x.changes || []).map(c => ({
+    if (!heatPickCache || heatPickCache.rid !== (releaseId || 0) || Date.now() - heatPickCache.at > 30000) heatPickCache = { at: Date.now(), rid: releaseId || 0, p: Promise.all(['changes', 'incidents', 'problems'].map(k => api('/api/heat/' + k + (releaseId ? '?forRelease=' + Number(releaseId) : '')).then(x => (x.changes || []).map(c => ({
       kind: k, ref: HEAT_PREFIX[k] + c.number, number: c.number, status: c.status || '', subject: c.subject || '' }))).catch(() => [])))
       .then(([c, i, pr]) => c.concat(i, pr)) };
     return heatPickCache.p;
@@ -2842,10 +2844,12 @@ const HEAT_KINDS = {
   incidents: { label: 'Incidents', one: 'Incident', cat: 'Fehlerbehebung', ref: 'Heat-Ticket (als «INC …»)', hash: '#/heat/incidents' },
   problems: { label: 'Problems', one: 'Problem', cat: 'Fehlerbehebung', ref: 'Heat-Ticket (als «PRB …»)', hash: '#/heat/problems' },
 };
+/** Kommt man aus dem Cockpit eines Releases, zeigt die Heat-Liste nur Tickets des Kunden dieses Releases. */
+let heatFor = null, heatUnassigned = false;
 async function heatChangesPage(kindArg) {
   const kind = kindArg === 'incidents' || kindArg === 'problems' ? kindArg : 'changes';
   const K = HEAT_KINDS[kind];
-  const d = await api('/api/heat/' + kind);
+  const d = await api('/api/heat/' + kind + (heatFor ? '?forRelease=' + heatFor + (heatUnassigned ? '&unassigned=true' : '') : ''));
   await ensureAssistant();
   const openImport = () => { settingsSection = 'Heat-Anbindung'; heatTab = 'export'; location.hash = '#/einstellungen'; };
   const actions = can('Administrator') ? [h('button', { type: 'button', class: 'btn' + (d.changes.length ? '' : ' p'), text: 'Heat-Export importieren', onclick: openImport })] : [];
@@ -2873,7 +2877,9 @@ async function heatChangesPage(kindArg) {
   const author = can('Autor') && d.releases.length > 0;
 
   // Leiste für die Auswahl: Release und Kategorie wählen, dann alle gewählten anhängen.
-  const relSel = h('select', { 'aria-label': 'Release' }, ...d.releases.map(r => h('option', { value: r.id, text: r.name + (r.customer ? ' · ' + r.customer : '') })));
+  const scopeRel = heatFor ? d.releases.find(r => r.id === heatFor) : null;
+  if (heatFor && !scopeRel) heatFor = null;
+  const relSel = h('select', { 'aria-label': 'Release' }, ...d.releases.filter(r => !scopeRel || r.id === scopeRel.id).map(r => h('option', { value: r.id, text: r.name + (r.customer ? ' · ' + r.customer : '') })));
   const catSel = h('select', { 'aria-label': 'Kategorie' }, ...['Neu', 'Fehlerbehebung', 'Sicherheit', 'Breaking Change'].map(k => h('option', { value: k, text: k })));
   catSel.value = K.cat;
   const selInfo = h('strong');
@@ -2962,7 +2968,11 @@ async function heatChangesPage(kindArg) {
         localStorage.setItem(colsKey, JSON.stringify(cols)); drawHead(); draw(); } }), h('span', { text: k }))))) : null;
   const filter = h('select', { 'aria-label': 'Filter', onchange: (ev) => { st.filter = ev.target.value; draw(); } }, ...Object.keys(FILTERS).map(k => h('option', { value: k, text: k })));
   const stand = d.dataAt ? 'Stand ' + dt(d.dataAt) + ' · ' + (d.source === 'Heat' ? 'Abgleich über API' : 'aus Export') : 'Noch kein erfolgreicher Abgleich';
-  setPage(head('Bibliothek', 'Heat', sub, ...actions), tabs,
+  const scopeNote = scopeRel ? h('div', { class: 'msg info', role: 'status' },
+    h('span', { text: 'Nur Tickets von ' + (scopeRel.customer || 'allen Kunden') + ' für das Release «' + scopeRel.name + '».' + (d.hiddenOther ? ' ' + d.hiddenOther + ' von anderen Kunden ausgeblendet.' : '') + (d.hiddenUnknown && !heatUnassigned ? ' ' + d.hiddenUnknown + ' ohne erkennbaren Kunden ausgeblendet. ' : ' ') }),
+    d.hiddenUnknown && !heatUnassigned ? h('button', { type: 'button', class: 'btn s', text: 'Auch ohne Kunde zeigen', onclick: () => { heatUnassigned = true; route(); } }) : null, ' ',
+    h('button', { type: 'button', class: 'btn s', text: 'Alle Kunden zeigen', onclick: () => { heatFor = null; heatUnassigned = false; route(); } })) : null;
+  setPage(head('Bibliothek', 'Heat', sub, ...actions), tabs, scopeNote,
     h('section', { class: 'card stack' },
       h('div', { class: 'row' }, h('input', { type: 'search', placeholder: 'Nummer, Kurzname, Heat-Titel, Release oder Spalte', 'aria-label': K.label + ' durchsuchen', oninput: debounce((ev) => { st.q = ev.target.value; draw(); }) }),
         filter, chooser, h('span', { class: 'grow' }), h('span', { class: 'muted', text: stand })),
@@ -2980,7 +2990,7 @@ function releaseAppsCard(rid) {
     const ids = new Set(linked.map(a => a.id));
     const save = async (next) => { try { await api('/api/releases/' + rid + '/apps', 'PUT', { appIds: [...next] }); card.replaceWith(releaseAppsCard(rid)); } catch (e) { fail(e); } };
     const rel = currentReleaseInfo;
-    const options = all.filter(a => !ids.has(a.id) && a.status === 'Aktiv').sort((a, b) => (b.customer === (rel && rel.customer)) - (a.customer === (rel && rel.customer)) || a.name.localeCompare(b.name, 'de'));
+    const options = all.filter(a => !ids.has(a.id) && a.status === 'Aktiv' && (!rel || !rel.customer || (a.customer || '').trim().toLowerCase() === rel.customer.trim().toLowerCase())).sort((a, b) => (b.customer === (rel && rel.customer)) - (a.customer === (rel && rel.customer)) || a.name.localeCompare(b.name, 'de'));
     const list = h('datalist', { id: 'relapps-' + rid }, ...options.map(a => h('option', { value: a.name + (a.customer ? ' · ' + a.customer : '') })));
     const add = h('input', { type: 'search', list: 'relapps-' + rid, placeholder: 'Applikation suchen …', 'aria-label': 'Applikation hinzufügen', hidden: true });
     const pick = () => { const o = options.find(a => a.name + (a.customer ? ' · ' + a.customer : '') === add.value); if (o) save(new Set([...ids, o.id])); };
@@ -3044,7 +3054,7 @@ function heatCard(rid, kind, todos) {
     const nOk = rows.filter(x => isCh ? x.approved || noCab(x) : /gelöst|geschlossen|resolved|closed/i.test(x.status)).length;
     const pct = rows.length ? Math.round(100 * rows.filter(x => isCh ? x.approved : /gelöst|geschlossen|resolved|closed/i.test(x.status)).length / rows.length) : 0;
     card.replaceChildren(h('div', { class: 'fchead' }, h('h2', { class: 'grow mt0', text: label }), h('span', { class: 'cnt', text: String(rows.length) }),
-        can('Autor') ? h('a', { class: 'btn s', href: HEAT_KINDS[kind].hash, text: '+ Aus Heat' }) : null),
+        can('Autor') ? h('a', { class: 'btn s', href: HEAT_KINDS[kind].hash, text: '+ Aus Heat', onclick: () => { heatFor = Number(rid); heatUnassigned = false; } }) : null),
       rows.length && !simple() ? h('div', { class: 'fsum' }, h('span', { class: 'fbar' }, h('span', { style: 'width:' + pct + '%' })),
         isCh ? rows.filter(x => x.approved).length + ' von ' + rows.length + ' vom CAB genehmigt'
           + (rows.some(x => !x.approved && noCab(x)) ? ', ' + rows.filter(x => !x.approved && noCab(x)).length + ' als Ausnahme ohne CAB' : '')
@@ -4764,6 +4774,118 @@ async function verifyPage(rid) {
       h('ul', { class: 'plain' }, ...v.sealedChecks.map(c => h('li', null, h('strong', { text: dt(c.ts) + ' · ' + c.user }), h('div', { class: 'muted', text: c.summary + ' · Prüfwert ' + c.hash.slice(0, 16) + '…' }))))) : null);
 }
 
+// Alles pro Kunde: Applikationen, Changes, Incidents und Problems (A Kundenseite, B Gruppieren, C Kunden-Cockpit)
+const OV_TYPES = ['Alle', 'App', 'Change', 'Incident', 'Problem'];
+const OV_PLURAL = { App: 'Apps', Change: 'Changes', Incident: 'Incidents', Problem: 'Problems' };
+const OV_NONE = 'Ohne Kunde';
+const OV_MAX = 300;
+let ovState = { view: 'A', cust: '', type: 'Alle', onlyOpen: false, group: 'Kunde', closed: {} };
+
+const ovDate = (iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? iso.split('-').reverse().join('.') : '';
+const ovTag = (type) => h('span', { class: 'ovty ' + type.toLowerCase(), text: type });
+const ovRow = (i, showCust) => h('li', { class: 'ovrow' },
+  h('span', { class: 'ovnr', text: i.nr || '' }), ovTag(i.type),
+  i.type === 'App' && i.id ? h('a', { class: 'ovtitle', href: '#/applikationen/' + i.id, text: i.title }) : h('span', { class: 'ovtitle', title: i.original || '', text: i.title || '–' }),
+  h('span', { class: 'muted ovsub', text: showCust ? i.customer : ovDate(i.date) }),
+  pill(i.status || '–', i.open ? 'tgt' : ''));
+const ovList = (list, showCust) => h('ul', { class: 'ovlist' }, ...list.slice(0, OV_MAX).map(i => ovRow(i, showCust)),
+  list.length > OV_MAX ? h('li', { class: 'muted ovmore', text: 'Die ersten ' + OV_MAX + ' von ' + list.length + ' angezeigt. Mit den Filtern eingrenzen.' }) : null);
+
+function ovDownload(list) {
+  const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const rows = [['Kunde', 'Art', 'Nummer', 'Titel', 'Heat-Titel', 'Status', 'Datum', 'Offen']].concat(list.map(i =>
+    [i.customer, i.type, i.nr, i.title, i.original, i.status, i.date, i.open ? 'ja' : 'nein']));
+  const blob = new Blob(['﻿' + rows.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: 'kunden-uebersicht.csv' });
+  document.body.append(a); a.click(); a.remove();
+}
+
+async function customerOverviewPage(custArg) {
+  const d = await api('/api/customer-view');
+  if (custArg) { ovState.cust = decodeURIComponent(custArg); ovState.view = 'A'; }
+  const items = d.items.map(i => ({ ...i, customer: i.customer || OV_NONE }));
+  const nOpen = (n, type) => items.filter(i => i.customer === n && i.open && (!type || i.type === type)).length;
+  const names = [...new Set([...d.customers, ...items.map(i => i.customer)])];
+  names.sort((a, b) => nOpen(b, '') - nOpen(a, '') || a.localeCompare(b, 'de'));
+  if (!names.includes(ovState.cust)) ovState.cust = names[0] || '';
+  const body = h('div', { class: 'stack' });
+  const again = () => draw();
+  const chips = (list, cur, onPick, label) => h('div', { class: 'chips', role: 'group', 'aria-label': label }, ...list.map(([k, t]) =>
+    h('button', { type: 'button', class: 'chip' + (cur === k ? ' on' : ''), 'aria-pressed': String(cur === k), text: t, onclick: () => { onPick(k); again(); } })));
+  const typeChips = () => chips(OV_TYPES.map(t => [t, t === 'Alle' ? 'Alle' : OV_PLURAL[t]]), ovState.type, k => { ovState.type = k; }, 'Art');
+  const openChip = () => h('button', { type: 'button', class: 'chip' + (ovState.onlyOpen ? ' on' : ''), 'aria-pressed': String(ovState.onlyOpen), text: 'Nur offene',
+    onclick: () => { ovState.onlyOpen = !ovState.onlyOpen; again(); } });
+  const filtered = (list) => list.filter(i => (ovState.type === 'Alle' || i.type === ovState.type) && (!ovState.onlyOpen || i.open));
+
+  const viewA = () => {
+    const mine = items.filter(i => i.customer === ovState.cust);
+    const list = filtered(mine).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const byMonth = new Map();
+    for (const i of list) { const k = i.date ? i.date.slice(0, 7) : ''; if (!byMonth.has(k)) byMonth.set(k, []); byMonth.get(k).push(i); }
+    const monthName = (k) => k ? new Date(k + '-01T00:00:00').toLocaleDateString('de-CH', { month: 'long', year: 'numeric' }) : 'Ohne Datum';
+    const nav = h('ul', { class: 'custlist' }, ...names.map(n => h('li', null, h('button', { type: 'button', class: 'custrow' + (n === ovState.cust ? ' on' : ''), 'aria-current': n === ovState.cust ? 'true' : null,
+      onclick: () => { ovState.cust = n; again(); } }, h('strong', { text: n }), h('span', { class: 'muted', text: nOpen(n, '') + ' offen' })))));
+    const kpis = h('div', { class: 'ovkpis' }, ...['App', 'Change', 'Incident', 'Problem'].map(t => h('div', { class: 'ovkpi' },
+      h('b', { text: String(nOpen(ovState.cust, t)) }), h('span', { text: ({ App: 'Apps mit offenem Update', Change: 'Changes offen', Incident: 'Incidents aktiv', Problem: 'Problems offen' })[t] }))));
+    return h('div', { class: 'ovgrid' }, h('section', { class: 'card' }, h('h2', { class: 'mt0', text: 'Kunden' }), nav),
+      h('div', { class: 'stack' },
+        h('div', { class: 'row' }, h('h2', { class: 'mt0 grow', text: ovState.cust || 'Kein Kunde' }),
+          h('button', { type: 'button', class: 'btn s', text: 'Als CSV (Excel)', onclick: () => ovDownload(list) }),
+          ovState.cust !== OV_NONE ? h('a', { class: 'btn s', href: '#/kunden', text: 'Kundenkarte' }) : null),
+        kpis, h('div', { class: 'row' }, typeChips(), h('span', { class: 'grow' }), openChip()),
+        list.length ? [...byMonth].map(([k, l]) => h('section', { class: 'card ovmonth' }, h('h3', { class: 'mt0' }, monthName(k) + ' ', h('span', { class: 'cnt', text: String(l.length) })), ovList(l, false)))
+          : h('p', { class: 'muted', text: 'Nichts gefunden. Filter lockern oder Heat-Export importieren.' })));
+  };
+
+  const viewB = () => {
+    const list = filtered(items);
+    const key = (i) => ovState.group === 'Kunde' ? i.customer : ovState.group === 'Art' ? OV_PLURAL[i.type] : (i.status || '–');
+    const groups = new Map();
+    for (const i of list) { const k = key(i); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); }
+    const ordered = [...groups].sort((a, b) => a[0].localeCompare(b[0], 'de'));
+    return h('div', { class: 'stack' },
+      h('div', { class: 'row' }, h('span', { class: 'ovlbl', text: 'Zeigen' }), typeChips(), h('span', { class: 'grow' }),
+        h('span', { class: 'ovlbl', text: 'Gruppieren nach' }), chips([['Kunde', 'Kunde'], ['Art', 'Art'], ['Status', 'Status']], ovState.group, k => { ovState.group = k; }, 'Gruppieren'), openChip(),
+        h('button', { type: 'button', class: 'btn s', text: 'Als CSV (Excel)', onclick: () => ovDownload(list) })),
+      ordered.length ? h('section', { class: 'card ovgroups' }, ...ordered.map(([k, l]) => {
+        const closed = !!ovState.closed[k];
+        return h('div', null,
+          h('button', { type: 'button', class: 'ovgh', 'aria-expanded': String(!closed), onclick: () => { ovState.closed[k] = !closed; again(); } },
+            h('span', { text: closed ? '▸' : '▾' }), h('strong', { text: k }), h('span', { class: 'cnt', text: String(l.length) }), h('span', { class: 'grow' }),
+            h('span', { class: 'muted', text: l.filter(i => i.open).length + ' offen' })),
+          closed ? null : ovList(l, ovState.group !== 'Kunde'));
+      })) : h('p', { class: 'muted', text: 'Nichts gefunden.' }));
+  };
+
+  const viewC = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const cards = names.map(n => {
+      const c = (t) => nOpen(n, t);
+      const level = c('Incident') > 0 ? 0 : (c('Change') + c('App') + c('Problem') > 0 ? 1 : 2);
+      const next = d.releases.find(r => r.customer.toLowerCase() === n.toLowerCase() && r.planned >= today);
+      const todo = items.filter(i => i.customer === n && i.open).sort((a, b) => ['Incident', 'Change', 'App', 'Problem'].indexOf(a.type) - ['Incident', 'Change', 'App', 'Problem'].indexOf(b.type)).slice(0, 3);
+      return { n, level, next, todo, c };
+    }).sort((a, b) => a.level - b.level || a.n.localeCompare(b.n, 'de'));
+    return h('div', { class: 'stack' },
+      h('p', { class: 'muted mt0', text: 'Nach Dringlichkeit sortiert: aktive Incidents zuerst, dann offene Changes, Updates und Problems.' }),
+      h('div', { class: 'ovcards' }, ...cards.map(({ n, level, next, todo, c }) => h('section', { class: 'card stack' },
+        h('div', { class: 'row' }, h('h3', { class: 'mt0 grow', text: n }), pill(['Dringend', 'Beobachten', 'Ruhig'][level], ['bad', 'warn', 'ok'][level])),
+        h('div', { class: 'muted', text: next ? 'Nächstes Release: ' + next.name + ' am ' + ovDate(next.planned) : 'Kein Release geplant' }),
+        h('div', { class: 'ovkpis small' }, ...[['App', 'Apps'], ['Change', 'Changes'], ['Incident', 'Incid.'], ['Problem', 'Probl.']].map(([t, l]) =>
+          h('div', { class: 'ovkpi' }, h('b', { text: String(c(t)) }), h('span', { text: l })))),
+        todo.length ? h('ul', { class: 'plain' }, ...todo.map(i => h('li', null, ovTag(i.type), ' ' + (i.nr ? i.nr + ': ' : '') + i.title))) : h('p', { class: 'muted', text: 'Nichts offen.' }),
+        h('div', null, h('button', { type: 'button', class: 'btn s', text: 'Alles zu ' + n + ' öffnen', onclick: () => { ovState.cust = n; ovState.view = 'A'; again(); } }))))));
+  };
+
+  const draw = () => {
+    const tabs = h('nav', { class: 'tabs', 'aria-label': 'Ansicht' }, ...[['A', 'Kundenseite'], ['B', 'Gruppieren'], ['C', 'Kunden-Cockpit']].map(([k, t]) =>
+      h('button', { type: 'button', class: ovState.view === k ? 'on' : '', 'aria-pressed': String(ovState.view === k), text: t, onclick: () => { ovState.view = k; draw(); } })));
+    body.replaceChildren(tabs, ovState.view === 'B' ? viewB() : ovState.view === 'C' ? viewC() : viewA());
+  };
+  setPage(head('Bibliothek', 'Alles pro Kunde', 'Applikationen, Changes, Incidents und Problems nach Kunde sortiert. Der Kunde eines Heat-Tickets kommt aus der Spalte Organization des Exports; ohne diese Angabe landet es unter «' + OV_NONE + '».'), body);
+  draw();
+}
+
 // Kundenkartei
 const WEEKDAYS = ['', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const NTHS = [['', 'kein Rhythmus'], ['1', '1.'], ['2', '2.'], ['3', '3.'], ['4', '4.'], ['5', 'letzten']];
@@ -4778,6 +4900,7 @@ async function customersPage(id) {
     h('input', { name: 'name', placeholder: 'Neuer Kunde', 'aria-label': 'Name des neuen Kunden', required: true, class: 'grow' }), h('button', { class: 'btn s', text: 'Anlegen' })) : null;
   const detail = sel ? await customerDetail(sel) : h('div', { class: 'card' }, note('Noch keine Kunden. Kunden entstehen auch von selbst, sobald ein Release oder eine Applikation einen Kunden nennt.', 'info'));
   setPage(head('Bibliothek', 'Kundenkartei', 'Alles zu einem Kunden auf einer Karte: Kontakte, Freeze-Fenster, Rhythmus, feste Applikationen, Heat-Zuordnung, Logo und Prüfer-Zugang.',
+      h('a', { class: 'btn', href: '#/uebersicht', text: 'Alles pro Kunde' }),
       can('Autor') ? h('button', { type: 'button', class: 'btn', text: 'Importieren …', onclick: importCustomersDialog }) : null),
     h('div', { class: 'custgrid' }, h('aside', { class: 'card stack' }, nav, add), detail));
 }

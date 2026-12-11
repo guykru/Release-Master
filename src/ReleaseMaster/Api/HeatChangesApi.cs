@@ -39,6 +39,33 @@ public static class HeatChangesApi
         catch (JsonException) { return []; }
     }
 
+    /// <summary>Gespeichertes Ticket für die Kundensicht (Anzeigename, Betreff aus Heat, alle Spalten des Exports).</summary>
+    internal sealed record Ticket(string Kind, string Number, string Status, string Title, string Original, string FetchedAt, Dictionary<string, string> Extra);
+
+    /// <summary>Alle gespeicherten Tickets einer Art: changes, incidents oder problems.</summary>
+    internal static List<Ticket> Tickets(Db db, string kind)
+    {
+        var k = kind switch { "incidents" => IncidentKind, "problems" => ProblemKind, _ => ChangeKind };
+        return Rows(db, k).Select(r => new Ticket(k.Path, r.Number, r.Status, r.Display, r.Subject, r.FetchedAt, r.Extra)).ToList();
+    }
+
+    /// <summary>Welche Tickets zum Kunden des Release passen. Fremde Tickets fallen weg; solche ohne erkennbaren Kunden nur mit <paramref name="withUnknown"/>.</summary>
+    private static (List<Row> Rows, int Other, int Unknown) ForCustomer(Db db, ReleaseRow rel, List<Row> rows, bool withUnknown)
+    {
+        if (rel.Customer.Trim().Length == 0) return (rows, 0, 0);
+        var cards = Customers.All(db);
+        var card = Customers.Find(db, rel.Customer);
+        var apps = Apps.All(db);
+        var keep = new List<Row>(); int other = 0, unknown = 0;
+        foreach (var r in rows)
+        {
+            var fit = CustomerView.Fit(rel.Customer, card, CustomerView.CustomerOf(cards, apps, r.Extra, r.Subject));
+            if (fit == CustomerFit.Match || fit == CustomerFit.Unknown && withUnknown) keep.Add(r);
+            else if (fit == CustomerFit.Other) other++; else unknown++;
+        }
+        return (keep, other, unknown);
+    }
+
     private static List<Row> Rows(Db db, Kind k) =>
         db.Query(k == ChangeKind ? "SELECT number, status, subject, source, fetched_at, extra, short_title, short_by, short_at FROM heat_changes"
                 : $"SELECT number, status, subject, 'Export', fetched_at, extra, short_title, short_by, short_at FROM {HeatNames.Table(k.Path)}",
@@ -81,6 +108,9 @@ public static class HeatChangesApi
         if (category is not null && !Limits.Categories.Contains(category)) return Failed(400, "Unbekannte Kategorie");
         var rows = Rows(db, k).Where(c => numbers.Contains(c.Number)).ToDictionary(c => c.Number);
         if (numbers.Length == 1 && rows.Count == 0) return Failed(404, $"{k.Label} {numbers[0]} ist nicht gespeichert. Zuerst den Heat-Export importieren.");
+            var relRow = ReleaseApi.Get(db, rid);
+            var relCard = relRow is null ? null : Customers.Find(db, relRow.Customer);
+            var cards = Customers.All(db); var apps = Apps.All(db);
         return db.Write(tx =>
         {
             var rel = tx.Read("SELECT archived_at FROM releases WHERE id=$a", r => r.GetString(0).Length > 0, rid);
@@ -94,6 +124,9 @@ public static class HeatChangesApi
             {
                 if (!rows.TryGetValue(n, out var c)) { skipped.Add((n, $"{k.Label} {n} ist nicht gespeichert.")); continue; }
                 if (existing.TryGetValue(n, out var title)) { skipped.Add((n, $"{k.Label} {n} steht in diesem Release schon im Eintrag «{title}».")); continue; }
+                // Ein Release zeigt nur Tickets seines Kunden: ein Ticket eines anderen Kunden lässt sich nicht anhängen.
+                if (relRow is not null && CustomerView.Fit(relRow.Customer, relCard, CustomerView.CustomerOf(cards, apps, c.Extra, c.Subject)) == CustomerFit.Other)
+                { skipped.Add((n, $"{k.Label} {n} gehört zu einem anderen Kunden als das Release ({relRow.Customer}).")); continue; }
                 // Titel ist der Kurzname (bestätigt oder Vorschlag der Regel); der Betreff aus Heat bleibt beim Ticket gespeichert.
                 var entry = new EntryIn(category ?? k.DefaultCategory, Cut(c.Display.Length > 0 ? c.Display : $"{k.Label} {c.Number}", Limits.Title),
                     Cut(Pick(c.Extra, DescriptionCols), Limits.Text), "", k.RefPrefix + c.Number, Owner: Cut(Pick(c.Extra, OwnerCols), Limits.Reference))
@@ -125,12 +158,16 @@ public static class HeatChangesApi
     {
         // Mit release=ID nur die Tickets dieses Releases und ohne die Spalten des Exports: so lädt das Cockpit
         // wenige Zeilen statt der ganzen Tabelle.
-        app.MapGet($"/api/heat/{k.Path}", (long? release, Db db) =>
+        app.MapGet($"/api/heat/{k.Path}", (long? release, long? forRelease, bool? unassigned, Db db) =>
         {
             var state = HeatState.Load(db);
             var uses = Uses(db, k);
             var rows = Rows(db, k);
             var total = rows.Count;
+            // Mit forRelease=ID nur Tickets des Kunden dieses Releases; Tickets ohne erkennbaren Kunden nur mit unassigned=true.
+            int hiddenOther = 0, hiddenUnknown = 0;
+            if (forRelease is { } fr && ReleaseApi.Get(db, fr) is { } frel)
+                (rows, hiddenOther, hiddenUnknown) = ForCustomer(db, frel, rows, unassigned == true);
             if (release is { } only)
                 rows = rows.Where(r => uses[r.Number].Any(x => x.ReleaseId == only)).Select(r => r with { Extra = new Dictionary<string, string>() }).ToList();
             var columns = rows.SelectMany(r => r.Extra.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -142,7 +179,7 @@ public static class HeatChangesApi
                 kind = k.Path, active = state.Active, total,
                 dataAt = isChange ? state.DataAt?.ToString("o") : rows.Select(r => r.FetchedAt).Max(),
                 source = isChange ? state.Source : "Export", approvedStatuses = isChange ? state.Approved : Array.Empty<string>(),
-                columns, releases,
+                columns, releases, hiddenOther, hiddenUnknown,
                 // subject ist der angezeigte Name (Kurzname oder Vorschlag der Regel), original der Betreff aus Heat.
                 changes = rows.OrderByDescending(r => long.TryParse(r.Number, out var n) ? n : 0).Select(r => new
                 {

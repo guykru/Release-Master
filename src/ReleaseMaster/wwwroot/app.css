@@ -542,3 +542,27 @@ ul.checks{list-style:none;margin:0;padding:0;font-size:13px}ul.checks li.ok{colo
 .wiz-opt input{margin-top:3px;width:18px;height:18px;flex:0 0 auto}
 .login pre.mono{margin:0;padding:12px 14px;background:#0F1B2D;color:#E6EBF2;border-radius:10px;white-space:pre-wrap;word-break:break-all}
 .code-big{font:700 32px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.12em;padding:14px 18px;background:#F3F5F8;border:1px solid #DDE2EA;border-radius:12px;align-self:flex-start;user-select:all}
+
+/* Alles pro Kunde */
+.ovgrid{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:start}
+@media(max-width:900px){.ovgrid{grid-template-columns:1fr}}
+.ovkpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.ovkpi{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.ovkpi b{display:block;font-size:26px;font-family:'Space Grotesk',Inter,sans-serif}.ovkpi span{font-size:12.5px;color:var(--muted)}
+.ovkpis.small .ovkpi{padding:8px;text-align:center}.ovkpis.small b{font-size:20px}
+.ovlist{list-style:none;margin:0;padding:0}
+.ovrow{display:grid;grid-template-columns:84px 84px minmax(0,1fr) 130px auto;gap:10px;align-items:center;padding:10px 4px;border-top:1px solid #EEF1F5;font-size:14px}
+@media(max-width:900px){.ovrow{grid-template-columns:64px 78px minmax(0,1fr) auto}.ovrow .ovsub{display:none}}
+.ovnr{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;color:var(--muted)}
+.ovtitle{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovty{display:inline-flex;align-items:center;justify-content:center;height:22px;border-radius:6px;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;background:#E8EEFC;color:#1E3A8A}
+.ovty.change{background:#E6F4EA;color:#14532D}.ovty.incident{background:#FDECEC;color:#B42318}.ovty.problem{background:#FFF4E5;color:#8A4B00}
+.ovmonth h3{display:flex;gap:8px;align-items:center}
+.ovgroups{padding:0;overflow:hidden}.ovgroups .ovlist{padding:0 16px}
+.ovgh{display:flex;width:100%;align-items:center;gap:10px;padding:12px 16px;border:0;border-top:1px solid var(--line);background:#F3F5F8;font:inherit;font-size:14px;cursor:pointer;text-align:left;min-height:44px}
+.ovgroups>div:first-child .ovgh{border-top:0}
+.ovlbl{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.ovcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
+.ovmore{padding:10px 4px}
+.custrow{border:0;background:transparent;font:inherit;text-align:left;cursor:pointer;width:100%}
+.pill.bad{background:#FDECEC;color:#B42318}.pill.warn{background:#FFF4E5;color:#8A4B00}.pill.ok{background:#E6F4EA;color:#14532D}
