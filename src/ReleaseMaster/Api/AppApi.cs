@@ -228,6 +228,40 @@ public static class AppApi
                     add.Select(a => "+ " + all[a].Name).Concat(remove.Select(a => "− " + (all.TryGetValue(a, out var x) ? x.Name : "#" + a)))));
             return Results.Ok();
         })).RequireAuthorization(Roles.Author);
+
+        // Mehrere Applikationen aus der Liste zu einem Release hinzufügen (ohne die übrigen Verknüpfungen anzufassen).
+        // Archivierte Releases blockt der ArchiveGuard; ein freigegebenes Release wird wieder geöffnet.
+        app.MapPost("/api/releases/{id:long}/apps/add", (long id, AppLinksIn input, ClaimsPrincipal u, Db db) => db.Write(tx =>
+        {
+            var rel = tx.Read("SELECT name, customer, planned FROM releases WHERE id=$a", r => (Name: r.GetString(0), Customer: r.GetString(1).Trim(), Planned: r.GetString(2)), id).FirstOrDefault();
+            if (rel.Name is null) return Results.NotFound();
+            var wanted = (input.AppIds ?? []).Distinct().ToList();
+            if (wanted.Count == 0) return Results.BadRequest("Keine Applikation gewählt.");
+            var all = Apps.All(tx).ToDictionary(a => a.Id);
+            if (wanted.Any(w => !all.ContainsKey(w))) return Results.BadRequest("Unbekannte Applikation");
+            var holdDay = rel.Planned.Length > 0 ? rel.Planned : DateTime.Now.ToString("yyyy-MM-dd");
+            var holds = tx.Read("SELECT id, hold_until FROM applications WHERE hold_until<>''", r => (r.GetInt64(0), r.GetString(1))).ToDictionary(x => x.Item1, x => x.Item2);
+            var current = tx.Read("SELECT app_id FROM release_apps WHERE release_id=$a", r => r.GetInt64(0), id).ToHashSet();
+            var added = new List<string>(); var skipped = new List<object>();
+            foreach (var w in wanted)
+            {
+                var a = all[w];
+                string? why = null;
+                if (current.Contains(w)) why = "schon im Release";
+                else if (a.F.GetValueOrDefault("status", "Aktiv") != "Aktiv") why = "ausser Betrieb";
+                else if (rel.Customer.Length > 0 && !string.Equals(a.Customer.Trim(), rel.Customer, StringComparison.OrdinalIgnoreCase)) why = "gehört zu " + (a.Customer.Length > 0 ? a.Customer : "keinem Kunden");
+                else if (holds.TryGetValue(w, out var h) && string.CompareOrdinal(h, holdDay) >= 0) why = "gesperrt bis " + h;
+                if (why is not null) { skipped.Add(new { name = a.Name, reason = why }); continue; }
+                tx.Exec("INSERT INTO release_apps(release_id, app_id) VALUES($a,$b)", id, w);
+                added.Add(a.Name);
+            }
+            if (added.Count > 0)
+            {
+                EntryApi.Reopen(tx, id, u.Login());
+                tx.Audit(u.Login(), "Applikationen verknüpft", $"Release #{id} {rel.Name}: " + string.Join("; ", added.Select(n => "+ " + n)));
+            }
+            return Results.Ok(new { added = added.Count, skipped });
+        })).RequireAuthorization(Roles.Author);
     }
 
     /// <summary>Kunden aus Releases und Applikationen, für die Auswahl «Kunde für Zeilen ohne Kunden-Spalte».</summary>
