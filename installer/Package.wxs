@@ -1,4 +1,4 @@
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <!-- UpgradeCode nie ändern, sonst erkennt Windows Updates nicht mehr als dasselbe Produkt. -->
   <Package Name="Release Master" Manufacturer="$(var.Manufacturer)" Version="$(var.Version)"
            UpgradeCode="7b0f1d54-6a3e-4c1f-9d2a-5e8c4b7a9f10" Scope="perMachine" Language="1031">
@@ -37,6 +37,27 @@
     <!-- Ändern heisst neu installieren mit Angaben; die Schaltfläche «Ändern» wäre irreführend. -->
     <Property Id="ARPNOMODIFY" Value="1" />
 
+    <!-- Verknüpfung «Release Master» (Startmenü und Desktop): öffnet die Oberfläche im Standardbrowser, wie die Mac-App.
+         Einzelplatz: http://localhost:5080; Server: die eingegebene Adresse. Bei einem Update ohne Angaben bleibt es bei localhost. -->
+    <Property Id="SHORTCUT_URL" Value="http://localhost:5080" />
+    <SetProperty Id="SHORTCUT_URL" Value="https://localhost" Before="InstallInitialize" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND NOT HOSTNAME AND NOT PORT" />
+    <SetProperty Id="SHORTCUT_URL" Value="https://localhost:[PORT]" Before="InstallInitialize" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND NOT HOSTNAME AND PORT" />
+    <SetProperty Id="SHORTCUT_URL" Value="https://[HOSTNAME]" Before="InstallInitialize" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND HOSTNAME AND NOT PORT" />
+    <SetProperty Id="SHORTCUT_URL" Value="https://[HOSTNAME]:[PORT]" Before="InstallInitialize" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND HOSTNAME AND PORT" />
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="3c1e9a52-8d47-4b6e-a0f3-6d2b7e91c845">
+        <util:InternetShortcut Id="StartMenuLink" Name="Release Master" Target="[SHORTCUT_URL]" IconFile="[INSTALLFOLDER]ReleaseMaster.ico" IconIndex="0" />
+        <RegistryValue Root="HKLM" Key="Software\Release Master" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="9a4d6f10-2b7c-4e83-8c15-f0e3a7d2b946">
+        <util:InternetShortcut Id="DesktopLink" Name="Release Master" Target="[SHORTCUT_URL]" IconFile="[INSTALLFOLDER]ReleaseMaster.ico" IconIndex="0" />
+        <RegistryValue Root="HKLM" Key="Software\Release Master" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Release Master">
         <Component Id="ServiceComponent">
@@ -51,6 +72,9 @@
                           Description="Installiert geprüfte Updates von Release Master. Startet nur bei Bedarf."
                           Type="ownProcess" Start="demand" ErrorControl="normal" Arguments="updater" />
           <ServiceControl Id="UpdaterControl" Name="ReleaseMasterUpdate" Stop="both" Remove="uninstall" Wait="yes" />
+        </Component>
+        <Component Id="LinkIconComponent">
+          <File Id="LinkIcon" Source="$(sys.SOURCEFILEDIR)icons\ReleaseMaster.ico" KeyPath="yes" />
         </Component>
       </Directory>
     </StandardDirectory>
@@ -87,6 +111,9 @@
 
     <Feature Id="Main" Title="Release Master">
       <ComponentRef Id="ServiceComponent" />
+      <ComponentRef Id="LinkIconComponent" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
       <ComponentGroupRef Id="AppFiles" />
     </Feature>
 
