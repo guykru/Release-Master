@@ -85,6 +85,17 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Suche_unter_Linux_zeigt_Version_ohne_Absturz_und_ohne_Update()
+    {
+        Publish("0.1.150", "ReleaseMaster-0.1.150.msi");
+        var s = await Service(os: "linux").CheckAsync(default);
+        Assert.Equal("0.1.150", s.Latest!.Version);
+        Assert.False(s.Available);
+        Assert.Null(s.Latest.AssetName);
+        Assert.Contains("verfügbar", s.Message);
+    }
+
+    [Fact]
     public async Task Suche_ohne_passende_Datei_meldet_das()
     {
         Publish("0.1.150", "ReleaseMaster-0.1.150-osx-arm64.pkg");
