@@ -23,6 +23,9 @@ services:
       # Database__User: relmaster
       # Database__Password_FILE: /run/secrets/db_password
       TZ: Europe/Zurich
+      # Update-Knopf in der App (Einstellungen > Updates): Adresse und Token des Helfers «updater» unten.
+      # Update__WatchtowerUrl: http://172.30.0.30:8080
+      # Update__WatchtowerToken: ein-langes-zufaelliges-Passwort
     # secrets: [oidc_client_secret, db_password]
     volumes:
       - rm-data:/data
@@ -34,6 +37,9 @@ services:
     tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    # Nur dieses Image darf der Helfer erneuern.
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
 
   proxy:
     image: caddy:2
@@ -47,6 +53,22 @@ services:
     networks:
       intern:
         ipv4_address: 172.30.0.10
+
+  # Optional: Helfer für den Update-Knopf in der App. Er hat den Docker-Zugriff, nicht Release Master.
+  # Nur auf Anfrage aus der App (kein Zeitplan), nur Container mit dem Label oben, nicht von aussen erreichbar.
+  # Zum Einschalten die Zeilen einkommentieren (und Update__Watchtower… oben). Bei privatem GHCR zusätzlich
+  # /root/.docker/config.json (Ergebnis von «docker login ghcr.io») als Volume einhängen.
+  # updater:
+  #   image: nickfedor/watchtower:latest
+  #   restart: unless-stopped
+  #   command: --http-api-update --label-enable --cleanup
+  #   environment:
+  #     WATCHTOWER_HTTP_API_TOKEN: ein-langes-zufaelliges-Passwort
+  #   volumes:
+  #     - /var/run/docker.sock:/var/run/docker.sock
+  #   networks:
+  #     intern:
+  #       ipv4_address: 172.30.0.30
 
 volumes:
   rm-data:

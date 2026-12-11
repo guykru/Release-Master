@@ -168,13 +168,21 @@ ports:
 
 ## Updates
 
-Im Container gibt es kein Update aus der App: Der Hinweis «Version … ist verfügbar» erscheint weiterhin, installiert
+Im Container ersetzt sich die App nicht selbst: Der Hinweis «Version … ist verfügbar» erscheint weiterhin, installiert
 wird aber durch ein neues Image. Damit die Suche das private Repository sieht, unter Einstellungen › Updates einen
 Lese-Token eintragen (siehe [UPDATES.md](UPDATES.md#privates-repository)); das ist ein anderer Token als der für GHCR.
 
 ```sh
 docker compose pull && docker compose up -d
 ```
+
+### Update-Knopf (optional, Watchtower)
+
+Mit dem Helfer `updater` aus `deploy/docker/docker-compose.yml` zeigt Einstellungen › Updates «Container jetzt aktualisieren».
+Release Master legt zuerst eine Sicherung an und bittet dann Watchtower per Web-Aufruf (mit Token) um das neue Image. Der
+Docker-Zugriff liegt nur beim Helfer, nicht bei Release Master. Watchtower erneuert nur Container mit dem Label
+`com.centurylinklabs.watchtower.enable=true` und hört nur im internen Netz. Mit einem festen Tag wie `0.2` holt es
+die neueste 0.2.x. Einrichten: `updater` und die zwei Zeilen `Update__Watchtower…` einkommentieren, in beiden dasselbe Passwort.
 
 Die Datenbank wird beim Start wie bei jedem Update angepasst. Vorher eine Sicherung machen (Einstellungen ›
 Sicherung oder `docker compose exec releasemaster dotnet /app/ReleaseMaster.dll backup …`).

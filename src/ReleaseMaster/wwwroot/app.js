@@ -3269,7 +3269,7 @@ async function updateSection() {
     return lines.length ? h('ul', { class: 'notes' }, ...lines.map(l => h('li', { text: l.replace(/^[-*#]+\s*/, '') }))) : null;
   };
   const latest = s.latest;
-  const blocked = !s.supported ? 'Updates aus der App gibt es nur unter Windows und macOS.'
+  const blocked = !s.supported && s.container ? null : !s.supported ? 'Updates aus der App gibt es nur unter Windows und macOS.'
     : !s.keysConfigured ? 'Updates sind noch nicht eingerichtet: Der Herausgeber hat noch keinen Update-Schlüssel im Programm hinterlegt. Ohne Schlüssel installiert Release Master nichts.' : null;
 
   const runSteps = (n, done) => h('ol', { class: 'stepper vertical' }, ...UPDATE_STEPS.map(([t, d], i) =>
@@ -3307,6 +3307,16 @@ async function updateSection() {
     catch (e) { progress.replaceChildren(note(e.message, 'bad')); btn.disabled = false; settingsPage(); }
   };
 
+  const containerUpdate = async (btn) => {
+    if (!confirm('Container jetzt aktualisieren? Vorher wird eine Sicherung angelegt. Release Master ist dann kurz nicht erreichbar.')) return;
+    btn.disabled = true;
+    try { await api('/api/update/container', 'POST'); toast('Update ausgelöst. Release Master startet gleich neu.'); }
+    catch (e) { fail(e); btn.disabled = false; }
+  };
+  const containerNote = s.container ? (s.watchtower
+    ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn p', text: 'Container jetzt aktualisieren', disabled: !s.newer, onclick: ev => containerUpdate(ev.target) }))
+    : note('Update per Knopf ist nicht eingerichtet. Entweder «docker compose pull» und «docker compose up -d» ausführen oder Watchtower einrichten (docs/DOCKER.md).', 'warn')) : null;
+
   const top = h('div', { class: 'card stack' },
     h('div', { class: 'tiles facts' },
       h('div', { class: 'fact' }, h('div', { class: 'muted', text: 'Installiert' }), h('strong', { text: s.installed })),
@@ -3317,10 +3327,11 @@ async function updateSection() {
         h('strong', { text: latest && latest.assetName ? 'Signatur vorhanden' : '–' }),
         h('div', { class: 'muted', text: 'Signatur und SHA-256 werden vor der Installation geprüft, mit dem Schlüssel, der fest im Programm steckt.' }))),
     blocked ? note(blocked, 'warn') : note(s.message, s.available ? 'ok' : 'warn'),
-    latest && s.available ? h('div', { class: 'stack' }, h('strong', { text: 'Neu in ' + latest.version }), notes(latest.notes),
+    containerNote,
+    latest && (s.available || (s.container && s.newer)) ? h('div', { class: 'stack' }, h('strong', { text: 'Neu in ' + latest.version }), notes(latest.notes),
       latest.url ? h('a', { href: latest.url, target: '_blank', rel: 'noopener noreferrer', text: 'Alle Änderungen auf GitHub' }) : null) : null,
     h('div', { class: 'row' },
-      h('button', { type: 'button', class: 'btn p', text: 'Jetzt aktualisieren', disabled: !s.available || !!blocked || !!s.pending, onclick: ev => install(ev.target) }),
+      s.container ? null : h('button', { type: 'button', class: 'btn p', text: 'Jetzt aktualisieren', disabled: !s.available || !!blocked || !!s.pending, onclick: ev => install(ev.target) }),
       h('button', { type: 'button', class: 'btn', text: 'Jetzt suchen', onclick: async ev => { ev.target.disabled = true; try { const r = await api('/api/update/check', 'POST'); toast(r.message); settingsPage(); } catch (e) { fail(e); ev.target.disabled = false; } } })),
     h('p', { class: 'muted', text: 'Release Master ist beim Update rund eine Minute nicht erreichbar. Schlägt ein Schritt fehl, bleibt die bisherige Version installiert.' }));
 
@@ -3369,7 +3380,7 @@ async function updateSection() {
         h('td', null, pill(r.ok ? 'Erfolgreich' : r.message, r.ok ? 'ok' : 'bad')))))))
       : h('p', { class: 'muted', text: 'Noch kein Update.' }));
 
-  wrap.append(progress, top, h('div', { class: 'grid2' }, settingsCard, fileCard), history);
+  wrap.append(progress, top, h('div', { class: 'grid2' }, settingsCard, s.container ? null : fileCard), history);
   if (s.pending) follow(s.pending);
   return wrap;
 }
