@@ -5,7 +5,6 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using System.Text;
-using Microsoft.Data.Sqlite;
 using ReleaseMaster.Update;
 
 namespace ReleaseMaster.Setup;
@@ -107,16 +106,14 @@ public static class ServiceAccount
     [SupportedOSPlatform("windows")]
     public static string GrantBackupFolder(string dataDir, SecurityIdentifier sid)
     {
-        var db = Path.Combine(dataDir, "releasemaster.db");
-        if (!File.Exists(db)) return "noch keine Datenbank";
+        var settings = Data.DbConfig.Load(dataDir);
+        if (settings.Kind == Data.DbKind.Sqlite && !File.Exists(settings.SqliteFile)) return "noch keine Datenbank";
         string? folder;
-        using (var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = db, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()))
+        try
         {
-            c.Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT value FROM settings WHERE key='Backup:Folder'";
-            folder = cmd.ExecuteScalar() as string;
+            folder = new Db(settings, pooling: false).Query("SELECT value FROM settings WHERE key='Backup:Folder'", r => r.GetString(0)).FirstOrDefault();
         }
+        catch (System.Data.Common.DbException e) { return "Datenbank nicht lesbar: " + e.Message; }
         if (string.IsNullOrWhiteSpace(folder)) return "kein Sicherungsordner eingestellt";
         if (folder.StartsWith(@"\\", StringComparison.Ordinal))
             return $"{folder} ist eine Freigabe: Schreibrecht für das Computerkonto auf der Freigabe nötig";

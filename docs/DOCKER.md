@@ -67,8 +67,29 @@ Geheimnisse nicht als Umgebungsvariable setzen (sie sind mit `docker inspect` le
 |---|---|
 | `Auth__Oidc__ClientSecret_FILE=/run/secrets/oidc_client_secret` | `Auth__Oidc__ClientSecret` |
 | `Https__CertificatePassword_FILE=/run/secrets/cert_password` | `Https__CertificatePassword` |
+| `Database__Password_FILE=/run/secrets/db_password` | `Database__Password` |
 
 Fehlt die angegebene Datei, startet der Container nicht (statt still ohne Geheimnis zu laufen).
+
+## Datenbank
+
+Ohne Angabe liegt die Datenbank lokal (SQLite) im Volume `/data`. Für Microsoft SQL Server, auch auf einer anderen
+Maschine:
+
+| Variable | Beispiel | Bedeutung |
+|---|---|---|
+| `Database__Provider` | `SqlServer` | `Sqlite` (Standard) oder `SqlServer` |
+| `Database__Server` | `sqlhost.firma.ch`, `sqlhost\INST`, `sqlhost,1433` | SQL Server |
+| `Database__Name` | `ReleaseMaster` | Datenbank (wird beim ersten Start eingerichtet, muss leer sein) |
+| `Database__Auth` | `Sql` | Im Container SQL-Login empfohlen; `Windows` braucht Kerberos mit Keytab |
+| `Database__User` | `relmaster` | SQL-Login |
+| `Database__Password_FILE` | `/run/secrets/db_password` | Passwort aus einer Datei |
+| `Database__Encrypt` | `Mandatory` | `Mandatory` (Standard) oder `Strict` (TDS 8) |
+
+Die Verbindung ist immer verschlüsselt und das Zertifikat des SQL Servers wird geprüft. Ist es von einer internen
+Zertifizierungsstelle, deren Stammzertifikat ins Image legen oder `Database__TrustServerCertificate: "true"` nur für
+Tests setzen. Verbindung prüfen: `docker compose run --rm releasemaster db-test`. Einrichtung auf dem SQL Server
+(Login, Rechte, Firewall): [SQLSERVER.md](SQLSERVER.md).
 
 ## TLS
 

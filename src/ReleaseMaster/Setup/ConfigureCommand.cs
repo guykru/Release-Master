@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using System.Net;
 using System.Runtime.Versioning;
 using System.Security.Cryptography.X509Certificates;
@@ -111,7 +112,11 @@ public static class ConfigureCommand
             }
             DataDir.EnsureProtected(dataDir);
             // Die Firewallregel nur anfassen, wenn sich etwas geändert hat; so bleiben Anpassungen des Betriebs erhalten.
-            if (Apply(SetupOptions.Parse(args), dataDir, ThumbprintExists, MachineFqdn(), PortFree)) ApplyFirewall(dataDir);
+            var options = SetupOptions.Parse(args);
+            if (Apply(options, dataDir, ThumbprintExists, MachineFqdn(), PortFree)) ApplyFirewall(dataDir);
+            // Neue Angaben zur Datenbank gleich prüfen: Das Setup läuft als SYSTEM und erreicht den SQL Server unter Windows
+            // mit demselben Computerkonto wie später der Dienst. Scheitert die Prüfung, wird die Einrichtung zurückgesetzt.
+            if (options.HasDb) CheckDatabase(dataDir);
             // Neu geschriebene Dateien (config.json, Zertifikat) erhalten die Rechte für das Dienstkonto.
             DataDir.EnsureProtected(dataDir);
             Log(dataDir, $"Konfiguration gespeichert: {AppConfig.PathIn(dataDir)}");
@@ -123,6 +128,28 @@ public static class ConfigureCommand
             var reason = e is SetupException ? e.Message : $"{e.GetType().Name}: {e.Message}";
             Log(dataDir, "Einrichtung fehlgeschlagen: " + reason, error: true);
             return 1;
+        }
+    }
+
+    private static void CheckDatabase(string dataDir)
+    {
+        List<Data.DbCheckStep> steps;
+        try
+        {
+            var settings = Data.DbConfig.Load(dataDir);
+            if (settings.Kind != Data.DbKind.SqlServer) return;
+            steps = Data.DbCheck.Run(settings);
+        }
+        catch (Exception e) when (e is not SetupException)
+        {
+            Rollback(dataDir);
+            throw new SetupException($"SQL Server nicht nutzbar: {e.Message}");
+        }
+        foreach (var s in steps) Log(dataDir, $"Datenbank, {s.Name}: {(s.Ok ? s.Warning ? "Hinweis" : "ok" : "FEHLER")} {s.Detail} {s.Hint}".TrimEnd());
+        if (steps.LastOrDefault() is { Ok: false } failed)
+        {
+            Rollback(dataDir);
+            throw new SetupException($"SQL Server nicht nutzbar ({failed.Name}): {failed.Detail} {failed.Hint}".TrimEnd());
         }
     }
 
@@ -202,6 +229,8 @@ public static class ConfigureCommand
         if (newPort != oldPort && portFree is not null && !portFree(newPort))
             throw new SetupException($"Port {newPort} ist bereits von einem anderen Programm belegt. Bitte einen freien Port angeben.");
 
+        if (o.HasDb) ApplyDatabase(o, Section(root, Data.DbSettings.Section), dataDir);
+
         if (o.AuthMode is not null) auth["Mode"] = o.AuthMode;
         if (o.AdminGroup is not null) auth["AdminGroup"] = o.AdminGroup;
         if (o.InitialAdmin is not null) auth["InitialAdmin"] = o.InitialAdmin;
@@ -248,6 +277,49 @@ public static class ConfigureCommand
         AppConfig.Write(path, root);
         if (File.Exists(overlay)) File.Move(overlay, overlay + ".bak", overwrite: true);
         return true;
+    }
+
+    /// <summary>
+    /// Abschnitt Database. Das Passwort eines SQL-Logins steht nur verschlüsselt in der Datei (Schlüsselbund im
+    /// Datenverzeichnis, unter Windows mit DPAPI des Computers geschützt).
+    /// </summary>
+    private static void ApplyDatabase(SetupOptions o, JsonObject db, string dataDir)
+    {
+        if (o.Db is not null) db["Provider"] = o.Db;
+        if ((string?)db["Provider"] != "SqlServer")
+        {
+            // Zurück auf lokal: Angaben zum SQL Server bleiben stehen, gelten aber nicht.
+            db["Provider"] = "Sqlite";
+            return;
+        }
+        if (o.DbServer is not null) db["Server"] = o.DbServer;
+        if (o.DbName is not null) db["Name"] = o.DbName;
+        if (o.DbAuth is not null) db["Auth"] = o.DbAuth;
+        if (o.DbEncrypt is not null) db["Encrypt"] = o.DbEncrypt;
+        if (o.DbTrustCert is not null) db["TrustServerCertificate"] = o.DbTrustCert.Value;
+        if ((string?)db["Auth"] == "Sql")
+        {
+            if (o.DbUser is not null) db["User"] = o.DbUser;
+            if (o.DbPassword is not null)
+            {
+                db["PasswordProtected"] = Data.DbConfig.Protector(dataDir).Protect(o.DbPassword);
+                db.Remove("Password");
+            }
+        }
+        else
+        {
+            // Windows-Anmeldung: kein Passwort aufbewahren.
+            db.Remove("User");
+            db.Remove("Password");
+            db.Remove("PasswordProtected");
+        }
+        if (string.IsNullOrEmpty((string?)db["Server"]))
+            throw new SetupException("Für SQL Server fehlt der Server (--db-server, z. B. sqlhost.bank.local).");
+        if (string.IsNullOrEmpty((string?)db["Name"])) db["Name"] = "ReleaseMaster";
+        if (string.IsNullOrEmpty((string?)db["Auth"])) db["Auth"] = "Windows";
+        if (string.IsNullOrEmpty((string?)db["Encrypt"])) db["Encrypt"] = "Mandatory";
+        if ((string?)db["Auth"] == "Sql" && (string.IsNullOrEmpty((string?)db["User"]) || db["PasswordProtected"] is null && db["Password"] is null))
+            throw new SetupException("Für die Anmeldung mit SQL-Login fehlen Benutzer (--db-user) oder Passwort (--db-password).");
     }
 
     private static void Log(string dataDir, string message, bool error = false)

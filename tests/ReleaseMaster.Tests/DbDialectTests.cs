@@ -8,15 +8,20 @@ namespace ReleaseMaster.Tests;
 public sealed class DbDialectTests : IDisposable
 {
     private readonly string _file = Path.Combine(Path.GetTempPath(), "rm-dialect-" + Guid.NewGuid().ToString("N") + ".db");
+    private readonly string? _sqlServer = AppFactory.SqlServerMaster is { } m ? TestSqlServer.CreateDatabase(m) : null;
     private readonly Db _db;
 
     public DbDialectTests()
     {
-        _db = new Db(_file, pooling: false);
+        _db = _sqlServer is { } cs ? new Db(new DbSettings { Kind = DbKind.SqlServer, ConnectionString = cs }, pooling: false) : new Db(_file, pooling: false);
         _db.Init();
     }
 
-    public void Dispose() { try { File.Delete(_file); } catch (IOException) { } }
+    public void Dispose()
+    {
+        if (_sqlServer is { } cs) TestSqlServer.DropDatabase(AppFactory.SqlServerMaster!, cs);
+        try { File.Delete(_file); } catch (IOException) { }
+    }
 
     [Fact]
     public void Upsert_fuegt_ein_und_aendert_danach()

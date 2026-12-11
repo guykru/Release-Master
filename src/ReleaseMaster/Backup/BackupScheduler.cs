@@ -79,11 +79,11 @@ public sealed class BackupScheduler(Db db, IDataProtectionProvider dp, IConfigur
             run = new BackupRun(now, file, new FileInfo(file).Length, true, message);
         }
         catch (Exception e) when (e is BackupException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
-            or Microsoft.Data.Sqlite.SqliteException)
+            or System.Data.Common.DbException)
         {
             Backups.TryDelete(tmp);
             run = new BackupRun(now, file, 0, false, e is BackupException ? e.Message
-                : e is Microsoft.Data.Sqlite.SqliteException ? $"Datenbank konnte nicht gesichert werden: {e.Message}" : $"Ordner nicht beschreibbar: {e.Message}");
+                : e is System.Data.Common.DbException ? $"Datenbank konnte nicht gesichert werden: {e.Message}" : $"Ordner nicht beschreibbar: {e.Message}");
         }
         db.Write(tx =>
         {

@@ -24,9 +24,9 @@ public static class AdminCommand
             output.WriteLine("  --anmeldung-aus-datei  verwirft in der App geänderte Angaben zur Anmeldung; es gilt wieder config.json.");
             return 2;
         }
-        var file = Path.Combine(dataDir, "releasemaster.db");
-        if (!File.Exists(file)) { output.WriteLine($"Keine Datenbank in {dataDir}."); return 1; }
-        var db = new Db(file, pooling: false);
+        var settings = Data.DbConfig.Load(dataDir);
+        if (settings.Kind == Data.DbKind.Sqlite && !File.Exists(settings.SqliteFile)) { output.WriteLine($"Keine Datenbank in {dataDir}."); return 1; }
+        var db = new Db(settings, pooling: false);
         db.Init();
         if (resetAuth)
             db.Write(tx =>

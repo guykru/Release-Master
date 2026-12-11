@@ -265,7 +265,7 @@ public sealed class FeatureTests(AppFactory app) : IClassFixture<AppFactory>
         var sid = await Id(await pruefer.PostAsync($"/api/releases/{rid}/approve", null));
 
         Assert.ThrowsAny<Exception>(() => app.Sql($"UPDATE seals SET content='x' WHERE id={sid}"));
-        app.Sql($"DROP TRIGGER IF EXISTS seals_no_update; UPDATE seals SET content=replace(content, 'TLS', 'SSL') WHERE id={sid}");
+        app.Tamper("seals", $"UPDATE seals SET content=replace(content, 'TLS', 'SSL') WHERE id={sid}");
         var v = await pruefer.GetFromJsonAsync<JsonElement>($"/api/archive/{sid}/verify");
         Assert.False(v.GetProperty("ok").GetBoolean());
     }

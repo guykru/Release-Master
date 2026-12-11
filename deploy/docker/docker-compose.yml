@@ -15,8 +15,15 @@ services:
       # Auth__Oidc__Authority: https://login.microsoftonline.com/<tenant-id>/v2.0
       # Auth__Oidc__ClientId: <client-id>
       # Auth__Oidc__ClientSecret_FILE: /run/secrets/oidc_client_secret
+      # Datenbank: ohne Angabe lokal (SQLite) im Volume /data. Für SQL Server (auch auf einer anderen Maschine):
+      # Database__Provider: SqlServer
+      # Database__Server: sqlhost.firma.ch
+      # Database__Name: ReleaseMaster
+      # Database__Auth: Sql
+      # Database__User: relmaster
+      # Database__Password_FILE: /run/secrets/db_password
       TZ: Europe/Zurich
-    # secrets: [oidc_client_secret]
+    # secrets: [oidc_client_secret, db_password]
     volumes:
       - rm-data:/data
     # Kein «ports:»: Der Dienst ist nur über den Proxy erreichbar.
@@ -54,3 +61,5 @@ networks:
 # secrets:
 #   oidc_client_secret:
 #     file: ./secrets/oidc_client_secret.txt
+#   db_password:
+#     file: ./secrets/db_password.txt

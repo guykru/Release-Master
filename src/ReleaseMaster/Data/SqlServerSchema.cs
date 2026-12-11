@@ -1,0 +1,73 @@
+using System.Data.Common;
+using System.Reflection;
+
+namespace ReleaseMaster.Data;
+
+/// <summary>
+/// Schema bei SQL Server. Eine leere Datenbank bekommt das ganze Schema in einem Zug (Data/SqlServerSchema.sql,
+/// entspricht SQLite-Schema <see cref="Db.SchemaVersion"/>). Künftige Schemaänderungen kommen als eigene Schritte
+/// hierher, je für SQLite (Db.cs) und SQL Server.
+/// </summary>
+internal static class SqlServerSchema
+{
+    public static void Init(Db db)
+    {
+        using var c = db.OpenConnection();
+        using var t = c.BeginTransaction();
+        // Auch ein zweiter Prozess, der gleichzeitig startet, legt das Schema nicht doppelt an.
+        db.TakeWriteLock(c, t);
+        if (Scalar(c, t, "SELECT OBJECT_ID(N'dbo.meta', N'U')") is null or DBNull)
+        {
+            var foreign = Convert.ToInt64(Scalar(c, t, "SELECT COUNT_BIG(*) FROM sys.tables WHERE is_ms_shipped = 0"));
+            if (foreign > 0)
+                throw new InvalidOperationException($"Die Datenbank {c.Database} ist nicht leer ({foreign} Tabellen), enthält aber kein Release-Master-Schema. Bitte eine leere Datenbank angeben.");
+            foreach (var batch in Batches()) Exec(c, t, batch);
+            Exec(c, t, "INSERT INTO meta([key], value) VALUES(N'" + Db.SchemaVersionKey + "', N'" + Db.SchemaVersion + "')");
+            Exec(c, t, "INSERT INTO meta([key], value) VALUES(N'audit_legacy_max_id', N'0')");
+        }
+        else
+        {
+            var version = long.TryParse(Scalar(c, t, "SELECT value FROM meta WHERE [key] = N'" + Db.SchemaVersionKey + "'") as string, out var v) ? v : 0;
+            if (version > Db.SchemaVersion)
+                throw new InvalidOperationException($"Die Datenbank hat Schema {version}, diese Version von Release Master kennt nur bis {Db.SchemaVersion}. Bitte zuerst aktualisieren.");
+            if (version < Db.SchemaVersion)
+                throw new InvalidOperationException($"Die Datenbank hat Schema {version}; für SQL Server gibt es keinen Schritt von dort zu {Db.SchemaVersion}.");
+        }
+        t.Commit();
+    }
+
+    /// <summary>Die Blöcke des Skripts (durch Zeilen mit GO getrennt).</summary>
+    public static IEnumerable<string> Batches()
+    {
+        using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("ReleaseMaster.Data.SqlServerSchema.sql")
+            ?? throw new InvalidOperationException("SqlServerSchema.sql fehlt im Programm.");
+        using var reader = new StreamReader(s);
+        var current = new System.Text.StringBuilder();
+        while (reader.ReadLine() is { } line)
+        {
+            if (line.Trim().Equals("GO", StringComparison.OrdinalIgnoreCase))
+            {
+                if (current.ToString().Trim().Length > 0) yield return current.ToString();
+                current.Clear();
+            }
+            else current.AppendLine(line);
+        }
+        if (current.ToString().Trim().Length > 0) yield return current.ToString();
+    }
+
+    private static void Exec(DbConnection c, DbTransaction t, string sql)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = t;
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    private static object? Scalar(DbConnection c, DbTransaction t, string sql)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = t;
+        cmd.CommandText = sql;
+        return cmd.ExecuteScalar();
+    }
+}

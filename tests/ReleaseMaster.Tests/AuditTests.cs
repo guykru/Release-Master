@@ -28,8 +28,8 @@ public sealed class AuditTests
         using var app = new AppFactory();
         await app.Admin().PostAsJsonAsync("/api/releases", new { name = "A" });
 
-        Assert.Throws<SqliteException>(() => app.Sql("UPDATE audit SET detail='manipuliert'"));
-        Assert.Throws<SqliteException>(() => app.Sql("DELETE FROM audit"));
+        Assert.ThrowsAny<System.Data.Common.DbException>(() => app.Sql("UPDATE audit SET detail='manipuliert'"));
+        Assert.ThrowsAny<System.Data.Common.DbException>(() => app.Sql("DELETE FROM audit"));
     }
 
     [Fact]
@@ -42,7 +42,7 @@ public sealed class AuditTests
         await http.PostAsJsonAsync("/api/releases", new { name = "C" });
 
         // Wer die Datei direkt bearbeiten kann, kann auch die Sperren entfernen. Die Kette muss es trotzdem zeigen.
-        app.Sql("DROP TRIGGER IF EXISTS audit_no_update; UPDATE audit SET detail='manipuliert' WHERE id=2");
+        app.Tamper("audit", "UPDATE audit SET detail='manipuliert' WHERE id=2");
 
         var v = await Verify(http);
         Assert.False(v.GetProperty("ok").GetBoolean());
@@ -58,7 +58,7 @@ public sealed class AuditTests
         await http.PostAsJsonAsync("/api/releases", new { name = "B" });
         await http.PostAsJsonAsync("/api/releases", new { name = "C" });
 
-        app.Sql("DROP TRIGGER IF EXISTS audit_no_delete; DELETE FROM audit WHERE id=2");
+        app.Tamper("audit", "DELETE FROM audit WHERE id=2");
 
         var v = await Verify(http);
         Assert.False(v.GetProperty("ok").GetBoolean());

@@ -6,7 +6,7 @@ namespace ReleaseMaster.Domain;
 public sealed record Customer(long Id, string Name, string ShortName, string HeatNames, string Notes, bool HasLogo,
     int RhythmNth, int RhythmWeekday, int RhythmLead, string Announce, string UpdatedAt, string UpdatedBy)
 {
-    public const string Columns = "id, name, short_name, heat_names, notes, logo<>'', rhythm_nth, rhythm_weekday, rhythm_lead, announce, updated_at, updated_by";
+    public const string Columns = "id, name, short_name, heat_names, notes, CASE WHEN logo<>'' THEN 1 ELSE 0 END, rhythm_nth, rhythm_weekday, rhythm_lead, announce, updated_at, updated_by";
 
     public static Customer Read(System.Data.Common.DbDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3),
         r.GetString(4), r.GetInt64(5) != 0, r.GetInt32(6), r.GetInt32(7), r.GetInt32(8), r.GetString(9), r.GetString(10), r.GetString(11));

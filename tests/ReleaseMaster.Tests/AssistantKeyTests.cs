@@ -182,7 +182,8 @@ public sealed class AssistantKeyTests(ProviderApp p) : IClassFixture<ProviderApp
         var other = App.As("ki-kopie", "Autor");
         (await admin.PutAsJsonAsync("/api/assistant/my-key", new { key = AdminKey })).EnsureSuccessStatusCode();
         // Jemand mit Zugriff auf die Datenbank kopiert den verschlüsselten Wert in die Zeile einer anderen Person.
-        App.Sql("INSERT OR REPLACE INTO assistant_keys(user_id, provider, value, updated_at) " +
+        App.Sql("DELETE FROM assistant_keys WHERE user_id=(SELECT id FROM users WHERE login='ki-kopie')");
+        App.Sql("INSERT INTO assistant_keys(user_id, provider, value, updated_at) " +
                 "SELECT (SELECT id FROM users WHERE login='ki-kopie'), provider, value, updated_at FROM assistant_keys WHERE user_id=(SELECT id FROM users WHERE login='admin')");
         Assert.Equal("unlesbar", (await other.GetFromJsonAsync<JsonElement>("/api/assistant")).GetProperty("key").GetString());
         var eid = await Entry();

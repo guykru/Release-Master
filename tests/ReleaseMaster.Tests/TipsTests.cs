@@ -269,15 +269,7 @@ public sealed class TipsApiTests : IDisposable
         Assert.Equal(["4711"], heat.GetProperty("hints").EnumerateArray().Select(x => x.GetProperty("number").GetString()));
         Assert.DoesNotContain("Drucker", model.LastBody);
 
-        var details = new List<string>();
-        using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_app.DbPath};Pooling=False"))
-        {
-            c.Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT detail FROM audit WHERE action='Assistent genutzt'";
-            using var rd = cmd.ExecuteReader();
-            while (rd.Read()) details.Add(rd.GetString(0));
-        }
+        var details = _app.Strings("SELECT detail FROM audit WHERE action='Assistent genutzt' ORDER BY id");
         Assert.Equal(4, details.Count);
         Assert.All(details, d => { Assert.DoesNotContain("Anna", d); Assert.DoesNotContain("SAML", d); Assert.DoesNotContain("Zahlungen", d); Assert.Contains("Lokal", d); });
         Assert.Contains(details, d => d.StartsWith("Text prüfen, Eintrag 7:"));
