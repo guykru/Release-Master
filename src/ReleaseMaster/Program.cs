@@ -117,6 +117,7 @@ builder.Services.AddHttpClient<ReleaseMaster.Domain.HeatClient>(c => { c.Timeout
 builder.Services.AddHostedService<ReleaseMaster.Domain.HeatScheduler>();
 builder.Services.AddHostedService<ReleaseMaster.Api.AnnounceScheduler>();
 builder.Services.AddHostedService<ReleaseMaster.Domain.RhythmScheduler>();
+builder.Services.AddHostedService<ReleaseMaster.Api.PilotScheduler>();
 builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, dataDir, ReleaseMaster.Update.UpdateHttp.Create,
     OperatingSystem.IsWindows() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.StartWindowsHelper)
     : OperatingSystem.IsMacOS() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.NoTrigger)
@@ -229,6 +230,7 @@ RolloutApi.Map(app);
 InventoryApi.Map(app);
 CustomerApi.Map(app);
 AutopilotApi.Map(app);
+PilotApi.Map(app);
 ListApi.Map(app);
 AssistantApi.Map(app);
 TipsApi.Map(app);
