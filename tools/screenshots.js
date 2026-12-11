@@ -167,12 +167,12 @@ const PW = 'beispiel-passwort-1234';
   await call(admin, 'PUT', `/api/releases/${old}/apps`, { appIds: [appId('Kernbanken-System')] });
   await admin.goto(BASE + `/#/applikationen/${appId('Kernbanken-System')}`); await admin.locator('.panel .relline').first().waitFor(); await shot(admin, 'applikationen');
 
-  await admin.goto(BASE + `/#/release/${cur}`); await admin.locator('.applist li').first().waitFor(); await shot(admin, 'cockpit');
+  await admin.goto(BASE + `/#/release/${cur}`); await admin.locator('.frows li').first().waitFor(); await shot(admin, 'cockpit');
   await admin.goto(BASE + `/#/board/${cur}/${e2}`); await admin.locator('.panel').first().waitFor(); await shot(admin, 'board-panel');
   await admin.goto(BASE + '/#/kalender/2026-12'); await admin.locator('.cal .day').first().waitFor(); await shot(admin, 'kalender');
   await admin.goto(BASE + `/#/verteilen/${old}`); await admin.locator('tbody tr').first().waitFor(); await shot(admin, 'verteilen');
   await admin.goto(BASE + `/#/pruefer/${old}`); await admin.getByRole('button', { name: 'Siegel und Kette prüfen' }).click(); await admin.locator('.msg').first().waitFor(); await shot(admin, 'pruefer');
-  await admin.goto(BASE + `/#/release/${cur}`); await admin.locator('.gates li').first().waitFor();
+  await admin.goto(BASE + `/#/release/${cur}`); await admin.locator('.chips .chip').first().waitFor();
   await admin.keyboard.press('Control+k'); await admin.locator('.pal input').fill('tls'); await admin.waitForTimeout(500); await admin.screenshot({ path: `${OUT}/befehlspalette.png` });
 
   // Einfacher Modus: R. Meier beantragt, S. Brunner bestätigt (zweite administrierende Person). Danach zurück auf den vollen Ablauf.

@@ -139,12 +139,16 @@ Sicherung oder `docker compose exec releasemaster dotnet /app/ReleaseMaster.dll 
 
 ### Herkunft des Images prüfen
 
-Jedes veröffentlichte Image trägt eine von GitHub signierte Herkunftsangabe (Sigstore) und eine SBOM:
+Jedes veröffentlichte Image ist mit [cosign](https://docs.sigstore.dev/cosign/) signiert (keyless, Identität des
+GitHub-Workflows) und trägt eine SBOM. Voraussetzung: cosign installiert und `docker login ghcr.io` (das Image ist privat):
 
 ```sh
-gh attestation verify oci://ghcr.io/guykru/release-master:0.2.43 --owner guykru
+cosign verify ghcr.io/guykru/release-master:0.2.43 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/guykru/release-master/\.github/workflows/build\.yml@refs/tags/v'
 ```
 
+Die Signatur steht im öffentlichen Sigstore-Protokoll (Repository-Name und Workflow sind dort sichtbar, der Inhalt nicht).
 Ohne erfolgreiche Prüfung das Image nicht einsetzen. Zusätzlich lässt sich das Image per Digest
 (`ghcr.io/guykru/release-master@sha256:…`) fest einbinden.
 
