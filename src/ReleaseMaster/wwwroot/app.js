@@ -178,8 +178,19 @@ function areaTabs() {
     a.release ? h('a', { class: 'btn s', href: '#/', text: 'Release wechseln' }) : null, action);
 }
 
+// Demo-Modus: oranges Band über allem, solange Anfragen mit den Beispieldaten arbeiten.
+function demoBar(on) {
+  let bar = document.getElementById('demobar');
+  if (!on) { if (bar) bar.remove(); return; }
+  if (!bar) { bar = h('div', { id: 'demobar', class: 'demobar', role: 'status' }); document.body.insertBefore(bar, document.querySelector('.shell')); }
+  const admin = me && me.roles.includes('Administrator');
+  bar.replaceChildren(h('span', null, h('strong', { text: 'Demo-Modus: ' }), 'Alle Namen, Firmen und Nummern sind erfunden. Ihre echten Daten sind unberührt.'),
+    admin ? h('a', { href: '#/einstellungen', text: 'Demo-Modus beenden', onclick: () => { settingsSection = 'Demo-Modus'; if (location.hash === '#/einstellungen') settingsPage(); } }) : null);
+}
+
 function renderTop(active) {
   navActive = active || null;
+  demoBar(me ? me.demo : !!(authStatus && authStatus.demo));
   const top = document.getElementById('top');
   if (!me) { top.replaceChildren(h('div', { class: 'brand' }, logoImg(), h('span', { text: 'Release Master' }))); return; }
   const cur = areaOf(active);
@@ -3362,7 +3373,7 @@ async function updateSection() {
 }
 
 // ---------- Einstellungen ----------
-const SECTIONS = ['Allgemein', 'Arbeitsweise', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
+const SECTIONS = ['Allgemein', 'Arbeitsweise', 'Demo-Modus', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
 const SECTION_KEYS = {
   'Allgemein': [['General:Company', 'Firmenname'], ['General:Language', 'Sprache'], ['General:TimeZone', 'Zeitzone'], ['General:BaseUrl', 'Adresse des Tools für Links in E-Mails']],
   'E-Mail': [['Mail:Host', 'SMTP-Server'], ['Mail:Port', 'Port'], ['Mail:Ssl', 'Verschlüsselt (ja/nein)'], ['Mail:From', 'Absender'], ['Mail:PickupDirectory', 'Oder: Ablageordner statt SMTP']],
@@ -3382,7 +3393,8 @@ async function settingsPage() {
   const show = async (s) => {
     settingsSection = s;
     side.replaceChildren(...SECTIONS.filter(n => !(simple() && n === 'Freigabe')).map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
-    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Arbeitsweise' ? workflowSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Assistent' ? assistantSection() : s === 'Heat-Anbindung' ? heatSection() : keySection(s))); }
+    if (me.demo && (s === 'Datenbank und Sicherung' || s === 'Updates')) { content.replaceChildren(note('Im Demo-Modus gesperrt: ' + s + ' betrifft die echten Daten. Bitte zuerst den Demo-Modus beenden.', 'info')); return; }
+    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Arbeitsweise' ? workflowSection() : s === 'Demo-Modus' ? demoSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Assistent' ? assistantSection() : s === 'Heat-Anbindung' ? heatSection() : keySection(s))); }
     catch (e) { fail(e); }
   };
   setPage(head('', 'Einstellungen', 'Alles, was ein Administrator einrichtet, an einem Ort. Jede Änderung steht im Audit-Trail.'), h('div', { class: 'settings' }, side, content));
@@ -3768,6 +3780,77 @@ async function workflowSection() {
 }
 /** Nach dem Umschalten: Rollen und Arbeitsweise neu laden, damit Seitenleiste und Seiten passen. */
 async function reloadMe() { me = await api('/api/auth/me'); renderTop('#/einstellungen'); await settingsPage(); }
+
+async function demoSection() {
+  const d = await api('/api/demo');
+  const word = h('input', { id: 'demo-word', autocomplete: 'off', spellcheck: 'false', style: 'max-width:200px' });
+  const confirmBox = h('div');
+  const TEXT = {
+    start: ['Demo-Modus einschalten?', 'Demo einschalten', [
+      'Eine eigene Demo-Datenbank wird angelegt und mit den sieben Beispieldateien gefüllt. Das dauert einige Sekunden.',
+      'Alle Benutzer arbeiten danach mit den Beispieldaten und melden sich an wie gewohnt. Sie selbst haben in der Demo alle Rollen.',
+      'Ihre echten Daten bleiben unverändert. Aus der Demo gehen keine E-Mails, keine Heat-Abfragen und keine KI-Anfragen hinaus.']],
+    stop: ['Demo-Modus beenden und Demo-Daten löschen?', 'Demo beenden', [
+      'Die Demo-Datenbank wird gelöscht, mit allem, was in der Demo erfasst wurde.',
+      'Alle arbeiten danach wieder mit den echten Daten, genau so, wie sie verlassen wurden.']],
+    reset: ['Demo-Daten zurücksetzen?', 'Zurücksetzen', [
+      'Die Demo-Datenbank wird neu aus den Beispieldaten aufgebaut. Was in der Demo erfasst wurde, geht verloren.', 'Die echten Daten sind nicht betroffen.']],
+  };
+  const run = async (kind) => {
+    try { await api('/api/demo/' + kind, 'POST', { confirm: word.value }); localStorage.removeItem('rm-release'); location.hash = '#/'; location.reload(); }
+    catch (e) { fail(e); }
+  };
+  const ask = (kind) => {
+    const [title, label, lines] = TEXT[kind];
+    word.value = '';
+    confirmBox.replaceChildren(h('div', { class: 'msg warn stack' }, h('strong', { text: title }), h('ul', null, ...lines.map(l => h('li', { text: l }))),
+      h('div', { class: 'row' }, h('label', { for: 'demo-word', text: 'Zur Bestätigung «' + d.word + '» tippen:' }), word,
+        h('button', { type: 'button', class: 'btn p', text: label, onclick: () => run(kind) }),
+        h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => confirmBox.replaceChildren() }))));
+    word.focus();
+  };
+  const second = async () => {
+    try { const x = await api('/api/demo/second-stand', 'POST');
+      toast('Stand 2 eingespielt: ' + x.count + ' Changes in der Datei, ' + x.changed + ' mit neuem Status, ' + x.removed + ' entfernt. Die Heat-Bibliothek zeigt den neuen Stand.');
+      content().replaceChildren(await demoSection()); } catch (e) { fail(e); }
+  };
+  const content = () => document.querySelector('.settings > section');
+  const since = d.since ? new Date(d.since).toLocaleString('de-CH', { dateStyle: 'short', timeStyle: 'short' }) : '';
+  const status = h('div', { class: 'card stack' },
+    h('div', { class: 'row' }, h('div', { class: 'grow stack', style: 'gap:4px' },
+      h('strong', null, 'Demo-Modus: ', pill(d.active ? 'eingeschaltet' : 'ausgeschaltet', d.active ? 'warn' : '')),
+      h('span', { class: 'muted', text: d.active ? 'Eingeschaltet am ' + since + ' von ' + d.by + '. Alle arbeiten gerade mit erfundenen Beispieldaten.' : 'Sie arbeiten mit Ihren echten Daten.' }),
+      d.summary ? h('span', { class: 'muted', text: 'In der Demo: ' + d.summary.apps + ' Applikationen, ' + d.summary.customers + ' Kunden mit ' + d.summary.contacts + ' Kontakten, '
+        + d.summary.changes + ' Changes, ' + d.summary.incidents + ' Incidents, ' + d.summary.problems + ' Problems, ' + d.summary.releases + ' Releases.' }) : null),
+      d.active ? h('button', { type: 'button', class: 'btn', text: 'Demo-Daten zurücksetzen', onclick: () => ask('reset') }) : null,
+      h('button', { type: 'button', class: 'btn p', text: d.active ? 'Demo-Modus beenden' : 'Demo-Modus einschalten', onclick: () => ask(d.active ? 'stop' : 'start') })),
+    confirmBox);
+  const files = h('div', { class: 'card stack' },
+    h('h2', { text: 'Was die Demo mitbringt: ' + d.files.length + ' Beispieldateien' }),
+    h('p', { class: 'muted', text: 'Alle Dateien laufen durch dieselben Importe wie im Alltag (Applikationen, Kunden, Heat-Export). Es sind dieselben Dateien wie in tools/beispiele/ReleaseMaster-Testdaten.zip.' }),
+    h('table', null, h('thead', null, h('tr', null, ...['Datei', 'Inhalt', 'Landet in'].map(t => h('th', { text: t })))),
+      h('tbody', null, ...d.files.map((f, i) => h('tr', null, h('td', { text: (i + 1) + ' · ' + f.name }), h('td', { text: f.content }), h('td', { text: f.target }))))),
+    d.active && !d.secondStand ? h('div', { class: 'row' }, h('span', { class: 'grow muted', text: 'Stand 2 des Change-Exports zeigt den Nachimport: neue Changes, Statuswechsel, fehlende Changes.' }),
+      h('button', { type: 'button', class: 'btn', text: 'Nachimport vorführen', onclick: second })) : null,
+    h('div', null, h('a', { href: '/api/demo/testdaten.zip', download: 'ReleaseMaster-Testdaten.zip', text: 'Beispieldateien herunterladen (ZIP)' }),
+      h('span', { class: 'muted', text: ' · zum Ausprobieren der Importe von Hand' })));
+  const prepared = h('div', { class: 'card stack' }, h('h2', { text: 'Dazu fertig vorbereitet' }),
+    h('ul', null, ...['Drei Releases: eines versiegelt mit PDF, eines in Prüfung (mit Lücken und «speziell testen»), ein Entwurf',
+      'Je Release Applikationen, Changes, Incidents und Problems aus den Beispieldaten, Empfänger aus der Kundenkartei',
+      '«Immer dabei»-Applikationen für zwei Kunden, bestätigte Kurznamen, ein Freeze-Fenster im Kalender',
+      'Erfundene Personen als Autorin, Prüfer und Freigeber (' + d.people.map(p => p.display).join(', ') + '). Sie können sich nicht anmelden.',
+      'Funktioniert im vollen und im einfachen Modus; die Arbeitsweise lässt sich in der Demo getrennt umschalten'].map(t => h('li', { text: t }))));
+  const safe = h('div', { class: 'card stack' }, h('h2', { text: 'So bleiben Ihre echten Daten geschützt' }),
+    h('ul', null, ...['Getrennt: Die Demo arbeitet mit einer eigenen Datenbank im Datenverzeichnis (Ordner demo). Aus der Demo wird die echte Datenbank weder gelesen noch geändert.',
+      'Eigener Audit-Trail und eigene Siegel: Nichts aus der Demo verändert die echte Prüfwert-Kette, Siegel oder Kundenkartei.',
+      'Der Betrieb im Hintergrund läuft auf den echten Daten weiter: Sicherungen, Heat-Abgleich, Vorankündigungen und Updates.',
+      'Nach aussen still: keine E-Mails, keine Heat-Abfrage, keine KI-Anfrage. Sicherung, Wiederherstellen und Updates sind in der Demo gesperrt.',
+      'Deutlich markiert: oranges Band auf jeder Seite, Wasserzeichen «DEMO» in jedem PDF.',
+      'Ein- und Ausschalten steht im Audit-Trail der echten Daten (wer, wann). Nur Administratoren dürfen schalten.'].map(t => h('li', { text: t }))));
+  return h('div', { class: 'stack' }, h('div', { class: 'card stack' }, h('h2', { text: 'Release Master mit Beispieldaten ausprobieren' }),
+    h('p', { text: 'Für Vorführungen, Schulung und Tests. Gilt für die ganze Installation: Solange der Demo-Modus eingeschaltet ist, sehen alle Benutzer die Beispieldaten.' })),
+    status, files, h('div', { class: 'grid2' }, prepared, safe));
+}
 
 async function certSection() {
   const c = await api('/api/settings/certificates');

@@ -95,8 +95,14 @@ Console.WriteLine($"Datenbank: {db.Settings.Describe()}");
 db.Init();
 db.UseWal();
 if (db.Warning is not null) Console.WriteLine($"Hinweis zur Datenbank: {db.Warning}");
-builder.Services.AddSingleton(db);
-builder.Services.AddSingleton<ReleaseMaster.Domain.Mailer>();
+// Demo-Modus: Anfragen arbeiten dann mit einer eigenen Datenbank voller erfundener Beispieldaten (siehe DemoMode).
+var demo = new DemoMode(db, dataDir);
+if (demo.Resume() is { } demoNote) Console.WriteLine(demoNote);
+builder.Services.AddSingleton(demo);
+// Wer eine Anfrage bearbeitet, bekommt die Datenbank, die gerade gilt. Der Betrieb im Hintergrund (Sicherung, Heat,
+// Vorankündigung, Rhythmus, Autopilot, Updates) bekommt unten ausdrücklich die echte.
+builder.Services.AddTransient(_ => demo.Current);
+builder.Services.AddTransient<ReleaseMaster.Domain.Mailer>();
 // Keine Weiterleitungen: Schlüssel in Kopfzeilen (api-key, x-api-key) gingen sonst an die neue Adresse mit.
 builder.Services.AddHttpClient<ReleaseMaster.Domain.Assistant>(c => { c.Timeout = TimeSpan.FromSeconds(90); c.MaxResponseContentBufferSize = 8 * 1024 * 1024; })
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
@@ -111,13 +117,14 @@ builder.Configuration.AddInMemoryCollection(db.Query(
     "SELECT key, value FROM settings WHERE key IN ('Auth:AdminGroup','Auth:Oidc:Authority','Auth:Oidc:ClientId') AND value <> ''",
     r => new KeyValuePair<string, string?>(r.GetString(0), r.GetString(1))));
 AuthSetup.Add(builder, db);
-builder.Services.AddHostedService<ReleaseMaster.Backup.BackupScheduler>();
+builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Backup.BackupScheduler>(sp, db));
 builder.Services.AddHttpClient<ReleaseMaster.Domain.HeatClient>(c => { c.Timeout = TimeSpan.FromSeconds(30); c.MaxResponseContentBufferSize = 256 * 1024 * 1024; })
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
-builder.Services.AddHostedService<ReleaseMaster.Domain.HeatScheduler>();
-builder.Services.AddHostedService<ReleaseMaster.Api.AnnounceScheduler>();
-builder.Services.AddHostedService<ReleaseMaster.Domain.RhythmScheduler>();
-builder.Services.AddHostedService<ReleaseMaster.Api.PilotScheduler>();
+builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Domain.HeatScheduler>(sp, db));
+builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Api.AnnounceScheduler>(sp, db,
+    new ReleaseMaster.Domain.Mailer(db, sp.GetRequiredService<IConfiguration>())));
+builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Domain.RhythmScheduler>(sp, db));
+builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Api.PilotScheduler>(sp, db));
 builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, dataDir, ReleaseMaster.Update.UpdateHttp.Create,
     OperatingSystem.IsWindows() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.StartWindowsHelper)
     : OperatingSystem.IsMacOS() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.NoTrigger)
@@ -128,7 +135,8 @@ builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, d
         builder.Configuration["Update:Repository"] is { Length: > 0 } repo ? repo : "guykru/Release-Master"),
     sp.GetRequiredService<IDataProtectionProvider>()));
 // Die Suche läuft nur dort, wo es Setups gibt (nicht in den Tests unter Linux).
-if (ReleaseMaster.Update.UpdatePlatform.Supported) builder.Services.AddHostedService<ReleaseMaster.Update.UpdateScheduler>();
+if (ReleaseMaster.Update.UpdatePlatform.Supported)
+    builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Update.UpdateScheduler>(sp, db));
 if (AuthSetup.Mode(builder.Configuration, db) == AuthModes.Local && !Users.Any(db))
 {
     // Der Code selbst gehört nicht ins Protokoll: das ist je nach System für mehr Leute lesbar als das Datenverzeichnis.
@@ -192,9 +200,19 @@ app.UseAuthorization();
 // Archivierte Releases bleiben unverändert, auf jedem Schreibweg (nach der Anmeldung geprüft, damit Unangemeldete nichts erfahren).
 app.Use(async (ctx, next) =>
 {
-    if (ctx.User.Identity?.IsAuthenticated == true && ReleaseMaster.Api.ArchiveGuard.Blocks(db, ctx.Request.Method, ctx.Request.Path.Value ?? ""))
+    if (ctx.User.Identity?.IsAuthenticated == true && ReleaseMaster.Api.ArchiveGuard.Blocks(demo.Current, ctx.Request.Method, ctx.Request.Path.Value ?? ""))
     {
         await ReleaseMaster.Api.Http.Fail(409, ReleaseMaster.Api.ArchiveGuard.Message).ExecuteAsync(ctx);
+        return;
+    }
+    await next();
+});
+// Im Demo-Modus gesperrt, was echte Dateien oder Systeme beträfe: Sicherung, Updates, Heat einrichten und abfragen.
+app.Use(async (ctx, next) =>
+{
+    if (demo.Active && DemoMode.Blocks(ctx.Request))
+    {
+        await ReleaseMaster.Api.Http.Fail(409, DemoMode.Blocked).ExecuteAsync(ctx);
         return;
     }
     await next();
@@ -241,6 +259,7 @@ BackupApi.Map(app, dataDir);
 HeatApi.Map(app);
 HeatChangesApi.Map(app);
 UpdateApi.Map(app);
+DemoApi.Map(app);
 
 // Neueste zuerst, 200 je Abruf. «before» blättert zu älteren, «q» sucht in Benutzer, Ereignis und Detail.
 app.MapGet("/api/audit", (long? before, string? q, Db d) => d.Query(

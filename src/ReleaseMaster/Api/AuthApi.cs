@@ -18,9 +18,10 @@ public static class AuthApi
     {
         var state = app.Services.GetRequiredService<AuthState>();
 
-        app.MapGet("/api/auth/status", (Db db, IConfiguration cfg) =>
+        app.MapGet("/api/auth/status", (Db db, DemoMode demo, IConfiguration cfg) =>
         {
-            var needsSetup = SetupWizard.Open(db, cfg, state);
+            // Ersteinrichtung und Anmeldeart hängen immer an der echten Datenbank, auch im Demo-Modus.
+            var needsSetup = SetupWizard.Open(demo.Real, cfg, state);
             // Der vorgegebene Benutzername wird nur für die Ersteinrichtung gebraucht; danach geht er Unangemeldete nichts an.
             return new
             {
@@ -28,7 +29,8 @@ public static class AuthApi
                 // Servermodus: geführter Assistent statt nur «Administrator anlegen».
                 guided = needsSetup && string.Equals(cfg["Server:Mode"], "Server", StringComparison.OrdinalIgnoreCase),
                 // Im Assistenten wurde eine andere Anmeldeart gewählt; sie gilt erst nach dem Neustart.
-                restartPending = AuthSetup.Mode(cfg, db) != state.Mode,
+                restartPending = AuthSetup.Mode(cfg, demo.Real) != state.Mode,
+                demo = db.IsDemo,
             };
         }).AllowAnonymous();
 
@@ -133,6 +135,7 @@ public static class AuthApi
                 pendingRoles = Roles.Parse(user?.PendingRoles ?? ""), mode = state.Mode,
                 canChangePassword = state.Mode == AuthModes.Local,
                 workflow = Domain.Workflow.Current(db),
+                demo = db.IsDemo,
             };
         });
 

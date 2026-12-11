@@ -111,6 +111,16 @@ public static class HeatChangesApi
         foreach (var k in new[] { ChangeKind, IncidentKind, ProblemKind }) MapKind(app, k);
     }
 
+    /// <summary>Hängt gespeicherte Tickets an ein Release, wie «+ Aus Heat» in der Oberfläche (für die Demo-Daten).
+    /// <paramref name="kind"/>: changes, incidents oder problems. Gibt die neuen Einträge zurück.</summary>
+    internal static List<long> AttachTickets(Db db, string kind, long releaseId, string[] numbers, string user, bool? specialTest = null, string? testHint = null)
+    {
+        var k = kind switch { "incidents" => IncidentKind, "problems" => ProblemKind, _ => ChangeKind };
+        var r = Attach(db, k, releaseId, null, numbers, user, null, specialTest, testHint);
+        if (r.Error is not null) throw new InvalidOperationException($"{k.Label} {string.Join(", ", numbers)} liess sich nicht anhängen.");
+        return r.Created;
+    }
+
     private static void MapKind(WebApplication app, Kind k)
     {
         // Mit release=ID nur die Tickets dieses Releases und ohne die Spalten des Exports: so lädt das Cockpit

@@ -88,14 +88,15 @@ public static class PdfArchive
 
     /// <summary>Versiegelte Fassung als PDF/A. Mit draft ein Entwurf mit Wasserzeichen, ohne Prüfwert.</summary>
     /// <param name="logo">Logo des Kunden aus der Kundenkartei (JPEG oder PNG ohne Transparenz), oben rechts im Kopf.</param>
-    public static byte[] Render(SealedRelease r, string hash, string? audience = null, bool draft = false, byte[]? logo = null)
+    /// <param name="demo">Aus der Demo-Datenbank: Wasserzeichen «DEMO» und Hinweis in der Fusszeile.</param>
+    public static byte[] Render(SealedRelease r, string hash, string? audience = null, bool draft = false, byte[]? logo = null, bool demo = false)
     {
         var aud = NormAudience(audience);
-        var (_, pages) = Build(r, hash, aud, draft, 0, logo);
-        return Build(r, hash, aud, draft, pages, logo).Bytes;
+        var (_, pages) = Build(r, hash, aud, draft, 0, logo, demo);
+        return Build(r, hash, aud, draft, pages, logo, demo).Bytes;
     }
 
-    private static (byte[] Bytes, int Pages) Build(SealedRelease r, string hash, string aud, bool draft, int total, byte[]? logo)
+    private static (byte[] Bytes, int Pages) Build(SealedRelease r, string hash, string aud, bool draft, int total, byte[]? logo, bool demo = false)
     {
         EnsureFonts();
         var doc = new PdfDocument();
@@ -120,8 +121,9 @@ public static class PdfArchive
         XGraphics g = null!;
         double y = 0;
         var pageNo = 0;
-        var foot = draft ? $"Entwurf vom {DateTime.UtcNow:dd.MM.yyyy HH:mm} UTC · nicht freigegeben"
-            : $"{(r.Simple ? "Veröffentlicht" : "Versiegelt")} am {TimeCh(r.Ts)} · Prüfwert {Short(hash)}";
+        var foot = (demo ? "DEMO, erfundene Beispieldaten · " : "") + (draft ? $"Entwurf vom {DateTime.UtcNow:dd.MM.yyyy HH:mm} UTC · nicht freigegeben"
+            : $"{(r.Simple ? "Veröffentlicht" : "Versiegelt")} am {TimeCh(r.Ts)} · Prüfwert {Short(hash)}");
+        if (demo) doc.Info.Subject = "DEMO, erfundene Beispieldaten · " + doc.Info.Subject;
 
         void Artifact(Action draw) { sb.BeginArtifact(); draw(); sb.End(); }
         PdfBlockLevelElementTag? open = null;
@@ -141,11 +143,11 @@ public static class PdfArchive
             y = Margin;
             Artifact(() =>
             {
-                if (draft)
+                if (draft || demo)
                 {
                     var st = g.Save();
                     g.RotateAtTransform(-35, new XPoint(PageW / 2, PageH / 2));
-                    g.DrawString("ENTWURF", markFont, new XSolidBrush(Mark), new XRect(0, PageH / 2 - 60, PageW, 120), XStringFormats.Center);
+                    g.DrawString(demo ? "DEMO" : "ENTWURF", markFont, new XSolidBrush(Mark), new XRect(0, PageH / 2 - 60, PageW, 120), XStringFormats.Center);
                     g.Restore(st);
                 }
                 var pen = new XPen(Line, 0.6);

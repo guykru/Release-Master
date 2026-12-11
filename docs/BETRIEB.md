@@ -170,6 +170,10 @@ Unter Einstellungen (Administratoren). Jede Änderung steht im Audit-Trail.
       Sicherung. Schlüssel für Heat und Assistent sind an den Server gebunden: nach einem Umzug Heat-Verbindungstest
       machen und Schlüssel prüfen bzw. neu eingeben. Dienst vor `restore` anhalten.
 - [ ] Überwachung: Fehlgeschlagene Sicherungen stehen in der Liste und im Ereignisprotokoll. Alarm dafür einrichten.
+- [ ] **Demo-Modus** (Einstellungen › Demo-Modus): Die Beispieldaten liegen im Ordner `demo` des Datenverzeichnisses und
+      sind nie Teil der Sicherung; die automatische Sicherung sichert auch während der Demo die echten Daten. Sicherung,
+      Wiederherstellen und Updates sind in der Oberfläche gesperrt, solange die Demo läuft. Auf einem produktiven Server
+      nur nach Absprache einschalten: Er gilt für alle Benutzer. Ein- und Ausschalten steht im Audit-Trail.
 
 ## 8. Updates und Versionen
 
