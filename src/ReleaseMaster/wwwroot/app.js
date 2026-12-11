@@ -1767,6 +1767,12 @@ async function importPage() {
     const items = [];
     status.replaceChildren(note('Dateien werden gelesen …'));
     for (const f of file.files) {
+      // Kontaktlisten gehören in die Kundenkartei, nicht als Einträge ins Release.
+      if (/\.(xlsx|csv)$/i.test(f.name)) {
+        try { const r = await api('/api/customers/import/read?name=' + encodeURIComponent(f.name), 'POST', undefined, f);
+          if (r.tables.some(t => t.contacts)) { status.append(h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: f.name + ' sieht nach Kunden und Kontakten aus, nicht nach Release-Einträgen. ' }),
+            h('button', { type: 'button', class: 'btn s', text: 'In der Kundenkartei importieren', onclick: () => { location.hash = '#/kunden'; setTimeout(importCustomersDialog, 300); } }))); continue; } } catch { /* normal weiter */ }
+      }
       try { (await api('/api/import?name=' + encodeURIComponent(f.name), 'POST', undefined, f)).forEach(x => items.push(Object.assign(x, { state: null }))); }
       catch (e) { status.append(note(f.name + ': ' + e.message, 'bad')); }
     }
@@ -4156,8 +4162,88 @@ async function customersPage(id) {
     try { const r = await api('/api/customers', 'POST', { name: ev.target.elements.name.value }); location.hash = '#/kunden/' + r.id; } catch (e) { fail(e); } } },
     h('input', { name: 'name', placeholder: 'Neuer Kunde', 'aria-label': 'Name des neuen Kunden', required: true, class: 'grow' }), h('button', { class: 'btn s', text: 'Anlegen' })) : null;
   const detail = sel ? await customerDetail(sel) : h('div', { class: 'card' }, note('Noch keine Kunden. Kunden entstehen auch von selbst, sobald ein Release oder eine Applikation einen Kunden nennt.', 'info'));
-  setPage(head('Bibliothek', 'Kundenkartei', 'Alles zu einem Kunden auf einer Karte: Kontakte, Freeze-Fenster, Rhythmus, feste Applikationen, Heat-Zuordnung, Logo und Prüfer-Zugang.'),
+  setPage(head('Bibliothek', 'Kundenkartei', 'Alles zu einem Kunden auf einer Karte: Kontakte, Freeze-Fenster, Rhythmus, feste Applikationen, Heat-Zuordnung, Logo und Prüfer-Zugang.',
+      can('Autor') ? h('button', { type: 'button', class: 'btn', text: 'Importieren …', onclick: importCustomersDialog }) : null),
     h('div', { class: 'custgrid' }, h('aside', { class: 'card stack' }, nav, add), detail));
+}
+
+/** Kunde löschen: nur ohne Releases, Applikationen, Prüfer-Links und Inventar; sonst steht da, was noch dranhängt. */
+function deleteCustomerDialog(id, s, c) {
+  const u = c.usage, parts = [[u.releases, 'Releases', '#/'], [u.apps, 'Applikationen', '#/applikationen'], [u.links, 'Prüfer-Links'], [u.snapshots, 'Inventare']].filter(x => x[0] > 0);
+  if (parts.length) {
+    const d = assistDialog('«' + s.name + '» lässt sich nicht löschen',
+      h('p', { text: 'Daran hängt noch:' }),
+      h('ul', null, ...parts.map(x => h('li', null, h('strong', { text: x[0] + ' ' + x[1] }), x[2] ? h('span', null, ' · ', h('a', { href: x[2], text: 'ansehen', onclick: () => d.close() })) : null))),
+      h('p', { class: 'muted', text: 'Erst Releases löschen oder archivieren und die Applikationen entfernen oder einem anderen Kunden zuordnen. Dann ist die Karte frei.' }),
+      h('button', { type: 'button', class: 'btn', text: 'Schliessen', onclick: () => d.close() }));
+    return;
+  }
+  const inp = h('input', { id: 'delcust', placeholder: s.name, autocomplete: 'off' });
+  const ok = h('button', { type: 'button', class: 'btn p', text: 'Kunde löschen', disabled: true });
+  inp.addEventListener('input', () => { ok.disabled = inp.value.trim() !== s.name; });
+  const d = assistDialog('«' + s.name + '» endgültig löschen?',
+    h('p', { text: 'Die Karte hat keine Releases, Applikationen, Prüfer-Links und kein Inventar. Gelöscht werden ' + s.contacts + ' Kontakte und ' + s.freezes + ' Freeze-Fenster dieses Kunden. Der Vorgang steht im Audit-Trail.' }),
+    field('Zur Bestätigung den Namen eintippen', inp),
+    h('div', { class: 'row' }, ok, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => d.close() })));
+  ok.addEventListener('click', async () => { try { await api('/api/customers/' + id, 'DELETE'); d.close(); toast('«' + s.name + '» gelöscht.'); location.hash = '#/kunden'; } catch (e) { fail(e); } });
+  inp.focus();
+}
+
+/** Kunden und Kontakte aus Excel/CSV: Datei lesen, Spalten zuordnen, Vorschau, speichern. */
+function importCustomersDialog() {
+  const st = { read: null, tables: [], audience: 'it', pv: null };
+  const body = h('div', { class: 'stack' });
+  const d = assistDialog('Kunden und Kontakte importieren', body);
+  const req = () => ({ file: st.read.file, defaultAudience: st.audience, tables: st.tables.filter(t => t.use).map(t => ({ name: t.name, header: t.header, rows: t.rows, lines: t.lines, mapping: t.mapping })) });
+  const draw = () => {
+    const file = h('input', { type: 'file', accept: '.xlsx,.csv', 'aria-label': 'Datei auswählen' });
+    file.addEventListener('change', async () => {
+      const f = file.files[0]; if (!f) return;
+      body.replaceChildren(note('Datei wird gelesen …', 'info'));
+      try {
+        const r = await api('/api/customers/import/read?name=' + encodeURIComponent(f.name), 'POST', undefined, f);
+        st.read = r; st.pv = null;
+        st.tables = r.tables.map(t => ({ name: t.Name, header: t.Header, rows: t.Rows, lines: t.Lines, mapping: t.mapping.map(m => m.field), use: t.usable }));
+      } catch (e) { st.read = null; draw(); body.prepend(note(f.name + ': ' + e.message, 'bad')); return; }
+      draw();
+    });
+    const parts = [h('p', { class: 'muted', text: 'Erkannt werden die eigene Vorlage (Blätter «Kunden» und «Kontakte») und der Heat-Export «Customer Export». Bestehende Kunden werden ergänzt, nichts wird gelöscht.' }),
+      h('div', { class: 'dropzone' }, field(st.read ? 'Andere Datei wählen' : 'Excel- oder CSV-Datei wählen', file))];
+    if (st.read) {
+      parts.push(h('p', null, h('strong', { text: st.read.file }), ' · ' + st.tables.length + (st.tables.length === 1 ? ' Tabelle' : ' Tabellen')));
+      st.tables.forEach(t => {
+        const use = h('input', { type: 'checkbox', checked: t.use, disabled: !t.mapping.includes('Kunde') && !t.use, onchange: ev => { t.use = ev.target.checked; st.pv = null; draw(); } });
+        parts.push(h('section', { class: 'card stack' },
+          h('label', { class: 'checkline' }, use, h('strong', { text: t.name }), h('span', { class: 'muted', text: ' · ' + t.rows.length + ' Zeilen' + (t.mapping.includes('Kunde') ? '' : ' · keine Spalte «Kunde» erkannt') })),
+          t.use ? h('div', { class: 'stack tight' }, ...t.header.map((hd, i) => {
+            const sel = h('select', { 'aria-label': 'Feld für Spalte ' + hd }, ...st.read.choices.map(c => h('option', { value: c, text: c, selected: c === t.mapping[i] })));
+            sel.addEventListener('change', () => { t.mapping[i] = sel.value; st.pv = null; draw(); });
+            return h('div', { class: 'row' }, h('span', { class: 'grow', text: hd || '(ohne Kopf)' }), h('span', { class: 'muted', text: (t.rows[0] && t.rows[0][i]) || '' }), sel);
+          })) : null));
+      });
+      const aud = h('select', { 'aria-label': 'Zielgruppe für Zeilen ohne Angabe' }, ...st.read.audiences.map(a => h('option', { value: a.key, text: a.label, selected: a.key === st.audience })));
+      aud.addEventListener('change', () => { st.audience = aud.value; st.pv = null; });
+      parts.push(field('Zielgruppe für Kontakte ohne Angabe', aud));
+      parts.push(h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Vorschau', disabled: !st.tables.some(t => t.use), onclick: async () => {
+        try { st.pv = await api('/api/customers/import/preview', 'POST', req()); draw(); } catch (e) { fail(e); } } })));
+    }
+    if (st.pv) {
+      const p = st.pv, TONE = { 'Neu': 'ok', 'Geändert': 'warn', 'Unverändert': '', 'Fehler': 'bad' };
+      parts.push(h('div', { class: 'row wrap' }, pill(p.newCustomers + ' neue Kunden', 'ok'), pill(p.changedCustomers + ' Kunden ergänzt', 'warn'), pill(p.newContacts + ' neue Kontakte', 'ok'),
+        pill(p.changedContacts + ' Kontakte geändert', 'warn'), pill(p.unchanged + ' unverändert', ''), p.errors ? pill(p.errors + ' Fehler (werden übersprungen)', 'bad') : null));
+      parts.push(h('div', { class: 'tablewrap' }, h('table', null,
+        h('thead', null, h('tr', null, ...['Art', 'Status', 'Kunde', 'Kontakt', 'Hinweis'].map(x => h('th', { scope: 'col', text: x })))),
+        h('tbody', null, ...p.rows.slice(0, 200).map(r => h('tr', null, h('td', { text: r.kind + (r.line ? ' (Zeile ' + r.line + ')' : '') }), h('td', null, pill(r.status, TONE[r.status] || '')), h('td', { text: r.customer }),
+          h('td', { text: (r.name ? r.name + ' ' : '') + (r.email ? '<' + r.email + '>' : '') }), h('td', { class: 'muted', text: r.message || r.changes.join('; ') })))))));
+      if (p.rows.length > 200) parts.push(h('p', { class: 'muted', text: 'Gezeigt werden die ersten 200 von ' + p.rows.length + ' Zeilen.' }));
+      const n = p.newCustomers + p.changedCustomers + p.newContacts + p.changedContacts;
+      parts.push(h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn p', text: 'Importieren (' + n + ' Änderungen)', disabled: !n, onclick: async () => {
+        try { await api('/api/customers/import/commit', 'POST', req()); d.close(); toast('Import gespeichert.'); customersPage(); } catch (e) { fail(e); } } }),
+        h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => d.close() })));
+    }
+    body.replaceChildren(...parts);
+  };
+  draw();
 }
 
 async function customerDetail(id) {
@@ -4211,6 +4297,7 @@ async function customerDetail(id) {
         h('div', { class: 'grow' }, h('div', { class: 'kicker', text: 'Kunde' }), h('h2', { class: 'mt0 big', text: s.name }),
           h('div', { class: 'muted', text: s.releases + ' Releases · ' + s.apps + ' Applikationen · ' + s.recurring + ' immer dabei · ' + s.contacts + ' Kontakte' + (c.updatedBy ? ' · zuletzt geändert von ' + c.updatedBy : '') })),
         can('Administrator') ? h('button', { type: 'button', class: 'btn s', text: 'Umbenennen …', onclick: rename }) : null,
+        can('Administrator') ? h('button', { type: 'button', class: 'btn s', text: 'Löschen …', onclick: () => deleteCustomerDialog(id, s, c) }) : null,
         link('#/zeitleiste', 'Zeitleiste')),
       f),
     section('Kontakte und Empfänger', c.contacts.length,
