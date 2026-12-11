@@ -389,7 +389,7 @@ async function overview() {
   if (!filters.includes(overviewFilter)) overviewFilter = 'Alle';
     // Löschen direkt in der Liste: nur nie versiegelte Entwürfe; der Server prüft Rolle und Status erneut.
   const delCell = (r) => {
-    if (r.status === 'Freigegeben' || (r.version && r.version !== 'v0.1')) return [h('span', { class: 'muted', title: 'Freigegeben: bleibt als Nachweis erhalten. Archivieren im Cockpit.', 'aria-label': 'Freigegeben: bleibt als Nachweis erhalten, nur archivieren' }, svg(ICONS.lock)), null];
+    if (!r.deletable) { const why = r.status === 'Freigegeben' ? 'Freigegeben: bleibt als Nachweis erhalten. Archivieren im Cockpit.' : 'Hat eine versiegelte Fassung: bleibt als Nachweis erhalten. Archivieren im Cockpit.'; return [h('span', { class: 'muted', title: why, 'aria-label': why }, svg(ICONS.lock)), null]; }
     if (!can('Autor') && !can('Administrator')) return [null, null];
     const name = h('input', { 'aria-label': 'Name des Release zur Bestätigung', placeholder: r.name, autocomplete: 'off' });
     const form = h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();

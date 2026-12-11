@@ -45,12 +45,16 @@ public static class ReleaseApi
         {
             var entries = db.Query($"SELECT {Entry.Columns} FROM entries", Entry.Read).ToLookup(e => e.ReleaseId);
             var archived = db.Query("SELECT id FROM releases WHERE archived_at<>''", r => r.GetInt64(0)).ToHashSet();
+            // Wahrheit für «löschbar»: dieselbe Regel wie DELETE (keine versiegelte Fassung, nicht freigegeben).
+            var sealedIds = db.Query("SELECT DISTINCT release_id FROM seals", r => r.GetInt64(0)).ToHashSet();
             return db.Query("SELECT id, name, customer, version, status, planned FROM releases ORDER BY planned DESC, id DESC",
                 r => new ReleaseRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)))
                 .Select(r => new
                 {
                     r.Id, r.Name, r.Customer, r.Version, r.Status, r.Planned,
                     archived = archived.Contains(r.Id),
+                    hasSeal = sealedIds.Contains(r.Id),
+                    deletable = r.Status != Statuses.Approved && !sealedIds.Contains(r.Id),
                     entries = entries[r.Id].Count(),
                     risk = Risk.Max(entries[r.Id].Select(e => e.Risk)),
                     gaps = entries[r.Id].Sum(e => Completeness.Gaps(e).Length),
