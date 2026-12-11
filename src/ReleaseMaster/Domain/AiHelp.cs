@@ -22,13 +22,14 @@ public sealed record HeatHint(string Number, string Subject, string Reason);
 /// </summary>
 public static class AiHelp
 {
-    public const string Text = "text", Check = "check", Fields = "fields", Heat = "heat", Summary = "summary", Names = "names";
-    public static readonly string[] All = [Text, Check, Fields, Heat, Summary, Names];
+    public const string Text = "text", Check = "check", Fields = "fields", Heat = "heat", Summary = "summary", Names = "names", Notes = "notes", Ask = "ask";
+    public static readonly string[] All = [Text, Check, Fields, Heat, Summary, Names, Notes, Ask];
     public static readonly Dictionary<string, string> Labels = new()
     {
         [Text] = "Fach- und Management-Text formulieren", [Check] = "Kundentext prüfen (Fachjargon, interne Namen)",
         [Fields] = "Kategorie und Auswirkung vorschlagen", [Heat] = "Passende Heat-Changes zu einem Release finden",
         [Summary] = "Zusammenfassung für die Geschäftsleitung", [Names] = "Kurznamen für Heat-Tickets vorschlagen",
+        [Notes] = "Release Notes für drei Leser und fehlende Fachtexte entwerfen", [Ask] = "«Frag das Release» (Fragen mit Quellen, Aktionen als Vorschlag)",
     };
     public const string SettingKey = "Assistant:Helpers";
     public static readonly string DefaultSetting = string.Join(",", All);
@@ -50,6 +51,14 @@ public static class AiHelp
             .OrderByDescending(p => p.Length).ToArray();
         private readonly Dictionary<string, string> _alias = new(StringComparer.OrdinalIgnoreCase);
         public int Count { get; private set; }
+
+        /// <summary>Setzt die echten Namen wieder ein, nur hier auf dem Server (für die Anzeige der Antwort).</summary>
+        public string Unmask(string? s)
+        {
+            if (string.IsNullOrEmpty(s) || _alias.Count == 0) return s ?? "";
+            var back = _alias.ToDictionary(x => x.Value, x => x.Key);
+            return Regex.Replace(s, @"\bPerson \d+\b", m => back.TryGetValue(m.Value, out var p) ? p : m.Value);
+        }
 
         public string Mask(string? s)
         {

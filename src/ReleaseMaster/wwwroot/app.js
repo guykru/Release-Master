@@ -1127,7 +1127,7 @@ async function cockpitPage(rid) {
     c.archived && can('Administrator') ? archiveDeleteCard(rid, r, c) : null,
     c.pilot.hypercare ? hypercareCard(rid, c.pilot.hypercare) : null,
     pilotCard(rid, c.pilot.inbox),
-    r.status !== 'Freigegeben' ? assistCard(rid) : null,
+    assistCard(rid, c),
     c.live.live === 'Läuft' ? h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Go-Live läuft. ' }), 'Seit ' + dt(c.live.startedAt) + '. ', h('a', { href: '#/golive/' + rid, text: 'Zum Ablauf' })) : null,
     c.live.live === 'Zurückgerollt' ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'Zurückgerollt. ' }), c.live.rollbackReason) : null,
     riskCard(rid, c.pilot.warnings, c.lessons),
@@ -3642,7 +3642,8 @@ async function usersSection() {
 // Muss zu AiHelp.All in Domain/AiHelp.cs passen.
 const AI_HELPERS = [['text', 'Fach- und Management-Text formulieren'], ['check', 'Kundentext prüfen (Fachjargon, interne Namen)'],
   ['fields', 'Kategorie und Auswirkung vorschlagen'], ['heat', 'Passende Heat-Changes zu einem Release finden'], ['summary', 'Zusammenfassung für die Geschäftsleitung'],
-  ['names', 'Kurznamen für Heat-Tickets vorschlagen']];
+  ['names', 'Kurznamen für Heat-Tickets vorschlagen'], ['notes', 'Release Notes für drei Leser und fehlende Fachtexte entwerfen'],
+  ['ask', '«Frag das Release» (Fragen mit Quellen, Aktionen als Vorschlag)']];
 const TIP_LIMIT = 3, TIP_QUIET_MS = 4000, TIP_SNOOZE_MS = 4 * 3600000, TIP_HIDE_MS = 20000, TIP_REFRESH_MS = 60000;
 let tipData = null, tipLoadedAt = 0, tipShowing = null, tipTimer = null, lastTyping = 0;
 document.addEventListener('input', () => { lastTyping = Date.now(); }, true);
@@ -3902,12 +3903,106 @@ function fieldsAssist(inp, eid) {
     h('span', { class: 'help', text: 'Nur Titel, Beschreibung und technische Details gehen an den Assistenten, Personen maskiert.' })), out);
 }
 
-/** Karte im Cockpit: die KI-Hilfen für das ganze Release. */
-function assistCard(rid) {
-  const btns = [helperOn('summary') ? h('button', { type: 'button', class: 'btn s', text: 'Zusammenfassung vorschlagen', onclick: () => summaryDialog(rid) }) : null,
-    helperOn('heat') && can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Passende Heat-Changes finden', onclick: () => heatAssistDialog(rid) }) : null].filter(Boolean);
-  return btns.length ? h('section', { class: 'card row wrap assistcard', 'aria-label': 'Assistent' }, h('span', { class: 'tiptag ai', text: 'Mit KI' }),
-    h('span', { class: 'grow', text: 'Der Assistent hilft auf Klick. Nichts wird ohne Sie gespeichert.' }), ...btns) : null;
+/** Karte im Cockpit: die KI-Hilfen für das ganze Release. Fragen mit Kontext, Release Notes für drei Leser, fehlende Fachtexte. */
+function assistCard(rid, c) {
+  const ask = helperOn('ask'), notes = helperOn('notes') && (can('Autor') || can('Freigeber'));
+  if (!ask && !notes) return null;
+  const q = h('input', { type: 'text', placeholder: 'Fragen Sie das Release, z. B. «Was ändert sich für die Filialen?»', 'aria-label': 'Frage an das Release', maxlength: '500' });
+  const missing = c.pilot.goList ? c.pilot.goList.find(i => i.id === 'texte') : null;
+  return h('section', { class: 'card stack assistcard', 'aria-label': 'Assistent' },
+    h('div', { class: 'row wrap' }, h('span', { class: 'tiptag ai', text: 'Mit KI' }),
+      h('span', { class: 'grow muted', text: 'Mit Ihrem Firmenkonto, Personen maskiert. Nichts wird ohne Ihren Klick gespeichert.' }),
+      notes ? h('button', { type: 'button', class: 'btn s', text: 'Release Notes entwerfen', onclick: () => notesDialog(rid, 'kunde') }) : null,
+      notes && missing && can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Fehlende Fachtexte entwerfen', onclick: () => textsDialog(rid) }) : null),
+    ask ? h('form', { class: 'row askrow', onsubmit: ev => { ev.preventDefault(); if (q.value.trim()) { askDialog(rid, q.value.trim()); q.value = ''; } } },
+      h('div', { class: 'grow' }, q), h('button', { class: 'btn ai', text: 'Fragen' })) : null);
+}
+
+/** Release Notes für drei Leser: Kunde und Fachbereich, IT und Betrieb, Geschäftsleitung. Mit Selbstprüfung nach Regeln. */
+function notesDialog(rid, start) {
+  const AUD = [['kunde', 'Kunde und Fachbereich'], ['it', 'IT und Betrieb'], ['gl', 'Geschäftsleitung']];
+  const out = h('div', { class: 'stack' }), req = h('div'), tabs = h('div', { class: 'row wrap', role: 'tablist' });
+  let cur = start || 'kunde';
+  const cache = {};
+  const show = (aud) => {
+    cur = aud;
+    tabs.replaceChildren(...AUD.map(([k, t]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === cur), class: 'btn s' + (k === cur ? ' p' : ''), text: t, onclick: () => show(k) })));
+    req.replaceChildren();
+    const d = cache[aud];
+    if (!d) { out.replaceChildren(h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ai', text: 'Entwurf schreiben', onclick: ev => get(ev.currentTarget) }),
+      h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest('/api/assist/notes', { releaseId: rid, audience: cur }, req); } }, 'Anzeigen, was gesendet wird'))); return; }
+    const text = d.head + '\n\n' + d.points.map(p => '• ' + p).join('\n');
+    out.replaceChildren(h('span', { class: 'pill ai', text: 'Entwurf, bitte prüfen' }),
+      h('div', { class: 'notesdraft' }, h('h3', { text: d.head }), h('ul', null, ...d.points.map(p => h('li', { text: p })))),
+      h('ul', { class: 'checks' }, ...d.checks.map(x => h('li', { class: x.ok ? 'ok' : 'open', text: (x.ok ? '✓ ' : '! ') + x.text }))),
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn p', text: 'Kopieren', onclick: () => navigator.clipboard && navigator.clipboard.writeText(text).then(() => toast('Kopiert, z. B. für die Mail an die Bank oder das Deckblatt.')) }),
+        h('button', { type: 'button', class: 'btn', text: 'Neu formulieren', onclick: ev => { delete cache[cur]; get(ev.currentTarget); } })));
+  };
+  const get = async (btn) => {
+    if (btn) btn.disabled = true;
+    const aud = cur;
+    out.replaceChildren(note('Der Assistent schreibt …', 'info'));
+    try { cache[aud] = await api('/api/assist/notes', 'POST', { releaseId: rid, audience: aud }); if (cur === aud) show(aud); }
+    catch (e) { out.replaceChildren(note(e.message, 'bad')); }
+  };
+  assistDialog('Release Notes entwerfen', sentLine('Titel, Art, Auswirkung und Unterbruch aller Einträge, dazu je nach Leser Fachtext, technische Details oder Management-Text.'), tabs, req, out);
+  show(cur);
+}
+
+/** Fehlende Fach- und Management-Texte aller Einträge auf einmal entwerfen, prüfen, angehakte übernehmen. */
+async function textsDialog(rid) {
+  await ensureAssistant();
+  const out = h('div', { class: 'stack' }), req = h('div');
+  const get = async (btn) => {
+    btn.disabled = true; out.replaceChildren(note('Der Assistent schreibt die Texte …', 'info'));
+    try {
+      const r = await api('/api/assist/texts', 'POST', { releaseId: rid });
+      if (r.nothing) { out.replaceChildren(note('Alle Einträge haben ihre Texte.', 'ok')); return; }
+      if (!r.drafts.length) { out.replaceChildren(note('Der Assistent hat keinen brauchbaren Vorschlag geliefert.', 'info')); btn.disabled = false; return; }
+      const rows = r.drafts.map(d => ({ d, cb: h('input', { type: 'checkbox', checked: !d.issues.length, 'aria-label': 'Texte für ' + d.title + ' übernehmen' }),
+        b: d.business ? h('textarea', { rows: '3', value: d.business, 'aria-label': 'Fachtext für ' + d.title }) : null,
+        m: d.mgmt ? h('textarea', { rows: '2', value: d.mgmt, 'aria-label': 'Management-Text für ' + d.title }) : null }));
+      out.replaceChildren(h('span', { class: 'pill ai', text: 'Vorschlag, bitte prüfen' }),
+        ...rows.map(({ d, cb, b, m }) => h('div', { class: 'checkline textdraft' }, cb, h('div', { class: 'grow stack tight' }, h('strong', { text: d.title }),
+          b ? h('label', { class: 'stack tight' }, h('span', { class: 'muted', text: 'Fachbereich' }), b) : null,
+          m ? h('label', { class: 'stack tight' }, h('span', { class: 'muted', text: 'Management' }), m) : null,
+          d.issues.length ? note('Regel: ' + d.issues.map(i => '«' + i.text + '» ' + i.reason).join(' · '), 'warn') : null))),
+        h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Angehakte übernehmen', onclick: async ev => {
+          ev.currentTarget.disabled = true; let n = 0;
+          try { for (const x of rows.filter(x => x.cb.checked)) { const res = await api('/api/entries/' + x.d.entryId + '/texts', 'POST', { business: x.b ? x.b.value : '', mgmt: x.m ? x.m.value : '' }); if (res.filled) n++; }
+            dlg.close(); toast(n === 1 ? '1 Eintrag ergänzt.' : n + ' Einträge ergänzt.', 'ok'); route(); } catch (e) { fail(e); } } })));
+    } catch (e) { out.replaceChildren(note(e.message, 'bad')); btn.disabled = false; }
+  };
+  const dlg = assistDialog('Fehlende Fachtexte entwerfen', sentLine('Titel, Beschreibung, technische Details, Systeme und Unterbruch der Einträge ohne Fachtext (höchstens 20).'),
+    h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ai', text: 'Vorschläge holen', onclick: ev => get(ev.currentTarget) }),
+      h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest('/api/assist/texts', { releaseId: rid }, req); } }, 'Anzeigen, was gesendet wird')), req, out);
+}
+
+/** «Frag das Release»: Chat mit dem Kontext des Release. Antworten mit Quellen, höchstens eine Aktion als Vorschlag. */
+function askDialog(rid, first) {
+  const turns = [], log = h('div', { class: 'stack asklog' }), req = h('div');
+  const q = h('input', { type: 'text', 'aria-label': 'Frage an das Release', maxlength: '500', placeholder: 'Weitere Frage …' });
+  const act = (a) => a.client
+    ? h('button', { type: 'button', class: 'btn s p', text: a.label, onclick: () => { dlg.close(); a.client === 'texts' ? textsDialog(rid) : notesDialog(rid, a.client.split(':')[1]); } })
+    : fixBtn(a, true);
+  const ask = async (text) => {
+    log.append(h('div', { class: 'askq', text }));
+    const wait = note('Der Assistent denkt nach …', 'info'); log.append(wait);
+    try {
+      const r = await api('/api/assist/ask', 'POST', { releaseId: rid, question: text, history: turns.slice(-4) });
+      wait.remove();
+      turns.push({ q: text, a: r.answer });
+      log.append(h('div', { class: 'aska stack tight' }, h('div', { text: r.answer }),
+        r.sources.length ? h('div', { class: 'muted', text: 'Quellen: ' + r.sources.join(' · ') }) : null,
+        r.action ? h('div', { class: 'row' }, act(r.action), h('span', { class: 'muted', text: 'Erst Ihr Klick führt das aus.' })) : null));
+    } catch (e) { wait.replaceWith(note(e.message, 'bad')); }
+    log.scrollTop = log.scrollHeight;
+  };
+  const dlg = assistDialog('Frag das Release', sentLine('Einträge (gekürzt, ohne Testnachweise), was bis Go fehlt, Warnungen, Incidents nach dem Go-Live und die letzten drei Releases des Kunden.'),
+    h('div', null, h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest('/api/assist/ask', { releaseId: rid, question: q.value || first }, req); } }, 'Anzeigen, was gesendet wird')), req,
+    log, h('form', { class: 'row askrow', onsubmit: ev => { ev.preventDefault(); const t = q.value.trim(); if (t) { q.value = ''; ask(t); } } },
+      h('div', { class: 'grow' }, q), h('button', { class: 'btn ai', text: 'Fragen' })));
+  ask(first);
 }
 
 /** «Mein Konto»: wie viele Tipps, und ausgeblendete wieder einschalten. */
@@ -4112,6 +4207,7 @@ function goListBox(rid, list, r) {
     h('ul', { class: 'pilotlist' }, ...list.map(i => h('li', { class: 'pilotrow' },
       h('span', { class: 'pilotico ' + (i.blocking ? 'block' : 'hint'), 'aria-hidden': 'true', text: i.blocking ? '!' : 'i' }),
       h('div', { class: 'grow stack tight' }, h('strong', { text: i.title }), h('div', { class: 'why', text: i.how })),
+      i.id === 'texte' && helperOn('notes') && can('Autor') ? h('button', { type: 'button', class: 'btn s ai', text: 'Mit KI entwerfen', onclick: () => textsDialog(rid) }) : null,
       fixBtn(i.fix, true)))));
 }
 

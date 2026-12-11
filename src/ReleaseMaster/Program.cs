@@ -231,6 +231,7 @@ InventoryApi.Map(app);
 CustomerApi.Map(app);
 AutopilotApi.Map(app);
 PilotApi.Map(app);
+AskApi.Map(app);
 ListApi.Map(app);
 AssistantApi.Map(app);
 TipsApi.Map(app);

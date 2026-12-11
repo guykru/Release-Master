@@ -518,3 +518,12 @@ table.matrix td,table.matrix th{vertical-align:top}
 .lvl{flex:none;width:10px;height:10px;border-radius:999px;margin-top:6px;background:#8590A0}
 .lvl.hoch,.lvl.rot{background:#DC2626}.lvl.mittel,.lvl.orange{background:#D97706}.lvl.gruen{background:#16A34A}.lvl.blau{background:#1D4ED8}
 .risk{border-color:#F3D9B1;background:#FFFCF6}
+/* KI für das ganze Release: Frag das Release, Release Notes für drei Leser, Fachtexte */
+.btn.ai{background:#5B21B6;color:#fff;border-color:#5B21B6}.btn.ai:hover{background:#4C1D95}
+.askrow{gap:8px;align-items:stretch}.askrow input{width:100%;min-height:40px}
+.asklog{max-height:50vh;overflow:auto;padding:4px 2px}
+.askq{align-self:flex-end;max-width:85%;background:var(--navy);color:#fff;border-radius:14px;padding:10px 14px;font-size:14px;line-height:1.5}
+.aska{align-self:flex-start;max-width:92%;background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 14px;font-size:14px;line-height:1.5}
+.notesdraft{border:1px solid var(--line);border-radius:12px;padding:14px 18px}.notesdraft h3{margin:0 0 8px;font-size:18px}.notesdraft ul{margin:0;padding-left:20px;line-height:1.55}
+ul.checks{list-style:none;margin:0;padding:0;font-size:13px}ul.checks li.ok{color:#14532D}ul.checks li.open{color:#8A4B00;font-weight:600}
+.textdraft{border-top:1px solid var(--soft);padding-top:10px}.textdraft textarea{width:100%}
