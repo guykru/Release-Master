@@ -7,7 +7,9 @@ using ReleaseMaster.Auth;
 namespace ReleaseMaster.Api;
 
 public sealed record LoginIn(string? Login, string? Password);
-public sealed record SetupIn(string? Login, string? Display, string? Password, string? Code);
+/// <summary>Ersteinrichtung. BaseUrl, Mode und die Angaben zum Firmenkonto nur aus dem geführten Assistenten (Servermodus).</summary>
+public sealed record SetupIn(string? Login, string? Display, string? Password, string? Code,
+    string? BaseUrl = null, string? Mode = null, string? OidcAuthority = null, string? OidcClientId = null);
 public sealed record PasswordIn(string? Current, string? New);
 
 public static class AuthApi
@@ -16,21 +18,50 @@ public static class AuthApi
     {
         var state = app.Services.GetRequiredService<AuthState>();
 
-        app.MapGet("/api/auth/status", (Db db, IConfiguration cfg) =>
+        app.MapGet("/api/auth/status", (Db db, DemoMode demo, IConfiguration cfg) =>
         {
-            var needsSetup = state.Mode == AuthModes.Local && !Users.Any(db);
+            // Ersteinrichtung und Anmeldeart hängen immer an der echten Datenbank, auch im Demo-Modus.
+            var needsSetup = SetupWizard.Open(demo.Real, cfg, state);
             // Der vorgegebene Benutzername wird nur für die Ersteinrichtung gebraucht; danach geht er Unangemeldete nichts an.
-            return new { mode = state.Mode, needsSetup, initialAdmin = needsSetup ? cfg["Auth:InitialAdmin"] ?? "" : "", demo = db.IsDemo };
+            return new
+            {
+                mode = state.Mode, needsSetup, initialAdmin = needsSetup ? cfg["Auth:InitialAdmin"] ?? "" : "",
+                // Servermodus: geführter Assistent statt nur «Administrator anlegen».
+                guided = needsSetup && string.Equals(cfg["Server:Mode"], "Server", StringComparison.OrdinalIgnoreCase),
+                // Im Assistenten wurde eine andere Anmeldeart gewählt; sie gilt erst nach dem Neustart.
+                restartPending = AuthSetup.Mode(cfg, demo.Real) != state.Mode,
+                demo = db.IsDemo,
+            };
         }).AllowAnonymous();
 
         // Ersteinrichtung: der erste Administrator. Von einem anderen Rechner aus braucht es den Code aus dem Datenverzeichnis.
-        app.MapPost("/api/setup", async (SetupIn input, HttpContext ctx, Db db, IConfiguration cfg) =>
+        app.MapPost("/api/setup", async (SetupIn input, HttpContext ctx, Db db, IConfiguration cfg, LoginThrottle throttle, IHostApplicationLifetime life) =>
         {
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Die Ersteinrichtung gilt nur für eigene Benutzer.");
-            if (Users.Any(db)) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
-            if (!AuthSetup.TrustedLocal(ctx, cfg) && !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
-                    System.Text.Encoding.UTF8.GetBytes(input.Code?.Trim().ToUpperInvariant() ?? ""), System.Text.Encoding.UTF8.GetBytes(AuthSetup.EnsureSetupCode(dataDir))))
-                return Http.Fail(403, "Der Code für die Ersteinrichtung stimmt nicht. Er steht in der Datei ersteinrichtung.txt im Datenverzeichnis.");
+            if (!SetupWizard.Open(db, cfg, state)) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
+            if (SetupWizard.CodeProblem(ctx, cfg, dataDir, input.Code, throttle) is { } codeFail) return codeFail;
+            var server = string.Equals(cfg["Server:Mode"], "Server", StringComparison.OrdinalIgnoreCase);
+            var baseUrl = input.BaseUrl?.Trim() ?? "";
+            if (baseUrl.Length > 0 && SetupWizard.BaseUrlProblem(baseUrl) is { } urlProblem) return Http.Fail(400, urlProblem);
+            var mode = AuthModes.All.FirstOrDefault(m => m.Equals(input.Mode ?? AuthModes.Local, StringComparison.OrdinalIgnoreCase));
+            if (mode is null) return Http.Fail(400, "Unbekannte Anmeldeart");
+            if (mode != AuthModes.Local)
+            {
+                // Eine andere Anmeldeart nur im Servermodus und nur, wenn sie nicht von aussen festgelegt ist.
+                if (!server) return Http.Fail(400, "Die Anmeldeart wählt am Einzelplatz das Setup.");
+                if (!string.IsNullOrEmpty(cfg["Auth:Mode"])) return Http.Fail(409, "Die Anmeldeart ist in der Umgebung bzw. in config.json festgelegt.");
+                var authority = string.IsNullOrEmpty(cfg["Auth:Oidc:Authority"]) ? input.OidcAuthority?.Trim() ?? "" : null;
+                var clientId = string.IsNullOrEmpty(cfg["Auth:Oidc:ClientId"]) ? input.OidcClientId?.Trim() ?? "" : null;
+                if (authority?.Length > Limits.Reference || clientId?.Length > Limits.Reference) return Http.Fail(400, "Angabe zum Firmenkonto ist zu lang");
+                if (SetupWizard.ModeProblem(mode, cfg, mode == AuthModes.Oidc ? authority : null, mode == AuthModes.Oidc ? clientId : null) is { } modeProblem)
+                    return Http.Fail(400, modeProblem);
+                if (!SetupWizard.StoreOtherMode(db, cfg, mode, authority, clientId, server ? baseUrl : null))
+                    return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
+                File.Delete(Path.Combine(dataDir, "ersteinrichtung.txt"));
+                var auto = SetupWizard.AutoRestart(cfg);
+                if (auto) SetupWizard.RestartSoon(life);
+                return Results.Ok(new { restart = auto ? "auto" : "manual" });
+            }
             var login = input.Login?.Trim() ?? "";
             if (cfg["Auth:InitialAdmin"] is { Length: > 0 } initial) login = initial;
             if (login.Length is 0 or > Limits.Name) return Http.Fail(400, "Benutzername fehlt");
@@ -45,13 +76,16 @@ public static class AuthApi
                 if (tx.Scalar("SELECT 1 FROM users LIMIT 1") is not null) return false;
                 tx.Exec("INSERT INTO users(login, display, roles, password_hash) VALUES($a,$b,$c,$d)", login, display, roles, hash);
                 tx.Audit(login, "Ersteinrichtung", $"Erster Administrator {login}, Rollen: {roles}");
+                if (server) SetupWizard.StoreBaseUrl(tx, cfg, baseUrl);
                 return true;
             });
             if (!created) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
             File.Delete(Path.Combine(dataDir, "ersteinrichtung.txt"));
             await SignIn(ctx, login);
-            return Results.Ok();
+            return Results.Ok(new { restart = "" });
         }).AllowAnonymous();
+
+        SetupWizard.Map(app, dataDir);
 
         app.MapPost("/api/auth/login", async (LoginIn input, HttpContext ctx, Db db, LoginThrottle throttle) =>
         {

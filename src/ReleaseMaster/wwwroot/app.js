@@ -316,8 +316,122 @@ async function pollPresence(where, target) {
 }
 
 // ---------- Anmeldung ----------
+// Geführte Ersteinrichtung im Servermodus (Mockup 39): Code, Adresse, Anmeldeart, Datenbank, erster Administrator.
+// Was in Umgebung oder config.json steht, zeigt der Server als festgelegt; das lässt sich hier nicht ändern.
+function setupWizard() {
+  const NAMES = ['Code', 'Adresse', 'Anmeldung', 'Datenbank', 'Administrator'];
+  const MODES = [
+    ['Local', 'Eigene Benutzer', 'Benutzername und Passwort, in Release Master verwaltet. Läuft überall, braucht kein AD.'],
+    ['Oidc', 'Firmenkonto (OpenID Connect)', 'Anmeldung über Entra ID, Keycloak oder einen anderen Anbieter.'],
+    ['Windows', 'Windows (Kerberos)', 'Nur mit Keytab und Dienstkonto im AD. Im Container ohne AD-Gruppen.'],
+  ];
+  let step = 1, ctx = null, mode = 'Local';
+  const err = h('div');
+  const code = h('input', { name: 'code', autocomplete: 'off', spellcheck: 'false' });
+  const baseUrl = h('input', { type: 'url', autocomplete: 'off' });
+  const authority = h('input', { autocomplete: 'off', placeholder: 'https://login.microsoftonline.com/<Mandant>/v2.0' });
+  const clientId = h('input', { autocomplete: 'off' });
+  const login = h('input', { autocomplete: 'username' });
+  const display = h('input', { autocomplete: 'name' });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', minlength: '12' });
+  const fixedHint = (on) => on ? h('p', { class: 'muted', text: 'Vorgabe aus der Umgebung des Containers bzw. aus config.json.' }) : null;
+
+  const body = () => {
+    if (step === 1) return [
+      h('h2', { text: '1 · Code eingeben' }),
+      h('p', { class: 'sub', text: 'Die Einrichtung ist von aussen erreichbar. Darum braucht es einen Code, den nur kennt, wer Zugriff auf den Server hat. Er steht in der Datei ersteinrichtung.txt im Datenordner.' }),
+      h('pre', { class: 'mono', text: 'docker compose exec releasemaster cat /data/ersteinrichtung.txt' }),
+      field('Code für die Einrichtung', code),
+      h('p', { class: 'muted', text: 'Nach 5 falschen Eingaben 5 Minuten Pause.' })];
+    if (step === 2) {
+      const b = ctx.baseUrl;
+      return [h('h2', { text: '2 · Adresse' }),
+        field('Öffentliche Adresse (für Links in E-Mails und die Rückkehr von der Firmenanmeldung)', baseUrl), fixedHint(b.locked),
+        ctx.behindProxy ? h('div', { class: 'msg info', text: 'Hinter einem Reverse Proxy (Vorgabe des Containers). ' + (b.https ? 'Der Proxy meldet HTTPS, das passt.' : 'Achtung: Der Proxy meldet kein HTTPS.') }) : null,
+        h('div', { class: 'chips' }, h('span', { class: 'pill', text: b.https ? 'Verschlüsselt erreichbar' : 'Nicht verschlüsselt' }), h('span', { class: 'pill', text: 'Aufgerufen als ' + b.detected }))];
+    }
+    if (step === 3) {
+      const a = ctx.auth;
+      const opts = MODES.map(([id, title, text]) => {
+        const problem = id === 'Local' ? null : a.problems[id];
+        const lockedOther = a.locked && id !== a.mode;
+        return h('label', { class: 'wiz-opt' + (mode === id ? ' on' : '') },
+          h('input', { type: 'radio', name: 'mode', checked: mode === id, disabled: lockedOther || !!problem, onchange: () => { mode = id; draw(); } }),
+          h('span', { class: 'stack', style: 'gap:4px' }, h('strong', { text: title }), h('span', { class: 'muted', text: text }),
+            problem && !lockedOther ? h('span', { class: 'muted', text: 'Noch nicht möglich: ' + problem }) : null));
+      });
+      return [h('h2', { text: '3 · Wie melden sich Benutzer an?' }), ...opts, fixedHint(a.locked),
+        mode === 'Oidc' ? h('div', { class: 'grid2' },
+          h('div', {}, field('Aussteller (Authority)', authority), fixedHint(a.oidcAuthorityLocked)),
+          h('div', {}, field('Client-ID', clientId), fixedHint(a.oidcClientIdLocked))) : null,
+        mode === 'Oidc' ? h('div', { class: 'msg info', text: 'Das Client-Secret kommt als Datei (Docker-Secret), nie über den Browser. Status: ' + (a.oidcSecret ? 'vorhanden.' : 'fehlt.') + ' Erster Administrator: ' + (a.initialAdmin || 'fehlt') + '.' }) : null,
+        mode === 'Windows' ? h('div', { class: 'msg warn', text: 'Im Container liest Release Master keine AD-Gruppen. Erster Administrator ist ' + (a.initialAdmin || '(fehlt)') + ' aus Auth:InitialAdmin.' }) : null,
+        h('p', { class: 'muted', text: 'Eine andere Anmeldeart als eigene Benutzer gilt ab dem nächsten Start. Später ändern: Einstellungen › Anmeldung.' })];
+    }
+    if (step === 4) return [h('h2', { text: '4 · Wo liegen die Daten?' }),
+      h('div', { class: 'msg ok', text: 'Datenbank: ' + ctx.db.text }),
+      ctx.db.kind === 'Sqlite' ? h('details', {}, h('summary', { text: 'Lieber Microsoft SQL Server?' }),
+        h('p', { class: 'muted', text: 'Das Passwort gehört nicht in den Browser. Darum: diese Einrichtung hier verlassen, in der compose-Datei eintragen, Container neu starten. Die Ersteinrichtung beginnt dann auf dem SQL Server. Einrichtung auf dem SQL Server: docs/SQLSERVER.md.' }),
+        h('pre', { class: 'mono', text: 'environment:\n  Database__Provider: SqlServer\n  Database__Server: sqlhost.firma.ch\n  Database__Name: ReleaseMaster\n  Database__Auth: Sql\n  Database__User: relmaster\n  Database__Password_FILE: /run/secrets/db_password\n\n# danach prüfen: docker compose run --rm releasemaster db-test' })) : null];
+    const a = ctx.auth;
+    if (mode !== 'Local') return [h('h2', { text: '5 · Erster Administrator' }),
+      h('div', { class: 'msg info', text: 'Bei dieser Anmeldeart legt Release Master keinen Benutzer mit Passwort an. Erster Administrator ist, wer sich als ' + a.initialAdmin + ' anmeldet (Auth:InitialAdmin).' })];
+    if (a.initialAdmin) { login.value = a.initialAdmin; login.disabled = true; }
+    return [h('h2', { text: '5 · Erster Administrator' }),
+      h('p', { class: 'sub', text: 'Diese Person erhält zusätzlich die Rollen Autor und Prüfer.' }),
+      h('div', { class: 'grid2' }, field('Benutzername', login), field('Name', display)),
+      field('Passwort (mindestens 12 Zeichen)', pw)];
+  };
+
+  const next = async () => {
+    err.replaceChildren();
+    try {
+      if (step === 1) {
+        ctx = await api('/api/setup/check', 'POST', { code: code.value });
+        baseUrl.value = ctx.baseUrl.value || ctx.baseUrl.detected; baseUrl.disabled = ctx.baseUrl.locked;
+        mode = ctx.auth.mode;
+        authority.value = ctx.auth.oidcAuthority; authority.disabled = ctx.auth.oidcAuthorityLocked;
+        clientId.value = ctx.auth.oidcClientId; clientId.disabled = ctx.auth.oidcClientIdLocked;
+      }
+      if (step === 5) return finish();
+      step++; draw();
+    } catch (e) { err.replaceChildren(note(e.message, 'bad')); }
+  };
+
+  const finish = async () => {
+    const r = await api('/api/setup', 'POST', { code: code.value, baseUrl: ctx.baseUrl.locked ? '' : baseUrl.value, mode,
+      oidcAuthority: authority.value, oidcClientId: clientId.value, login: login.value, display: display.value, password: pw.value });
+    if (mode === 'Local') { me = null; location.hash = '#/hilfe'; route(); return; }
+    step = 6; draw(r && r.restart === 'auto');
+  };
+
+  const draw = (auto) => {
+    if (step === 6 && auto) setTimeout(() => location.reload(), 30000);
+    if (step === 6) return setPage(h('div', { class: 'card stack login wide' }, h('h1', { text: 'Eingerichtet' }),
+      h('p', { text: auto ? 'Release Master startet jetzt neu, damit die neue Anmeldeart gilt. Die Seite lädt in einer halben Minute neu. Kommt sie nicht wieder: docker compose up -d.'
+        : 'Die neue Anmeldeart gilt nach dem Neustart des Dienstes. Bitte den Dienst bzw. Container neu starten, dann anmelden.' }),
+      h('div', { class: 'chips' }, h('span', { class: 'pill', text: 'Code gelöscht' }), h('span', { class: 'pill', text: 'Einrichtung gesperrt' }), h('span', { class: 'pill', text: 'Audit-Eintrag geschrieben' }))));
+    const nav = h('nav', { class: 'wiz-steps', 'aria-label': 'Schritte' }, ...NAMES.map((n, i) => h('button', { type: 'button',
+      class: 'chip' + (i + 1 === step ? ' on' : ''), disabled: !ctx || i + 1 > step, 'aria-current': i + 1 === step ? 'step' : null,
+      onclick: () => { step = i + 1; draw(); }, text: (i + 1 < step ? '✓ ' : (i + 1) + ' · ') + n })));
+    setPage(h('form', { class: 'card stack login wide', onsubmit: ev => { ev.preventDefault(); next(); } },
+      h('h1', { text: 'Release Master einrichten' }), nav, ...body(), err,
+      h('div', { class: 'row', style: 'justify-content:flex-end;gap:8px' },
+        step > 1 ? h('button', { type: 'button', class: 'btn', text: 'Zurück', onclick: () => { step--; draw(); } }) : null,
+        h('button', { class: 'btn p', text: step === 5 ? 'Einrichten' : 'Weiter' })),
+      step === 1 ? h('p', { class: 'muted' }, 'Umzug von einem anderen Server? ', h('a', { href: '#', onclick: ev => { ev.preventDefault(); setPage(h('div', { class: 'stack login wide' },
+        h('h1', { text: 'Aus Sicherung übernehmen' }), h('p', { class: 'sub', text: 'Übernimmt alle Daten, Benutzer und Einstellungen aus einer Sicherung.' }),
+        restoreCard(code.value, () => { me = null; authStatus = null; location.hash = '#/'; route(); }))); } }, 'Aus Sicherung übernehmen')) : null));
+    (step === 1 ? code : step === 5 && mode === 'Local' ? (login.disabled ? display : login) : null)?.focus();
+  };
+  draw();
+}
+
 function loginPage() {
   const err = h('div');
+  if (authStatus.restartPending) return setPage(h('div', { class: 'card stack login' }, h('h1', { text: 'Neustart nötig' }),
+    h('p', { text: 'Die Ersteinrichtung ist abgeschlossen. Die gewählte Anmeldeart gilt nach dem Neustart des Dienstes bzw. Containers.' })));
+  if (authStatus.guided) return setupWizard();
   if (authStatus.needsSetup) {
     const login = h('input', { name: 'login', value: authStatus.initialAdmin || '', autocomplete: 'username', required: true, disabled: !!authStatus.initialAdmin });
     const display = h('input', { name: 'display', autocomplete: 'name' });
@@ -400,6 +514,8 @@ async function overview() {
   if (!filters.includes(overviewFilter)) overviewFilter = 'Alle';
     // Löschen direkt in der Liste: nur nie versiegelte Entwürfe; der Server prüft Rolle und Status erneut.
   const delCell = (r) => {
+    if (!r.deletable && r.status !== 'Freigegeben' && !r.archived && can('Administrator'))
+      return [h('a', { class: 'btn s', href: '#/release/' + r.id, title: 'Hat eine versiegelte Fassung. Löschen geht nur im Vier-Augen-Prinzip im Cockpit («Versiegeltes Release löschen …»).', 'aria-label': 'Versiegeltes Release ' + r.name + ' im Cockpit löschen' }, svg(ICONS.trash)), null];
     if (!r.deletable) { const why = r.status === 'Freigegeben' ? 'Freigegeben: bleibt als Nachweis erhalten. Archivieren im Cockpit.' : 'Hat eine versiegelte Fassung: bleibt als Nachweis erhalten. Archivieren im Cockpit.'; return [h('span', { class: 'muted', title: why, 'aria-label': why }, svg(ICONS.lock)), null]; }
     if (!can('Autor') && !can('Administrator')) return [null, null];
     const name = h('input', { 'aria-label': 'Name des Release zur Bestätigung', placeholder: r.name, autocomplete: 'off' });
@@ -1135,7 +1251,7 @@ async function cockpitPage(rid) {
     r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
       c.sent ? c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Nächster Schritt: verteilen.') : null,
     msg, nogoForm,
-    c.archived && can('Administrator') ? archiveDeleteCard(rid, r, c) : null,
+    can('Administrator') && (c.archived || (r.status !== 'Freigegeben' && c.hasSeal)) ? archiveDeleteCard(rid, r, c) : null,
     c.pilot.hypercare ? hypercareCard(rid, c.pilot.hypercare) : null,
     pilotCard(rid, c.pilot.inbox),
     assistCard(rid, c),
@@ -1202,7 +1318,7 @@ function archiveDeleteCard(rid, r, c) {
     h('div', null, h('button', { class: 'btn danger', text: 'Löschung beantragen' })));
   return h('section', { class: 'card stack', 'aria-label': 'Archiviertes Release löschen' },
     h('div', { class: 'row' }, h('span', { class: 'muted grow', text: 'Nur für Administrierende, im Vier-Augen-Prinzip.' }),
-      h('button', { type: 'button', class: 'btn s', text: 'Archiviertes Release löschen …', onclick: () => { form.hidden = !form.hidden; if (!form.hidden) reason.focus(); } })),
+      h('button', { type: 'button', class: 'btn s', text: (c.archived ? 'Archiviertes Release löschen …' : 'Versiegeltes Release löschen …'), onclick: () => { form.hidden = !form.hidden; if (!form.hidden) reason.focus(); } })),
     form);
 }
 

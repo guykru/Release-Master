@@ -64,7 +64,7 @@ public static class CockpitApi
             if (simple) stage = r.Status == Statuses.Approved ? Workflow.Published : Workflow.Draft;
             return Results.Ok(new
             {
-                release = r, nogo, archived, deleteRequest = ArchiveDeleteApi.Pending(db, id), stage, stages = simple ? Workflow.Stages : Lifecycle.Stages, simple,
+                release = r, nogo, archived, hasSeal = db.Query("SELECT COUNT(*) FROM seals WHERE release_id=$a", x => x.GetInt64(0), id).Single() > 0, deleteRequest = ArchiveDeleteApi.Pending(db, id), stage, stages = simple ? Workflow.Stages : Lifecycle.Stages, simple,
                 publishGaps = entries.Where(e => Workflow.Gaps(e).Length > 0)
                     .Select(e => new { id = e.Id, title = e.Title, missing = Workflow.Gaps(e) }),
                 gates, readiness = Gates.Readiness(gates),

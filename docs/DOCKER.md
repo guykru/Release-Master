@@ -30,7 +30,28 @@ Vorlage: [deploy/docker/](../deploy/docker/) (Release Master und Caddy als Proxy
 2. Zertifikat und Schlüssel als `certs/cert.pem` und `certs/key.pem` ablegen (PEM, Kette in `cert.pem`).
 3. `docker compose up -d`
 4. Code für die Ersteinrichtung lesen: `docker compose exec releasemaster cat /data/ersteinrichtung.txt`
-5. `https://rm.firma.ch` öffnen und den ersten Administrator anlegen.
+5. `https://rm.firma.ch` öffnen. Der Assistent führt in fünf Schritten durch die Einrichtung (siehe unten).
+
+### Geführte Ersteinrichtung im Browser
+
+Solange es noch keinen Benutzer gibt, zeigt der Container beim ersten Aufruf einen Assistenten:
+
+1. **Code** aus `ersteinrichtung.txt`. Ohne ihn zeigt der Assistent nichts über den Server. Nach 5 falschen Eingaben
+   wartet er 5 Minuten (je Absender).
+2. **Adresse** für Links in E-Mails (`General:BaseUrl`), vorgeschlagen ist die Adresse, mit der der Browser kommt.
+3. **Anmeldeart**: eigene Benutzer, Firmenkonto (OIDC) oder Windows (Kerberos). Das Client-Secret und der erste
+   Administrator (`Auth__InitialAdmin`) kommen aus der compose-Datei, nie über den Browser; fehlen sie, ist die Wahl
+   gesperrt und der Assistent sagt, was fehlt. Eine andere Anmeldeart als eigene Benutzer gilt ab dem Neustart:
+   Der Container beendet sich dafür selbst, `restart: unless-stopped` startet ihn neu. Ohne «restart:» in der
+   compose-Datei `Setup__AutoRestart: "false"` setzen und von Hand neu starten.
+4. **Datenbank**: zeigt, wo die Daten liegen. Für SQL Server die Angaben in die compose-Datei schreiben (Passwort als
+   Datei) und den Container neu starten; die Ersteinrichtung beginnt dann auf dem SQL Server.
+5. **Erster Administrator** (nur bei eigenen Benutzern).
+
+Werte aus der compose-Datei (z. B. `General__BaseUrl`, `Auth__Mode`, `Auth__Oidc__Authority`) gelten zuerst und
+lassen sich im Assistenten nicht ändern. Danach ist er gesperrt, der Code gelöscht und alles im Audit-Trail. Wer sich
+mit einer falschen Anmeldeart ausgesperrt hat: `docker compose stop releasemaster`, dann
+`docker compose run --rm releasemaster notfall-admin <Anmeldename> --anmeldung-aus-datei` und wieder `docker compose up -d`.
 
 ## So ist das Image gebaut
 
@@ -160,26 +181,20 @@ Sicherung oder `docker compose exec releasemaster dotnet /app/ReleaseMaster.dll 
 
 ### Herkunft des Images prüfen
 
-Jedes veröffentlichte Image ist mit [cosign](https://docs.sigstore.dev/cosign/) und einem eigenen Schlüssel signiert
-und trägt eine SBOM. Der öffentliche Schlüssel liegt im Repository (`deploy/docker/cosign.pub`). Voraussetzung: cosign
-installiert und `docker login ghcr.io` (das Image ist privat):
+Jedes veröffentlichte Image ist mit [cosign](https://docs.sigstore.dev/cosign/) schlüsselos signiert (Identität des
+GitHub-Actions-Laufs, Eintrag im öffentlichen Sigstore-Protokoll) und trägt eine SBOM sowie eine Build-Provenienz.
+Es gibt keinen Schlüssel zu verwalten. Voraussetzung: cosign installiert (und `docker login ghcr.io`, falls das Paket privat ist):
 
 ```sh
-cosign verify --key deploy/docker/cosign.pub --insecure-ignore-tlog=true ghcr.io/guykru/release-master:0.2.43
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/guykru/release-master/\.github/workflows/build\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/guykru/release-master:0.2.43
 ```
 
-Die Signatur steht nicht im öffentlichen Sigstore-Protokoll, deshalb `--insecure-ignore-tlog=true`. Ohne erfolgreiche
-Prüfung das Image nicht einsetzen. Zusätzlich lässt sich das Image per Digest (`ghcr.io/guykru/release-master@sha256:…`)
-fest einbinden.
-
-**Einmalig einrichten (Betreiber des Repositorys):**
-
-1. `cosign generate-key-pair` (fragt nach einem Passwort; erzeugt `cosign.key` und `cosign.pub`).
-2. In GitHub unter Settings › Secrets and variables › Actions zwei Secrets anlegen: `COSIGN_PRIVATE_KEY` (Inhalt von
-   `cosign.key`) und `COSIGN_PASSWORD` (das Passwort).
-3. `cosign.pub` nach `deploy/docker/cosign.pub` ins Repository legen. `cosign.key` danach sicher aufbewahren und nicht einchecken.
-
-Fehlt das Secret, wird das Image trotzdem veröffentlicht, der Lauf zeigt aber eine Warnung «NICHT signiert».
+Ohne erfolgreiche Prüfung das Image nicht einsetzen. Zusätzlich lässt sich das Image per Digest
+(`ghcr.io/guykru/release-master@sha256:…`) fest einbinden. Der Veröffentlichungslauf signiert mit bis zu 5 Versuchen
+und bricht ab, wenn Sigstore nicht erreichbar ist (dann den Lauf wiederholen).
 
 ## Sichern
 

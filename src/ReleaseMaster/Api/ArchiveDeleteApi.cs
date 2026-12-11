@@ -38,7 +38,8 @@ public static class ArchiveDeleteApi
             {
                 var r = ReleaseApi.Get(db, id);
                 if (r is null) return Results.NotFound();
-                if (!Archived(db, id)) return Http.Fail(409, "Löschen auf diesem Weg geht nur für archivierte Releases.");
+                // Archivierte Releases, und wieder geöffnete Entwürfe mit versiegelter Fassung (die lassen sich nicht archivieren).
+                if (!Archived(db, id) && r.Status == Statuses.Approved) return Http.Fail(409, "Löschen auf diesem Weg geht nur für archivierte Releases oder wieder geöffnete Entwürfe. Archivieren Sie dieses Release zuerst.");
                 if ((input?.Confirm ?? "") != r.Name) return Results.BadRequest("Zur Bestätigung den Namen des Release genau eingeben.");
                 if (Pending(db, id) is { } p) return Http.Fail(409, $"Die Löschung ist bereits von {p.By} beantragt und wartet auf Bestätigung.");
                 if (!AdminApi.OtherAdminExists(db, me))

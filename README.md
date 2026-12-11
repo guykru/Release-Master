@@ -312,7 +312,7 @@ ohne root und ohne Update-Helfer. HTTPS übernimmt ein Reverse Proxy davor.
 - **Anmeldung:** lokal und OIDC (Entra ID) gehen ohne Weiteres. Windows (Kerberos) geht, liest im Container aber keine AD-Gruppen; den ersten Administrator legt `Auth__InitialAdmin` fest. Auf einem Server wird sonst niemand automatisch Administrator.
 - **Sicher:** Port 8080 nicht veröffentlichen. Der Container nimmt nur Anfragen vom eingetragenen Proxy an, und nur mit `X-Forwarded-Proto: https`; alles andere gibt 403.
 - **Updates:** durch ein neues Image, nicht aus der App: `docker compose pull && docker compose up -d`. Vorher eine Sicherung machen.
-- **Herkunft prüfen:** jedes Image ist mit cosign (eigener Schlüssel) signiert und trägt eine SBOM. Prüfen: `cosign verify --key deploy/docker/cosign.pub --insecure-ignore-tlog=true ghcr.io/guykru/release-master:0.2.43` (Einrichtung in docs/DOCKER.md)
+- **Herkunft prüfen:** jedes Image ist mit cosign schlüssellos signiert und trägt eine SBOM. Prüfen: `cosign verify --certificate-identity-regexp '^https://github.com/guykru/release-master/\.github/workflows/build\.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/guykru/release-master:0.2.43` (siehe docs/DOCKER.md)
 
 ## Erster Start
 

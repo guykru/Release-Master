@@ -150,13 +150,14 @@ jobs:
 
   container-publish:
     # Bei einem Versions-Tag, nach dem GitHub-Release: Image für amd64 und arm64 nach GHCR, mit SBOM und einer von
-    # Signatur (cosign mit eigenem Schlüssel; prüfbar mit «cosign verify», siehe docs/DOCKER.md).
+    # Signatur (cosign schlüssellos; prüfbar mit «cosign verify», siehe docs/DOCKER.md).
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [container, release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -205,20 +206,32 @@ jobs:
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - name: Image signieren (cosign, eigener Schlüssel)
-        # Schlüssel aus den Secrets COSIGN_PRIVATE_KEY und COSIGN_PASSWORD; ohne öffentliches Sigstore-Protokoll,
-        # damit weder Repository-Name noch ein Ausfall von Sigstore eine Rolle spielen. Öffentlicher Teil: deploy/docker/cosign.pub.
+      - name: Image signieren (cosign, schlüssellos)
+        # Schlüssellos über die OIDC-Identität dieses Laufs (Fulcio-Zertifikat, Eintrag im öffentlichen Rekor-Protokoll).
+        # Bei kurzen Ausfällen von Sigstore bis zu 5 Versuche mit wachsender Pause; schlägt es dennoch fehl, bricht der Lauf ab.
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
-          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          COSIGN_YES: "true"
         run: |
-          if [ -z "$COSIGN_PRIVATE_KEY" ]; then
-            echo "::warning::Secret COSIGN_PRIVATE_KEY fehlt: Image ist veröffentlicht, aber NICHT signiert (siehe docs/DOCKER.md)."
-            echo "**Achtung: Image nicht signiert** (Secret COSIGN_PRIVATE_KEY fehlt)." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          cosign sign --yes --key env://COSIGN_PRIVATE_KEY --tlog-upload=false "$IMAGE@$DIGEST"
+          for i in 1 2 3 4 5; do
+            if cosign sign "$IMAGE@$DIGEST"; then
+              echo "**Image signiert** (cosign, schlüssellos, Versuch $i)." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::warning::cosign sign Versuch $i von 5 fehlgeschlagen"
+            sleep $((i * 20))
+          done
+          echo "::error::Image konnte nicht signiert werden (Sigstore nicht erreichbar?). Lauf wiederholen."
+          exit 1
+
+      - name: Signatur prüfen
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cosign verify \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/build\.yml@refs/tags/v" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$IMAGE@$DIGEST" > /dev/null
 
       - name: Zusammenfassung
         env:

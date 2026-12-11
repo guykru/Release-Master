@@ -533,3 +533,11 @@ ul.checks{list-style:none;margin:0;padding:0;font-size:13px}ul.checks li.ok{colo
 /* Demo-Modus: Band über allem */
 .demobar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;background:#B45309;color:#fff;padding:10px 24px;font-size:14px}
 .demobar a{color:#fff;font-weight:600;text-decoration:underline}.demobar a:hover{color:#FFEFCF}
+
+/* Geführte Ersteinrichtung (Servermodus) */
+.wiz-steps{display:flex;flex-wrap:wrap;gap:6px}
+.wiz-steps .chip:disabled{opacity:.55;cursor:default}
+.wiz-opt{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border:1px solid #DDE2EA;border-radius:12px;cursor:pointer;background:#fff}
+.wiz-opt.on{border-color:#1D4ED8;box-shadow:0 0 0 1px #1D4ED8}
+.wiz-opt input{margin-top:3px;width:18px;height:18px;flex:0 0 auto}
+.login pre.mono{margin:0;padding:12px 14px;background:#0F1B2D;color:#E6EBF2;border-radius:10px;white-space:pre-wrap;word-break:break-all}

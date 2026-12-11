@@ -24,8 +24,14 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     /// <summary>Verbindung zur Testdatenbank dieser Instanz (nur bei SQL Server).</summary>
     public string? SqlServerConnection { get; }
 
-    public AppFactory()
+    private readonly IReadOnlyDictionary<string, string?> _settings;
+
+    public AppFactory() : this(new Dictionary<string, string?>()) { }
+
+    /// <summary>Mit zusätzlichen Einstellungen, als kämen sie aus config.json oder der Umgebung (z. B. Servermodus).</summary>
+    internal AppFactory(IReadOnlyDictionary<string, string?> settings)
     {
+        _settings = settings;
         if (SqlServerMaster is { } master) SqlServerConnection = TestSqlServer.CreateDatabase(master);
         // Das Datenverzeichnis wird beim Start aus der Umgebung gelesen; deshalb einzeln starten.
         lock (Gate)
@@ -42,6 +48,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
+        foreach (var (k, v) in _settings) builder.UseSetting(k, v);
         if (SqlServerConnection is null) return;
         builder.UseSetting("Database:Provider", "SqlServer");
         builder.UseSetting("Database:ConnectionString", SqlServerConnection);
