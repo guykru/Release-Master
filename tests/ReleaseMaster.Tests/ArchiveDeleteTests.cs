@@ -83,6 +83,19 @@ public sealed class ArchiveDeleteTests(AppFactory app) : IClassFixture<AppFactor
         var (open, _) = await Flow.SealedRelease(app, "Offen 1.0");
         Assert.Equal(HttpStatusCode.Conflict, (await Request(admin, open, "Offen 1.0")).StatusCode);
     }
+
+    [Fact]
+    public async Task Wieder_geoeffneter_Entwurf_mit_Siegel_ist_per_Vier_Augen_loeschbar()
+    {
+        var (rid, _) = await Flow.SealedRelease(app, "Reopen 1.0");
+        // Freigegeben und nicht archiviert: weiter gesperrt.
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, (await Request(app.Admin(), rid, "Reopen 1.0")).StatusCode);
+        // Wieder öffnen (Termin ändern öffnet die Fassung), dann geht der Löschantrag.
+        (await app.Admin().PutAsJsonAsync($"/api/releases/{rid}/planned", new { planned = "2026-12-18" })).EnsureSuccessStatusCode();
+        var cockpit = await app.Admin().GetFromJsonAsync<System.Text.Json.JsonElement>($"/api/releases/{rid}/cockpit");
+        Assert.True(cockpit.GetProperty("hasSeal").GetBoolean());
+        (await Request(app.Admin(), rid, "Reopen 1.0")).EnsureSuccessStatusCode();
+    }
 }
 
 /// <summary>Ohne zweite administrierende Person wird sofort gelöscht, mit Vermerk im Audit-Trail.</summary>
