@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 400" font-family="Inter, Segoe UI, Arial, sans-serif" role="img" aria-label="Docker-Aufbau: Browser, Reverse Proxy mit TLS, Release-Master-Container ohne root, Volume /data, GHCR-Image">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#475569"/></marker></defs>
+<rect width="900" height="400" fill="#f8fafc"/>
+<g stroke="#475569" stroke-width="2" fill="none" marker-end="url(#a)">
+<path d="M170 150H250"/><path d="M450 150H530"/><path d="M630 200V250"/><path d="M630 110V70" stroke-dasharray="5 4"/></g>
+<g stroke="#334155" stroke-width="2">
+<rect x="30" y="110" width="140" height="80" rx="10" fill="#fff"/>
+<rect x="250" y="100" width="200" height="100" rx="10" fill="#e0f2fe"/>
+<rect x="530" y="110" width="200" height="90" rx="10" fill="#dcfce7"/>
+<rect x="530" y="250" width="200" height="70" rx="10" fill="#fef9c3"/>
+<rect x="530" y="20" width="200" height="50" rx="10" fill="#fff" stroke-dasharray="5 4"/>
+<rect x="240" y="80" width="210" height="0" fill="none"/>
+</g>
+<g fill="#0f172a" text-anchor="middle" font-size="16">
+<text x="100" y="146" font-weight="700">Browser</text><text x="100" y="168" font-size="13" fill="#475569">Benutzer im Netz</text>
+<text x="350" y="136" font-weight="700">Reverse Proxy</text><text x="350" y="158" font-size="13" fill="#475569">Caddy, nginx, Traefik …</text><text x="350" y="178" font-size="13" fill="#475569">HTTPS (TLS) endet hier</text>
+<text x="630" y="140" font-weight="700">Release Master</text><text x="630" y="162" font-size="13" fill="#475569">Container, Benutzer «app»</text><text x="630" y="181" font-size="13" fill="#475569">Port 8080, nicht veröffentlicht</text>
+<text x="630" y="280" font-weight="700">Volume /data</text><text x="630" y="302" font-size="13" fill="#475569">Datenbank, Konfig, Schlüssel, Sicherungen</text>
+<text x="630" y="42" font-weight="700">ghcr.io/guykru/release-master</text><text x="630" y="60" font-size="12" fill="#475569">Image, signiert (Attestation), mit SBOM</text>
+</g>
+<g font-size="12" fill="#475569" text-anchor="middle">
+<text x="210" y="140">HTTPS</text><text x="490" y="140">HTTP</text><text x="490" y="165">X-Forwarded-For/Proto</text>
+<text x="700" y="232" text-anchor="start" x2="0">liest und schreibt</text>
+<text x="640" y="92" text-anchor="start">docker compose pull</text>
+</g>
+<text x="30" y="360" font-size="13" fill="#475569">Updates: neues Image holen, Container neu starten. Es gibt keinen Update-Helfer im Container.</text>
+<text x="30" y="380" font-size="13" fill="#475569">Pro Datenvolume genau ein Container (SQLite). Anfragen nur von «Server__TrustedProxies», sonst 403.</text>
+</svg>
