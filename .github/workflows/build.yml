@@ -151,6 +151,8 @@ jobs:
   container-publish:
     # Bei einem Versions-Tag, nach dem GitHub-Release: Image für amd64 und arm64 nach GHCR, mit SBOM und einer von
     # Signatur (cosign schlüssellos; prüfbar mit «cosign verify», siehe docs/DOCKER.md).
+    # Hängt nicht an den Mac-Jobs (siehe release). Läuft der Bau für ein Tag ein zweites Mal (Mac-Paket nachreichen),
+    # bleibt ein schon veröffentlichtes Image unverändert.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [container, release]
     runs-on: ubuntu-latest
@@ -177,8 +179,17 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
+      - name: Schon veröffentlicht?
+        id: exists
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Image $IMAGE:$VERSION ist schon veröffentlicht, bleibt unverändert." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Image bauen und veröffentlichen
         id: push
+        if: steps.exists.outputs.skip != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -205,8 +216,10 @@ jobs:
           sbom: true
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: steps.exists.outputs.skip != 'true'
 
       - name: Image signieren (cosign, schlüssellos)
+        if: steps.exists.outputs.skip != 'true'
         # Schlüssellos über die OIDC-Identität dieses Laufs (Fulcio-Zertifikat, Eintrag im öffentlichen Rekor-Protokoll).
         # Bei kurzen Ausfällen von Sigstore bis zu 5 Versuche mit wachsender Pause; schlägt es dennoch fehl, bricht der Lauf ab.
         env:
@@ -225,6 +238,7 @@ jobs:
           exit 1
 
       - name: Signatur prüfen
+        if: steps.exists.outputs.skip != 'true'
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
@@ -234,6 +248,7 @@ jobs:
             "$IMAGE@$DIGEST" > /dev/null
 
       - name: Zusammenfassung
+        if: steps.exists.outputs.skip != 'true'
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
@@ -499,6 +514,9 @@ jobs:
     # nur gebaut, signiert und auf die Architektur geprüft, aber nicht auf echter Hardware installiert.
     # Sobald die Runner wieder verfügbar sind: os: macos-latest und install: true zurück.
     runs-on: ${{ matrix.os }}
+    # Ein Lauf dauert sonst rund 5 Minuten (mit Notarisierung länger). Die Wartezeit auf einen Runner zählt hier nicht:
+    # Die bricht GitHub selbst ab. Release und Docker-Image warten darum nicht auf diesen Job (siehe release-macos).
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -708,8 +726,10 @@ jobs:
 
   release:
     # Bei einem Versions-Tag (v1.2.3): Setups signieren und als GitHub-Release veröffentlichen. Die App findet sie dort.
+    # Wartet nicht auf die Mac-Pakete (Entscheid Guy, 11.12.2026): Bekommt GitHub keinen Mac-Runner, erscheinen
+    # Windows-Setup und Docker-Image trotzdem. Die Mac-Pakete hängt release-macos an, sobald sie gebaut sind.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, test-sqlserver, frontend, windows, macos]
+    needs: [test, test-sqlserver, frontend, windows]
     runs-on: ubuntu-latest
     # Der Signierschlüssel liegt nur in dieser Umgebung. In den Einstellungen des Repositorys lässt sie sich so schützen,
     # dass jeder Lauf eine Freigabe braucht und nur von Tags v* starten darf (siehe docs/SIGNIERUNG.md).
@@ -754,18 +774,78 @@ jobs:
         run: |
           test -n "$RM_UPDATE_SIGNING_KEY" || { echo "Secret UPDATE_SIGNING_KEY fehlt: ohne Signatur kein Release (siehe docs/UPDATES.md)."; exit 1; }
           VERSION="${GITHUB_REF_NAME#v}"
-          for f in dist/ReleaseMaster-$VERSION.msi dist/ReleaseMaster-$VERSION-osx-arm64.pkg dist/ReleaseMaster-$VERSION-osx-x64.pkg; do
-            test -f "$f" || { echo "Fehlt: $f"; ls dist; exit 1; }
-            dotnet signer/ReleaseMaster.dll sign-update "$f" "$VERSION"
-          done
+          f="dist/ReleaseMaster-$VERSION.msi"
+          test -f "$f" || { echo "Fehlt: $f"; ls dist; exit 1; }
+          dotnet signer/ReleaseMaster.dll sign-update "$f" "$VERSION"
 
       - name: GitHub-Release erstellen
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" dist/ReleaseMaster-$VERSION* --title "Release Master $VERSION" --generate-notes --verify-tag
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            # Zweiter Lauf für dasselbe Tag: nur hochladen, was noch fehlt.
+            bash .github/scripts/release-upload-missing.sh "$GITHUB_REF_NAME" "dist/ReleaseMaster-$VERSION.msi" "dist/ReleaseMaster-$VERSION.msi.sig"
+          else
+            gh release create "$GITHUB_REF_NAME" "dist/ReleaseMaster-$VERSION.msi" "dist/ReleaseMaster-$VERSION.msi.sig" --title "Release Master $VERSION" --generate-notes --verify-tag
+          fi
           echo "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+
+  release-macos:
+    # Mac-Pakete an das Release hängen, sobald sie gebaut sind. Fehlen sie (kein Mac-Runner, Fehler im Mac-Bau),
+    # bietet das Release für Macs kein Update an: Mac-Installationen bleiben bei ihrer Version. Nachreichen:
+    # Actions › Lauf › «Re-run failed jobs» (baut nur die Mac-Pakete neu und hängt sie an), oder den Workflow
+    # für das Tag neu starten (Run workflow › Tag wählen); Windows-Setup und Image bleiben dabei unverändert.
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success'
+    needs: [release, macos]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          pattern: ReleaseMaster-*-osx-*
+          merge-multiple: true
+
+      - name: Signierprogramm bauen
+        run: dotnet build src/ReleaseMaster -c Release -o signer
+
+      - name: Mac-Pakete signieren und anhängen
+        env:
+          RM_UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "$RM_UPDATE_SIGNING_KEY" || { echo "Secret UPDATE_SIGNING_KEY fehlt (siehe docs/UPDATES.md)."; exit 1; }
+          VERSION="${GITHUB_REF_NAME#v}"
+          files=(); missing=()
+          for rid in osx-arm64 osx-x64; do
+            f="dist/ReleaseMaster-$VERSION-$rid.pkg"
+            if [ -f "$f" ]; then
+              dotnet signer/ReleaseMaster.dll sign-update "$f" "$VERSION"
+              files+=("$f" "$f.sig")
+            else
+              missing+=("$rid")
+            fi
+          done
+          if [ ${#files[@]} -gt 0 ]; then
+            bash .github/scripts/release-upload-missing.sh "$GITHUB_REF_NAME" "${files[@]}"
+          fi
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::warning::Mac-Paket fehlt im Release $GITHUB_REF_NAME: ${missing[*]}. Nachreichen mit «Re-run failed jobs»."
+            echo "**Mac-Paket fehlt:** ${missing[*]}. Macs bleiben bei ihrer Version, bis es nachgereicht ist (Actions › dieser Lauf › «Re-run failed jobs»)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Mac-Pakete im Release $GITHUB_REF_NAME." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   version-tag:
     # Nach jedem Merge auf main: nächste Patch-Version taggen (v0.2.0 -> v0.2.1) und deren Bau mit Release starten.
