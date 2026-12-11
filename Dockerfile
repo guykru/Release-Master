@@ -1,5 +1,5 @@
 # Release Master als Container für den Serverbetrieb. Anleitung: docs/DOCKER.md
-# Bau: docker build --build-arg VERSION=1.2.3 -t release-master .
+# Bau: docker build --build-arg VERSION=1.2.3 --build-arg REVISION=$(git rev-parse HEAD) -t release-master .
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 ARG VERSION=0.0.0
@@ -16,6 +16,17 @@ RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
     && rm -rf /var/lib/apt/lists/*
+ARG VERSION=0.0.0
+ARG REVISION=unbekannt
+# Beschreibung für Docker Desktop, GHCR und «docker inspect». Version und Commit setzt der Bau (workflow build.yml).
+LABEL org.opencontainers.image.title="Release Master" \
+      org.opencontainers.image.version="$VERSION" \
+      org.opencontainers.image.revision="$REVISION" \
+      org.opencontainers.image.description="Release Notes, Freigaben und Audit-Trail für IT-Releases. Serverbetrieb mit Anmeldung, Daten im Volume /data." \
+      org.opencontainers.image.vendor="Release Master" \
+      org.opencontainers.image.source="https://github.com/guykru/release-master" \
+      org.opencontainers.image.url="https://github.com/guykru/release-master" \
+      org.opencontainers.image.documentation="https://github.com/guykru/release-master/blob/main/docs/DOCKER.md"
 WORKDIR /app
 COPY --from=build /app .
 # Datenordner: SQLite, config.json, Schlüssel, Sicherungen. Gehört dem Benutzer ohne root-Rechte («app»).
