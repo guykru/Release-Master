@@ -178,8 +178,10 @@ public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : ICl
         var initial = cfg["Auth:InitialAdmin"];
         var group = state.Mode == AuthModes.Windows ? cfg["Auth:AdminGroup"] ?? "" : "";
         // «Wer zuerst kommt, wird Administrator» gilt nur bei Windows-Anmeldung am Einzelplatz, wenn das Setup weder Person
-        // noch Gruppe festgelegt hat. Bei einem Firmenkonto (OIDC) könnte sonst jede Person des Mandanten die erste sein.
-        var admin = (first && state.Mode == AuthModes.Windows && string.IsNullOrEmpty(initial) && group.Length == 0) || login.Equals(initial, StringComparison.OrdinalIgnoreCase)
+        // noch Gruppe festgelegt hat. Bei einem Firmenkonto (OIDC) könnte sonst jede Person des Mandanten die erste sein,
+        // und auf einem Server (z. B. im Container, ohne Setup) jede Person der Domäne.
+        var desktop = !string.Equals(cfg["Server:Mode"], "Server", StringComparison.OrdinalIgnoreCase);
+        var admin = (first && desktop && state.Mode == AuthModes.Windows && string.IsNullOrEmpty(initial) && group.Length == 0) || login.Equals(initial, StringComparison.OrdinalIgnoreCase)
             || (group.Length > 0 && p.IsInRole(group));
         var roles = admin ? Roles.Join([Roles.Admin, Roles.Author, Roles.Reviewer]) : Roles.Reader;
         var display = p.FindFirst("name")?.Value ?? login;

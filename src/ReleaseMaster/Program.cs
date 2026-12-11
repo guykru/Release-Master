@@ -30,6 +30,10 @@ if (args is ["dienstkonto"])
 if (args is ["updater"])
     return ReleaseMaster.Update.UpdateHelperCommand.Run(args);
 
+// Zustandsabfrage für den Container (HEALTHCHECK).
+if (args is ["healthcheck"])
+    return HealthCheck.Run(Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.Out);
+
 if (args is ["backup" or "restore", ..])
     return ReleaseMaster.Backup.BackupCommand.Run(args, Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.In, Console.Out);
 
@@ -48,6 +52,8 @@ var dataDir = builder.Configuration["DataDir"] ?? DataDir.Default;
 
 // Die vom Setup geschriebene config.json: über appsettings.json, unter Umgebungsvariablen und Befehlszeile.
 AppConfig.AddTo(builder.Configuration, AppConfig.PathIn(dataDir));
+// Geheimnisse aus Dateien (Docker-/Kubernetes-Secrets), z. B. Auth__Oidc__ClientSecret_FILE=/run/secrets/oidc.
+SecretFiles.AddTo(builder.Configuration, builder.Configuration);
 
 // Einzelplatz: nur http://127.0.0.1:5080. Server: HTTPS, im Netz erst, wenn die Anmeldung erzwungen wird.
 var listen = ListenPlan.Resolve(builder.Configuration, AuthSupport.Available,
@@ -129,6 +135,9 @@ if (OperatingSystem.IsWindows() && listen.Warning?.StartsWith(ListenPlan.KeyAcce
 }
 if (listen.UrlsIgnored && !string.IsNullOrEmpty(app.Configuration["Urls"]))
     app.Logger.LogWarning("Die Einstellung Urls wird im Servermodus ohne Anmeldung ignoriert.");
+
+// Hinter dem Proxy: nur Anfragen der eingetragenen Proxys, und nur als HTTPS gemeldete (siehe ProxyPlan).
+if (listen.Proxy is { } trusted) trusted.UseIn(app);
 
 app.Use(async (ctx, next) =>
 {

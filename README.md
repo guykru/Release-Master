@@ -261,6 +261,8 @@ werden auch die Daten gelöscht). Daten liegen in `/Library/Application Support/
 Solange keine Zertifikate hinterlegt sind, sind die Installer unsigniert und beide Systeme warnen beim
 Öffnen. Was zu hinterlegen ist, steht in [docs/SIGNIERUNG.md](docs/SIGNIERUNG.md).
 
+**Als Docker-Container:** Image `ghcr.io/guykru/release-master` mit Compose-Vorlage und Reverse Proxy, siehe [docs/DOCKER.md](docs/DOCKER.md).
+
 **Betrieb im Unternehmen:** Die vollständige Checkliste für eine sichere Einführung auf einem Server (Netzwerk, Firewall, Proxy, Anmeldung, KI-Anbieter, Heat, Mail, Sicherung, Updates, Härtung, Abnahmetest) steht in [docs/BETRIEB.md](docs/BETRIEB.md).
 
 ## Erster Start

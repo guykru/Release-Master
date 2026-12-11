@@ -92,6 +92,97 @@ jobs:
           path: |
             beispiel.pdf
             verapdf.txt
+  container:
+    # Docker-Image für Server (docs/DOCKER.md): bauen, als Container prüfen und nach Sicherheitslücken durchsuchen.
+    # Veröffentlicht wird erst im Job container-publish, nach dem GitHub-Release.
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Image bauen
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: release-master:test
+          build-args: VERSION=0.1.${{ github.run_number }}
+
+      - name: Container prüfen (ohne root, nur über Proxy mit HTTPS, Healthcheck)
+        run: tools/container-smoke.sh release-master:test
+
+      - name: Nach Sicherheitslücken suchen
+        # Bricht bei kritischen und hohen Lücken ab, für die es eine Korrektur gibt.
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --skip-version-check --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 release-master:test
+
+  container-publish:
+    # Bei einem Versions-Tag, nach dem GitHub-Release: Image für amd64 und arm64 nach GHCR, mit SBOM und einer von
+    # GitHub signierten Herkunftsangabe (prüfbar mit «gh attestation verify», siehe docs/DOCKER.md).
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [container, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Namen und Version festlegen
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          { echo "VERSION=$VERSION"; echo "IMAGE=$IMAGE"; echo "MINOR=${VERSION%.*}"; } >> "$GITHUB_ENV"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Image bauen und veröffentlichen
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ env.VERSION }}
+          tags: |
+            ${{ env.IMAGE }}:${{ env.VERSION }}
+            ${{ env.IMAGE }}:${{ env.MINOR }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+
+      - name: Herkunft signieren
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Zusammenfassung
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          echo "Image: $IMAGE:$VERSION (Digest $DIGEST)" >> "$GITHUB_STEP_SUMMARY"
+
   windows:
     # Auf main baut der Versions-Tag-Lauf die Setups (siehe version-tag); Pull Requests haben sie schon geprüft.
     if: github.event_name != 'push' || github.ref != 'refs/heads/main'

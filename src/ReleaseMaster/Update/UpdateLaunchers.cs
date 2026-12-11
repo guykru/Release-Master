@@ -68,7 +68,7 @@ public sealed class HelperLauncher(string dataDir, string helperRoot, Action tri
 public sealed class UnsupportedUpdateLauncher : IUpdateLauncher
 {
     public string LogPath(string version) => "";
-    public void Launch(string setupPath, string sigJson, string user) => throw new UpdateException("Updates aus der App gibt es nur unter Windows und macOS.");
+    public void Launch(string setupPath, string sigJson, string user) => throw new UpdateException(UpdatePlatform.UnsupportedMessage);
 }
 
 public static class UpdateHttp

@@ -10,6 +10,14 @@ public static class UpdatePlatform
 
     public static bool Supported => CurrentOs is "windows" or "macos";
 
+    /// <summary>Läuft im Container (die offiziellen .NET-Images setzen DOTNET_RUNNING_IN_CONTAINER).</summary>
+    public static bool InContainer => string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Warum es hier kein Update aus der App gibt.</summary>
+    public static string UnsupportedMessage => InContainer
+        ? "Im Container wird nicht aus der App aktualisiert: Bitte das neue Image beziehen (docker compose pull, dann docker compose up -d)."
+        : "Updates aus der App gibt es nur unter Windows und macOS.";
+
     private static Version? Parse(string v)
     {
         v = v.Trim().TrimStart('v', 'V');

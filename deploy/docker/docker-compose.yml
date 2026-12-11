@@ -1,0 +1,56 @@
+# Release Master mit Reverse Proxy (Caddy) für TLS. Anleitung: docs/DOCKER.md
+# Vor dem Start: rm.firma.ch durch den eigenen Namen ersetzen und Zertifikat nach ./certs legen.
+services:
+  releasemaster:
+    # «0.2» bekommt mit «docker compose pull» die neueste 0.2.x. Für bewusste Updates eine feste Version eintragen
+    # (z. B. 0.2.43) und zum Aktualisieren ändern. Nie «latest» im Betrieb.
+    image: ghcr.io/guykru/release-master:0.2
+    restart: unless-stopped
+    environment:
+      AllowedHosts: rm.firma.ch
+      # Nur der Proxy unten darf anfragen. Eine feste Adresse, nicht das ganze Netz.
+      Server__TrustedProxies: 172.30.0.10
+      # Anmeldung, z. B. Entra ID (OIDC). Das Client-Secret kommt aus einer Datei, nicht aus einer Variablen.
+      # Auth__Mode: Oidc
+      # Auth__Oidc__Authority: https://login.microsoftonline.com/<tenant-id>/v2.0
+      # Auth__Oidc__ClientId: <client-id>
+      # Auth__Oidc__ClientSecret_FILE: /run/secrets/oidc_client_secret
+      TZ: Europe/Zurich
+    # secrets: [oidc_client_secret]
+    volumes:
+      - rm-data:/data
+    # Kein «ports:»: Der Dienst ist nur über den Proxy erreichbar.
+    networks:
+      intern:
+        ipv4_address: 172.30.0.20
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+      - caddy-data:/data
+    networks:
+      intern:
+        ipv4_address: 172.30.0.10
+
+volumes:
+  rm-data:
+  caddy-data:
+
+networks:
+  intern:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+# secrets:
+#   oidc_client_secret:
+#     file: ./secrets/oidc_client_secret.txt
