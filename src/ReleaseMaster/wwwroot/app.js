@@ -782,7 +782,7 @@ async function entryPage(eid) {
       return false;
     }
   };
-  const save = async (ev) => { ev.preventDefault(); await persist(); };
+  const save = async (ev) => { ev.preventDefault(); if (await persist()) location.hash = '#/board/' + e.releaseId; };
   const del = async () => { if (!confirm('Eintrag wirklich entfernen? Das steht danach im Audit-Trail.')) return;
     try { await api('/api/entries/' + eid, 'DELETE'); location.hash = '#/board/' + e.releaseId; } catch (x) { fail(x); } };
 
