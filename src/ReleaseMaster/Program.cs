@@ -20,6 +20,10 @@ if (args is ["configure", ..])
 if (args is ["db-test", ..])
     return DbTestCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.Out);
 
+// Übernimmt die lokale Datenbank auf den eingetragenen SQL Server (Dienst vorher anhalten).
+if (args is ["db-umzug", ..])
+    return DbMoveCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.In, Console.Out);
+
 // Notfallzugang, wenn keine zweite administrierende Person mehr bestätigen kann.
 // macOS: Befehle, die Daten ändern, laufen unter dem Dienstkonto weiter, auch wenn sie mit sudo gestartet werden.
 if (args is ["notfall-admin" or "backup" or "restore", ..])

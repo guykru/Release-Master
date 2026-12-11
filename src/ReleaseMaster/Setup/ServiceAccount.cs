@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -55,6 +56,7 @@ public static class ServiceAccount
             }
         }
         var sid = new SecurityIdentifier(Sid);
+        Step("Dienstkonto", () => log.WriteLine("  " + ApplyAccount(dataDir)));
         Step("Datenverzeichnis", () => DataDir.EnsureProtected(dataDir));
         Step("Ordner des Update-Helfers", () => PrepareHelperDir(UpdateHelperPaths.DefaultRoot, sid));
         Step("Start des Update-Helfers erlauben", () => Exec("sc.exe", "sdset", UpdateHelperPaths.WindowsServiceName, HelperServiceSddl(Sid)));
@@ -65,8 +67,85 @@ public static class ServiceAccount
         Step("HTTPS-Zertifikat", () => log.WriteLine("  " + GrantCertificate(dataDir, sid)));
         Step("Sicherungsordner", () => log.WriteLine("  " + GrantBackupFolder(dataDir, sid)));
         // Fehlende Rechte am Zertifikat oder Sicherungsordner meldet die App selbst; ohne Datenverzeichnis läuft nichts.
-        return problems.Any(p => p.StartsWith("Datenverzeichnis", StringComparison.Ordinal)) ? 1 : 0;
+        // Ein Dienst unter dem falschen Konto erreicht den SQL Server nicht: dann lieber die Installation abbrechen.
+        return problems.Any(p => p.StartsWith("Datenverzeichnis", StringComparison.Ordinal) || p.StartsWith("Dienstkonto", StringComparison.Ordinal)) ? 1 : 0;
     }
+
+    /// <summary>
+    /// Setzt das Konto des Dienstes nach config.json (Service:Account): ein gruppenverwaltetes Dienstkonto (gMSA) oder das
+    /// eingebaute NT SERVICE\ReleaseMaster. Läuft nach jedem Einrichten der Dienste, weil das Setup den Dienst bei einem
+    /// Update mit dem eingebauten Konto neu anlegt. Mit gMSA bleibt die Dienst-SID (NT SERVICE\ReleaseMaster) im Token
+    /// (SID-Typ «unrestricted»): Alle Rechte, die das Setup dieser SID gibt, gelten unverändert.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    public static string ApplyAccount(string dataDir)
+    {
+        var path = AppConfig.PathIn(dataDir);
+        // Nur ein Konto aus einer config.json, die vom Setup stammt; der Dienst selbst darf sein Konto nicht wählen.
+        var account = File.Exists(path) && AppConfig.IsFromSetup(path) ? ConfigureCommand.ConfiguredServiceAccount(dataDir) : null;
+        var current = Microsoft.Win32.Registry.GetValue($@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\{ServiceName}", "ObjectName", null) as string;
+        if (account is null)
+        {
+            // Zurück zum eingebauten Konto nur, wenn vorher ein gMSA eingetragen war; sonst nichts anfassen.
+            if (current is not null && !current.Equals(AccountName, StringComparison.OrdinalIgnoreCase))
+                Exec("sc.exe", "config", ServiceName, "obj=", AccountName, "password=", "");
+            return AccountName;
+        }
+        SecurityIdentifier sid;
+        try { sid = (SecurityIdentifier)new NTAccount(account).Translate(typeof(SecurityIdentifier)); }
+        catch (IdentityNotMappedException)
+        {
+            throw new InvalidOperationException($"{account} ist im Active Directory nicht bekannt. gMSA anlegen und auf diesem Server Install-ADServiceAccount ausführen.");
+        }
+        GrantLogonAsService(sid);
+        Exec("sc.exe", "config", ServiceName, "obj=", account, "password=", "");
+        Exec("sc.exe", "sidtype", ServiceName, "unrestricted");
+        return $"{account} (gMSA), Recht «Als Dienst anmelden» erteilt";
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void GrantLogonAsService(SecurityIdentifier sid)
+    {
+        var attributes = new LsaObjectAttributes { Length = Marshal.SizeOf<LsaObjectAttributes>() };
+        var status = LsaOpenPolicy(IntPtr.Zero, ref attributes, PolicyCreateAccount | PolicyLookupNames, out var policy);
+        if (status != 0) throw new InvalidOperationException($"Sicherheitsrichtlinie nicht lesbar (LSA {LsaNtStatusToWinError(status)}).");
+        try
+        {
+            var bytes = new byte[sid.BinaryLength];
+            sid.GetBinaryForm(bytes, 0);
+            const string right = "SeServiceLogonRight";
+            var buffer = Marshal.StringToHGlobalUni(right);
+            try
+            {
+                var rights = new LsaUnicodeString { Length = (ushort)(right.Length * 2), MaximumLength = (ushort)((right.Length + 1) * 2), Buffer = buffer };
+                status = LsaAddAccountRights(policy, bytes, [rights], 1);
+                if (status != 0) throw new InvalidOperationException($"Recht «Als Dienst anmelden» nicht erteilt (LSA {LsaNtStatusToWinError(status)}).");
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+        finally { LsaClose(policy); }
+    }
+
+    private const int PolicyCreateAccount = 0x10;
+    private const int PolicyLookupNames = 0x800;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LsaObjectAttributes { public int Length; public IntPtr RootDirectory; public IntPtr ObjectName; public uint Attributes; public IntPtr SecurityDescriptor; public IntPtr SecurityQualityOfService; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LsaUnicodeString { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaOpenPolicy(IntPtr systemName, ref LsaObjectAttributes attributes, int access, out IntPtr policy);
+
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaAddAccountRights(IntPtr policy, byte[] accountSid, LsaUnicodeString[] rights, uint count);
+
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaClose(IntPtr policy);
+
+    [DllImport("advapi32.dll")]
+    private static extern int LsaNtStatusToWinError(uint status);
 
     [SupportedOSPlatform("windows")]
     public static void PrepareHelperDir(string root, SecurityIdentifier sid)

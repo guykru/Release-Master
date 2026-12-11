@@ -59,14 +59,29 @@ Auf dem Release-Master-Server (als Administrator):
 ```powershell
 Install-ADServiceAccount svc-relmaster
 Test-ADServiceAccount svc-relmaster        # muss True liefern
-sc.exe config ReleaseMaster obj= "BANK\svc-relmaster$" password= ""
-icacls C:\ProgramData\ReleaseMaster /grant "BANK\svc-relmaster$:(OI)(CI)M"
+```
+
+Dann im Setup im Schritt «Datenbank» bei Windows-Anmeldung das Dienstkonto `BANK\svc-relmaster$` eintragen, oder
+ohne Dialog:
+
+```powershell
+msiexec /i ReleaseMaster.msi SERVICE_ACCOUNT=BANK\svc-relmaster$ ...
+ReleaseMaster.exe configure --service-account 'BANK\svc-relmaster$'   # bestehende Installation, danach:
+ReleaseMaster.exe dienstkonto
 Restart-Service ReleaseMaster
 ```
 
-Startet der Dienst danach nicht, dem Konto in der lokalen Sicherheitsrichtlinie das Recht «Als Dienst anmelden»
-geben. Liegt der Sicherungsordner ausserhalb von `C:\ProgramData\ReleaseMaster`, braucht das Konto dort ebenfalls
-Schreibrechte.
+Das Setup trägt das Konto beim Dienst ein, gibt ihm das Recht «Als Dienst anmelden» und behält die eingebaute
+Dienst-SID (`NT SERVICE\ReleaseMaster`) im Token. Darum gelten alle Rechte auf Datenordner, Zertifikat und
+Sicherungsordner unverändert. Das Konto steht in `config.json` und bleibt bei Updates erhalten. Zurück zum
+eingebauten Konto: `--service-account Standard`.
+
+Beim Einrichten kann das Setup (als SYSTEM) nicht als gMSA prüfen; es prüft dann nur Name und Port. Die Anmeldung
+prüft der Dienst beim Start: Fehler stehen im Ereignisprotokoll (Quelle «ReleaseMaster»), und `/api/health`
+meldet 503.
+
+Bei Anmeldeart «Windows» für die Benutzer (Kerberos im Browser) gehört der SPN `HTTP/releases.bank.local` dann auf
+das gMSA statt auf das Computerkonto.
 
 Beim DBA wie unter a), nur mit `[BANK\svc-relmaster$]` statt des Computerkontos.
 
@@ -110,7 +125,27 @@ Restart-Service ReleaseMaster
 ```
 
 Weitere Schalter: `--db-encrypt Mandatory|Strict`, `--db-trust-cert true` (nur Tests). Zurück auf lokal:
-`configure --db Sqlite`. Ein Wechsel nimmt die Daten **nicht** mit; die bisherige Datenbank bleibt unverändert.
+`configure --db Sqlite`. Ein Wechsel allein nimmt die Daten **nicht** mit (siehe Umzug); die bisherige Datenbank bleibt unverändert.
+
+### Bestehende lokale Daten übernehmen (Umzug)
+
+Läuft Release Master schon mit der lokalen Datenbank, nimmt der Wechsel auf SQL Server die Daten nicht von selbst
+mit. Übernehmen so (als Administrator auf dem Server):
+
+```powershell
+Stop-Service ReleaseMaster
+ReleaseMaster.exe configure --db SqlServer --db-server sqlhost.bank.local --db-auth Windows
+ReleaseMaster.exe db-umzug
+Start-Service ReleaseMaster
+```
+
+`db-umzug` prüft die lokalen Daten wie beim Wiederherstellen einer Sicherung (Aufbau, Audit-Kette, Siegelkette),
+kopiert sie mit denselben IDs auf den SQL Server und prüft dort noch einmal Ketten und Anzahl. Es geht nur in eine
+leere Datenbank. Der Umzug steht im Audit-Trail («Datenbank umgezogen»). Die lokale Datei bleibt unverändert
+liegen; mit `configure --db Sqlite` arbeitet Release Master wieder mit ihr. Im Container:
+`docker compose run --rm releasemaster db-umzug`.
+
+Den Stand zeigt die App unter Einstellungen › Datenbank und Sicherung › Datenbank.
 
 ### Verbindung prüfen
 

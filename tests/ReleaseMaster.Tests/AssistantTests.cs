@@ -8,17 +8,23 @@ namespace ReleaseMaster.Tests;
 /// <summary>Kleiner Ersatz für einen lokalen Sprachmodell-Server mit OpenAI-kompatibler Schnittstelle.</summary>
 public sealed class FakeModel : IDisposable
 {
-    private readonly HttpListener _l = new();
+    private HttpListener _l = new();
     public string Url { get; }
     public string? LastBody { get; private set; }
     public string Answer { get; set; } = "Ab Samstag sind alle Verbindungen besser geschützt. Für die meisten ändert sich nichts. Grüße";
 
     public FakeModel()
     {
-        var port = new Random().Next(20000, 40000);
-        Url = $"http://127.0.0.1:{port}/v1";
-        _l.Prefixes.Add($"http://127.0.0.1:{port}/");
-        _l.Start();
+        // Freien Port suchen: Ein zufälliger kann schon belegt sein (kurzlebige Ports vieler Verbindungen).
+        for (var attempt = 0; ; attempt++)
+        {
+            var port = Random.Shared.Next(20000, 40000);
+            Url = $"http://127.0.0.1:{port}/v1";
+            _l = new HttpListener();
+            _l.Prefixes.Add($"http://127.0.0.1:{port}/");
+            try { _l.Start(); break; }
+            catch (HttpListenerException) when (attempt < 20) { _l.Close(); }
+        }
         _ = Task.Run(async () =>
         {
             while (_l.IsListening)

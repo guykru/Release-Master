@@ -116,7 +116,7 @@ public static class ConfigureCommand
             if (Apply(options, dataDir, ThumbprintExists, MachineFqdn(), PortFree)) ApplyFirewall(dataDir);
             // Neue Angaben zur Datenbank gleich prüfen: Das Setup läuft als SYSTEM und erreicht den SQL Server unter Windows
             // mit demselben Computerkonto wie später der Dienst. Scheitert die Prüfung, wird die Einrichtung zurückgesetzt.
-            if (options.HasDb) CheckDatabase(dataDir);
+            if (options.HasDb || options.ServiceAccount is not null) CheckDatabase(dataDir);
             // Neu geschriebene Dateien (config.json, Zertifikat) erhalten die Rechte für das Dienstkonto.
             DataDir.EnsureProtected(dataDir);
             Log(dataDir, $"Konfiguration gespeichert: {AppConfig.PathIn(dataDir)}");
@@ -138,7 +138,10 @@ public static class ConfigureCommand
         {
             var settings = Data.DbConfig.Load(dataDir);
             if (settings.Kind != Data.DbKind.SqlServer) return;
-            steps = Data.DbCheck.Run(settings);
+            // Mit eigenem Dienstkonto meldet sich der Dienst als gMSA an; das Setup (SYSTEM) kann das nicht nachstellen und
+            // prüft darum nur Name und Port. Die Anmeldung prüft der Dienst beim Start (Ereignisprotokoll, /api/health).
+            var gmsa = ConfiguredServiceAccount(dataDir) is not null && settings.Auth == "Windows" && settings.ConnectionString.Length == 0;
+            steps = Data.DbCheck.Run(settings, networkOnly: gmsa);
         }
         catch (Exception e) when (e is not SetupException)
         {
@@ -152,6 +155,10 @@ public static class ConfigureCommand
             throw new SetupException($"SQL Server nicht nutzbar ({failed.Name}): {failed.Detail} {failed.Hint}".TrimEnd());
         }
     }
+
+    /// <summary>Eigenes Dienstkonto (gMSA) aus config.json, null für das eingebaute Konto.</summary>
+    public static string? ConfiguredServiceAccount(string dataDir) =>
+        (string?)AppConfig.Read(AppConfig.PathIn(dataDir))?["Service"]?["Account"] is { Length: > 0 } a && SetupOptions.IsGmsa(a) ? a : null;
 
     /// <summary>Prüft, ob sich der Port exklusiv belegen lässt, so wie es der Dienst später tut.</summary>
     public static bool PortFree(int port)
@@ -230,6 +237,9 @@ public static class ConfigureCommand
             throw new SetupException($"Port {newPort} ist bereits von einem anderen Programm belegt. Bitte einen freien Port angeben.");
 
         if (o.HasDb) ApplyDatabase(o, Section(root, Data.DbSettings.Section), dataDir);
+        // Das Konto setzt «dienstkonto» (vom Setup nach jedem Einrichten der Dienste aufgerufen, auch bei Updates).
+        if (o.ServiceAccount == SetupOptions.DefaultServiceAccount) Section(root, "Service").Remove("Account");
+        else if (o.ServiceAccount is not null) Section(root, "Service")["Account"] = o.ServiceAccount;
 
         if (o.AuthMode is not null) auth["Mode"] = o.AuthMode;
         if (o.AdminGroup is not null) auth["AdminGroup"] = o.AdminGroup;
