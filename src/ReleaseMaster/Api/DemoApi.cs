@@ -35,16 +35,18 @@ public static class DemoApi
             catch (Exception e) when (Failed(e)) { return Http.Fail(500, "Die Demo-Daten liessen sich nicht anlegen: " + e.Message); }
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPost("/api/demo/stop", (DemoIn input, ClaimsPrincipal u, DemoMode demo) =>
+        app.MapPost("/api/demo/stop", (DemoIn input, ClaimsPrincipal u, DemoMode demo, IConfiguration cfg, AuthState state) =>
         {
+            if (!RealAdmin(demo, u, cfg, state)) return Http.Fail(403, OnlyRealAdmin);
             if (!Confirmed(input)) return Http.Fail(400, $"Zur Bestätigung «{Word}» eintippen.");
             if (!demo.Active) return Http.Fail(409, "Der Demo-Modus ist nicht eingeschaltet.");
             demo.Stop(u.Login());
             return Results.Ok(new { active = false });
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPost("/api/demo/reset", (DemoIn input, ClaimsPrincipal u, DemoMode demo) =>
+        app.MapPost("/api/demo/reset", (DemoIn input, ClaimsPrincipal u, DemoMode demo, IConfiguration cfg, AuthState state) =>
         {
+            if (!RealAdmin(demo, u, cfg, state)) return Http.Fail(403, OnlyRealAdmin);
             if (!Confirmed(input)) return Http.Fail(400, $"Zur Bestätigung «{Word}» eintippen.");
             if (!demo.Active) return Http.Fail(409, "Der Demo-Modus ist nicht eingeschaltet.");
             try { return Results.Ok(new { active = true, summary = demo.Reset(u.Login()) }); }
@@ -63,6 +65,18 @@ public static class DemoApi
         // Die sieben Beispieldateien zum Ausprobieren der Importe von Hand, in der Demo oder auf einem Testsystem.
         app.MapGet("/api/demo/testdaten.zip", () => Results.File(DemoSeed.Zip(), "application/zip", "ReleaseMaster-Testdaten.zip"))
             .RequireAuthorization(Roles.Admin);
+    }
+
+    private const string OnlyRealAdmin = "Den Demo-Modus beenden oder zurücksetzen darf nur, wer auch ausserhalb der Demo Administrator ist.";
+
+    /// <summary>Beenden und Zurücksetzen schreiben in den echten Audit-Trail. Darum zählt die Rolle in der echten Datenbank:
+    /// Ein Konto, das nur in der Demo angelegt oder dort zum Administrator gemacht wurde, genügt nicht.</summary>
+    private static bool RealAdmin(DemoMode demo, ClaimsPrincipal u, IConfiguration cfg, AuthState state)
+    {
+        if (Users.Find(demo.Real, u.Login()) is not { Active: true } user) return false;
+        if (Roles.Parse(user.Roles).Contains(Roles.Admin)) return true;
+        // Bei Windows-Anmeldung bleibt die AD-Gruppe die Quelle für die Administratorrolle (wie im RoleLoader).
+        return state.Mode == AuthModes.Windows && cfg["Auth:AdminGroup"] is { Length: > 0 } g && u.IsInRole(g);
     }
 
     private static bool Failed(Exception e) =>

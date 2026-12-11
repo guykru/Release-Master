@@ -40,7 +40,7 @@ jobs:
           if [ ${#missing[@]} -eq 0 ]; then echo "Release $tag hat alle Mac-Pakete."; exit 0; fi
           echo "Release $tag: es fehlen ${missing[*]}"
           # Läuft für dieses Tag schon ein Bau (oder wartet er auf einen Mac-Runner), nicht noch einen starten.
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?branch=$tag&per_page=50")
+          runs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs" -f branch="$tag" -F per_page=50)
           busy=$(jq '[.workflow_runs[] | select(.status != "completed")] | length' <<< "$runs")
           if [ "$busy" != 0 ]; then echo "Bau für $tag läuft schon."; exit 0; fi
           # Scheitert der Mac-Bau selbst (nicht nur der fehlende Runner), nicht endlos neu bauen.

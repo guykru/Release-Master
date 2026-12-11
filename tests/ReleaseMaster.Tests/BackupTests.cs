@@ -75,6 +75,16 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
+    public void Sicherung_aus_der_Zeit_einer_Demo_schaltet_die_Demo_nicht_ein()
+    {
+        _a.Db.Write(tx => { tx.SetMeta(DemoMode.ActiveKey, "2026-12-11T10:00:00Z"); tx.SetMeta(DemoMode.ByKey, "chefin"); return 0; });
+        var p = CheckFile(MakeBackup(_a), _b);
+        Backups.Restore(_b.Db, _b.Dir, p, "admin");
+        Assert.Null(new DemoMode(_b.Db, _b.Dir).Started());
+        Assert.True(_b.Db.VerifyAudit().Ok);
+    }
+
+    [Fact]
     public void Wiederherstellen_ersetzt_Daten_und_haelt_Kette()
     {
         _a.AddRelease("Aus Sicherung");

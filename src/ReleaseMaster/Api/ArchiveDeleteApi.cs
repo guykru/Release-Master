@@ -23,6 +23,18 @@ public static class ArchiveDeleteApi
         "SELECT delete_requested_by, delete_requested_at, delete_reason FROM releases WHERE id=$a AND delete_requested_by<>''",
         r => new Request(r.GetString(0), r.GetString(1), r.GetString(2)), id).FirstOrDefault();
 
+    /// <summary>Freigegeben und nicht archiviert: Auf diesem Weg nicht löschbar, weder beim Antrag noch beim Bestätigen.</summary>
+    private static bool Protected(Db db, ReleaseRow r) => !Archived(db, r.Id) && r.Status == Statuses.Approved;
+
+    /// <summary>Mit einer neuen Freigabe verfällt ein offener Löschantrag: Er galt dem Entwurf, nicht der neuen Fassung.</summary>
+    internal static void DropOnSeal(Db.Tx tx, ReleaseRow r, string user)
+    {
+        var by = tx.Read("SELECT delete_requested_by FROM releases WHERE id=$a AND delete_requested_by<>''", x => x.GetString(0), r.Id).FirstOrDefault();
+        if (by is null) return;
+        tx.Exec("UPDATE releases SET delete_requested_by='', delete_requested_at='', delete_reason='' WHERE id=$a", r.Id);
+        tx.Audit(user, "Löschantrag verfallen", $"Release #{r.Id} «{r.Name}», beantragt von {by}: Das Release wurde neu freigegeben");
+    }
+
     private static bool Archived(Db db, long id) =>
         db.Query("SELECT archived_at FROM releases WHERE id=$a", r => r.GetString(0), id).FirstOrDefault() is { Length: > 0 };
 
@@ -39,7 +51,7 @@ public static class ArchiveDeleteApi
                 var r = ReleaseApi.Get(db, id);
                 if (r is null) return Results.NotFound();
                 // Archivierte Releases, und wieder geöffnete Entwürfe mit versiegelter Fassung (die lassen sich nicht archivieren).
-                if (!Archived(db, id) && r.Status == Statuses.Approved) return Http.Fail(409, "Löschen auf diesem Weg geht nur für archivierte Releases oder wieder geöffnete Entwürfe. Archivieren Sie dieses Release zuerst.");
+                if (Protected(db, r)) return Http.Fail(409, "Löschen auf diesem Weg geht nur für archivierte Releases oder wieder geöffnete Entwürfe. Archivieren Sie dieses Release zuerst.");
                 if ((input?.Confirm ?? "") != r.Name) return Results.BadRequest("Zur Bestätigung den Namen des Release genau eingeben.");
                 if (Pending(db, id) is { } p) return Http.Fail(409, $"Die Löschung ist bereits von {p.By} beantragt und wartet auf Bestätigung.");
                 if (!AdminApi.OtherAdminExists(db, me))
@@ -64,6 +76,8 @@ public static class ArchiveDeleteApi
                 if (r is null) return Results.NotFound();
                 if (Pending(db, id) is not { } p) return Http.Fail(409, "Für dieses Release wartet keine Löschung auf Bestätigung.");
                 if (p.By.Equals(me, StringComparison.OrdinalIgnoreCase)) return Http.Fail(403, "Bestätigen muss eine andere administrierende Person.");
+                // Dieselbe Regel wie beim Antrag: Seit dem Antrag kann das Release neu freigegeben worden sein.
+                if (Protected(db, r)) return Http.Fail(409, "Das Release ist inzwischen freigegeben. Der Löschantrag gilt nicht mehr; archivieren Sie das Release zuerst.");
                 if ((input?.Confirm ?? "") != r.Name) return Results.BadRequest("Zur Bestätigung den Namen des Release genau eingeben.");
                 Delete(tx, r, p.By, me, p.Reason, alone: false);
                 return Results.Ok(new { deleted = true });

@@ -35,8 +35,10 @@ public static class AuthApi
         }).AllowAnonymous();
 
         // Ersteinrichtung: der erste Administrator. Von einem anderen Rechner aus braucht es den Code aus dem Datenverzeichnis.
-        app.MapPost("/api/setup", async (SetupIn input, HttpContext ctx, Db db, IConfiguration cfg, LoginThrottle throttle, IHostApplicationLifetime life) =>
+        app.MapPost("/api/setup", async (SetupIn input, HttpContext ctx, DemoMode demo, IConfiguration cfg, LoginThrottle throttle, IHostApplicationLifetime life) =>
         {
+            // Immer die echte Datenbank, auch im Demo-Modus (wie /api/auth/status).
+            var db = demo.Real;
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Die Ersteinrichtung gilt nur für eigene Benutzer.");
             if (!SetupWizard.Open(db, cfg, state)) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
             if (SetupWizard.CodeProblem(ctx, cfg, dataDir, input.Code, throttle) is { } codeFail) return codeFail;
@@ -74,6 +76,8 @@ public static class AuthApi
             var created = db.Write(tx =>
             {
                 if (tx.Scalar("SELECT 1 FROM users LIMIT 1") is not null) return false;
+                // Gleichzeitig wurde eine andere Anmeldeart gespeichert: Dann entsteht kein eigener Benutzer mehr.
+                if (tx.Scalar("SELECT value FROM settings WHERE key='Auth:Mode'") is string stored && stored != AuthModes.Local) return false;
                 tx.Exec("INSERT INTO users(login, display, roles, password_hash) VALUES($a,$b,$c,$d)", login, display, roles, hash);
                 tx.Audit(login, "Ersteinrichtung", $"Erster Administrator {login}, Rollen: {roles}");
                 if (server) SetupWizard.StoreBaseUrl(tx, cfg, baseUrl);
@@ -95,7 +99,9 @@ public static class AuthApi
             if (login.Length > Limits.Name || (input.Password ?? "").Length > 1000) return Http.Fail(401, "Benutzername oder Passwort stimmt nicht.");
             // Zusätzlich je Absender: Wer viele verschiedene Namen durchprobiert, füllt sonst unbegrenzt den Audit-Trail.
             var sender = "ip:" + ctx.Connection.RemoteIpAddress;
-            if (throttle.Blocked(login) || throttle.Blocked(sender, LoginThrottle.SenderLimit))
+            // Eigener Schlüsselraum für Namen: Ein Anmeldename wie «setup:10.0.0.5» darf nie die Bremse eines Absenders treffen.
+            var name = "user:" + login;
+            if (throttle.Blocked(name) || throttle.Blocked(sender, LoginThrottle.SenderLimit))
                 return Http.Fail(429, "Zu viele Fehlversuche. Bitte in 5 Minuten erneut versuchen.");
             var user = Users.Find(db, login);
             var usable = user is { Active: true, PasswordHash.Length: > 0 };
@@ -103,12 +109,12 @@ public static class AuthApi
             var matches = Passwords.Verify(input.Password ?? "", usable ? user!.PasswordHash : Passwords.Dummy);
             if (user is null || !usable || !matches)
             {
-                throttle.Fail(login);
+                throttle.Fail(name);
                 throttle.Fail(sender);
                 db.Write(tx => { tx.Audit(login.Length > 0 ? login : "unbekannt", "Anmeldung fehlgeschlagen", ""); return 0; });
                 return Http.Fail(401, "Benutzername oder Passwort stimmt nicht.");
             }
-            throttle.Success(login);
+            throttle.Success(name);
             await SignIn(ctx, user.Login);
             db.Write(tx => { tx.Audit(user.Login, "Angemeldet", ""); return 0; });
             return Results.Ok();

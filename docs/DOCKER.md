@@ -187,7 +187,7 @@ Es gibt keinen Schlüssel zu verwalten. Voraussetzung: cosign installiert (und `
 
 ```sh
 cosign verify \
-  --certificate-identity-regexp '^https://github.com/guykru/release-master/\.github/workflows/build\.yml@refs/tags/v' \
+  --certificate-identity-regexp '^https://github.com/(?i:guykru/release-master)/\.github/workflows/build\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/guykru/release-master:0.2.43
 ```

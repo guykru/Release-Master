@@ -73,6 +73,8 @@ public static class DbMoveCommand
 
             try { db.ReplaceFrom(p.DbPath); }
             finally { Backups.TryDelete(p.DbPath); }
+            // Lief beim Umzug die Demo, zieht ihr Merker nicht mit um (sonst ginge sie beim nächsten Start von selbst an).
+            db.Write(tx => { tx.Exec("DELETE FROM meta WHERE key IN ($a,$b)", DemoMode.ActiveKey, DemoMode.ByKey); return 0; });
 
             var check = db.VerifyAudit();
             var seals = Domain.EvidencePack.VerifySeals(db);
