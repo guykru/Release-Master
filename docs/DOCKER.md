@@ -160,18 +160,26 @@ Sicherung oder `docker compose exec releasemaster dotnet /app/ReleaseMaster.dll 
 
 ### Herkunft des Images prüfen
 
-Jedes veröffentlichte Image ist mit [cosign](https://docs.sigstore.dev/cosign/) signiert (keyless, Identität des
-GitHub-Workflows) und trägt eine SBOM. Voraussetzung: cosign installiert und `docker login ghcr.io` (das Image ist privat):
+Jedes veröffentlichte Image ist mit [cosign](https://docs.sigstore.dev/cosign/) und einem eigenen Schlüssel signiert
+und trägt eine SBOM. Der öffentliche Schlüssel liegt im Repository (`deploy/docker/cosign.pub`). Voraussetzung: cosign
+installiert und `docker login ghcr.io` (das Image ist privat):
 
 ```sh
-cosign verify ghcr.io/guykru/release-master:0.2.43 \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/guykru/release-master/\.github/workflows/build\.yml@refs/tags/v'
+cosign verify --key deploy/docker/cosign.pub --insecure-ignore-tlog=true ghcr.io/guykru/release-master:0.2.43
 ```
 
-Die Signatur steht im öffentlichen Sigstore-Protokoll (Repository-Name und Workflow sind dort sichtbar, der Inhalt nicht).
-Ohne erfolgreiche Prüfung das Image nicht einsetzen. Zusätzlich lässt sich das Image per Digest
-(`ghcr.io/guykru/release-master@sha256:…`) fest einbinden.
+Die Signatur steht nicht im öffentlichen Sigstore-Protokoll, deshalb `--insecure-ignore-tlog=true`. Ohne erfolgreiche
+Prüfung das Image nicht einsetzen. Zusätzlich lässt sich das Image per Digest (`ghcr.io/guykru/release-master@sha256:…`)
+fest einbinden.
+
+**Einmalig einrichten (Betreiber des Repositorys):**
+
+1. `cosign generate-key-pair` (fragt nach einem Passwort; erzeugt `cosign.key` und `cosign.pub`).
+2. In GitHub unter Settings › Secrets and variables › Actions zwei Secrets anlegen: `COSIGN_PRIVATE_KEY` (Inhalt von
+   `cosign.key`) und `COSIGN_PASSWORD` (das Passwort).
+3. `cosign.pub` nach `deploy/docker/cosign.pub` ins Repository legen. `cosign.key` danach sicher aufbewahren und nicht einchecken.
+
+Fehlt das Secret, wird das Image trotzdem veröffentlicht, der Lauf zeigt aber eine Warnung «NICHT signiert».
 
 ## Sichern
 
