@@ -29,7 +29,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     public AppFactory() : this(new Dictionary<string, string?>()) { }
 
     /// <summary>Mit zusätzlichen Einstellungen, als kämen sie aus config.json oder der Umgebung (z. B. Servermodus).</summary>
-    public AppFactory(IReadOnlyDictionary<string, string?> settings)
+    internal AppFactory(IReadOnlyDictionary<string, string?> settings)
     {
         _settings = settings;
         if (SqlServerMaster is { } master) SqlServerConnection = TestSqlServer.CreateDatabase(master);
