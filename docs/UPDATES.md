@@ -77,10 +77,11 @@ Version, prüft sie wie immer, signiert sie mit `UPDATE_SIGNING_KEY` und legt ei
   Versions-Lauf. So braucht jede Änderung den knappen Mac-Runner nur einmal nach dem Merge.
 - Ohne Mac weiter (Entscheid Guy, 11.12.2026): Das Release mit Windows-Setup und das Docker-Image warten nicht
   auf die Mac-Pakete. Bekommt GitHub keinen Mac-Runner oder scheitert der Mac-Bau, erscheint das Release ohne
-  `.pkg`; installierte Macs sehen dann «enthält noch keine Setup-Datei» und bleiben bei ihrer Version. Nachreichen:
-  Actions › Lauf des Tags › «Re-run failed jobs». Das baut nur die Mac-Pakete und hängt sie samt `.sig` an das
-  bestehende Release (Job `release-macos`). Alternativ den Workflow für das Tag neu starten: Vorhandene Dateien
-  und ein schon veröffentlichtes Image bleiben dabei unverändert, nur Fehlendes kommt dazu.
+  `.pkg`; installierte Macs sehen dann «enthält noch keine Setup-Datei» und bleiben bei ihrer Version.
+  Nachliefern geschieht von selbst (Guy: «immer nachliefern»): Der Workflow «Mac-Paket nachliefern» schaut
+  stündlich, ob dem neuesten Release ein Mac-Paket fehlt, und startet dann den Bau für dessen Tag neu. Der lädt
+  nur Fehlendes hoch (Job `release-macos`); Windows-Setup und ein schon veröffentlichtes Image bleiben unverändert.
+  Von Hand geht es sofort mit Actions › Lauf des Tags › «Re-run failed jobs».
 - Schlägt das Release fehl, bleibt das Tag stehen. Den Lauf unter Actions neu starten, oder mit der nächsten
   Änderung kommt die nächste Nummer.
 

@@ -1,0 +1,47 @@
+name: Mac-Paket nachliefern
+
+# Fehlt im neuesten Release ein Mac-Paket (GitHub hatte keinen Mac-Runner, Entscheid Guy 11.12.2026: «immer
+# nachliefern»), startet dieser Workflow den Bau für dieses Tag noch einmal. Der Bau lädt nur hoch, was fehlt:
+# Windows-Setup und Docker-Image bleiben unverändert, die Mac-Pakete kommen samt .sig dazu (Job release-macos).
+# Nur das neueste Release zählt: Installierte Versionen schauen nur dort nach Updates.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: mac-nachliefern
+  cancel-in-progress: false
+
+jobs:
+  nachliefern:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fehlende Mac-Pakete suchen und Bau starten
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name' 2>/dev/null || true)
+          [ -n "$tag" ] || { echo "Kein Release gefunden."; exit 0; }
+          version="${tag#v}"
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.assets[].name')
+          missing=()
+          for rid in osx-arm64 osx-x64; do
+            for f in "ReleaseMaster-$version-$rid.pkg" "ReleaseMaster-$version-$rid.pkg.sig"; do
+              grep -qxF "$f" <<< "$assets" || missing+=("$f")
+            done
+          done
+          if [ ${#missing[@]} -eq 0 ]; then echo "Release $tag hat alle Mac-Pakete."; exit 0; fi
+          echo "Release $tag: es fehlen ${missing[*]}"
+          # Läuft für dieses Tag schon ein Bau (oder wartet er auf einen Mac-Runner), nicht noch einen starten.
+          busy=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?branch=$tag&per_page=20" \
+            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [ "$busy" != 0 ]; then echo "Bau für $tag läuft schon."; exit 0; fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/dispatches" -f ref="$tag"
+          echo "Bau für $tag gestartet, um ${missing[*]} nachzuliefern." >> "$GITHUB_STEP_SUMMARY"
