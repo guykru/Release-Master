@@ -72,7 +72,7 @@ Gilt für den Stand von `main`. Wo etwas noch nicht gebaut ist, steht es ausdrü
 | Azure-OpenAI-Ressource der Firma | Assistent mit Azure | 443 | nur wenn gewählt |
 | `api.openai.com` | Assistent mit OpenAI | 443 | nur wenn gewählt |
 | Sprachmodell im eigenen Netz (z. B. Ollama, vLLM) | Assistent lokal | je nach Server | nur wenn gewählt |
-| `api.github.com` und GitHub-Download-Adressen | Updates suchen und laden | 443 | nur mit Update-Suche |
+| `api.github.com` und GitHub-Download-Adressen (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`) | Updates suchen und laden; bei privatem Repository mit Lese-Token | 443 | nur mit Update-Suche |
 | Freigabe `\\server\freigabe` | automatische Sicherung | 445 | bei Sicherung auf Freigabe |
 
 - [ ] Alles andere ausgehend sperren (Default Deny). Der Dienst braucht kein offenes Internet.

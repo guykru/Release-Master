@@ -1,12 +1,13 @@
 using System.Globalization;
 using System.Security.Claims;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using ReleaseMaster.Auth;
 using ReleaseMaster.Update;
 
 namespace ReleaseMaster.Api;
 
-public sealed record UpdateSettingsIn(bool? Check, bool? AutoInstall, string? Time, string? Repository, string? Proxy);
+public sealed record UpdateSettingsIn(bool? Check, bool? AutoInstall, string? Time, string? Repository, string? Proxy, string? Token = null, bool? RemoveToken = null);
 
 /// <summary>Updates aus dem GitHub-Repository oder per Datei. Nur Administratoren.</summary>
 public static class UpdateApi
@@ -41,7 +42,7 @@ public static class UpdateApi
             catch (UpdateException e) { return Http.Fail(400, e.Message); }
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPut("/api/update/settings", (UpdateSettingsIn input, UpdateService svc, ClaimsPrincipal u, Db db) =>
+        app.MapPut("/api/update/settings", (UpdateSettingsIn input, UpdateService svc, ClaimsPrincipal u, Db db, IDataProtectionProvider dp) =>
         {
             var current = UpdateSettings.Load(db, svc.Environment.Repository);
             var time = current.Time;
@@ -52,6 +53,9 @@ public static class UpdateApi
             var proxy = input.Proxy?.Trim() ?? current.Proxy;
             if (proxy.Length > 0 && !(Uri.TryCreate(proxy, UriKind.Absolute, out var p) && p.Scheme is "http" or "https"))
                 return Http.Fail(400, "Den Proxy bitte als Adresse angeben, z. B. http://proxy.bank.local:8080.");
+            var token = input.Token?.Trim() ?? "";
+            if (token.Length > 0 && !UpdateToken.Valid(token))
+                return Http.Fail(400, "Das ist kein GitHub-Token. Er beginnt mit github_pat_ (fein abgestimmt) und enthält nur Buchstaben, Ziffern und _.");
             var s = new UpdateSettings(input.Check ?? current.Check, input.AutoInstall ?? current.AutoInstall, time, repo, proxy);
             var values = new Dictionary<string, string>
             {
@@ -62,9 +66,13 @@ public static class UpdateApi
             {
                 foreach (var (k, v) in values)
                     tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v);
+                if (token.Length > 0) UpdateToken.Save(tx, dp, token);
+                else if (input.RemoveToken == true) UpdateToken.Remove(tx);
+                // Nur «gesetzt» oder «entfernt», nie der Token selbst.
                 tx.Audit(u.Login(), "Updates eingerichtet",
                     $"Suche {(s.Check ? "täglich" : "aus")}, automatisch installieren {(s.AutoInstall ? "um " + values["Update:Time"] : "aus")}, Quelle {s.Repository}"
-                    + (s.Proxy.Length > 0 ? $", Proxy {s.Proxy}" : ""));
+                    + (s.Proxy.Length > 0 ? $", Proxy {s.Proxy}" : "")
+                    + (token.Length > 0 ? ", Lese-Token gesetzt" : input.RemoveToken == true ? ", Lese-Token entfernt" : ""));
                 return 0;
             });
             return Results.Ok();
@@ -75,6 +83,7 @@ public static class UpdateApi
     {
         var s = fresh ?? svc.Status();
         var settings = UpdateSettings.Load(db, svc.Environment.Repository);
+        var (token, tokenUnreadable) = svc.Token();
         return new
         {
             installed = s.Installed, svc.Environment.Os, svc.Environment.Arch,
@@ -87,6 +96,7 @@ public static class UpdateApi
             {
                 settings.Check, settings.AutoInstall, time = settings.Time.ToString("HH:mm", CultureInfo.InvariantCulture),
                 settings.Repository, settings.Proxy,
+                hasToken = token is not null, tokenUnreadable,
             },
         };
     }

@@ -6,6 +6,22 @@ ohne root, ohne Update-Helfer und erwartet TLS in der Regel von einem Reverse Pr
 Image: `ghcr.io/guykru/release-master` für `linux/amd64` und `linux/arm64`.
 Tags: `0.2.43` (genau diese Version), `0.2` (neueste 0.2.x), `latest`.
 
+## Anmeldung an GHCR (privates Image)
+
+Das Image ist privat. Docker muss sich deshalb einmal pro Server bei `ghcr.io` anmelden:
+
+1. Auf GitHub unter Settings › Developer settings › Personal access tokens › **Tokens (classic)** einen Token
+   mit dem einzigen Recht **read:packages** anlegen, mit Ablaufdatum. (Fine-grained Tokens kann GHCR noch nicht.)
+2. Auf dem Server, ohne dass der Token in der Shell-History landet:
+
+   ```sh
+   read -rs GHCR_TOKEN && echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-benutzer> --password-stdin; unset GHCR_TOKEN
+   ```
+
+Docker legt die Anmeldung in `~/.docker/config.json` ab (oder im Credential-Helper). Danach gehen `docker compose pull`
+und `up -d` wie gewohnt. Läuft der Token ab, meldet `pull` «denied» oder «unauthorized»: neuen Token anlegen und
+noch einmal anmelden. Für Kubernetes denselben Token als `imagePullSecret` vom Typ `kubernetes.io/dockerconfigjson`.
+
 ## Schnellstart mit Compose
 
 Vorlage: [deploy/docker/](../deploy/docker/) (Release Master und Caddy als Proxy).
@@ -111,7 +127,8 @@ ports:
 ## Updates
 
 Im Container gibt es kein Update aus der App: Der Hinweis «Version … ist verfügbar» erscheint weiterhin, installiert
-wird aber durch ein neues Image:
+wird aber durch ein neues Image. Damit die Suche das private Repository sieht, unter Einstellungen › Updates einen
+Lese-Token eintragen (siehe [UPDATES.md](UPDATES.md#privates-repository)); das ist ein anderer Token als der für GHCR.
 
 ```sh
 docker compose pull && docker compose up -d

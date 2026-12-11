@@ -108,7 +108,8 @@ builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, d
     new ReleaseMaster.Update.UpdateEnvironment(ReleaseMaster.Update.UpdatePlatform.CurrentOs, ReleaseMaster.Update.UpdatePlatform.CurrentArch,
         typeof(Db).Assembly.GetName().Version?.ToString() ?? "0.0.0",
         ReleaseMaster.Update.UpdateKeys.Trusted(builder.Configuration),
-        builder.Configuration["Update:Repository"] is { Length: > 0 } repo ? repo : "guykru/Release-Master")));
+        builder.Configuration["Update:Repository"] is { Length: > 0 } repo ? repo : "guykru/Release-Master"),
+    sp.GetRequiredService<IDataProtectionProvider>()));
 // Die Suche läuft nur dort, wo es Setups gibt (nicht in den Tests unter Linux).
 if (ReleaseMaster.Update.UpdatePlatform.Supported) builder.Services.AddHostedService<ReleaseMaster.Update.UpdateScheduler>();
 if (AuthSetup.Mode(builder.Configuration, db) == AuthModes.Local && !Users.Any(db))
