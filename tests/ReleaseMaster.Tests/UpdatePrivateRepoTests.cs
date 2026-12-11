@@ -83,6 +83,18 @@ public sealed class UpdatePrivateRepoTests : IDisposable
     }
 
     [Fact]
+    public async Task Status_bleibt_nach_erfolgloser_Suche_bei_der_Meldung()
+    {
+        Publish("0.1.150", "ReleaseMaster-0.1.150.msi");
+        var svc = Service();
+        await svc.CheckAsync(default);
+        var s = svc.Status();
+        Assert.NotNull(s.CheckedUtc);
+        Assert.DoesNotContain("Noch nicht gesucht", s.Message);
+        Assert.Contains("Lese-Token", s.Message);
+    }
+
+    [Fact]
     public async Task Mit_Token_wird_ueber_die_API_geladen_und_der_Token_geht_nie_an_das_Weiterleitungsziel()
     {
         Publish("0.1.150", "ReleaseMaster-0.1.150.msi");

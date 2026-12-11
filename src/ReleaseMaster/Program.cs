@@ -20,6 +20,10 @@ if (args is ["configure", ..])
 if (args is ["db-test", ..])
     return DbTestCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.Out);
 
+// Übernimmt die lokale Datenbank auf den eingetragenen SQL Server (Dienst vorher anhalten).
+if (args is ["db-umzug", ..])
+    return DbMoveCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.In, Console.Out);
+
 // Notfallzugang, wenn keine zweite administrierende Person mehr bestätigen kann.
 // macOS: Befehle, die Daten ändern, laufen unter dem Dienstkonto weiter, auch wenn sie mit sudo gestartet werden.
 if (args is ["notfall-admin" or "backup" or "restore", ..])
@@ -113,6 +117,7 @@ builder.Services.AddHttpClient<ReleaseMaster.Domain.HeatClient>(c => { c.Timeout
 builder.Services.AddHostedService<ReleaseMaster.Domain.HeatScheduler>();
 builder.Services.AddHostedService<ReleaseMaster.Api.AnnounceScheduler>();
 builder.Services.AddHostedService<ReleaseMaster.Domain.RhythmScheduler>();
+builder.Services.AddHostedService<ReleaseMaster.Api.PilotScheduler>();
 builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, dataDir, ReleaseMaster.Update.UpdateHttp.Create,
     OperatingSystem.IsWindows() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.StartWindowsHelper)
     : OperatingSystem.IsMacOS() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.NoTrigger)
@@ -225,6 +230,9 @@ RolloutApi.Map(app);
 InventoryApi.Map(app);
 CustomerApi.Map(app);
 AutopilotApi.Map(app);
+PilotApi.Map(app);
+AskApi.Map(app);
+AppSuggestApi.Map(app);
 ListApi.Map(app);
 AssistantApi.Map(app);
 TipsApi.Map(app);

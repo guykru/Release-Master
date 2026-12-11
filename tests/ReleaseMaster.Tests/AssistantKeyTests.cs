@@ -8,17 +8,24 @@ namespace ReleaseMaster.Tests;
 /// <summary>Ersatz für Anthropic und OpenAI: merkt sich Pfad, Kopfzeilen und Inhalt jeder Anfrage.</summary>
 public sealed class FakeProvider : IDisposable
 {
-    private readonly HttpListener _l = new();
+    private HttpListener _l = new();
     public string Url { get; }
     public List<(string Path, Dictionary<string, string> Headers, string Body)> Requests { get; } = [];
     public string Answer { get; set; } = "Ab Samstag ist alles schneller. Grüße";
 
     public FakeProvider()
     {
-        var port = new Random().Next(40001, 60000);
-        Url = $"http://127.0.0.1:{port}";
-        _l.Prefixes.Add(Url + "/");
-        _l.Start();
+        // Freien Port suchen: Der zufällige liegt im Bereich der kurzlebigen Ports und kann belegt sein (viele
+        // Verbindungen ohne Pool, z. B. bei den Tests gegen SQL Server).
+        for (var attempt = 0; ; attempt++)
+        {
+            var port = Random.Shared.Next(40001, 60000);
+            Url = $"http://127.0.0.1:{port}";
+            _l = new HttpListener();
+            _l.Prefixes.Add(Url + "/");
+            try { _l.Start(); break; }
+            catch (HttpListenerException) when (attempt < 20) { _l.Close(); }
+        }
         _ = Task.Run(async () =>
         {
             while (_l.IsListening)

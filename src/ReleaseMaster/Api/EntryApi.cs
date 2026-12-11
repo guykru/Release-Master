@@ -136,6 +136,8 @@ public static class EntryApi
                     e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "",
                     e.TextMgmt ?? cur.TextMgmt, id, Statuses.Approved, Statuses.Review);
                 Author(tx, cur.ReleaseId, id, user);
+                // Korrekturen an Vorschlägen des Autopiloten merkt er sich für das nächste Mal (pro Kunde und Applikation).
+                PilotLearn.LearnFromEdit(tx, cur, e, user);
                 SetCabException(tx, id, cur.CabException, e.CabException, user);
                 SetSpecialTest(tx, id, cur.SpecialTest, cur.TestHint, e.SpecialTest, e.TestHint);
                 // Wer einen Vorschlag des Autopiloten im Formular speichert, hat ihn angesehen: gilt als bestätigt.

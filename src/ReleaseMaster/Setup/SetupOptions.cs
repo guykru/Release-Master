@@ -11,7 +11,8 @@ public sealed record SetupOptions(
     string? CertThumbprint = null, string? CertPath = null, string? CertPassword = null,
     string? AuthMode = null, string? AdminGroup = null, string? InitialAdmin = null,
     string? Db = null, string? DbServer = null, string? DbName = null, string? DbAuth = null,
-    string? DbUser = null, string? DbPassword = null, string? DbEncrypt = null, bool? DbTrustCert = null)
+    string? DbUser = null, string? DbPassword = null, string? DbEncrypt = null, bool? DbTrustCert = null,
+    string? ServiceAccount = null)
 {
     /// <summary>Ob eine Angabe zur Datenbank dabei ist.</summary>
     public bool HasDb => Db is not null || DbServer is not null || DbName is not null || DbAuth is not null
@@ -51,10 +52,28 @@ public sealed record SetupOptions(
                 "--db-encrypt" => o with { DbEncrypt = OneOf(value, Data.DbSettings.EncryptModes, "Verschlüsselung") },
                 "--db-trust-cert" => o with { DbTrustCert = bool.TryParse(value, out var trust) ? trust
                     : throw new SetupException($"--db-trust-cert «{value}»: erwartet true oder false.") },
+                "--service-account" => o with { ServiceAccount = ParseServiceAccount(value) },
                 _ => throw new SetupException($"Unbekannte Angabe: {key}"),
             };
         }
         return o;
+    }
+
+    /// <summary>Konto des Dienstes, wenn nicht das eingebaute NT SERVICE\ReleaseMaster.</summary>
+    public const string DefaultServiceAccount = @"NT SERVICE\ReleaseMaster";
+
+    // Gruppenverwaltetes Dienstkonto (gMSA): DOMÄNE\name$ (sAMAccountName höchstens 15 Zeichen plus $).
+    private static readonly Regex Gmsa = new(@"^[A-Za-z0-9][A-Za-z0-9.-]{0,62}\\[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\$$");
+
+    public static bool IsGmsa(string account) => Gmsa.IsMatch(account);
+
+    /// <summary>gMSA in der Form DOMÄNE\name$, oder «Standard» bzw. NT SERVICE\ReleaseMaster für das eingebaute Konto.</summary>
+    private static string ParseServiceAccount(string value)
+    {
+        if (value.Equals("Standard", StringComparison.OrdinalIgnoreCase) || value.Equals(DefaultServiceAccount, StringComparison.OrdinalIgnoreCase))
+            return DefaultServiceAccount;
+        return IsGmsa(value) ? value
+            : throw new SetupException($"Dienstkonto «{value}» ist ungültig. Erwartet: gruppenverwaltetes Dienstkonto als DOMÄNE\\name$ (z. B. BANK\\svc-relmaster$) oder «Standard».");
     }
 
     private static string OneOf(string value, string[] allowed, string what) =>

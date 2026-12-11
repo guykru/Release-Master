@@ -71,6 +71,13 @@ und läuft on-premise.
 | **Kundenkartei** | Bibliothek › Kunden: pro Kunde Kurzname, Namen in Heat, Kontakte und Empfänger, eigene Freeze-Fenster, Release-Rhythmus, Logo für das PDF, Applikationen, Prüfer-Links und Inventar. Bestehende Kunden aus Releases, Applikationsliste und Prüfer-Links übernimmt die App beim Update selbst; der Kundenname bleibt überall gültig. Ein neues Release bekommt Kontakte und Vorankündigung aus der Kartei. |
 | **Release-Rhythmus** | Pro Kunde z. B. «jeden 3. Donnerstag, Anlage 21 Tage vorher». Die App legt jeden Termin genau einmal selbst an, mit «Immer dabei»-Applikationen, Kontakten und Autopilot-Entwurf. |
 | **Release-Autopilot** | Stellt den Entwurf selbst zusammen: vom CAB genehmigte Heat-Changes im Zeitfenster seit dem letzten Release des Kunden, Applikationen «Immer dabei» ohne Eintrag, neue Updates und Versionen aus dem Server-Inventar, gelöste Incidents. Zeigt auch, was er bewusst weggelassen hat (nicht genehmigt, ohne Datum, anderer Kunde). Testnachweis und Rollback übernimmt er nie aus früheren Releases. |
+| **Autopilot im Cockpit** | Der Autopilot läuft jede Stunde still mit. Oben im Cockpit steht «Neu seit gestern» mit der Begründung je Vorschlag; «Übernehmen» legt den Eintrag an und gilt als Bestätigung, «Nicht dabei» blendet ihn aus (bei Inventar-Vorschlägen auf Wunsch «Nie mehr für diesen Kunden»). Ändert jemand Art, Auswirkung, Unterbrechung oder Verantwortlich eines Autopilot-Eintrags, merkt er sich das pro Kunde und Applikation; was er gelernt hat, lässt sich ansehen und vergessen. |
+| **Bis Go fehlt noch** | Eine Liste statt Ampeln: jede Lücke mit ihrer Lösung, z. B. Verantwortliche Person oder Testnachweis aus dem Heat-Change übernehmen, alle vollständigen Einträge zur Prüfung geben, Einführung auf den nächsten freien Tag nach dem Freeze verschieben. Ein Klick nutzt die gewohnten Schnittstellen mit ihren Rechten und ihrem Audit. |
+| **Aufpassen, aus der Geschichte** | Warnt mit Beleg, wenn dieselbe Applikation beim Kunden nach früheren Updates zurückgerollt wurde, Incidents in der Hypercare oder Abweichungen im Soll/Ist hatte, wenn es bei einem anderen Kunden kürzlich Probleme gab oder ein Windows-Update anderswo Ärger machte. Ein Klick setzt «Speziell testen» mit Hinweis. Dazu Konflikte am Einführungstag. |
+| **Hypercare-Wächter** | Nach dem Go-Live (bis «Hypercare bis», sonst 72 Stunden) erscheinen neue Heat-Incidents zu Applikationen des Release und des Kunden von selbst im Cockpit. Ab zwei offenen kommt ein wichtiger Tipp «Rollback prüfen?». «Gehört nicht dazu» löst die Zuordnung. |
+| **Ihre Woche** | Oben auf «Mein Tag»: welche Releases in den nächsten 14 Tagen blockiert oder bereit sind, neue Vorschläge des Autopiloten, Incidents nach dem Go-Live, Soll/Ist der letzten Woche und kommende Freeze-Fenster. Nur Regeln, keine KI. |
+| **Release Notes für 3 Leser (KI)** | Im Cockpit «Release Notes entwerfen»: ein Klick erstellt mit dem eigenen KI-Schlüssel Entwürfe für Kunde und Fachbereich, IT-Betrieb und Geschäftsleitung. Namen werden vorher maskiert, Prüfungen zeigen fehlende Unterbrüche oder Ticketnummern im Kundentext. «Fehlende Fachtexte entwerfen» füllt nur leere Felder, erst nach Anhaken. |
+| **Fragen Sie das Release (KI)** | Frage in Alltagssprache («Was blockiert das Go?», «Was ging beim letzten Update schief?»). Die Antwort nennt ihre Quellen (Eintrag, Bis Go fehlt noch, frühere Releases) und schlägt höchstens eine Aktion vor, die erst mit Klick ausgeführt wird. Nur Daten dieses Release und der letzten drei Releases des Kunden, maskiert. |
 | **Nur bestätigen** | Vorschläge des Autopiloten kommen als Stapel: Enter bestätigt, E bearbeitet, S überspringt. Ein eigenes Gate hält das Go (und im einfachen Modus das Veröffentlichen) zurück, bis jeder Vorschlag von einer Person bestätigt ist; die bestätigende Person wird Autor und darf ihn nicht selbst freigeben. |
 | **Soll/Ist nach Go-Live** | Vergleicht geplante Versionen und KBs mit dem Inventar nach der Einführung: Abweichung, ungeplante Änderung, fehlt. Prüfer oder Freigeber versiegeln das Ergebnis als Nachweis (verkettet, unveränderlich); es liegt im Nachweis-Paket. |
 
@@ -247,6 +254,7 @@ msiexec /i ReleaseMaster.msi /qn MODE=Server PORT=443 HOSTNAME=releases.bank.loc
 | `DB` | `Sqlite` (Standard, lokal) oder `SqlServer` |
 | `DB_SERVER`, `DB_NAME` | SQL Server (auch auf einer anderen Maschine) und Datenbank, z. B. `sqlhost.bank.local`, `ReleaseMaster` |
 | `DB_AUTH` | `Windows` (Computerkonto oder gMSA) oder `Sql` mit `DB_USER` und `DB_PASSWORD` |
+| `SERVICE_ACCOUNT` | eigenes Dienstkonto (gMSA) als `DOMÄNE\name$`, leer = eingebautes Konto |
 
 Eine PFX-Datei statt eines Zertifikats aus dem Speicher wird nach der Installation mit
 `ReleaseMaster.exe configure --cert-path <Datei> --cert-password <Passwort>` hinterlegt, damit das Passwort
@@ -275,7 +283,8 @@ Solange keine Zertifikate hinterlegt sind, sind die Installer unsigniert und bei
 
 **Datenbank:** lokal (SQLite) oder Microsoft SQL Server, auch auf einer anderen Maschine. Das Setup fragt im
 Schritt «Datenbank» danach und prüft die Verbindung vor dem Start. Einrichtung auf dem SQL Server mit Computerkonto,
-gMSA oder SQL-Login, Rechte, Firewall und TLS: [docs/SQLSERVER.md](docs/SQLSERVER.md).
+gMSA oder SQL-Login, Rechte, Firewall und TLS: [docs/SQLSERVER.md](docs/SQLSERVER.md). Bestehende lokale Daten
+übernimmt `ReleaseMaster.exe db-umzug` mit Prüfung von Audit-Trail und Siegeln.
 
 **Als Docker-Container:** siehe [Docker-Variante](#docker-variante) unten und die Einzelheiten in [docs/DOCKER.md](docs/DOCKER.md).
 
@@ -500,6 +509,14 @@ wer wann von welcher auf welche Version aktualisiert hat.
 dotnet run --project src/ReleaseMaster
 dotnet test tests/ReleaseMaster.Tests
 ```
+
+## Testdaten zum Ausprobieren
+
+`tools/beispiele/ReleaseMaster-Testdaten.zip` enthält frei erfundene Beispieldateien (alle Namen, Firmen, Nummern und
+E-Mail-Adressen sind erfunden), mit denen sich die Importe ohne echte Daten testen lassen: 7 Excel-Dateien mit
+Applikationsliste samt Kunden, Changes (zwei Stände für den Nachimport), Incidents, Problems sowie Kunden und
+Kontakten, dazu eine eigene `README.md` mit der Zuordnung, welche Datei wo importiert wird. Reihenfolge: zuerst die
+Applikationsliste, dann die Heat-Dateien. Die Kunden- und Kontaktdateien lassen sich in der App noch nicht importieren.
 
 ## Logo
 

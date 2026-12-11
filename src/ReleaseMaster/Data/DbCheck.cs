@@ -13,7 +13,7 @@ public sealed record DbCheckStep(string Name, bool Ok, string Detail, string Hin
 /// </summary>
 public static class DbCheck
 {
-    public static List<DbCheckStep> Run(DbSettings s, TimeSpan? timeout = null)
+    public static List<DbCheckStep> Run(DbSettings s, TimeSpan? timeout = null, bool networkOnly = false)
     {
         var steps = new List<DbCheckStep>();
         if (s.Kind != DbKind.SqlServer)
@@ -63,6 +63,13 @@ public static class DbCheck
         }
         else steps.Add(new("Port", true, "benannte Instanz ohne Port: SQL Browser (UDP 1434) nennt den Port", Warning: true,
             Hint: "Empfohlen: festen Port für die Instanz setzen und als sqlhost\\INSTANZ,Port angeben."));
+
+        if (networkOnly)
+        {
+            steps.Add(new("Anmeldung", true, "wird beim Start des Dienstes mit dessen Konto geprüft", Warning: true,
+                Hint: "Nach dem Start Ereignisprotokoll (Quelle ReleaseMaster) oder /api/health ansehen; als Dienstkonto prüfen: ReleaseMaster.exe db-test."));
+            return steps;
+        }
 
         // 3. Anmeldung mit Verschlüsselung und Zertifikat
         SqlConnection c;
