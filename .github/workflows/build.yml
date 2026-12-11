@@ -150,14 +150,13 @@ jobs:
 
   container-publish:
     # Bei einem Versions-Tag, nach dem GitHub-Release: Image für amd64 und arm64 nach GHCR, mit SBOM und einer von
-    # Signatur (cosign, keyless über Sigstore; prüfbar mit «cosign verify», siehe docs/DOCKER.md).
+    # Signatur (cosign mit eigenem Schlüssel; prüfbar mit «cosign verify», siehe docs/DOCKER.md).
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [container, release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -198,12 +197,20 @@ jobs:
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - name: Image signieren (cosign, keyless)
-        # Attestations von GitHub gibt es für private Repositories eines persönlichen Kontos nicht.
-        # Die Signatur hängt am Digest und nutzt die Identität dieses Workflows (OIDC); sie landet im öffentlichen Sigstore-Protokoll.
+      - name: Image signieren (cosign, eigener Schlüssel)
+        # Schlüssel aus den Secrets COSIGN_PRIVATE_KEY und COSIGN_PASSWORD; ohne öffentliches Sigstore-Protokoll,
+        # damit weder Repository-Name noch ein Ausfall von Sigstore eine Rolle spielen. Öffentlicher Teil: deploy/docker/cosign.pub.
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: cosign sign --yes "$IMAGE@$DIGEST"
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          if [ -z "$COSIGN_PRIVATE_KEY" ]; then
+            echo "::warning::Secret COSIGN_PRIVATE_KEY fehlt: Image ist veröffentlicht, aber NICHT signiert (siehe docs/DOCKER.md)."
+            echo "**Achtung: Image nicht signiert** (Secret COSIGN_PRIVATE_KEY fehlt)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cosign sign --yes --key env://COSIGN_PRIVATE_KEY --tlog-upload=false "$IMAGE@$DIGEST"
 
       - name: Zusammenfassung
         env:
