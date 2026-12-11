@@ -562,7 +562,7 @@ jobs:
   release:
     # Bei einem Versions-Tag (v1.2.3): Setups signieren und als GitHub-Release veröffentlichen. Die App findet sie dort.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, windows, macos]
+    needs: [test, frontend, windows, macos]
     runs-on: ubuntu-latest
     # Der Signierschlüssel liegt nur in dieser Umgebung. In den Einstellungen des Repositorys lässt sie sich so schützen,
     # dass jeder Lauf eine Freigabe braucht und nur von Tags v* starten darf (siehe docs/SIGNIERUNG.md).
@@ -627,7 +627,7 @@ jobs:
     # läuft auf dem Tag, darum gelten für den Release-Schritt dieselben Regeln wie bei einem Tag von Hand.
     # Dieser Job bekommt keine Secrets.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test]
+    needs: [test, frontend]
     runs-on: ubuntu-latest
     # Nie zwei gleichzeitig, sonst bekämen zwei Merges dieselbe Nummer.
     concurrency:

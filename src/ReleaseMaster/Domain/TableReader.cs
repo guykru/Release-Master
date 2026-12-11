@@ -17,6 +17,7 @@ public sealed record SourceTable(string Name, string[] Header, List<string[]> Ro
 public static class TableReader
 {
     public const int MaxRows = 5000;
+    public const int MaxCols = 1000, MaxSheets = 100;
     public const int MaxMerges = 10000;
 
     private static readonly XNamespace S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -58,6 +59,9 @@ public static class TableReader
         if (rows.Count - 1 > MaxRows)
             throw new ImportException($"«{name}» hat mehr als {MaxRows} Zeilen. Bitte die Liste aufteilen.");
         var width = rows.Max(r => r.Cells.Length);
+        // Jede Zeile wird auf die volle Breite aufgefüllt: eine einzige überbreite Zeile vervielfacht sonst den Speicherbedarf.
+        if (width > MaxCols) throw new ImportException($"«{name}» hat mehr als {MaxCols} Spalten.");
+        if ((long)width * rows.Count > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
         var headerCells = Enumerable.Range(0, width).Select(i => i < rows[0].Cells.Length ? rows[0].Cells[i] : "").ToArray();
         var header = headerCells.Select((h, i) => h.Length > 0 ? OneLine(h) : $"Spalte {i + 1}").ToArray();
         var data = rows.Skip(1).ToList();
@@ -91,6 +95,9 @@ public static class TableReader
             sheets = zip.Entries.Where(e => e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.Ordinal))
                 .OrderBy(e => e.FullName).Select((e, i) => ($"{i + 1}", e.FullName)).ToList();
         if (sheets.Count == 0) throw new ImportException("Keine Excel-Datei: kein Tabellenblatt gefunden.");
+        // Dasselbe Blatt mehrfach genannt oder sehr viele Blätter: jedes würde neu gelesen und angehängt.
+        sheets = sheets.DistinctBy(s => s.Path).ToList();
+        if (sheets.Count > MaxSheets) throw OfficeXml.TooLarge();
 
         var result = new List<SourceTable>();
         foreach (var (name, path) in sheets)

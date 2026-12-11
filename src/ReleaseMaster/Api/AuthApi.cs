@@ -38,12 +38,16 @@ public static class AuthApi
             var display = string.IsNullOrWhiteSpace(input.Display) ? login : input.Display.Trim();
             if (display.Length > Limits.Name) return Http.Fail(400, "Name ist zu lang");
             var roles = Roles.Join([Roles.Admin, Roles.Author, Roles.Reviewer]);
-            db.Write(tx =>
+            var hash = Passwords.Hash(input.Password!);
+            // Prüfung und Anlage in einem Schritt: zwei gleichzeitige Aufrufe ergeben nie zwei erste Administratoren.
+            var created = db.Write(tx =>
             {
-                tx.Exec("INSERT INTO users(login, display, roles, password_hash) VALUES($a,$b,$c,$d)", login, display, roles, Passwords.Hash(input.Password!));
+                if (tx.Scalar("SELECT 1 FROM users LIMIT 1") is not null) return false;
+                tx.Exec("INSERT INTO users(login, display, roles, password_hash) VALUES($a,$b,$c,$d)", login, display, roles, hash);
                 tx.Audit(login, "Ersteinrichtung", $"Erster Administrator {login}, Rollen: {roles}");
-                return 0;
+                return true;
             });
+            if (!created) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
             File.Delete(Path.Combine(dataDir, "ersteinrichtung.txt"));
             await SignIn(ctx, login);
             return Results.Ok();

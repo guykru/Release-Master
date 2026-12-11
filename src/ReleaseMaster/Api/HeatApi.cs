@@ -335,6 +335,7 @@ public static class HeatImport
         var subj = Find(header, SubjectCols);
         if (info is not null) info.SubjectColumn = subj >= 0 ? TableReader.OneLine(header[subj]) : "";
         var names = header.Select((x, i) => TableReader.OneLine(x) is { Length: > 0 } n ? n : $"Spalte {i + 1}").ToArray();
+        string Col(int i) => i >= 0 && i < names.Length ? names[i] : $"Spalte {i + 1}";
         // Alle übrigen Spalten kommen als «Weitere Angaben» mit, gleichnamige nur einmal.
         var extraCols = Enumerable.Range(0, names.Length).Where(i => i != num && i != st && i != subj)
             .GroupBy(i => names[i], StringComparer.OrdinalIgnoreCase).Select(g => g.First()).Take(MaxExtraColumns).ToArray();
@@ -363,7 +364,7 @@ public static class HeatImport
             }
             list[numbers[0]] = new HeatChange(numbers[0], C(st).Length > 100 ? C(st)[..100] : C(st), subject, extra);
         }
-        if (list.Count == 0) throw new ImportException($"Die Datei enthält keine Zeile mit Ticketnummer und Status (Nummer gesucht in «{names[num]}», Status in «{names[st]}»).");
+        if (list.Count == 0) throw new ImportException($"Die Datei enthält keine Zeile mit Ticketnummer und Status (Nummer gesucht in «{Col(num)}», Status in «{Col(st)}»).");
         return list.Values.ToList();
     }
 }

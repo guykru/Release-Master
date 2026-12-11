@@ -432,8 +432,9 @@ public sealed class Db(string path, bool pooling = true)
             {
                 using var c = Open();
                 using var t = c.BeginTransaction();
-                var result = work(new Tx(c, t));
-                t.Commit();
+                var tx = new Tx(c, t);
+                var result = work(tx);
+                if (tx.Aborted) t.Rollback(); else t.Commit();
                 return result;
             }
             finally { _whole.ExitReadLock(); }
@@ -526,6 +527,12 @@ public sealed class Db(string path, bool pooling = true)
         private readonly SqliteTransaction _t;
 
         internal Tx(SqliteConnection c, SqliteTransaction t) => (_c, _t) = (c, t);
+
+        internal bool Aborted { get; private set; }
+
+        /// <summary>Verwirft alles, was in diesem Aufruf schon geschrieben wurde, und gibt <paramref name="result"/> zurück
+        /// (Fehlerantwort nach den ersten Änderungen: nichts davon darf gespeichert bleiben).</summary>
+        public T Abort<T>(T result) { Aborted = true; return result; }
 
         private SqliteCommand Command(string sql, object[] args)
         {

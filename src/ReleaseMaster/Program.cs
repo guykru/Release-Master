@@ -76,7 +76,7 @@ db.UseWal();
 builder.Services.AddSingleton(db);
 builder.Services.AddSingleton<ReleaseMaster.Domain.Mailer>();
 // Keine Weiterleitungen: Schlüssel in Kopfzeilen (api-key, x-api-key) gingen sonst an die neue Adresse mit.
-builder.Services.AddHttpClient<ReleaseMaster.Domain.Assistant>(c => c.Timeout = TimeSpan.FromSeconds(90))
+builder.Services.AddHttpClient<ReleaseMaster.Domain.Assistant>(c => { c.Timeout = TimeSpan.FromSeconds(90); c.MaxResponseContentBufferSize = 8 * 1024 * 1024; })
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 // Nur Skripte und Stylesheets komprimieren: sie enthalten nichts Geheimes (kein BREACH-Risiko wie bei API-Antworten).
 builder.Services.AddResponseCompression(o => { o.EnableForHttps = true; o.MimeTypes = ["text/javascript", "application/javascript", "text/css"]; });
@@ -90,7 +90,7 @@ builder.Configuration.AddInMemoryCollection(db.Query(
     r => new KeyValuePair<string, string?>(r.GetString(0), r.GetString(1))));
 AuthSetup.Add(builder, db);
 builder.Services.AddHostedService<ReleaseMaster.Backup.BackupScheduler>();
-builder.Services.AddHttpClient<ReleaseMaster.Domain.HeatClient>(c => c.Timeout = TimeSpan.FromSeconds(30))
+builder.Services.AddHttpClient<ReleaseMaster.Domain.HeatClient>(c => { c.Timeout = TimeSpan.FromSeconds(30); c.MaxResponseContentBufferSize = 256 * 1024 * 1024; })
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 builder.Services.AddHostedService<ReleaseMaster.Domain.HeatScheduler>();
 builder.Services.AddHostedService<ReleaseMaster.Api.AnnounceScheduler>();
