@@ -101,4 +101,17 @@ public sealed class ArchiveDeleteAloneTests(AppFactory app) : IClassFixture<AppF
         Assert.ThrowsAny<Exception>(() => app.Sql("DELETE FROM seal_tombstones"));
         Assert.True((await admin.GetFromJsonAsync<JsonElement>("/api/audit/verify")).GetProperty("ok").GetBoolean());
     }
+
+    [Fact]
+    public async Task Wieder_geoeffneter_Entwurf_mit_Siegel_ist_per_Vier_Augen_loeschbar()
+    {
+        var (rid, approver) = await Flow.SealedRelease(app, "Reopen 1.0");
+        // Freigegeben und nicht archiviert: weiter gesperrt.
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, (await Request(app.Admin(), rid, "Reopen 1.0")).StatusCode);
+        // Wieder öffnen (Termin ändern öffnet die Fassung), dann geht der Löschantrag.
+        (await app.Admin().PutAsJsonAsync($"/api/releases/{rid}/planned", new { planned = "2026-12-18" })).EnsureSuccessStatusCode();
+        var cockpit = await app.Admin().GetFromJsonAsync<System.Text.Json.JsonElement>($"/api/releases/{rid}/cockpit");
+        Assert.True(cockpit.GetProperty("hasSeal").GetBoolean());
+        (await Request(app.Admin(), rid, "Reopen 1.0")).EnsureSuccessStatusCode();
+    }
 }

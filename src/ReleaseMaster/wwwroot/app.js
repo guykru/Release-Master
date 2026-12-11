@@ -389,6 +389,8 @@ async function overview() {
   if (!filters.includes(overviewFilter)) overviewFilter = 'Alle';
     // Löschen direkt in der Liste: nur nie versiegelte Entwürfe; der Server prüft Rolle und Status erneut.
   const delCell = (r) => {
+    if (!r.deletable && r.status !== 'Freigegeben' && !r.archived && can('Administrator'))
+      return [h('a', { class: 'btn s', href: '#/release/' + r.id, title: 'Hat eine versiegelte Fassung. Löschen geht nur im Vier-Augen-Prinzip im Cockpit («Versiegeltes Release löschen …»).', 'aria-label': 'Versiegeltes Release ' + r.name + ' im Cockpit löschen' }, svg(ICONS.trash)), null];
     if (!r.deletable) { const why = r.status === 'Freigegeben' ? 'Freigegeben: bleibt als Nachweis erhalten. Archivieren im Cockpit.' : 'Hat eine versiegelte Fassung: bleibt als Nachweis erhalten. Archivieren im Cockpit.'; return [h('span', { class: 'muted', title: why, 'aria-label': why }, svg(ICONS.lock)), null]; }
     if (!can('Autor') && !can('Administrator')) return [null, null];
     const name = h('input', { 'aria-label': 'Name des Release zur Bestätigung', placeholder: r.name, autocomplete: 'off' });
@@ -1124,7 +1126,7 @@ async function cockpitPage(rid) {
     r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
       c.sent ? c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Nächster Schritt: verteilen.') : null,
     msg, nogoForm,
-    c.archived && can('Administrator') ? archiveDeleteCard(rid, r, c) : null,
+    can('Administrator') && (c.archived || (r.status !== 'Freigegeben' && c.hasSeal)) ? archiveDeleteCard(rid, r, c) : null,
     c.pilot.hypercare ? hypercareCard(rid, c.pilot.hypercare) : null,
     pilotCard(rid, c.pilot.inbox),
     assistCard(rid, c),
@@ -1191,7 +1193,7 @@ function archiveDeleteCard(rid, r, c) {
     h('div', null, h('button', { class: 'btn danger', text: 'Löschung beantragen' })));
   return h('section', { class: 'card stack', 'aria-label': 'Archiviertes Release löschen' },
     h('div', { class: 'row' }, h('span', { class: 'muted grow', text: 'Nur für Administrierende, im Vier-Augen-Prinzip.' }),
-      h('button', { type: 'button', class: 'btn s', text: 'Archiviertes Release löschen …', onclick: () => { form.hidden = !form.hidden; if (!form.hidden) reason.focus(); } })),
+      h('button', { type: 'button', class: 'btn s', text: (c.archived ? 'Archiviertes Release löschen …' : 'Versiegeltes Release löschen …'), onclick: () => { form.hidden = !form.hidden; if (!form.hidden) reason.focus(); } })),
     form);
 }
 
