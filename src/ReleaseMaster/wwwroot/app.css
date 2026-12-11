@@ -143,6 +143,7 @@ button.nv{width:100%;border:0;background:transparent;font:inherit;font-weight:60
 .who summary:hover{background:#1B2A40}
 .whomenu{display:flex;flex-direction:column;gap:2px;padding-top:6px}
 .who strong{color:#fff}.who a{color:#C7D0DD}
+.nv.logout{margin-top:4px;border:1px solid #2A3B55;width:100%}
 .who .av{margin:0;border-color:var(--navy)}
 .appver{font-size:11px;color:#8193AB;padding:0 8px;min-height:14px}
 .linkbtn{background:none;border:0;color:#C7D0DD;text-decoration:underline;cursor:pointer;font:inherit;padding:0;min-height:0}
