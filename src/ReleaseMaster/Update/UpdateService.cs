@@ -38,7 +38,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
     public const int MaxSigBytes = 64 * 1024;
     /// <summary>So lange darf die Installation dauern, bevor ein Update ohne neue Version als fehlgeschlagen gilt.</summary>
     public static readonly TimeSpan InstallTimeout = TimeSpan.FromMinutes(30);
-    private const string PendingKey = "update_pending", LatestKey = "update_latest", CheckedKey = "update_checked";
+    private const string PendingKey = "update_pending", LatestKey = "update_latest", CheckedKey = "update_checked", MessageKey = "update_message";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly SemaphoreSlim Gate = new(1, 1);
@@ -106,6 +106,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
         db.Write(tx =>
         {
             SetMeta(tx, CheckedKey, now.ToString("o"));
+            SetMeta(tx, MessageKey, message);
             if (latest is not null) SetMeta(tx, LatestKey, JsonSerializer.Serialize(latest, Json));
             return 0;
         });
@@ -116,7 +117,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
     {
         var latest = Stored();
         var checkedUtc = GetMeta(CheckedKey) is { } c && DateTime.TryParse(c, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var d) ? d : (DateTime?)null;
-        return new UpdateStatus(Installed, latest, Available(latest), latest is null ? "Noch nicht gesucht." : Describe(latest), checkedUtc);
+        return new UpdateStatus(Installed, latest, Available(latest), latest is null ? (checkedUtc is null ? "Noch nicht gesucht." : GetMeta(MessageKey) ?? "Keine veröffentlichte Version gefunden. Ist das Repository privat, braucht es unter Einstellungen einen Lese-Token.") : Describe(latest), checkedUtc);
     }
 
     private bool Available(UpdateRelease? r) => r?.AssetName is not null && UpdatePlatform.IsNewer(env.Installed, r.Version);

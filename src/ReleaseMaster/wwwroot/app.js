@@ -3711,7 +3711,7 @@ function tipsAfterRoute() {
 function maybeShowTip() {
   clearTimeout(tipTimer);
   if (!tipData || tipShowing || document.hidden || tipData.mode === 'aus') return;
-  if (Date.now() - lastTyping < TIP_QUIET_MS) { tipTimer = setTimeout(maybeShowTip, TIP_QUIET_MS); return; }
+  if (Date.now() - lastTyping < TIP_QUIET_MS || document.querySelector('aside.panel, dialog[open]')) { tipTimer = setTimeout(maybeShowTip, TIP_QUIET_MS); return; }
   const snooze = tipStore('rm-tip-snooze', {}), now = Date.now();
   const seen = new Set(JSON.parse(sessionStorage.getItem('rm-tip-seen') || '[]'));
   const times = tipStore('rm-tip-times', []).filter(t => now - t < 3600000);
