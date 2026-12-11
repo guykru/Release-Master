@@ -93,7 +93,8 @@ public sealed class GoLiveTests : IDisposable
         var (old, approver) = await Flow.SealedRelease(_app, "Kernbank alt");
         var appId = await Flow.Id(await admin.PostAsJsonAsync("/api/apps", new { name = "Kernbankensystem", customer = "Musterbank AG", criticality = "hoch" }));
         var other = await Flow.Id(await admin.PostAsJsonAsync("/api/apps", new { name = "CRM", customer = "Musterbank AG", criticality = "hoch" }));
-        (await admin.PutAsJsonAsync($"/api/releases/{old}/apps", new { appIds = new[] { appId } })).EnsureSuccessStatusCode();
+        // Verknüpfung wie vor dem Go gesetzt: nach dem Go würde sie das Release wieder öffnen.
+        _app.Sql($"INSERT INTO release_apps(release_id, app_id) VALUES({old},{appId})");
         (await approver.PutAsJsonAsync($"/api/releases/{old}/review", new { result = "Erfolgreich", lesson = "Migration mit Produktionsmenge testen." })).EnsureSuccessStatusCode();
 
         var next = await Flow.Release(admin, "Kernbank neu", "2027-03-20");
@@ -142,6 +143,11 @@ public sealed class GoLiveTests : IDisposable
 
         Assert.Equal(0, GoLiveApi.SendDue(db, mailer, today)); // ausgeschaltet
         (await admin.PutAsJsonAsync($"/api/releases/{rid}/golive", new { windowFrom = "06:00", windowTo = "09:00", announce = new[] { 7, 1 } })).EnsureSuccessStatusCode();
+        // Ein unbestätigter Vorschlag des Autopiloten hält die Ankündigung zurück, bis ihn eine Person bestätigt hat.
+        _app.Sql($"UPDATE entries SET origin='Heat-Change · Test' WHERE release_id={rid}");
+        Assert.Equal(0, GoLiveApi.SendDue(db, mailer, today));
+        Assert.Equal(1, (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/golive")).GetProperty("waiting").GetInt32());
+        _app.Sql($"UPDATE entries SET confirmed_at='2026-12-11T00:00:00Z' WHERE release_id={rid}");
         Assert.Equal(2, GoLiveApi.SendDue(db, mailer, today));
         Assert.Equal(0, GoLiveApi.SendDue(db, mailer, today)); // nicht doppelt
         Assert.Equal(2, Directory.GetFiles(dir, "*.eml").Length);

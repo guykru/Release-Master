@@ -12,7 +12,14 @@ const ROLES = ['Leser', 'Autor', 'Prüfer', 'Freigeber', 'Administrator'];
 // ---------- Hilfen ----------
 class ApiError extends Error { constructor(status, message, body) { super(message); this.status = status; this.body = body; } }
 
+// Jede Navigation zählt hoch. Eine Antwort, die erst nach einem Seitenwechsel eintrifft, gehört zur alten Seite: ihr Aufrufer
+// wird mit StaleNav abgebrochen, damit er weder die neue Seite überschreibt noch dort Knöpfe der alten zeigt.
+let navSeq = 0;
+class StaleNav extends Error { constructor() { super('Seite gewechselt'); this.stale = true; } }
+const NAV_FREE = /^\/api\/(tips|presence|auth|setup|assistant)(\/|\?|$)|\/unlock$/;
+
 async function api(url, method, body, raw) {
+  const seq = navSeq;
   const opt = { method: method || 'GET', headers: {} };
   if (raw) { opt.body = raw; opt.headers['Content-Type'] = 'application/octet-stream'; }
   else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
@@ -22,6 +29,7 @@ async function api(url, method, body, raw) {
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (r.status === 401 && !url.startsWith('/api/auth') && !url.startsWith('/api/setup')) { me = null; route(); throw new ApiError(401, 'Bitte anmelden.'); }
   if (!r.ok) throw new ApiError(r.status, typeof data === 'string' ? data : (data && (data.message || data.title)) || 'Fehler ' + r.status, data);
+  if (seq !== navSeq && !NAV_FREE.test(url)) throw new StaleNav();
   return data;
 }
 
@@ -96,7 +104,7 @@ const head = (kicker, title, sub, ...actions) => h('div', { class: 'head' },
   h('div', { class: 'row noprint' }, ...actions));
 const link = (href, text, primary) => h('a', { class: 'btn' + (primary ? ' p' : ''), href, text });
 function note(msg, kind) { return h('div', { class: 'msg ' + (kind || 'warn'), role: 'status', text: msg }); }
-function fail(e) { if (e.status !== 401) toast(e.message || String(e), 'bad'); }
+function fail(e) { if (e && e.stale) return; if (!e || e.status !== 401) toast((e && e.message) || String(e), 'bad'); }
 function toast(msg, kind) {
   const m = note(msg, kind || 'ok'); m.classList.add('noprint');
   document.getElementById('main').prepend(m); setTimeout(() => m.remove(), 6000);
@@ -245,11 +253,18 @@ const routes = [
 ];
 
 async function route() {
+  const seq = ++navSeq;
   cleanup.forEach(f => { try { f(); } catch { /* egal */ } }); cleanup = [];
   closePalette();
   if (!me) {
     try { me = await api('/api/auth/me'); } catch { me = null; }
-    if (!me) { authStatus = await api('/api/auth/status'); renderTop(); return loginPage(); }
+    if (seq !== navSeq) return;
+    if (!me) {
+      try { authStatus = await api('/api/auth/status'); }
+      catch { if (seq === navSeq) setPage(note('Der Server antwortet nicht. Bitte die Seite in einem Moment neu laden.', 'bad')); return; }
+      if (seq !== navSeq) return;
+      renderTop(); return loginPage();
+    }
   }
   const hash = location.hash || '#/';
   for (const [re, active, page] of routes) {
@@ -259,8 +274,10 @@ async function route() {
       const rid = ['cockpit', 'board', 'verteilen', 'golive', 'pruefer', 'sollist'].includes(active) && !/eintrag/.test(hash) ? args[0] : null;
       if (rid && rid !== (currentReleaseInfo && currentReleaseInfo.id)) { try { setCurrentRelease((await api('/api/releases/' + rid)).release); } catch { /* still */ } }
       else if (!currentReleaseInfo && currentRelease) { try { setCurrentRelease((await api('/api/releases/' + currentRelease)).release); } catch { currentRelease = null; localStorage.removeItem('rm-release'); } }
+      if (seq !== navSeq) return;
       renderTop(active);
-      try { await page(...args); } catch (e) { if (!(e instanceof ApiError)) console.error(e); fail(e); }
+      try { await page(...args); } catch (e) { if (!(e instanceof ApiError) && !e.stale) console.error(e); fail(e); }
+      if (seq !== navSeq) return;
       tipsAfterRoute();
       return;
     }
@@ -268,6 +285,8 @@ async function route() {
   renderTop(); setPage(note('Diese Seite gibt es nicht.'));
 }
 window.addEventListener('hashchange', route);
+// Ein Klick, dessen Fehler niemand abfängt, soll nicht wirkungslos bleiben.
+window.addEventListener('unhandledrejection', ev => { if (ev.reason && ev.reason.stale) { ev.preventDefault(); return; } fail(ev.reason || new Error('Unbekannter Fehler')); });
 
 // Anwesenheit: wer gerade wo arbeitet.
 let presence = [];
@@ -279,7 +298,9 @@ async function pollPresence(where, target) {
       h('span', { text: others.length ? 'Gerade aktiv: ' + presence.map(p => p.display + (p.login === me.login ? ' (Sie)' : '')).join(', ') : 'Sonst ist gerade niemand aktiv.' }));
   };
   const tick = async () => { try { presence = await api('/api/presence?where=' + encodeURIComponent(where)); draw(); } catch { /* still */ } };
+  const seq = navSeq;
   await tick();
+  if (seq !== navSeq) return;
   const t = setInterval(tick, 15000); cleanup.push(() => clearInterval(t));
 }
 
@@ -662,8 +683,10 @@ async function entryPage(eid) {
   await ensureAssistant();
   let lockMsg = h('div');
   if (editable) {
-    const lock = async () => { try { await api('/api/entries/' + eid + '/lock', 'POST'); lockMsg.replaceChildren(); } catch (x) { if (x.status === 423) lockMsg.replaceChildren(note(x.message + ' Sie können lesen und kommentieren.')); } };
-    await lock();
+    const lock = async () => { try { await api('/api/entries/' + eid + '/lock', 'POST'); lockMsg.replaceChildren(); } catch (x) { if (x.stale) throw x; if (x.status === 423) lockMsg.replaceChildren(note(x.message + ' Sie können lesen und kommentieren.')); } };
+    const seq = navSeq;
+    try { await lock(); } catch (x) { if (x.stale) fetch('/api/entries/' + eid + '/unlock', { method: 'POST', keepalive: true }); throw x; }
+    if (seq !== navSeq) { fetch('/api/entries/' + eid + '/unlock', { method: 'POST', keepalive: true }); throw new StaleNav(); }
     const t = setInterval(lock, 60000);
     cleanup.push(() => { clearInterval(t); fetch('/api/entries/' + eid + '/unlock', { method: 'POST', keepalive: true }); });
   }
@@ -1363,6 +1386,7 @@ function announceCard(rid) {
     const KIND = (k) => k === 'Korrektur' ? 'Terminänderung' : k.replace('T-', '') + (k === 'T-1' ? ' Tag vorher' : ' Tage vorher');
     box.replaceChildren(
       h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Vorankündigung' }), h('span', { class: 'muted', text: g.when })),
+      g.waiting && g.announce.length ? note('Die Vorankündigung wartet: ' + g.waiting + (g.waiting === 1 ? ' Vorschlag des Autopiloten ist' : ' Vorschläge des Autopiloten sind') + ' noch nicht bestätigt. Unbestätigtes geht nicht an Kunden.') : null,
       h('p', { class: 'muted', text: 'Betroffene erfahren vorher, wann was nicht verfügbar ist. Den Text baut die App aus Datum, Fenster, erwarteter Unterbrechung und den Einträgen. Verschiebt sich der Termin, geht automatisch eine Korrektur an alle, die schon informiert sind.' }),
       h('div', { class: 'two even' },
         h('div', { class: 'stack' },
@@ -1414,7 +1438,7 @@ async function auditorPage(rid) {
   };
   setPage(head('Prüfer-Modus · ' + r.name, 'Alles, was die Revision sehen will', 'Siegel prüfen, Nachweis-Paket herunterladen, frühere Stände ansehen. Externe Prüfer erhalten einen zeitlich begrenzten Lese-Link.',
       h('button', { type: 'button', class: 'btn p', text: 'Siegel und Kette prüfen', onclick: verify }),
-      detail.seals.length ? h('a', { class: 'btn', href: '/api/releases/' + rid + '/evidence', text: 'Nachweis-Paket (ZIP)' }) : h('span', { class: 'btn fake', title: 'Erst nach dem Go', text: 'Nachweis-Paket (nach dem Go)' })),
+      !canAudit() ? null : detail.seals.length ? h('a', { class: 'btn', href: '/api/releases/' + rid + '/evidence', text: 'Nachweis-Paket (ZIP)' }) : h('span', { class: 'btn fake', title: 'Erst nach dem Go', text: 'Nachweis-Paket (nach dem Go)' })),
     res,
     h('div', { class: 'two' },
       timeTravel(h, (ts) => api('/api/releases/' + rid + '/at?ts=' + encodeURIComponent(ts)), dt),
@@ -1761,20 +1785,22 @@ async function appsPage(selId) {
     const list = all.filter(a => (appsFilter.retired || a.status === 'Aktiv') && (!appsFilter.customer || a.customer === appsFilter.customer)
       && (!q || [a.name, a.owner, a.customer, a.vendor, a.version].concat(a.extra.map(e => e.value)).some(v => (v || '').toLowerCase().includes(q))));
     shown = list;
+    // Sehr lange Listen: nur die ersten Zeilen zeichnen, die Suche grenzt ein. Auswahl und Löschen gelten für alle Treffer.
+    const MAX = 500, view = list.length > MAX ? list.slice(0, MAX) : list;
     const n = shown.filter(a => picked.has(a.id)).length;
     allBox.checked = n > 0 && n === shown.length; allBox.indeterminate = n > 0 && n < shown.length;
     bulk.hidden = !picked.size; delBtn.textContent = n + ' ausgewählte löschen'; delBtn.disabled = !n;
     hiddenNote.textContent = picked.size > n ? (picked.size - n) + ' weitere ausgewählte sind durch Suche oder Filter ausgeblendet und bleiben erhalten.' : '';
-    body.replaceChildren(...list.map(a => h('tr', { class: 'clickrow' + (sel && sel.id === a.id ? ' on' : '') + (a.status === 'Aktiv' ? '' : ' retired'), onclick: () => { location.hash = '#/applikationen/' + a.id; } },
+    body.replaceChildren(...view.map(a => h('tr', { class: 'clickrow' + (sel && sel.id === a.id ? ' on' : '') + (a.status === 'Aktiv' ? '' : ' retired'), onclick: () => { location.hash = '#/applikationen/' + a.id; } },
       multi ? h('td', { class: 'pick', onclick: e => e.stopPropagation() }, h('input', { type: 'checkbox', checked: picked.has(a.id), 'aria-label': a.name + ' auswählen',
         onchange: e => { e.target.checked ? picked.add(a.id) : picked.delete(a.id); draw(); } })) : null,
       h('td', null, h('a', { href: '#/applikationen/' + a.id, text: a.name }), a.recurring ? h('div', null, pill('Immer dabei')) : null, a.status === 'Aktiv' ? null : h('div', null, pill('Ausser Betrieb'))),
       h('td', { text: a.version || '–' }), h('td', { class: 'opt', text: a.owner || '–' }), h('td', { text: a.customer || '–' }), h('td', null, critPill(a.criticality)),
       h('td', { class: 'opt', text: a.nextRelease ? dateCh(a.nextRelease) : '–' }))));
-    count.textContent = list.length + ' von ' + all.length + ' angezeigt';
+    count.textContent = (view.length < list.length ? 'die ersten ' + view.length + ' von ' + list.length + ' Treffern, bitte Suche eingrenzen · ' : list.length + ' von ') + all.length + (view.length < list.length ? ' insgesamt' : ' angezeigt');
     if (!list.length) body.append(h('tr', null, h('td', { colspan: multi ? '7' : '6', class: 'muted', text: all.length ? 'Keine Applikation passt zur Suche.' : 'Noch keine Applikationen. Importieren Sie eine Liste aus Excel oder Word oder erfassen Sie eine von Hand.' })));
   };
-  const search = h('input', { type: 'search', value: appsFilter.q, placeholder: 'Suchen nach Name, Verantwortliche, Kunde', 'aria-label': 'Applikation suchen', oninput: e => { appsFilter.q = e.target.value; draw(); } });
+  const search = h('input', { type: 'search', value: appsFilter.q, placeholder: 'Suchen nach Name, Verantwortliche, Kunde', 'aria-label': 'Applikation suchen', oninput: debounce(e => { appsFilter.q = e.target.value; draw(); }, 150) });
   const chips = h('div', { class: 'chips' });
   const drawChips = () => chips.replaceChildren(...[['', 'Alle Kunden']].concat(customers.map(c => [c, c])).map(([k, t]) =>
     h('button', { type: 'button', class: 'chip' + (appsFilter.customer === k ? ' on' : ''), text: t, 'aria-pressed': String(appsFilter.customer === k), onclick: () => { appsFilter.customer = k; drawChips(); draw(); } })),
@@ -1970,7 +1996,8 @@ function matrixPanel(a, again) {
 let inv = null;
 async function inventoryPage() {
   if (!can('Autor')) return setPage(note('Das Inventar einlesen dürfen Personen mit der Rolle Autor.'));
-  const again = () => inventoryPage();
+  // Neu zeichnen ohne Sprung an den Seitenanfang.
+  const again = () => { const y = window.scrollY; inventoryPage().then(() => window.scrollTo(0, y)); };
   const head0 = head('Stammdaten', 'Server-Inventar einlesen', 'JSON-Datei aus dem Inventar-Skript: Programme werden mit der Applikationsliste abgeglichen, Teilkomponenten bleiben ausgeblendet.',
     link('#/applikationen', 'Zur Applikationsliste'));
   if (!inv) {
@@ -1991,7 +2018,8 @@ async function inventoryPage() {
   }
   const s = inv, r0 = s.read;
   const appById = new Map(s.apps.map(a => [a.id, a]));
-  const myApps = () => s.apps.filter(a => !s.customer || (a.customer || '').toLowerCase() === s.customer.toLowerCase()).sort((a, b) => a.name.localeCompare(b.name));
+  const mine = s.apps.filter(a => !s.customer || (a.customer || '').toLowerCase() === s.customer.toLowerCase()).sort((a, b) => a.name.localeCompare(b.name));
+  const myApps = () => mine;
   const statusOf = (r) => r.target ? ((appById.get(r.target) || {}).version === r.version ? 'same' : 'changed') : 'new';
   const rows = s.rows.map(r => ({ r, st: statusOf(r) }));
   const count = (k) => rows.filter(x => x.st === k).length;

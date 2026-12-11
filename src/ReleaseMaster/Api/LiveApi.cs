@@ -101,6 +101,8 @@ public static class LiveApi
                 var live = tx.Scalar("SELECT live_state FROM releases WHERE id=$a", id) as string;
                 if (live is null) return Results.NotFound();
                 if (live == Running) return Http.Fail(409, "Der Ablauf läuft gerade und lässt sich nicht mehr ändern.");
+                // Nach dem Go-Live ist der Ablauf mit Zeiten und Namen ein Nachweis. Ein neuer Termin setzt ihn zurück.
+                if (live.Length > 0) return Http.Fail(409, "Der Go-Live ist abgeschlossen. Der Ablauf bleibt als Nachweis unverändert.");
                 Insert(tx, id, steps);
                 tx.Audit(u.Login(), "Go-Live-Ablauf geändert", $"Release #{id}, {steps.Count} Schritte");
                 return Results.Ok();
@@ -116,6 +118,8 @@ public static class LiveApi
                 var live = tx.Scalar("SELECT live_state FROM releases WHERE id=$a", id) as string;
                 if (live is null) return Results.NotFound();
                 if (live == Running) return Http.Fail(409, "Der Ablauf läuft gerade und lässt sich nicht mehr ändern.");
+                // Nach dem Go-Live ist der Ablauf mit Zeiten und Namen ein Nachweis. Ein neuer Termin setzt ihn zurück.
+                if (live.Length > 0) return Http.Fail(409, "Der Go-Live ist abgeschlossen. Der Ablauf bleibt als Nachweis unverändert.");
                 Insert(tx, id, from.Select(s => (s.Time, s.Title, s.Who, s.Ponr)));
                 tx.Audit(u.Login(), "Go-Live-Ablauf übernommen", $"Release #{id} aus Release #{input.From}, {from.Count} Schritte");
                 return Results.Ok();

@@ -259,9 +259,11 @@ public static class Autopilot
     /// <summary>Versionen der Applikationen eines Kunden auf einem Server (über die gleiche Zuordnung wie beim Einlesen).</summary>
     public static Dictionary<long, string> VersionsOn(Db db, Inventory inv, List<AppRecord> apps, string customer)
     {
+        // Alle gemerkten Zuordnungen in einer Abfrage statt einer je Programm (ein Inventar hat Hunderte Programme).
+        var alias = db.Query("SELECT key, value FROM settings WHERE substr(key, 1, $a)=$b", x => (x.GetString(0), x.GetString(1)),
+            InventoryReader.AliasPrefix.Length, InventoryReader.AliasPrefix).ToDictionary(x => x.Item1, x => x.Item2);
         var res = InventoryReader.Compute(inv, apps, customer, found =>
-            db.Query("SELECT value FROM settings WHERE key=$a", x => x.GetString(0), InventoryReader.AliasKey(customer, found)).FirstOrDefault() is { } v
-            && long.TryParse(v, out var id) ? id : null);
+            alias.TryGetValue(InventoryReader.AliasKey(customer, found), out var v) && long.TryParse(v, out var id) ? id : null);
         return res.Rows.Where(x => x.AppId is not null).GroupBy(x => x.AppId!.Value).ToDictionary(g => g.Key, g => g.First().Version);
     }
 

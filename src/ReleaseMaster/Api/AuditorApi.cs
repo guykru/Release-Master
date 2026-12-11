@@ -63,7 +63,8 @@ public static class AuditorApi
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/releases/{id:long}/evidence", (long id, Db db) => Evidence(db, id, false));
+        // Enthält den ganzen Audit-Trail und die Empfängeradressen: nur für Rollen, die den Audit-Trail auch sonst sehen.
+        app.MapGet("/api/releases/{id:long}/evidence", (long id, Db db) => Evidence(db, id, false)).RequireAuthorization(ReleaseMaster.Auth.AuthSetup.AuditPolicy);
         app.MapGet("/api/releases/{id:long}/at", (long id, string? ts, Db db) => At(db, id, ts));
         app.MapGet("/api/verify", (Db db) => Verify(db));
 
