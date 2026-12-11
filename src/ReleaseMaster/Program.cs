@@ -261,6 +261,7 @@ AdminApi.Map(app, dataDir);
 BackupApi.Map(app, dataDir);
 HeatApi.Map(app);
 HeatChangesApi.Map(app);
+CustomerViewApi.Map(app);
 UpdateApi.Map(app);
 DemoApi.Map(app);
 
