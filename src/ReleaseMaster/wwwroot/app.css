@@ -504,5 +504,29 @@ table.matrix td,table.matrix th{vertical-align:top}
 .cask{margin-top:4px;padding:12px;border-radius:10px;background:#FEF3E2;border:1px solid #F1C98E;display:flex;flex-direction:column;gap:8px}
 
 .simplewrap{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}.simplemain{flex:2 1 600px;min-width:0}.simpleside{flex:1 1 300px;min-width:0;position:sticky;top:12px}
+/* Autopilot im Cockpit, Bis Go fehlt noch, Aufpassen, Hypercare, Ihre Woche */
+.pilotlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.pilotrow{display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-top:1px solid var(--soft)}
+.pilotlist .pilotrow:first-child{border-top:0}
+.pilotrow strong{line-height:1.35}
+.pilotrow .why{font-size:13px;color:var(--muted);line-height:1.45}
+.pilotbtns{flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.pilotico{flex:none;width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:#EEF3FE;color:#1E3A8A;font-weight:700;font-size:14px}
+.pilotico.block{background:#FBE0DC;color:#8A1C10}.pilotico.hint{background:#F3F6FA;color:#3A4554}
+.pilotfoot{font-size:12.5px;gap:10px 14px;border-top:1px solid var(--soft);padding-top:10px}
+.pilotmore summary{cursor:pointer;color:var(--muted);font-size:13px}.pilotmore>*+*{margin-top:8px}
+.golist{border-top:1px solid var(--soft);padding-top:12px}
+.lvl{flex:none;width:10px;height:10px;border-radius:999px;margin-top:6px;background:#8590A0}
+.lvl.hoch,.lvl.rot{background:#DC2626}.lvl.mittel,.lvl.orange{background:#D97706}.lvl.gruen{background:#16A34A}.lvl.blau{background:#1D4ED8}
+.risk{border-color:#F3D9B1;background:#FFFCF6}
+/* KI für das ganze Release: Frag das Release, Release Notes für drei Leser, Fachtexte */
+.btn.ai{background:#5B21B6;color:#fff;border-color:#5B21B6}.btn.ai:hover{background:#4C1D95}
+.askrow{gap:8px;align-items:stretch}.askrow input{width:100%;min-height:40px}
+.asklog{max-height:50vh;overflow:auto;padding:4px 2px}
+.askq{align-self:flex-end;max-width:85%;background:var(--navy);color:#fff;border-radius:14px;padding:10px 14px;font-size:14px;line-height:1.5}
+.aska{align-self:flex-start;max-width:92%;background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 14px;font-size:14px;line-height:1.5}
+.notesdraft{border:1px solid var(--line);border-radius:12px;padding:14px 18px}.notesdraft h3{margin:0 0 8px;font-size:18px}.notesdraft ul{margin:0;padding-left:20px;line-height:1.55}
+ul.checks{list-style:none;margin:0;padding:0;font-size:13px}ul.checks li.ok{color:#14532D}ul.checks li.open{color:#8A4B00;font-weight:600}
+.textdraft{border-top:1px solid var(--soft);padding-top:10px}.textdraft textarea{width:100%}
 
 .fsug{padding:10px 16px;border-top:1px solid #EEF1F5}.fsug .fhead2{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.fsug .fhead2 .btn{margin-left:auto}.fsug details{padding-top:6px}

@@ -75,6 +75,30 @@ public static class Autopilot
 
     private static string D(DateOnly d) => d.ToString("dd.MM.yyyy");
 
+    /// <summary>Gehört ein Heat-Ticket zum Kunden des Release? Spalte Kunde/Firma (auch Heat-Namen der Kundenkartei), sonst eine
+    /// Applikation des Kunden im Betreff oder in einer Spalte. Ohne Kunde im Release passt alles.</summary>
+    public static (bool Ok, string How) MatchCustomer(ReleaseRow r, Customer? customer, List<AppRecord> appsOfCustomer, Dictionary<string, string> extra, string subject)
+    {
+        if (r.Customer.Length == 0) return (true, "");
+        var col = HeatChangesApi.Pick(extra, CustomerCols);
+        if (col.Length > 0)
+            return customer is not null && Customers.MatchesHeat(customer, col) || col.Contains(r.Customer, StringComparison.OrdinalIgnoreCase)
+                ? (true, $"Kunde «{Cut(col, 60)}»") : (false, "");
+        var hay = subject + " " + string.Join(" ", extra.Values);
+        var app = appsOfCustomer.Where(a => a.Name.Length >= 4).OrderByDescending(a => a.Name.Length)
+            .FirstOrDefault(a => Regex.IsMatch(hay, @"(?<![\p{L}\p{N}])" + Regex.Escape(a.Name) + @"(?![\p{L}\p{N}])", RegexOptions.IgnoreCase));
+        return app is null ? (false, "") : (true, $"Applikation {app.Name} des Kunden genannt");
+    }
+
+    /// <summary>Applikationen eines Kunden aus der Applikationsliste, ohne ausser Betrieb.</summary>
+    public static List<AppRecord> AppsOf(Db db, string customer) => Apps.All(db).Where(a => customer.Length > 0 && a.Customer.Equals(customer, StringComparison.OrdinalIgnoreCase)
+        && a.F["status"] != "Ausser Betrieb").ToList();
+
+    /// <summary>Spalten aus Heat, ab wann ein Ticket besteht (für die Hypercare nach dem Go-Live).</summary>
+    public static readonly string[] OpenedCols = ["created", "erstellt", "opened", "eröffnet", "gemeldet", "reported", "open date", "erfasst", "submitted"];
+
+    internal static Dictionary<string, string> ParseExtra(string json) => Parse(json);
+
     /// <summary>Alle Vorschläge für ein Release. Was schon im Release steht oder in einem anderen Release verwendet wird, fehlt.</summary>
     public static AutoPlan Plan(Db db, long releaseId)
     {
@@ -84,26 +108,13 @@ public static class Autopilot
         var entries = ReleaseApi.Entries(db, releaseId);
         var notes = new List<string>();
         var list = new List<AutoProposal>();
-        var appsOfCustomer = Apps.All(db).Where(a => r.Customer.Length > 0 && a.Customer.Equals(r.Customer, StringComparison.OrdinalIgnoreCase)
-            && a.F["status"] != "Ausser Betrieb").ToList();
+        var appsOfCustomer = AppsOf(db, r.Customer);
         var allRefs = db.Query("SELECT reference FROM entries WHERE reference<>''", x => x.GetString(0));
         var usedChanges = allRefs.SelectMany(HeatSettings.Numbers).ToHashSet();
         var usedIncidents = allRefs.SelectMany(HeatSettings.IncidentNumbers).ToHashSet();
         var text = string.Join("\n", entries.Select(e => e.Title + " " + e.Description + " " + e.Impact + " " + e.TextTech + " " + e.Reference));
 
-        // Kunde aus Heat: Spalte Kunde/Firma, sonst eine Applikation des Kunden im Betreff oder in einer Spalte.
-        (bool Ok, string How) CustomerOf(Dictionary<string, string> extra, string subject)
-        {
-            if (r.Customer.Length == 0) return (true, "");
-            var col = HeatChangesApi.Pick(extra, CustomerCols);
-            if (col.Length > 0)
-                return customer is not null && Customers.MatchesHeat(customer, col) || col.Contains(r.Customer, StringComparison.OrdinalIgnoreCase)
-                    ? (true, $"Kunde «{Cut(col, 60)}»") : (false, "");
-            var hay = subject + " " + string.Join(" ", extra.Values);
-            var app = appsOfCustomer.Where(a => a.Name.Length >= 4).OrderByDescending(a => a.Name.Length)
-                .FirstOrDefault(a => Regex.IsMatch(hay, @"(?<![\p{L}\p{N}])" + Regex.Escape(a.Name) + @"(?![\p{L}\p{N}])", RegexOptions.IgnoreCase));
-            return app is null ? (false, "") : (true, $"Applikation {app.Name} des Kunden genannt");
-        }
+        (bool Ok, string How) CustomerOf(Dictionary<string, string> extra, string subject) => MatchCustomer(r, customer, appsOfCustomer, extra, subject);
 
         // 1 Heat-Changes: vom CAB genehmigt, geplant im Zeitfenster, noch in keinem Release.
         var heat = HeatState.Load(db);
@@ -203,6 +214,9 @@ public static class Autopilot
         }
         if (incNoDate > 0) notes.Add($"{incNoDate} gelöste Incidents ohne lesbares Lösungsdatum wurden nicht berücksichtigt.");
 
+        // Was Personen dem Autopiloten beigebracht haben: «Nie mehr für diesen Kunden» und Korrekturen pro Applikation.
+        PilotLearn.ApplyTo(db, r.Customer, list, notes);
+
         return new AutoPlan(from.ToString("yyyy-MM-dd"), to.ToString("yyyy-MM-dd"), list, notes);
     }
 
@@ -222,7 +236,7 @@ public static class Autopilot
     }
 
     /// <summary>Was nach dem Vorschlag noch fehlt (Pflichtfelder für die Freigabe).</summary>
-    private static string[] Open(EntryIn e)
+    internal static string[] Open(EntryIn e)
     {
         var o = new List<string>();
         if (string.IsNullOrWhiteSpace(e.Reference)) o.Add(Completeness.Ticket);
@@ -318,13 +332,17 @@ public static class Autopilot
 
     /// <summary>Legt die gewählten Vorschläge als Einträge an (alle, wenn <paramref name="keys"/> null ist). Jeder Eintrag trägt seine Quelle
     /// und gilt als unbestätigt. Gibt die neuen Eintrags-IDs zurück.</summary>
-    public static List<long> Apply(Db db, long releaseId, IReadOnlyCollection<string>? keys, string user)
+    public static List<long> Apply(Db db, long releaseId, IReadOnlyCollection<string>? keys, string user) =>
+        ApplyKeys(db, releaseId, keys, user).Select(x => x.Id).ToList();
+
+    /// <summary>Wie <see cref="Apply"/>, mit dem Schlüssel des Vorschlags zu jedem angelegten Eintrag.</summary>
+    public static List<(string Key, long Id)> ApplyKeys(Db db, long releaseId, IReadOnlyCollection<string>? keys, string user)
     {
         var plan = Plan(db, releaseId);
         var chosen = plan.Proposals.Where(p => keys is null || keys.Contains(p.Key)).ToList();
         return db.Write(tx =>
         {
-            var ids = new List<long>();
+            var ids = new List<(string Key, long Id)>();
             var made = new List<AutoProposal>();
             // Gleichzeitige Läufe (Doppelklick, zwei Personen, Rhythmus): erst in der Schreib-Transaktion prüfen, was schon da ist.
             if (tx.Scalar("SELECT status FROM releases WHERE id=$a AND archived_at=''", releaseId) is not string st || st == Statuses.Approved) return ids;
@@ -343,7 +361,7 @@ public static class Autopilot
                     tx.InsertIgnore("release_apps", ["release_id", "app_id"], ["release_id", "app_id"], releaseId, rk.AppId);
                     Rollouts.Decide(tx, rk.AppId, rk.Version, Rollouts.Planned, releaseId, "", user);
                 }
-                ids.Add(id.Value);
+                ids.Add((p.Key, id.Value));
                 made.Add(p);
             }
             tx.Exec("UPDATE releases SET autopilot=$a WHERE id=$b", DateTime.UtcNow.ToString("o"), releaseId);

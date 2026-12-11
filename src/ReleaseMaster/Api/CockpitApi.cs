@@ -45,7 +45,7 @@ public static class CockpitApi
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/releases/{id:long}/cockpit", (long id, Db db) =>
+        app.MapGet("/api/releases/{id:long}/cockpit", (long id, Db db, IConfiguration cfg, ClaimsPrincipal u) =>
         {
             var r = ReleaseApi.Get(db, id);
             if (r is null) return Results.NotFound();
@@ -71,6 +71,7 @@ public static class CockpitApi
                 todos = Todos(entries), systems = Systems(entries),
                 risk = Risk.Max(entries.Select(e => e.Risk)), entries = entries.Count, sent, acked,
                 review = GoLiveApi.ReviewOf(db, id), lessons = GoLiveApi.Lessons(db, id), live,
+                pilot = PilotApi.Cockpit(db, cfg, r, entries, gates, u),
             });
         });
 
