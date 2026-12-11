@@ -1816,6 +1816,40 @@ const critPill = (c) => c ? pill(c, 'crit crit-' + (CRIT.indexOf(c) + 1)) : h('s
 let appsFilter = { q: '', customer: '', retired: false };
 let appEditing = null;
 
+// Gewählte Applikationen einem offenen Release des Kunden hinzufügen.
+async function addToReleaseDialog(apps) {
+  if (!apps.length) return;
+  const customers = [...new Set(apps.map(a => a.customer).filter(Boolean))];
+  let rels = [];
+  try { rels = await api('/api/releases'); } catch (e) { return fail(e); }
+  const open = rels.filter(r => !r.archived && customers.length === 1 && r.customer.trim().toLowerCase() === customers[0].trim().toLowerCase());
+  const body = [];
+  const d = assistDialog('Applikationen zu Release hinzufügen');
+  if (customers.length !== 1) {
+    body.push(h('p', { class: 'msg warn', text: customers.length ? 'Die Auswahl enthält Applikationen von ' + customers.length + ' Kunden (' + customers.join(', ') + '). Ein Release gehört zu einem Kunden: bitte nur Applikationen eines Kunden wählen, zum Beispiel über den Kundenfilter.' : 'Die gewählten Applikationen haben keinen Kunden und lassen sich keinem Release zuordnen.' }));
+  } else if (!open.length) {
+    body.push(h('p', { text: 'Für ' + customers[0] + ' gibt es kein offenes Release. Legen Sie zuerst eines an.' }));
+  } else {
+    const sel = h('select', { 'aria-label': 'Release wählen' }, ...open.map(r => h('option', { value: String(r.id), text: r.name + (r.planned ? ' · ' + dateCh(r.planned) : '') + (r.status === 'Freigegeben' ? ' (freigegeben)' : '') })));
+    const note = h('p', { class: 'muted' });
+    const upd = () => { const r = open.find(x => String(x.id) === sel.value); note.textContent = r && r.status === 'Freigegeben' ? 'Dieses Release ist freigegeben. Mit der Änderung wird es wieder geöffnet und braucht ein neues Go.' : ''; };
+    sel.onchange = upd; upd();
+    const go = h('button', { type: 'button', class: 'btn', text: 'Hinzufügen', onclick: async () => {
+      go.disabled = true;
+      try {
+        const r = await api('/api/releases/' + sel.value + '/apps/add', 'POST', { appIds: apps.map(a => a.id) });
+        d.close();
+        toast(r.added + (r.added === 1 ? ' Applikation' : ' Applikationen') + ' hinzugefügt.' + (r.skipped.length ? ' Nicht übernommen: ' + r.skipped.map(x => x.name + ' (' + x.reason + ')').join(', ') + '.' : ''));
+        location.hash = '#/applikationen'; appsPage();
+      } catch (e) { go.disabled = false; fail(e); }
+    } });
+    body.push(h('p', { text: apps.length + (apps.length === 1 ? ' Applikation' : ' Applikationen') + ' von ' + customers[0] + ':' }),
+      h('ul', null, ...apps.slice(0, 10).map(a => h('li', { text: a.name + (a.version ? ' ' + a.version : '') })), apps.length > 10 ? h('li', { class: 'muted', text: '… und ' + (apps.length - 10) + ' weitere' }) : null),
+      h('label', null, 'Release', sel), note, h('div', { class: 'row' }, go, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => d.close() })));
+  }
+  d.append(...body);
+}
+
 async function appsPage(selId) {
   const all = await api('/api/apps');
   const customers = [...new Set(all.map(a => a.customer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
@@ -1825,7 +1859,7 @@ async function appsPage(selId) {
   const body = h('tbody');
   const count = h('span', { class: 'muted' });
   // Mehrfachauswahl zum Löschen, nur für Administratoren.
-  const multi = can('Administrator'), picked = new Set();
+  const multi = can('Autor'), picked = new Set();
   let shown = [];
   const allBox = h('input', { type: 'checkbox', 'aria-label': 'Alle angezeigten auswählen', onchange: e => { shown.forEach(a => e.target.checked ? picked.add(a.id) : picked.delete(a.id)); draw(); } });
   const delBtn = h('button', { type: 'button', class: 'btn danger', onclick: async () => {
@@ -1835,7 +1869,8 @@ async function appsPage(selId) {
     if (!confirm(ids.length + (ids.length === 1 ? ' Applikation' : ' Applikationen') + ' endgültig löschen?\n\n' + del.slice(0, 8).map(a => '· ' + a.name).join('\n') + (del.length > 8 ? '\n… und ' + (del.length - 8) + ' weitere' : '') + (linked ? '\n\n' + linked + ' davon sind mit Releases verknüpft; diese Verknüpfungen werden entfernt.' : ''))) return;
     try { const r = await api('/api/apps/delete', 'POST', { appIds: ids }); toast(r.deleted + ' gelöscht.'); if (location.hash === '#/applikationen') appsPage(); else location.hash = '#/applikationen'; } catch (e) { fail(e); } } });
   const hiddenNote = h('span', { class: 'muted' });
-  const bulk = h('div', { class: 'row', hidden: true }, delBtn, h('button', { type: 'button', class: 'btn s', text: 'Auswahl aufheben', onclick: () => { picked.clear(); draw(); } }), hiddenNote);
+  const addBtn = h('button', { type: 'button', class: 'btn', onclick: () => addToReleaseDialog(shown.filter(a => picked.has(a.id))) });
+  const bulk = h('div', { class: 'row', hidden: true }, addBtn, can('Administrator') ? delBtn : null, h('button', { type: 'button', class: 'btn s', text: 'Auswahl aufheben', onclick: () => { picked.clear(); draw(); } }), hiddenNote);
   const draw = () => {
     const q = appsFilter.q.trim().toLowerCase();
     const list = all.filter(a => (appsFilter.retired || a.status === 'Aktiv') && (!appsFilter.customer || a.customer === appsFilter.customer)
@@ -1845,7 +1880,7 @@ async function appsPage(selId) {
     const MAX = 500, view = list.length > MAX ? list.slice(0, MAX) : list;
     const n = shown.filter(a => picked.has(a.id)).length;
     allBox.checked = n > 0 && n === shown.length; allBox.indeterminate = n > 0 && n < shown.length;
-    bulk.hidden = !picked.size; delBtn.textContent = n + ' ausgewählte löschen'; delBtn.disabled = !n;
+    bulk.hidden = !picked.size; addBtn.textContent = 'Zu Release hinzufügen …'; addBtn.disabled = !n; delBtn.textContent = n + ' ausgewählte löschen'; delBtn.disabled = !n;
     hiddenNote.textContent = picked.size > n ? (picked.size - n) + ' weitere ausgewählte sind durch Suche oder Filter ausgeblendet und bleiben erhalten.' : '';
     body.replaceChildren(...view.map(a => h('tr', { class: 'clickrow' + (sel && sel.id === a.id ? ' on' : '') + (a.status === 'Aktiv' ? '' : ' retired'), onclick: () => { location.hash = '#/applikationen/' + a.id; } },
       multi ? h('td', { class: 'pick', onclick: e => e.stopPropagation() }, h('input', { type: 'checkbox', checked: picked.has(a.id), 'aria-label': a.name + ' auswählen',
