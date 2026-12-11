@@ -162,6 +162,16 @@ app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = c => c.Context.Re
 
 app.UseAuthentication();
 app.UseAuthorization();
+// Archivierte Releases bleiben unverändert, auf jedem Schreibweg (nach der Anmeldung geprüft, damit Unangemeldete nichts erfahren).
+app.Use(async (ctx, next) =>
+{
+    if (ctx.User.Identity?.IsAuthenticated == true && ReleaseMaster.Api.ArchiveGuard.Blocks(db, ctx.Request.Method, ctx.Request.Path.Value ?? ""))
+    {
+        await ReleaseMaster.Api.Http.Fail(409, ReleaseMaster.Api.ArchiveGuard.Message).ExecuteAsync(ctx);
+        return;
+    }
+    await next();
+});
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok", version = typeof(Db).Assembly.GetName().Version?.ToString() })).AllowAnonymous();
 

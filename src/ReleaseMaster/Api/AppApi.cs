@@ -221,6 +221,8 @@ public static class AppApi
             var remove = current.Except(wanted).ToList();
             foreach (var a in add) tx.Exec("INSERT INTO release_apps(release_id, app_id) VALUES($a,$b)", id, a);
             foreach (var a in remove) tx.Exec("DELETE FROM release_apps WHERE release_id=$a AND app_id=$b", id, a);
+            // Die Applikationen gehören zur freigegebenen Fassung: wie bei einem Eintrag braucht die Änderung ein neues Go.
+            if (add.Count + remove.Count > 0) EntryApi.Reopen(tx, id, u.Login());
             if (add.Count + remove.Count > 0)
                 tx.Audit(u.Login(), "Applikationen verknüpft", $"Release #{id} {release}: " + string.Join("; ",
                     add.Select(a => "+ " + all[a].Name).Concat(remove.Select(a => "− " + (all.TryGetValue(a, out var x) ? x.Name : "#" + a)))));

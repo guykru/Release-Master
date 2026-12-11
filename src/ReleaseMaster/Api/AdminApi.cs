@@ -328,7 +328,11 @@ public static class AdminApi
             // Eine andere administrierende Person sperren oder ihr die Rolle nehmen: Das würde das Vier-Augen-Prinzip
             // aushebeln (danach wäre man allein und dürfte alles sofort). Deshalb wartet auch das auf eine zweite Person.
             var change = "";
-            if (IsOtherAdmin(u, me.Login()))
+            // Ein gesperrtes Konto mit Freigeber- oder Administratorrolle wieder einschalten: sonst liesse sich darüber
+            // (mit neuem Passwort) eine zweite Person vortäuschen. Wartet auf eine zweite administrierende Person.
+            if (!u.Active && active && !alone && HasPrivileged(u) && !u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase))
+            { change = PendingChanges.Reactivate; active = false; }
+            else if (IsOtherAdmin(u, me.Login()))
             {
                 if (!active) { change = PendingChanges.Deactivate; active = true; }
                 else if (!direct.Contains(Roles.Admin)) { change = PendingChanges.RemoveAdmin; direct = [.. direct, Roles.Admin]; }
@@ -360,7 +364,7 @@ public static class AdminApi
             var rolesOk = u.PendingRoles.Length > 0 && !Same(u.PendingBy) && !Same(u.Login);
             var changeOk = u.PendingChange.Length > 0 && !Same(u.PendingChangeBy);
             if (!rolesOk && !changeOk) return Http.Fail(403, "Bestätigen muss eine zweite administrierende Person.");
-            if (changeOk && u.PendingChange != PendingChanges.Password && AdminCount(db) <= 1)
+            if (changeOk && u.PendingChange is PendingChanges.Deactivate or PendingChanges.RemoveAdmin && AdminCount(db) <= 1)
                 return Http.Fail(409, "Der letzte Administrator kann nicht entfernt oder gesperrt werden.");
             db.Write(tx =>
             {
@@ -372,6 +376,7 @@ public static class AdminApi
                 if (changeOk)
                 {
                     if (u.PendingChange == PendingChanges.Deactivate) tx.Exec("UPDATE users SET active=0 WHERE id=$a", id);
+                    else if (u.PendingChange == PendingChanges.Reactivate) tx.Exec("UPDATE users SET active=1 WHERE id=$a", id);
                     else if (u.PendingChange == PendingChanges.RemoveAdmin)
                         tx.Exec("UPDATE users SET roles=$a WHERE id=$b", Roles.Join(Roles.Parse(u.Roles).Where(r => r != Roles.Admin).DefaultIfEmpty(Roles.Reader)), id);
                     else if (u.PendingChange == PendingChanges.Password && u.PendingHash.Length > 0)
@@ -407,7 +412,8 @@ public static class AdminApi
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
             if ((input.New ?? "").Length < Passwords.MinLength) return Results.BadRequest($"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
             // Mit dem Passwort einer anderen administrierenden Person könnte man sich als sie anmelden und sich selbst bestätigen.
-            var wait = IsOtherAdmin(u, me.Login());
+            // Dasselbe gilt für Freigeber (eigenes Release freigeben) und für gesperrte Konten mit diesen Rollen.
+            var wait = HasPrivileged(u) && !u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) && OtherAdminExists(db, me.Login());
             db.Write(tx =>
             {
                 if (wait)
@@ -458,6 +464,8 @@ public static class AdminApi
 
     private static bool IsOtherAdmin(User u, string me) =>
         u.Active && Roles.Parse(u.Roles).Contains(Roles.Admin) && !u.Login.Equals(me, StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasPrivileged(User u) => Roles.Parse(u.Roles).Intersect(Roles.Privileged).Any();
 
     private static bool OtherAdminExists(Db db, string me) => db.Query("SELECT login, roles, active FROM users", r => (r.GetString(0), r.GetString(1), r.GetInt64(2)))
         .Any(x => x.Item3 == 1 && !x.Item1.Equals(me, StringComparison.OrdinalIgnoreCase) && Roles.Parse(x.Item2).Contains(Roles.Admin));

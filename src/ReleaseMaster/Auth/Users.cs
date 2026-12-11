@@ -12,7 +12,8 @@ public sealed record User(long Id, string Login, string Display, string Roles, s
 /// <summary>Heikle Änderungen an einer administrierenden Person. Sie gelten erst, wenn eine zweite Person bestätigt.</summary>
 public static class PendingChanges
 {
-    public const string Deactivate = "Sperren", RemoveAdmin = "Administratorrolle entziehen", Password = "Passwort zurücksetzen";
+    public const string Deactivate = "Sperren", RemoveAdmin = "Administratorrolle entziehen", Password = "Passwort zurücksetzen",
+        Reactivate = "Wieder aktivieren";
 }
 
 public static class Users

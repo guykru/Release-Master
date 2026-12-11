@@ -62,6 +62,9 @@ public static class GoLiveApi
             if (people.Count == 0) continue;
             var (from, to, _) = Window(db, id);
             var entries = ReleaseApi.Entries(db, id);
+            // Vorschläge des Autopiloten, die noch keine Person bestätigt hat, gehen nicht an Kunden. Sobald alle bestätigt
+            // sind, holt der nächste Lauf die Ankündigung nach.
+            if (entries.Any(e => e.Unconfirmed)) { log?.LogInformation("Vorankündigung für Release {Id} wartet: Vorschläge des Autopiloten sind noch nicht bestätigt", id); continue; }
             var ok = 0;
             foreach (var p in people)
             {
@@ -105,7 +108,7 @@ public static class GoLiveApi
             {
                 windowFrom = from, windowTo = to, announce = days, choices = Announce.Choices, mail = mailer.Configured,
                 when = Announce.When(r.Planned, from, to), unavailable = Announce.Unavailable(entries),
-                recipients, sent, preview,
+                recipients, sent, preview, waiting = entries.Count(e => e.Unconfirmed),
             });
         }).RequireAuthorization(AuthSetup.WorkPolicy);
 
