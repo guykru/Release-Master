@@ -235,6 +235,7 @@ app.MapGet("/api/health", (Db d) =>
 }).AllowAnonymous();
 
 AuthApi.Map(app, dataDir);
+PasswordResetApi.Map(app);
 ReleaseApi.Map(app);
 EntryApi.Map(app);
 CockpitApi.Map(app);
@@ -260,6 +261,7 @@ AdminApi.Map(app, dataDir);
 BackupApi.Map(app, dataDir);
 HeatApi.Map(app);
 HeatChangesApi.Map(app);
+CustomerViewApi.Map(app);
 UpdateApi.Map(app);
 DemoApi.Map(app);
 

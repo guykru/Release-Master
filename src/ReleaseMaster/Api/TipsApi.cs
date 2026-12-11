@@ -124,9 +124,13 @@ public static class TipsApi
             if (ReleaseApi.Get(db, input.ReleaseId) is not { } r) return Results.NotFound();
             var used = db.Query("SELECT reference FROM entries WHERE reference<>''", x => x.GetString(0)).SelectMany(HeatSettings.Numbers).ToHashSet();
             var masker = AiHelp.MaskerFor(db);
+            // Nur Tickets des Release-Kunden (und solche ohne erkennbaren Kunden) kommen in die Anfrage.
+            var cards = Customers.All(db); var card = Customers.Find(db, r.Customer); var allApps = Apps.All(db);
             var changes = db.Query("SELECT number, subject, extra FROM heat_changes ORDER BY fetched_at DESC, number DESC",
                     x => (Number: x.GetString(0), Subject: x.GetString(1), Extra: x.GetString(2)))
-                .Where(c => !used.Contains(c.Number)).Take(AiHelp.MaxChanges)
+                .Where(c => !used.Contains(c.Number))
+                .Where(c => CustomerView.Fit(r.Customer, card, CustomerView.CustomerOf(cards, allApps, ParseExtra(c.Extra), c.Subject)) != CustomerFit.Other)
+                .Take(AiHelp.MaxChanges)
                 .Select(c => (c.Number, masker.Mask(Short(c.Subject, 200)), masker.Mask(Short(HeatChangesApi.Pick(ParseExtra(c.Extra), ["description", "beschreibung", "details"]), 240))))
                 .ToList();
             if (changes.Count == 0) return Results.Ok(new { hints = Array.Empty<HeatHint>(), nothing = true });

@@ -325,6 +325,16 @@ Solange es nur einen Administrator gibt, gelten neue Rollen sofort. Sobald es ei
 eine neue Freigeber- oder Administratorrolle erst wirksam, wenn eine andere administrierende Person sie
 bestätigt.
 
+**Passwort vergessen (eigene Benutzer):** Auf der Anmeldeseite stellt die Person unter «Passwort vergessen?»
+einen Antrag. Er erscheint unter Einstellungen › Benutzer und Rollen. Eine administrierende Person prüft, ob es
+wirklich die Person ist (Rückruf, persönlich), erstellt einen Einmal-Code und gibt ihn mündlich weiter. Mit dem
+Code setzt die Person unter «Ich habe einen Code» selbst ein neues Passwort; der Admin kennt es nie. Der Code
+gilt 30 Minuten, einmal, höchstens 5 Fehlversuche; gespeichert ist nur sein Prüfwert. Bei Administratoren und
+Freigebern gilt der Code erst nach dem OK einer zweiten administrierenden Person. Die Anmeldeseite verrät nie,
+ob es einen Benutzernamen gibt. Zusätzlich lässt sich unter Einstellungen › Anmeldung ein Link per Mail
+einschalten (Standard aus): nur für Konten mit hinterlegter Mailadresse, nie für Administratoren und Freigeber,
+und nur mit eingestelltem Mailversand und fester Adresse des Tools. Alles steht im Audit-Trail.
+
 **Notfallzugang:** Kann keine zweite administrierende Person mehr bestätigen (Passwort vergessen, Austritt,
 ausgesperrt nach einem Wechsel der Anmeldeart), hilft die Kommandozeile des Servers, als Administrator:
 `ReleaseMaster.exe notfall-admin <Anmeldename>`. Die Person wird aktiv und Administrator, bei eigenen

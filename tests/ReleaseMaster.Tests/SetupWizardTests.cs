@@ -54,7 +54,9 @@ public class SetupWizardTests
     public async Task Mit_Code_zeigt_der_Assistent_was_feststeht()
     {
         using var app = Server(("General:BaseUrl", "https://rm.firma.ch"), ("Auth:InitialAdmin", "chefin"));
-        var c = await (await app.CreateClient().PostAsJsonAsync("/api/setup/check", new { code = Code(app) })).Content.ReadFromJsonAsync<JsonElement>();
+        // Aus dem Chat kopiert, mit unsichtbaren Zeichen und Bindestrich: zählt trotzdem.
+        var pasted = "\u200B " + Code(app)[..6].ToLowerInvariant() + "-\u2060" + Code(app)[6..] + "\uFEFF\n";
+        var c = await (await app.CreateClient().PostAsJsonAsync("/api/setup/check", new { code = pasted })).Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(c.GetProperty("baseUrl").GetProperty("locked").GetBoolean());
         Assert.Equal("https://rm.firma.ch", c.GetProperty("baseUrl").GetProperty("value").GetString());
         var auth = c.GetProperty("auth");

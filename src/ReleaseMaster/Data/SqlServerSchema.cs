@@ -30,10 +30,23 @@ internal static class SqlServerSchema
             var version = long.TryParse(Scalar(c, t, "SELECT value FROM meta WHERE [key] = N'" + Db.SchemaVersionKey + "'") as string, out var v) ? v : 0;
             if (version > Db.SchemaVersion)
                 throw new InvalidOperationException($"Die Datenbank hat Schema {version}, diese Version von Release Master kennt nur bis {Db.SchemaVersion}. Bitte zuerst aktualisieren.");
-            if (version < Db.SchemaVersion)
+            if (version < 14)
                 throw new InvalidOperationException($"Die Datenbank hat Schema {version}; für SQL Server gibt es keinen Schritt von dort zu {Db.SchemaVersion}.");
+            if (version < 15) MigrateV15(c, t);
+            if (version < Db.SchemaVersion)
+                Exec(c, t, "UPDATE meta SET value = N'" + Db.SchemaVersion + "' WHERE [key] = N'" + Db.SchemaVersionKey + "'");
         }
         t.Commit();
+    }
+
+    /// <summary>Schema 15 (wie SQLite): Mailadresse je Benutzer und Anträge «Passwort vergessen».</summary>
+    private static void MigrateV15(DbConnection c, DbTransaction t)
+    {
+        if (Scalar(c, t, "SELECT COL_LENGTH(N'dbo.users', N'email')") is null or DBNull)
+            Exec(c, t, "ALTER TABLE [users] ADD [email] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_email] DEFAULT (N'')");
+        if (Scalar(c, t, "SELECT OBJECT_ID(N'dbo.password_resets', N'U')") is not (null or DBNull)) return;
+        // Derselbe Block wie im Skript für neue Datenbanken, damit beide Wege dasselbe Schema ergeben.
+        foreach (var batch in Batches().Where(b => b.Contains("[password_resets]", StringComparison.Ordinal))) Exec(c, t, batch);
     }
 
     /// <summary>Die Blöcke des Skripts (durch Zeilen mit GO getrennt).</summary>

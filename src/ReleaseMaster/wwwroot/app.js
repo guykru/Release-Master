@@ -154,6 +154,7 @@ const AREAS = [
     ['#/zeitleiste', 'Zeitleiste', () => '#/zeitleiste']] },
   { key: 'bibliothek', label: 'Bibliothek', icon: 'apps', href: () => '#/applikationen', also: ['#/import'], tabs: [
     ['kunden', 'Kunden', () => '#/kunden'],
+    ['uebersicht', 'Alles pro Kunde', () => '#/uebersicht'],
     ['applikationen', 'Applikationen', () => '#/applikationen'],
     ['listen', 'Listen', () => '#/listen'],
     ['heat', 'Heat', () => '#/heat'],
@@ -245,6 +246,7 @@ const routes = [
   [/^#\/bestaetigen\/(\d+)$/, 'cockpit', confirmPage],
   [/^#\/sollist\/(\d+)$/, 'sollist', verifyPage],
   [/^#\/kunden(?:\/(\d+))?$/, 'kunden', customersPage],
+  [/^#\/uebersicht(?:\/(.+))?$/, 'uebersicht', customerOverviewPage],
   [/^#\/applikationen$/, 'applikationen', () => appsPage()],
   [/^#\/applikationen\/import$/, 'applikationen', appImportPage],
   [/^#\/applikationen\/inventar$/, 'applikationen', inventoryPage],
@@ -454,13 +456,61 @@ function loginPage() {
     h('a', { class: 'btn p', href: '/api/auth/oidc', text: 'Mit Firmenkonto anmelden' })));
   if (authStatus.mode === 'Windows') return setPage(h('div', { class: 'card stack login' }, h('h1', { text: 'Anmeldung' }),
     note('Die Anmeldung mit Ihrem Windows-Konto hat nicht geklappt. Bitte öffnen Sie die App im Firmennetz mit einem angemeldeten Windows-Konto oder wenden Sie sich an die IT.')));
+  // Link aus der Mail «neues Passwort setzen»: Benutzer und Schlüssel stehen hinter dem #, gehen also nie an den Server oder in Protokolle.
+  if (location.hash.startsWith('#/passwort-neu')) {
+    const q = new URLSearchParams(location.hash.split('?')[1] || '');
+    history.replaceState(null, '', location.pathname + '#/passwort-neu');
+    if (q.get('t')) return resetPage(q.get('u') || '', q.get('t'));
+  }
   const login = h('input', { autocomplete: 'username', required: true });
   const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
   setPage(h('form', { class: 'card stack login', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/auth/login', 'POST', { login: login.value, password: pw.value }); me = null; route(); }
     catch (e) { err.replaceChildren(note(e.message, 'bad')); } } },
-    h('h1', { text: 'Anmelden' }), field('Benutzername', login), field('Passwort', pw), err, h('button', { class: 'btn p', text: 'Anmelden' })));
+    h('h1', { text: 'Anmelden' }), field('Benutzername', login), field('Passwort', pw), err, h('button', { class: 'btn p', text: 'Anmelden' }),
+    h('div', { class: 'row', style: 'justify-content:space-between;gap:12px;flex-wrap:wrap' },
+      h('button', { type: 'button', class: 'linkbtn', text: 'Passwort vergessen?', onclick: () => forgotPage(login.value) }),
+      h('button', { type: 'button', class: 'linkbtn', text: 'Ich habe einen Code', onclick: () => resetPage(login.value) }))));
   login.focus();
+}
+
+/** Passwort vergessen: Antrag an die Administratoren (oder Link per Mail, wenn eingeschaltet und eine Adresse hinterlegt ist). */
+function forgotPage(prefill) {
+  const err = h('div');
+  const login = h('input', { autocomplete: 'username', required: true, value: prefill || '' });
+  const back = h('button', { type: 'button', class: 'linkbtn', text: 'Zurück zur Anmeldung', onclick: () => loginPage() });
+  setPage(h('form', { class: 'card stack login', onsubmit: async ev => { ev.preventDefault();
+    try {
+      const r = await api('/api/auth/forgot', 'POST', { login: login.value });
+      setPage(h('div', { class: 'card stack login' }, h('h1', { text: 'Antrag ist unterwegs' }),
+        note(r.message, 'info'),
+        h('p', { text: 'Melden Sie sich bei Ihren Administratoren. Sie prüfen, ob Sie es wirklich sind, und geben Ihnen einen Einmal-Code. Er gilt 30 Minuten und nur einmal. Bis dahin gilt Ihr bisheriges Passwort weiter.' }),
+        h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Ich habe einen Code', onclick: () => resetPage(login.value) })), back));
+    } catch (e) { err.replaceChildren(note(e.message, 'bad')); } } },
+    h('h1', { text: 'Neues Passwort anfordern' }),
+    h('p', { class: 'sub', text: 'Ihr Antrag geht an die Administratoren. Sie prüfen, ob Sie es wirklich sind (z. B. mit einem Rückruf), und geben Ihnen einen Einmal-Code.' }),
+    field('Benutzername', login), err, h('button', { class: 'btn p', text: 'Antrag senden' }), back));
+  login.focus();
+}
+
+/** Einmal-Code (vom Administrator) oder Link aus der Mail einlösen und selbst ein neues Passwort setzen. */
+function resetPage(prefill, token) {
+  const err = h('div');
+  const login = h('input', { autocomplete: 'username', required: true, value: prefill || '', readonly: !!token });
+  const code = h('input', { autocomplete: 'one-time-code', required: !token, placeholder: 'XXXX-XXXX', spellcheck: 'false' });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: '12' });
+  const pw2 = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: '12' });
+  setPage(h('form', { class: 'card stack login', onsubmit: async ev => { ev.preventDefault();
+    if (pw.value !== pw2.value) { err.replaceChildren(note('Die beiden Passwörter sind nicht gleich.', 'bad')); return; }
+    try { await api('/api/auth/reset', 'POST', { login: login.value, code: token || code.value, new: pw.value }); me = null; location.hash = '#/'; await route(); toast('Passwort geändert. Alle anderen Sitzungen dieses Kontos sind beendet.'); }
+    catch (e) { err.replaceChildren(note(e.message, 'bad')); } } },
+    h('h1', { text: 'Neues Passwort setzen' }),
+    h('p', { class: 'sub', text: token ? 'Der Link gilt 30 Minuten und nur einmal.' : 'Den Einmal-Code erhalten Sie von Ihren Administratoren. Er gilt 30 Minuten und nur einmal.' }),
+    field('Benutzername', login), token ? null : field('Einmal-Code', code),
+    field('Neues Passwort (mindestens 12 Zeichen)', pw), field('Neues Passwort wiederholen', pw2), err,
+    h('button', { class: 'btn p', text: 'Passwort setzen und anmelden' }),
+    h('button', { type: 'button', class: 'linkbtn', text: 'Zurück zur Anmeldung', onclick: () => { location.hash = '#/'; loginPage(); } })));
+  (token || prefill ? (token ? pw : code) : login).focus();
 }
 
 const PROVIDER_NAMES = { Lokal: 'Sprachmodell im eigenen Netz', Claude: 'Claude (Anthropic)', AzureOpenAI: 'Azure OpenAI', OpenAI: 'OpenAI' };
@@ -930,7 +980,7 @@ async function entryPage(eid) {
     lockMsg,
     h('div', { class: 'two' },
       h('form', { class: 'stack', onsubmit: save },
-        h('div', { class: 'card stack' }, h('div', { class: 'grid2' }, field('Kategorie', inp.category), field('Ticketnummer (freiwillig)', heatPick(inp.reference))),
+        h('div', { class: 'card stack' }, h('div', { class: 'grid2' }, field('Kategorie', inp.category), field('Ticketnummer (freiwillig)', heatPick(inp.reference, e.releaseId))),
           field('Titel', inp.title), field('Beschreibung', inp.description), testBox()),
         editable ? h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Speichern' }), h('button', { type: 'button', class: 'btn', text: 'Eintrag entfernen', onclick: del })) : null),
       h('aside', { class: 'stack' },
@@ -1011,7 +1061,7 @@ async function entryPage(eid) {
         lf('Titel', inp.title, 'Kurz und verständlich, so erscheint er in den Release Notes.'),
         h('div', { class: 'f' }, h('span', { class: 'lbl', text: 'Art der Änderung' }), chipSelect(inp.category, CATS, 'Art der Änderung')),
         lf('Beschreibung für den Kunden', inp.description, 'Was ändert sich für den Kunden? Gilt für alle Zielgruppen, solange Sie unten nichts anderes eintragen.'),
-        h('div', { class: 'narrow' }, lf('Heat-Ticket', heatPick(inp.reference), 'Change oder Incident aus Heat: tippen zum Suchen oder aus der Liste wählen. Damit sind CAB-Status und Eintrag verbunden.', badge['Heat-Ticket'])),
+        h('div', { class: 'narrow' }, lf('Heat-Ticket', heatPick(inp.reference, e.releaseId), 'Change oder Incident aus Heat: tippen zum Suchen oder aus der Liste wählen. Damit sind CAB-Status und Eintrag verbunden.', badge['Heat-Ticket'])),
         cabBox()),
       step(2, 'Ist die Änderung sicher?', 'Diese Angaben braucht die zweite Person, um den Eintrag freizugeben.',
         editable && helperOn('fields') ? fieldsAssist(inp, eid) : null,
@@ -2744,7 +2794,7 @@ async function listDetail(id) {
 // Incidents und Problems (Nummer, Status, Betreff). Wählen setzt «4711» (Change), «INC 9001» (Incident) oder «PRB 2031» (Problem).
 let heatPickCache = null;
 const HEAT_PREFIX = { changes: '', incidents: 'INC ', problems: 'PRB ' }, HEAT_LABEL = { changes: 'CHG', incidents: 'INC', problems: 'PRB' };
-function heatPick(input) {
+function heatPick(input, releaseId) {
   input.setAttribute('autocomplete', 'off');
   input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
   let kind = 'all', items = [], active = -1;
@@ -2753,7 +2803,7 @@ function heatPick(input) {
   const panel = h('div', { class: 'heatpick-panel card', hidden: true }, tabs, list);
   const load = async () => {
     // Kurz zwischengespeichert: ein neuer Import ist nach spätestens 30 Sekunden in der Liste.
-    if (!heatPickCache || Date.now() - heatPickCache.at > 30000) heatPickCache = { at: Date.now(), p: Promise.all(['changes', 'incidents', 'problems'].map(k => api('/api/heat/' + k).then(x => (x.changes || []).map(c => ({
+    if (!heatPickCache || heatPickCache.rid !== (releaseId || 0) || Date.now() - heatPickCache.at > 30000) heatPickCache = { at: Date.now(), rid: releaseId || 0, p: Promise.all(['changes', 'incidents', 'problems'].map(k => api('/api/heat/' + k + (releaseId ? '?forRelease=' + Number(releaseId) : '')).then(x => (x.changes || []).map(c => ({
       kind: k, ref: HEAT_PREFIX[k] + c.number, number: c.number, status: c.status || '', subject: c.subject || '' }))).catch(() => [])))
       .then(([c, i, pr]) => c.concat(i, pr)) };
     return heatPickCache.p;
@@ -2796,10 +2846,12 @@ const HEAT_KINDS = {
   incidents: { label: 'Incidents', one: 'Incident', cat: 'Fehlerbehebung', ref: 'Heat-Ticket (als «INC …»)', hash: '#/heat/incidents' },
   problems: { label: 'Problems', one: 'Problem', cat: 'Fehlerbehebung', ref: 'Heat-Ticket (als «PRB …»)', hash: '#/heat/problems' },
 };
+/** Kommt man aus dem Cockpit eines Releases, zeigt die Heat-Liste nur Tickets des Kunden dieses Releases. */
+let heatFor = null, heatUnassigned = false;
 async function heatChangesPage(kindArg) {
   const kind = kindArg === 'incidents' || kindArg === 'problems' ? kindArg : 'changes';
   const K = HEAT_KINDS[kind];
-  const d = await api('/api/heat/' + kind);
+  const d = await api('/api/heat/' + kind + (heatFor ? '?forRelease=' + heatFor + (heatUnassigned ? '&unassigned=true' : '') : ''));
   await ensureAssistant();
   const openImport = () => { settingsSection = 'Heat-Anbindung'; heatTab = 'export'; location.hash = '#/einstellungen'; };
   const actions = can('Administrator') ? [h('button', { type: 'button', class: 'btn' + (d.changes.length ? '' : ' p'), text: 'Heat-Export importieren', onclick: openImport })] : [];
@@ -2827,7 +2879,9 @@ async function heatChangesPage(kindArg) {
   const author = can('Autor') && d.releases.length > 0;
 
   // Leiste für die Auswahl: Release und Kategorie wählen, dann alle gewählten anhängen.
-  const relSel = h('select', { 'aria-label': 'Release' }, ...d.releases.map(r => h('option', { value: r.id, text: r.name + (r.customer ? ' · ' + r.customer : '') })));
+  const scopeRel = heatFor ? d.releases.find(r => r.id === heatFor) : null;
+  if (heatFor && !scopeRel) heatFor = null;
+  const relSel = h('select', { 'aria-label': 'Release' }, ...d.releases.filter(r => !scopeRel || r.id === scopeRel.id).map(r => h('option', { value: r.id, text: r.name + (r.customer ? ' · ' + r.customer : '') })));
   const catSel = h('select', { 'aria-label': 'Kategorie' }, ...['Neu', 'Fehlerbehebung', 'Sicherheit', 'Breaking Change'].map(k => h('option', { value: k, text: k })));
   catSel.value = K.cat;
   const selInfo = h('strong');
@@ -2916,7 +2970,11 @@ async function heatChangesPage(kindArg) {
         localStorage.setItem(colsKey, JSON.stringify(cols)); drawHead(); draw(); } }), h('span', { text: k }))))) : null;
   const filter = h('select', { 'aria-label': 'Filter', onchange: (ev) => { st.filter = ev.target.value; draw(); } }, ...Object.keys(FILTERS).map(k => h('option', { value: k, text: k })));
   const stand = d.dataAt ? 'Stand ' + dt(d.dataAt) + ' · ' + (d.source === 'Heat' ? 'Abgleich über API' : 'aus Export') : 'Noch kein erfolgreicher Abgleich';
-  setPage(head('Bibliothek', 'Heat', sub, ...actions), tabs,
+  const scopeNote = scopeRel ? h('div', { class: 'msg info', role: 'status' },
+    h('span', { text: 'Nur Tickets von ' + (scopeRel.customer || 'allen Kunden') + ' für das Release «' + scopeRel.name + '».' + (d.hiddenOther ? ' ' + d.hiddenOther + ' von anderen Kunden ausgeblendet.' : '') + (d.hiddenUnknown && !heatUnassigned ? ' ' + d.hiddenUnknown + ' ohne erkennbaren Kunden ausgeblendet. ' : ' ') }),
+    d.hiddenUnknown && !heatUnassigned ? h('button', { type: 'button', class: 'btn s', text: 'Auch ohne Kunde zeigen', onclick: () => { heatUnassigned = true; route(); } }) : null, ' ',
+    h('button', { type: 'button', class: 'btn s', text: 'Alle Kunden zeigen', onclick: () => { heatFor = null; heatUnassigned = false; route(); } })) : null;
+  setPage(head('Bibliothek', 'Heat', sub, ...actions), tabs, scopeNote,
     h('section', { class: 'card stack' },
       h('div', { class: 'row' }, h('input', { type: 'search', placeholder: 'Nummer, Kurzname, Heat-Titel, Release oder Spalte', 'aria-label': K.label + ' durchsuchen', oninput: debounce((ev) => { st.q = ev.target.value; draw(); }) }),
         filter, chooser, h('span', { class: 'grow' }), h('span', { class: 'muted', text: stand })),
@@ -2934,7 +2992,7 @@ function releaseAppsCard(rid) {
     const ids = new Set(linked.map(a => a.id));
     const save = async (next) => { try { await api('/api/releases/' + rid + '/apps', 'PUT', { appIds: [...next] }); card.replaceWith(releaseAppsCard(rid)); } catch (e) { fail(e); } };
     const rel = currentReleaseInfo;
-    const options = all.filter(a => !ids.has(a.id) && a.status === 'Aktiv').sort((a, b) => (b.customer === (rel && rel.customer)) - (a.customer === (rel && rel.customer)) || a.name.localeCompare(b.name, 'de'));
+    const options = all.filter(a => !ids.has(a.id) && a.status === 'Aktiv' && (!rel || !rel.customer || (a.customer || '').trim().toLowerCase() === rel.customer.trim().toLowerCase())).sort((a, b) => (b.customer === (rel && rel.customer)) - (a.customer === (rel && rel.customer)) || a.name.localeCompare(b.name, 'de'));
     const list = h('datalist', { id: 'relapps-' + rid }, ...options.map(a => h('option', { value: a.name + (a.customer ? ' · ' + a.customer : '') })));
     const add = h('input', { type: 'search', list: 'relapps-' + rid, placeholder: 'Applikation suchen …', 'aria-label': 'Applikation hinzufügen', hidden: true });
     const pick = () => { const o = options.find(a => a.name + (a.customer ? ' · ' + a.customer : '') === add.value); if (o) save(new Set([...ids, o.id])); };
@@ -2998,7 +3056,7 @@ function heatCard(rid, kind, todos) {
     const nOk = rows.filter(x => isCh ? x.approved || noCab(x) : /gelöst|geschlossen|resolved|closed/i.test(x.status)).length;
     const pct = rows.length ? Math.round(100 * rows.filter(x => isCh ? x.approved : /gelöst|geschlossen|resolved|closed/i.test(x.status)).length / rows.length) : 0;
     card.replaceChildren(h('div', { class: 'fchead' }, h('h2', { class: 'grow mt0', text: label }), h('span', { class: 'cnt', text: String(rows.length) }),
-        can('Autor') ? h('a', { class: 'btn s', href: HEAT_KINDS[kind].hash, text: '+ Aus Heat' }) : null),
+        can('Autor') ? h('a', { class: 'btn s', href: HEAT_KINDS[kind].hash, text: '+ Aus Heat', onclick: () => { heatFor = Number(rid); heatUnassigned = false; } }) : null),
       rows.length && !simple() ? h('div', { class: 'fsum' }, h('span', { class: 'fbar' }, h('span', { style: 'width:' + pct + '%' })),
         isCh ? rows.filter(x => x.approved).length + ' von ' + rows.length + ' vom CAB genehmigt'
           + (rows.some(x => !x.approved && noCab(x)) ? ', ' + rows.filter(x => !x.approved && noCab(x)).length + ' als Ausnahme ohne CAB' : '')
@@ -3713,11 +3771,17 @@ async function authSection() {
       ? [field('Aussteller (Authority)', authority), field('Client-ID', client), h('p', { class: 'muted', text: 'Das Client-Secret legt das Setup in der Konfigurationsdatei ab, nicht in der Datenbank.' })] : []));
   };
   draw();
+  const byMail = h('input', { type: 'checkbox', checked: (all['Auth:ResetByMail'] ? all['Auth:ResetByMail'].value : 'aus') === 'an' });
+  const resetBox = me.mode === 'Local' ? h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Passwort vergessen (eigene Benutzer)' }),
+    h('p', { class: 'muted', text: 'Immer möglich: Antrag auf der Anmeldeseite, eine administrierende Person prüft die Identität und gibt einen Einmal-Code mündlich weiter.' }),
+    h('label', { class: 'row' }, byMail, 'Zusätzlich: Link per Mail an die hinterlegte Adresse (30 Minuten gültig)'),
+    h('p', { class: 'muted', text: 'Gilt nur für Konten mit Mailadresse und nie für Administratoren und Freigeber. Braucht den Mailversand (Bereich E-Mail) und die Adresse des Tools (Bereich Allgemein). Fehlt etwas davon, geht der Antrag an die Administratoren.' })) : null;
   return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
-    try { await api('/api/settings', 'PUT', { 'Auth:Mode': mode, 'Auth:AdminGroup': group.value, 'Auth:Oidc:Authority': authority.value, 'Auth:Oidc:ClientId': client.value });
+    try { await api('/api/settings', 'PUT', Object.assign({ 'Auth:Mode': mode, 'Auth:AdminGroup': group.value, 'Auth:Oidc:Authority': authority.value, 'Auth:Oidc:ClientId': client.value },
+      me.mode === 'Local' ? { 'Auth:ResetByMail': byMail.checked ? 'an' : 'aus' } : {}));
       toast(mode === me.mode ? 'Gespeichert.' : 'Gespeichert. Die neue Anmeldeart gilt nach einem Neustart des Dienstes. Prüfen Sie vorher, dass Sie sich damit anmelden können.', mode === me.mode ? 'ok' : 'warn'); } catch (e) { fail(e); } } },
     h('h2', { text: 'Anmeldung' }), h('p', { class: 'muted', text: 'Aktiv ist jetzt: ' + M.find(m => m[0] === me.mode)[1] + '.' }),
-    h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Wie melden sich Benutzer an?' }), box), extra,
+    h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Wie melden sich Benutzer an?' }), box), extra, resetBox,
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
 }
 
@@ -3871,6 +3935,39 @@ async function certSection() {
     h('p', { class: 'muted', text: 'Das HTTPS-Zertifikat wählt das Setup aus dem Windows-Zertifikatsspeicher oder als .pfx-Datei. Zum Ersetzen das Setup erneut ausführen. Das Signaturzertifikat des Installers gehört zum Bauprozess, nicht hierher.' }));
 }
 
+/** Offene Anträge «Passwort vergessen». Der Einmal-Code erscheint nur einmal, direkt hier, und wird mündlich weitergegeben. */
+async function resetRequestsCard() {
+  const list = await api('/api/password-resets');
+  const card = h('div', { class: 'card stack' });
+  const time = iso => iso ? new Date(iso).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' }) : '';
+  const day = iso => iso ? new Date(iso).toLocaleString('de-CH', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const act = (url, msg) => async () => { try { await api(url, 'POST'); toast(msg); settingsPage(); } catch (e) { fail(e); } };
+  const showCode = (r, res) => card.replaceChildren(h('h2', { text: 'Einmal-Code für ' + r.display + ' (' + r.login + ')' }),
+    h('div', { class: 'code-big', text: res.code, 'aria-label': 'Einmal-Code ' + res.code.split('').join(' ') }),
+    note(res.pending ? 'Der Code gilt erst, wenn eine zweite administrierende Person ihn hier bestätigt hat. Ab dann ' + res.minutes + ' Minuten, einmal.'
+      : 'Gilt ' + res.minutes + ' Minuten und nur einmal. Er wird nur jetzt angezeigt.', res.pending ? 'warn' : 'info'),
+    h('p', { text: 'Bitte nur mündlich weitergeben (Telefon, persönlich), nie per Mail oder Chat. Die Person gibt ihn auf der Anmeldeseite unter «Ich habe einen Code» ein und setzt selbst ein neues Passwort.' }),
+    h('div', null, h('button', { type: 'button', class: 'btn', text: 'Fertig', onclick: () => settingsPage() })));
+  const rows = list.map(r => {
+    const mine = (r.codeBy || '').toLowerCase() === me.login.toLowerCase();
+    const status = r.state === 'offen' ? pill('Wartet auf Identitätsprüfung', 'warn')
+      : r.state === 'bestaetigen' ? pill('Code erstellt von ' + r.codeBy + ', wartet auf zweite Person', 'warn')
+      : pill(r.kind === 'mail' ? 'Link per Mail, gültig bis ' + time(r.expiresAt) : 'Code aktiv bis ' + time(r.expiresAt), 'ok');
+    const buttons = [
+      r.state === 'offen' && r.login.toLowerCase() !== me.login.toLowerCase() ? h('button', { type: 'button', class: 'btn s p', text: 'Identität geprüft, Code erstellen', onclick: async () => {
+        try { showCode(r, await api('/api/password-resets/' + r.id + '/code', 'POST')); } catch (e) { fail(e); } } }) : null,
+      r.state === 'bestaetigen' && !mine && r.login.toLowerCase() !== me.login.toLowerCase() ? h('button', { type: 'button', class: 'btn s p', text: 'Bestätigen', onclick: act('/api/password-resets/' + r.id + '/confirm', 'Bestätigt. Der Code gilt jetzt 30 Minuten.') }) : null,
+      h('button', { type: 'button', class: 'btn s', text: r.state === 'offen' ? 'Ablehnen' : 'Zurückziehen', onclick: act('/api/password-resets/' + r.id + '/reject', 'Antrag geschlossen.') })];
+    return h('tr', null, h('td', null, h('strong', { text: r.display }), h('div', { class: 'muted', text: r.login + (r.privileged ? ' · Administrator oder Freigeber' : '') })),
+      h('td', null, day(r.createdAt), h('div', { class: 'muted', text: r.origin ? 'von ' + r.origin : '' })), h('td', null, status), h('td', null, h('div', { class: 'row' }, ...buttons)));
+  });
+  card.replaceChildren(h('h2', { text: 'Passwort vergessen' + (list.length ? ' (' + list.length + ' offen)' : '') }),
+    list.length ? h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Person', 'Antrag', 'Stand', ''].map(t => h('th', { text: t })))), h('tbody', null, ...rows)))
+      : h('p', { class: 'muted', text: 'Keine offenen Anträge. Wer das Passwort vergessen hat, stellt auf der Anmeldeseite einen Antrag; er erscheint dann hier.' }),
+    h('p', { class: 'muted', text: 'Vor dem Code immer prüfen, ob es wirklich die Person ist: Rückruf auf die bekannte Nummer oder persönlich. Bei Administratoren und Freigebern gilt der Code erst nach dem OK einer zweiten administrierenden Person.' }));
+  return card;
+}
+
 async function usersSection() {
   const users = await api('/api/users');
   const roleBoxes = (selected, prefix) => h('div', { class: 'row checks' }, ...ROLES.map(r => h('label', null, h('input', { type: 'checkbox', value: r, checked: selected.includes(r), 'data-g': prefix }), r)));
@@ -3878,7 +3975,8 @@ async function usersSection() {
   const rows = users.map(u => {
     const boxes = roleBoxes(u.roles.concat(u.pendingRoles), 'u' + u.id);
     const active = h('input', { type: 'checkbox', checked: u.active });
-    return h('tr', null, h('td', null, h('strong', { text: u.display }), h('div', { class: 'muted', text: u.login })),
+    const mail = h('input', { type: 'email', value: u.email || '', placeholder: 'Mailadresse (freiwillig)', 'aria-label': 'Mailadresse von ' + u.login, style: 'margin-top:6px;min-width:180px' });
+    return h('tr', null, h('td', null, h('strong', { text: u.display }), h('div', { class: 'muted', text: u.login }), mail),
       h('td', null, boxes, u.pendingRoles.length ? h('div', { class: 'row' }, pill('Wartet auf Bestätigung: ' + u.pendingRoles.join(', '), 'warn'),
         u.pendingBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'von Ihnen beantragt' }) : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/users/' + u.id + '/confirm', 'POST'); toast('Bestätigt.'); settingsPage(); } catch (e) { fail(e); } } })) : null,
         u.pendingChange ? h('div', { class: 'row' }, pill('Wartet auf Bestätigung: ' + u.pendingChange, 'warn'),
@@ -3886,22 +3984,24 @@ async function usersSection() {
           h('button', { type: 'button', class: 'btn s', text: 'Verwerfen', onclick: async () => { try { await api('/api/users/' + u.id + '/reject', 'POST'); toast('Verworfen.'); settingsPage(); } catch (e) { fail(e); } } })) : null),
       h('td', null, h('label', { class: 'row' }, active, 'Aktiv')),
       h('td', null, h('div', { class: 'stack' }, h('button', { type: 'button', class: 'btn s', text: 'Speichern', onclick: async () => {
-        try { const r = await api('/api/users/' + u.id, 'PUT', { roles: pickRoles(boxes), active: active.checked }); const waits = r.pending.concat(r.pendingChange ? [r.pendingChange] : []);
+        try { const r = await api('/api/users/' + u.id, 'PUT', { roles: pickRoles(boxes), active: active.checked, email: mail.value }); const waits = r.pending.concat(r.pendingChange ? [r.pendingChange] : []);
           toast(waits.length ? 'Gespeichert. ' + waits.join(', ') + ' wird wirksam, wenn eine zweite administrierende Person bestätigt.' : 'Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } }),
         me.mode === 'Local' ? h('button', { type: 'button', class: 'btn s', text: 'Passwort setzen', onclick: async () => { const pw = prompt('Neues Passwort für ' + u.login + ' (mindestens 12 Zeichen)');
           if (pw) try { const r = await api('/api/users/' + u.id + '/password', 'POST', { new: pw });
             toast(r && r.pending ? 'Beantragt. Das neue Passwort gilt, wenn eine zweite administrierende Person bestätigt.' : 'Passwort gesetzt. Alle Sitzungen dieser Person sind beendet.'); settingsPage(); } catch (e) { fail(e); } } }) : null)));
   });
   const login = h('input', { required: true }), display = h('input'), pw = h('input', { type: 'password', autocomplete: 'new-password' });
+  const email = h('input', { type: 'email', autocomplete: 'off' });
   const newRoles = roleBoxes(['Leser'], 'neu');
   return h('div', { class: 'stack' },
+    me.mode === 'Local' ? await resetRequestsCard() : null,
     h('div', { class: 'card stack' }, h('h2', { text: 'Benutzer' }),
       h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Name', 'Rollen', 'Status', ''].map(t => h('th', { text: t })))), h('tbody', null, ...rows))),
       h('p', { class: 'muted', text: 'Freigeber und Administrator werden erst wirksam, wenn eine zweite administrierende Person bestätigt. Dasselbe gilt, wenn eine andere administrierende Person gesperrt wird, die Rolle verliert oder ein neues Passwort bekommt. Wer an einem Release mitgeschrieben hat, kann es nicht freigeben, auch nicht als Administrator.' })),
     h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
-      try { await api('/api/users', 'POST', { login: login.value, display: display.value, password: pw.value, roles: pickRoles(newRoles) }); toast('Benutzer angelegt.'); settingsPage(); } catch (e) { fail(e); } } },
+      try { await api('/api/users', 'POST', { login: login.value, display: display.value, password: pw.value, roles: pickRoles(newRoles), email: email.value }); toast('Benutzer angelegt.'); settingsPage(); } catch (e) { fail(e); } } },
       h('h2', { text: 'Benutzer hinzufügen' }), h('div', { class: 'grid2' }, field('Benutzername', login), field('Name', display),
-        me.mode === 'Local' ? field('Startpasswort (mindestens 12 Zeichen)', pw) : null), newRoles,
+        me.mode === 'Local' ? field('Startpasswort (mindestens 12 Zeichen)', pw) : null, field('Mailadresse (freiwillig)', email)), newRoles,
       me.mode !== 'Local' ? h('p', { class: 'muted', text: 'Bei Windows- oder SSO-Anmeldung entspricht der Benutzername dem Konto. Wer sich zum ersten Mal anmeldet, wird automatisch als Leser angelegt.' }) : null,
       h('div', null, h('button', { class: 'btn p', text: 'Anlegen' }))),
     h('div', { class: 'card' }, h('h2', { text: 'Was jede Rolle darf' }), h('div', { class: 'scroll' }, h('table', null,
@@ -4681,6 +4781,118 @@ async function verifyPage(rid) {
       h('ul', { class: 'plain' }, ...v.sealedChecks.map(c => h('li', null, h('strong', { text: dt(c.ts) + ' · ' + c.user }), h('div', { class: 'muted', text: c.summary + ' · Prüfwert ' + c.hash.slice(0, 16) + '…' }))))) : null);
 }
 
+// Alles pro Kunde: Applikationen, Changes, Incidents und Problems (A Kundenseite, B Gruppieren, C Kunden-Cockpit)
+const OV_TYPES = ['Alle', 'App', 'Change', 'Incident', 'Problem'];
+const OV_PLURAL = { App: 'Apps', Change: 'Changes', Incident: 'Incidents', Problem: 'Problems' };
+const OV_NONE = 'Ohne Kunde';
+const OV_MAX = 300;
+let ovState = { view: 'A', cust: '', type: 'Alle', onlyOpen: false, group: 'Kunde', closed: {} };
+
+const ovDate = (iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? iso.split('-').reverse().join('.') : '';
+const ovTag = (type) => h('span', { class: 'ovty ' + type.toLowerCase(), text: type });
+const ovRow = (i, showCust) => h('li', { class: 'ovrow' },
+  h('span', { class: 'ovnr', text: i.nr || '' }), ovTag(i.type),
+  i.type === 'App' && i.id ? h('a', { class: 'ovtitle', href: '#/applikationen/' + i.id, text: i.title }) : h('span', { class: 'ovtitle', title: i.original || '', text: i.title || '–' }),
+  h('span', { class: 'muted ovsub', text: showCust ? i.customer : ovDate(i.date) }),
+  pill(i.status || '–', i.open ? 'tgt' : ''));
+const ovList = (list, showCust) => h('ul', { class: 'ovlist' }, ...list.slice(0, OV_MAX).map(i => ovRow(i, showCust)),
+  list.length > OV_MAX ? h('li', { class: 'muted ovmore', text: 'Die ersten ' + OV_MAX + ' von ' + list.length + ' angezeigt. Mit den Filtern eingrenzen.' }) : null);
+
+function ovDownload(list) {
+  const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const rows = [['Kunde', 'Art', 'Nummer', 'Titel', 'Heat-Titel', 'Status', 'Datum', 'Offen']].concat(list.map(i =>
+    [i.customer, i.type, i.nr, i.title, i.original, i.status, i.date, i.open ? 'ja' : 'nein']));
+  const blob = new Blob(['﻿' + rows.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: 'kunden-uebersicht.csv' });
+  document.body.append(a); a.click(); a.remove();
+}
+
+async function customerOverviewPage(custArg) {
+  const d = await api('/api/customer-view');
+  if (custArg) { ovState.cust = decodeURIComponent(custArg); ovState.view = 'A'; }
+  const items = d.items.map(i => ({ ...i, customer: i.customer || OV_NONE }));
+  const nOpen = (n, type) => items.filter(i => i.customer === n && i.open && (!type || i.type === type)).length;
+  const names = [...new Set([...d.customers, ...items.map(i => i.customer)])];
+  names.sort((a, b) => nOpen(b, '') - nOpen(a, '') || a.localeCompare(b, 'de'));
+  if (!names.includes(ovState.cust)) ovState.cust = names[0] || '';
+  const body = h('div', { class: 'stack' });
+  const again = () => draw();
+  const chips = (list, cur, onPick, label) => h('div', { class: 'chips', role: 'group', 'aria-label': label }, ...list.map(([k, t]) =>
+    h('button', { type: 'button', class: 'chip' + (cur === k ? ' on' : ''), 'aria-pressed': String(cur === k), text: t, onclick: () => { onPick(k); again(); } })));
+  const typeChips = () => chips(OV_TYPES.map(t => [t, t === 'Alle' ? 'Alle' : OV_PLURAL[t]]), ovState.type, k => { ovState.type = k; }, 'Art');
+  const openChip = () => h('button', { type: 'button', class: 'chip' + (ovState.onlyOpen ? ' on' : ''), 'aria-pressed': String(ovState.onlyOpen), text: 'Nur offene',
+    onclick: () => { ovState.onlyOpen = !ovState.onlyOpen; again(); } });
+  const filtered = (list) => list.filter(i => (ovState.type === 'Alle' || i.type === ovState.type) && (!ovState.onlyOpen || i.open));
+
+  const viewA = () => {
+    const mine = items.filter(i => i.customer === ovState.cust);
+    const list = filtered(mine).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const byMonth = new Map();
+    for (const i of list) { const k = i.date ? i.date.slice(0, 7) : ''; if (!byMonth.has(k)) byMonth.set(k, []); byMonth.get(k).push(i); }
+    const monthName = (k) => k ? new Date(k + '-01T00:00:00').toLocaleDateString('de-CH', { month: 'long', year: 'numeric' }) : 'Ohne Datum';
+    const nav = h('ul', { class: 'custlist' }, ...names.map(n => h('li', null, h('button', { type: 'button', class: 'custrow' + (n === ovState.cust ? ' on' : ''), 'aria-current': n === ovState.cust ? 'true' : null,
+      onclick: () => { ovState.cust = n; again(); } }, h('strong', { text: n }), h('span', { class: 'muted', text: nOpen(n, '') + ' offen' })))));
+    const kpis = h('div', { class: 'ovkpis' }, ...['App', 'Change', 'Incident', 'Problem'].map(t => h('div', { class: 'ovkpi' },
+      h('b', { text: String(nOpen(ovState.cust, t)) }), h('span', { text: ({ App: 'Apps mit offenem Update', Change: 'Changes offen', Incident: 'Incidents aktiv', Problem: 'Problems offen' })[t] }))));
+    return h('div', { class: 'ovgrid' }, h('section', { class: 'card' }, h('h2', { class: 'mt0', text: 'Kunden' }), nav),
+      h('div', { class: 'stack' },
+        h('div', { class: 'row' }, h('h2', { class: 'mt0 grow', text: ovState.cust || 'Kein Kunde' }),
+          h('button', { type: 'button', class: 'btn s', text: 'Als CSV (Excel)', onclick: () => ovDownload(list) }),
+          ovState.cust !== OV_NONE ? h('a', { class: 'btn s', href: '#/kunden', text: 'Kundenkarte' }) : null),
+        kpis, h('div', { class: 'row' }, typeChips(), h('span', { class: 'grow' }), openChip()),
+        list.length ? [...byMonth].map(([k, l]) => h('section', { class: 'card ovmonth' }, h('h3', { class: 'mt0' }, monthName(k) + ' ', h('span', { class: 'cnt', text: String(l.length) })), ovList(l, false)))
+          : h('p', { class: 'muted', text: 'Nichts gefunden. Filter lockern oder Heat-Export importieren.' })));
+  };
+
+  const viewB = () => {
+    const list = filtered(items);
+    const key = (i) => ovState.group === 'Kunde' ? i.customer : ovState.group === 'Art' ? OV_PLURAL[i.type] : (i.status || '–');
+    const groups = new Map();
+    for (const i of list) { const k = key(i); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); }
+    const ordered = [...groups].sort((a, b) => a[0].localeCompare(b[0], 'de'));
+    return h('div', { class: 'stack' },
+      h('div', { class: 'row' }, h('span', { class: 'ovlbl', text: 'Zeigen' }), typeChips(), h('span', { class: 'grow' }),
+        h('span', { class: 'ovlbl', text: 'Gruppieren nach' }), chips([['Kunde', 'Kunde'], ['Art', 'Art'], ['Status', 'Status']], ovState.group, k => { ovState.group = k; }, 'Gruppieren'), openChip(),
+        h('button', { type: 'button', class: 'btn s', text: 'Als CSV (Excel)', onclick: () => ovDownload(list) })),
+      ordered.length ? h('section', { class: 'card ovgroups' }, ...ordered.map(([k, l]) => {
+        const closed = !!ovState.closed[k];
+        return h('div', null,
+          h('button', { type: 'button', class: 'ovgh', 'aria-expanded': String(!closed), onclick: () => { ovState.closed[k] = !closed; again(); } },
+            h('span', { text: closed ? '▸' : '▾' }), h('strong', { text: k }), h('span', { class: 'cnt', text: String(l.length) }), h('span', { class: 'grow' }),
+            h('span', { class: 'muted', text: l.filter(i => i.open).length + ' offen' })),
+          closed ? null : ovList(l, ovState.group !== 'Kunde'));
+      })) : h('p', { class: 'muted', text: 'Nichts gefunden.' }));
+  };
+
+  const viewC = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const cards = names.map(n => {
+      const c = (t) => nOpen(n, t);
+      const level = c('Incident') > 0 ? 0 : (c('Change') + c('App') + c('Problem') > 0 ? 1 : 2);
+      const next = d.releases.find(r => r.customer.toLowerCase() === n.toLowerCase() && r.planned >= today);
+      const todo = items.filter(i => i.customer === n && i.open).sort((a, b) => ['Incident', 'Change', 'App', 'Problem'].indexOf(a.type) - ['Incident', 'Change', 'App', 'Problem'].indexOf(b.type)).slice(0, 3);
+      return { n, level, next, todo, c };
+    }).sort((a, b) => a.level - b.level || a.n.localeCompare(b.n, 'de'));
+    return h('div', { class: 'stack' },
+      h('p', { class: 'muted mt0', text: 'Nach Dringlichkeit sortiert: aktive Incidents zuerst, dann offene Changes, Updates und Problems.' }),
+      h('div', { class: 'ovcards' }, ...cards.map(({ n, level, next, todo, c }) => h('section', { class: 'card stack' },
+        h('div', { class: 'row' }, h('h3', { class: 'mt0 grow', text: n }), pill(['Dringend', 'Beobachten', 'Ruhig'][level], ['bad', 'warn', 'ok'][level])),
+        h('div', { class: 'muted', text: next ? 'Nächstes Release: ' + next.name + ' am ' + ovDate(next.planned) : 'Kein Release geplant' }),
+        h('div', { class: 'ovkpis small' }, ...[['App', 'Apps'], ['Change', 'Changes'], ['Incident', 'Incid.'], ['Problem', 'Probl.']].map(([t, l]) =>
+          h('div', { class: 'ovkpi' }, h('b', { text: String(c(t)) }), h('span', { text: l })))),
+        todo.length ? h('ul', { class: 'plain' }, ...todo.map(i => h('li', null, ovTag(i.type), ' ' + (i.nr ? i.nr + ': ' : '') + i.title))) : h('p', { class: 'muted', text: 'Nichts offen.' }),
+        h('div', null, h('button', { type: 'button', class: 'btn s', text: 'Alles zu ' + n + ' öffnen', onclick: () => { ovState.cust = n; ovState.view = 'A'; again(); } }))))));
+  };
+
+  const draw = () => {
+    const tabs = h('nav', { class: 'tabs', 'aria-label': 'Ansicht' }, ...[['A', 'Kundenseite'], ['B', 'Gruppieren'], ['C', 'Kunden-Cockpit']].map(([k, t]) =>
+      h('button', { type: 'button', class: ovState.view === k ? 'on' : '', 'aria-pressed': String(ovState.view === k), text: t, onclick: () => { ovState.view = k; draw(); } })));
+    body.replaceChildren(tabs, ovState.view === 'B' ? viewB() : ovState.view === 'C' ? viewC() : viewA());
+  };
+  setPage(head('Bibliothek', 'Alles pro Kunde', 'Applikationen, Changes, Incidents und Problems nach Kunde sortiert. Der Kunde eines Heat-Tickets kommt aus der Spalte Organization des Exports; ohne diese Angabe landet es unter «' + OV_NONE + '».'), body);
+  draw();
+}
+
 // Kundenkartei
 const WEEKDAYS = ['', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const NTHS = [['', 'kein Rhythmus'], ['1', '1.'], ['2', '2.'], ['3', '3.'], ['4', '4.'], ['5', 'letzten']];
@@ -4695,6 +4907,7 @@ async function customersPage(id) {
     h('input', { name: 'name', placeholder: 'Neuer Kunde', 'aria-label': 'Name des neuen Kunden', required: true, class: 'grow' }), h('button', { class: 'btn s', text: 'Anlegen' })) : null;
   const detail = sel ? await customerDetail(sel) : h('div', { class: 'card' }, note('Noch keine Kunden. Kunden entstehen auch von selbst, sobald ein Release oder eine Applikation einen Kunden nennt.', 'info'));
   setPage(head('Bibliothek', 'Kundenkartei', 'Alles zu einem Kunden auf einer Karte: Kontakte, Freeze-Fenster, Rhythmus, feste Applikationen, Heat-Zuordnung, Logo und Prüfer-Zugang.',
+      h('a', { class: 'btn', href: '#/uebersicht', text: 'Alles pro Kunde' }),
       can('Autor') ? h('button', { type: 'button', class: 'btn', text: 'Importieren …', onclick: importCustomersDialog }) : null),
     h('div', { class: 'custgrid' }, h('aside', { class: 'card stack' }, nav, add), detail));
 }

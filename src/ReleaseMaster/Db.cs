@@ -14,7 +14,7 @@ namespace ReleaseMaster;
 /// </summary>
 public sealed class Db
 {
-    public const int SchemaVersion = 14;
+    public const int SchemaVersion = 15;
     private const string LegacyAuditKey = "audit_legacy_max_id";
     /// <summary>Schemaversion bei SQL Server (dort gibt es kein PRAGMA user_version).</summary>
     internal const string SchemaVersionKey = "schema_version";
@@ -135,6 +135,7 @@ public sealed class Db
             if (version < 12) MigrateV12(tx);
             if (version < 13) MigrateV13(tx);
             if (version < 14) MigrateV14(tx);
+            if (version < 15) MigrateV15(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -504,6 +505,25 @@ public sealed class Db
             CREATE TRIGGER release_checks_no_delete BEFORE DELETE ON release_checks
               WHEN NOT EXISTS (SELECT 1 FROM seal_tombstones t WHERE t.release_id=OLD.release_id)
               BEGIN SELECT RAISE(ABORT, 'Versiegelte Soll/Ist-Nachweise sind unveränderlich'); END;
+            """);
+    }
+
+    /// <summary>
+    /// Schema 15: «Passwort vergessen» für eigene Benutzer. Eine Mailadresse je Benutzer (für den Link per Mail, freiwillig)
+    /// und die Anträge mit Einmal-Code. Gespeichert wird nur der Prüfwert des Codes, nie der Code selbst.
+    /// </summary>
+    private static void MigrateV15(Tx tx)
+    {
+        if (Convert.ToInt64(tx.Scalar("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='email'")) == 0)
+            tx.Exec("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''");
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS password_resets(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL,
+              state TEXT NOT NULL, created_at TEXT NOT NULL, origin TEXT NOT NULL DEFAULT '', code_hash TEXT NOT NULL DEFAULT '',
+              code_by TEXT NOT NULL DEFAULT '', code_at TEXT NOT NULL DEFAULT '', confirmed_by TEXT NOT NULL DEFAULT '',
+              expires_at TEXT NOT NULL DEFAULT '', tries INTEGER NOT NULL DEFAULT 0, closed_at TEXT NOT NULL DEFAULT '',
+              closed_by TEXT NOT NULL DEFAULT '');
+            CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets(user_id);
             """);
     }
 
