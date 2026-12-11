@@ -3269,7 +3269,7 @@ async function updateSection() {
     return lines.length ? h('ul', { class: 'notes' }, ...lines.map(l => h('li', { text: l.replace(/^[-*#]+\s*/, '') }))) : null;
   };
   const latest = s.latest;
-  const blocked = !s.supported ? 'Updates aus der App gibt es nur unter Windows und macOS.'
+  const blocked = !s.supported ? (s.message && /Container/.test(s.message) ? s.message : 'Updates aus der App gibt es nur unter Windows und macOS. Im Container: Sicherung machen, dann «docker compose pull» und «docker compose up -d».')
     : !s.keysConfigured ? 'Updates sind noch nicht eingerichtet: Der Herausgeber hat noch keinen Update-Schlüssel im Programm hinterlegt. Ohne Schlüssel installiert Release Master nichts.' : null;
 
   const runSteps = (n, done) => h('ol', { class: 'stepper vertical' }, ...UPDATE_STEPS.map(([t, d], i) =>
