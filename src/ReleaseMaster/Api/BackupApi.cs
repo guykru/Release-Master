@@ -58,6 +58,14 @@ public static class BackupApi
                 passwordUnreadable = s.Password is null && stored.Length > 0,
                 dataDir, account = Environment.UserDomainName + "\\" + Environment.UserName,
                 runs, safety,
+                database = new
+                {
+                    kind = db.Kind.ToString(),
+                    describe = db.Settings.Describe(),
+                    warning = db.Warning,
+                    // Nach einem Umzug liegt die alte lokale Datei noch da; sie wird nicht mehr verwendet.
+                    localFileLeft = db.Kind == Data.DbKind.SqlServer && File.Exists(Path.Combine(dataDir, Data.DbSettings.SqliteFileName)),
+                },
             };
         }).RequireAuthorization(Roles.Admin);
 

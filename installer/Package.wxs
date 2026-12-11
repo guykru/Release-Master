@@ -29,6 +29,8 @@
     <Property Id="DB_PASSWORD" Secure="yes" Hidden="yes" />
     <Property Id="DB_ENCRYPT" Secure="yes" />
     <Property Id="DB_TRUST_CERT" Secure="yes" />
+    <!-- Eigenes Dienstkonto (gMSA, DOMÄNE\name$) statt NT SERVICE\ReleaseMaster; bleibt bei Updates (steht in config.json). -->
+    <Property Id="SERVICE_ACCOUNT" Secure="yes" />
     <!-- Ändern heisst neu installieren mit Angaben; die Schaltfläche «Ändern» wäre irreführend. -->
     <Property Id="ARPNOMODIFY" Value="1" />
 
@@ -61,7 +63,7 @@
 
     <!-- Schreibt config.json und die Firewallregel, bevor der Dienst startet. Fehler brechen die Installation ab; Grund in C:\ProgramData\ReleaseMaster\setup.log. -->
     <CustomAction Id="RunConfigure" FileRef="ServiceExe" Execute="deferred" Impersonate="no" Return="check" 
-                  ExeCommand="configure --mode &quot;[MODE]&quot; --port &quot;[PORT]&quot; --host &quot;[HOSTNAME]&quot; --cert-thumbprint &quot;[CERT_THUMBPRINT]&quot; --auth &quot;[AUTH]&quot; --admin-group &quot;[ADMIN_GROUP]&quot; --initial-admin &quot;[INITIAL_ADMIN]&quot; --db &quot;[DB]&quot; --db-server &quot;[DB_SERVER]&quot; --db-name &quot;[DB_NAME]&quot; --db-auth &quot;[DB_AUTH]&quot; --db-user &quot;[DB_USER]&quot; --db-password &quot;[DB_PASSWORD]&quot; --db-encrypt &quot;[DB_ENCRYPT]&quot; --db-trust-cert &quot;[DB_TRUST_CERT]&quot;" />
+                  ExeCommand="configure --mode &quot;[MODE]&quot; --port &quot;[PORT]&quot; --host &quot;[HOSTNAME]&quot; --cert-thumbprint &quot;[CERT_THUMBPRINT]&quot; --auth &quot;[AUTH]&quot; --admin-group &quot;[ADMIN_GROUP]&quot; --initial-admin &quot;[INITIAL_ADMIN]&quot; --db &quot;[DB]&quot; --db-server &quot;[DB_SERVER]&quot; --db-name &quot;[DB_NAME]&quot; --db-auth &quot;[DB_AUTH]&quot; --db-user &quot;[DB_USER]&quot; --db-password &quot;[DB_PASSWORD]&quot; --db-encrypt &quot;[DB_ENCRYPT]&quot; --db-trust-cert &quot;[DB_TRUST_CERT]&quot; --service-account &quot;[SERVICE_ACCOUNT]&quot;" />
 
     <CustomAction Id="GrantServiceAccount" FileRef="ServiceExe" Execute="deferred" Impersonate="no" Return="check" ExeCommand="dienstkonto" />
 

@@ -2888,18 +2888,20 @@ function passwordChoice(on, hasStored) {
 
 async function backupSection() {
   const s = await api('/api/backup/settings');
-  const tabs = ['Jetzt sichern', 'Automatisch', 'Wiederherstellen', 'Umzug'];
+  const tabs = ['Jetzt sichern', 'Automatisch', 'Wiederherstellen', 'Umzug', 'Datenbank'];
   const body = h('div', { class: 'stack' });
   const bar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Sicherung' });
   const show = (t) => {
     backupTab = t;
     bar.replaceChildren(...tabs.map(n => h('button', { type: 'button', role: 'tab', class: n === t ? 'on' : '', 'aria-selected': n === t ? 'true' : 'false', text: n, onclick: () => show(n) })));
-    body.replaceChildren(t === 'Jetzt sichern' ? backupNow() : t === 'Automatisch' ? backupAuto(s) : t === 'Wiederherstellen' ? restoreCard(null, () => { me = null; route(); }) : backupMove());
+    body.replaceChildren(t === 'Jetzt sichern' ? backupNow() : t === 'Automatisch' ? backupAuto(s) : t === 'Wiederherstellen' ? restoreCard(null, () => { me = null; route(); }) : t === 'Datenbank' ? backupDatabase(s.database) : backupMove());
   };
   show(tabs.includes(backupTab) ? backupTab : tabs[0]);
   return h('div', { class: 'stack' },
     h('div', { class: 'msg ok' }, h('strong', { text: 'Ihre Daten bleiben erhalten. ' }),
-      'Die Datenbank liegt ausserhalb des Programmordners in ' + s.dataDir + '. Update, Reparatur, Deinstallation und Neuinstallation lassen sie unangetastet.'),
+      s.database.kind === 'SqlServer'
+        ? 'Die Datenbank liegt auf dem SQL Server (' + s.database.describe + '). Update, Reparatur, Deinstallation und Neuinstallation lassen sie unangetastet.'
+        : 'Die Datenbank liegt ausserhalb des Programmordners in ' + s.dataDir + '. Update, Reparatur, Deinstallation und Neuinstallation lassen sie unangetastet.'),
     bar, body);
 }
 
@@ -3006,6 +3008,30 @@ function restoreCard(setupCode, onDone) {
   };
   step1();
   return card;
+}
+
+function backupDatabase(d) {
+  const sql = d.kind === 'SqlServer';
+  const steps = (items) => h('ol', { class: 'steps' }, ...items.map((x, i) => h('li', null, h('span', { class: 'num', text: String(i + 1) }), h('div', { class: 'stack' }, ...x))));
+  return h('div', { class: 'stack' },
+    h('div', { class: 'card stack' }, h('h2', { text: 'Wo die Daten liegen' }),
+      h('div', { class: 'scroll' }, h('table', null, h('tbody', null,
+        h('tr', null, h('td', { text: 'Datenbank' }), h('td', null, pill(sql ? 'Microsoft SQL Server' : 'Lokal (SQLite)', 'ok'))),
+        h('tr', null, h('td', { text: 'Verbindung' }), h('td', { text: d.describe })),
+        d.warning ? h('tr', null, h('td', { text: 'Hinweis' }), h('td', null, pill(d.warning, 'warn'))) : null))),
+      sql && d.localFileLeft ? h('p', { class: 'muted', text: 'Die frühere lokale Datei liegt noch im Datenordner und wird nicht mehr verwendet. Sie kann nach einer Sicherung gelöscht werden.' }) : null),
+    sql
+      ? h('div', { class: 'card stack' }, h('h2', { text: 'Zurück auf lokal' }),
+          steps([['Unter «Jetzt sichern» eine Sicherung herunterladen.'],
+            ['Dienst anhalten und auf dem Server als Administrator:', h('code', { class: 'cmd', text: 'ReleaseMaster.exe configure --db Sqlite' })],
+            ['Dienst starten, dann unter «Wiederherstellen» die Sicherung einspielen.']]))
+      : h('div', { class: 'card stack' }, h('h2', { text: 'Auf einen SQL Server umziehen' }),
+          h('p', { text: 'Der SQL Server kann auch auf einer anderen Maschine stehen. Der DBA legt vorher eine leere Datenbank und die Anmeldung an (Computerkonto, gMSA oder SQL-Login).' }),
+          steps([['Dienst «Release Master» anhalten.'],
+            ['Auf dem Server als Administrator den SQL Server eintragen; die Verbindung wird dabei geprüft:', h('code', { class: 'cmd', text: 'ReleaseMaster.exe configure --db SqlServer --db-server sqlhost.firma.local --db-name ReleaseMaster --db-auth Windows' })],
+            ['Daten übernehmen. Geprüft wird vorher und nachher: Audit-Trail, Siegel und Anzahl.', h('code', { class: 'cmd', text: 'ReleaseMaster.exe db-umzug' })],
+            ['Dienst starten. Die lokale Datei bleibt als Rückweg liegen.']]),
+          h('p', { class: 'muted', text: 'Anleitung für DBA und AD (Rechte, Firewall, TLS, gMSA): docs/SQLSERVER.md im Paket bzw. im Repository.' })));
 }
 
 function backupMove() {
