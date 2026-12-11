@@ -229,6 +229,7 @@ RolloutApi.Map(app);
 InventoryApi.Map(app);
 CustomerApi.Map(app);
 AutopilotApi.Map(app);
+AppSuggestApi.Map(app);
 ListApi.Map(app);
 AssistantApi.Map(app);
 TipsApi.Map(app);

@@ -503,3 +503,5 @@ table.matrix td,table.matrix th{vertical-align:top}
 .cask{margin-top:4px;padding:12px;border-radius:10px;background:#FEF3E2;border:1px solid #F1C98E;display:flex;flex-direction:column;gap:8px}
 
 .simplewrap{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}.simplemain{flex:2 1 600px;min-width:0}.simpleside{flex:1 1 300px;min-width:0;position:sticky;top:12px}
+
+.fsug{padding:10px 16px;border-top:1px solid #EEF1F5}.fsug .fhead2{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.fsug .fhead2 .btn{margin-left:auto}.fsug details{padding-top:6px}

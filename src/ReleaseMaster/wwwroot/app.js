@@ -2772,9 +2772,42 @@ function releaseAppsCard(rid) {
         critPill(a.criticality),
         can('Autor') ? h('button', { type: 'button', class: 'fx', title: 'Aus dem Release entfernen', 'aria-label': a.name + ' entfernen', text: '×', onclick: () => { const n = new Set(ids); n.delete(a.id); save(n); } }) : null)))
         : h('p', { class: 'muted fempty', text: all.length ? 'Noch keine Applikation verknüpft.' : 'Die Applikationsliste ist noch leer. Zuerst Applikationen erfassen oder importieren.' }),
+      can('Autor') ? appSuggestBlock(rid, () => card.replaceWith(releaseAppsCard(rid))) : null,
       h('div', { class: 'ffoot' }, h('a', { href: '#/applikationen', text: 'Zur Applikationsliste' })));
   })().catch(fail);
   return card;
+}
+
+/** Vorschläge aus den angehängten Heat-Tickets: Applikationen, die in Service/CI/Technology genannt sind. Verknüpft wird erst auf Klick. */
+function appSuggestBlock(rid, reload) {
+  const box = h('div', { class: 'fsug' });
+  (async () => {
+    const d = await api('/api/releases/' + rid + '/app-suggestions');
+    if (!d.tickets) { box.hidden = true; return; }
+    const picked = new Set(d.hits.map(x => x.appId));
+    const colsText = d.auto ? 'automatisch erkannt' + (d.columns.length ? ': ' + d.columns.join(', ') : '') : d.columns.join(', ');
+    const setCols = h('button', { type: 'button', class: 'btn s', text: 'Spalten festlegen', hidden: !can('Administrator'), onclick: async () => {
+      const v = prompt('Spalte(n) aus Heat, die die Applikation nennen (Komma getrennt, leer = automatisch erkennen):', d.configured.join(', '));
+      if (v === null) return;
+      try { await api('/api/app-suggestions/columns', 'PUT', { columns: v }); reload(); } catch (e) { fail(e); } } });
+    const apply = h('button', { type: 'button', class: 'btn s primary', text: 'Markierte verknüpfen', onclick: async () => {
+      try { await api('/api/releases/' + rid + '/app-suggestions/apply', 'POST', { appIds: [...picked] }); reload(); } catch (e) { fail(e); } } });
+    const sync = () => { apply.disabled = !picked.size; apply.textContent = picked.size ? picked.size + ' verknüpfen' : 'Markierte verknüpfen'; };
+    box.replaceChildren(
+      h('div', { class: 'fhead2' }, h('strong', { text: 'Vorschläge aus Heat' }), h('span', { class: 'muted', text: ' · ' + d.tickets + ' Ticket' + (d.tickets === 1 ? '' : 's') + ', Spalten ' + colsText }), setCols),
+      d.hits.length ? h('ul', { class: 'frows' }, ...d.hits.map(x => {
+        const cb = h('input', { type: 'checkbox', checked: true, 'aria-label': x.name + ' verknüpfen', onchange: () => { cb.checked ? picked.add(x.appId) : picked.delete(x.appId); sync(); } });
+        return h('li', { class: 'frow app' }, cb, h('div', { class: 'fmain' }, h('a', { class: 'ftitle', href: '#/applikationen/' + x.appId, text: x.name }),
+          h('div', { class: 'muted fmeta', text: '«' + x.matched + '» in ' + x.column + ' (' + x.match + ') · ' + x.tickets.join(', ') })));
+      })) : h('p', { class: 'muted fempty', text: 'Keine neuen Applikationen erkannt.' }),
+      d.hits.length ? h('div', { class: 'fcadd' }, apply) : null,
+      ...d.notes.map(n => h('p', { class: 'muted fmeta', text: n })),
+      d.unclear.length ? h('details', null, h('summary', { class: 'muted', text: d.unclear.length + ' Werte ohne eindeutigen Treffer' }),
+        h('ul', { class: 'frows' }, ...d.unclear.map(u => h('li', { class: 'frow' }, h('div', { class: 'fmain' }, h('div', { class: 'ftitle', text: u.value }),
+          h('div', { class: 'muted fmeta', text: u.reason + (u.candidates.length ? ': ' + u.candidates.join(', ') : '') + ' · ' + u.tickets.join(', ') })))))) : null);
+    sync();
+  })().catch(() => { box.hidden = true; });
+  return box;
 }
 
 /** Spalte im Cockpit: die Heat-Changes oder -Incidents, die in diesem Release stehen, mit Status und was noch fehlt. */
