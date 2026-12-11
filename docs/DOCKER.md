@@ -30,7 +30,28 @@ Vorlage: [deploy/docker/](../deploy/docker/) (Release Master und Caddy als Proxy
 2. Zertifikat und Schlüssel als `certs/cert.pem` und `certs/key.pem` ablegen (PEM, Kette in `cert.pem`).
 3. `docker compose up -d`
 4. Code für die Ersteinrichtung lesen: `docker compose exec releasemaster cat /data/ersteinrichtung.txt`
-5. `https://rm.firma.ch` öffnen und den ersten Administrator anlegen.
+5. `https://rm.firma.ch` öffnen. Der Assistent führt in fünf Schritten durch die Einrichtung (siehe unten).
+
+### Geführte Ersteinrichtung im Browser
+
+Solange es noch keinen Benutzer gibt, zeigt der Container beim ersten Aufruf einen Assistenten:
+
+1. **Code** aus `ersteinrichtung.txt`. Ohne ihn zeigt der Assistent nichts über den Server. Nach 5 falschen Eingaben
+   wartet er 5 Minuten (je Absender).
+2. **Adresse** für Links in E-Mails (`General:BaseUrl`), vorgeschlagen ist die Adresse, mit der der Browser kommt.
+3. **Anmeldeart**: eigene Benutzer, Firmenkonto (OIDC) oder Windows (Kerberos). Das Client-Secret und der erste
+   Administrator (`Auth__InitialAdmin`) kommen aus der compose-Datei, nie über den Browser; fehlen sie, ist die Wahl
+   gesperrt und der Assistent sagt, was fehlt. Eine andere Anmeldeart als eigene Benutzer gilt ab dem Neustart:
+   Der Container beendet sich dafür selbst, `restart: unless-stopped` startet ihn neu. Ohne «restart:» in der
+   compose-Datei `Setup__AutoRestart: "false"` setzen und von Hand neu starten.
+4. **Datenbank**: zeigt, wo die Daten liegen. Für SQL Server die Angaben in die compose-Datei schreiben (Passwort als
+   Datei) und den Container neu starten; die Ersteinrichtung beginnt dann auf dem SQL Server.
+5. **Erster Administrator** (nur bei eigenen Benutzern).
+
+Werte aus der compose-Datei (z. B. `General__BaseUrl`, `Auth__Mode`, `Auth__Oidc__Authority`) gelten zuerst und
+lassen sich im Assistenten nicht ändern. Danach ist er gesperrt, der Code gelöscht und alles im Audit-Trail. Wer sich
+mit einer falschen Anmeldeart ausgesperrt hat: `docker compose stop releasemaster`, dann
+`docker compose run --rm releasemaster notfall-admin <Anmeldename> --anmeldung-aus-datei` und wieder `docker compose up -d`.
 
 ## So ist das Image gebaut
 
