@@ -3,6 +3,8 @@
     <!-- Werte der Dialoge; sie werden erst beim «Weiter» in MODE und AUTH übernommen, damit eine stille Installation ohne Angaben nichts ändert. -->
     <Property Id="MODE_UI" Value="Desktop" />
     <Property Id="AUTH_UI" Value="Windows" />
+    <Property Id="DB_UI" Value="Sqlite" />
+    <Property Id="DB_AUTH_UI" Value="Windows" />
 
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Release Master im Browser öffnen" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
@@ -83,6 +85,51 @@
         </Control>
       </Dialog>
 
+      <Dialog Id="DbDlg" Width="370" Height="270" Title="Release Master einrichten">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Datenbank" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="330" Height="15" Transparent="yes" NoPrefix="yes" Text="Die Verbindung wird vor dem Start geprüft. Anleitung: docs/SQLSERVER.md" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="DbGroup" Type="RadioButtonGroup" X="20" Y="50" Width="330" Height="30" Property="DB_UI">
+          <RadioButtonGroup Property="DB_UI">
+            <RadioButton Value="Sqlite" X="0" Y="0" Width="330" Height="13" Text="Lokal auf diesem Server (SQLite, keine weitere Einrichtung)" />
+            <RadioButton Value="SqlServer" X="0" Y="15" Width="330" Height="13" Text="Microsoft SQL Server (auch auf einer anderen Maschine)" />
+          </RadioButtonGroup>
+        </Control>
+        <Control Id="ServerLabel" Type="Text" X="20" Y="88" Width="110" Height="12" Text="SQL Server (Name\Instanz):" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
+        <Control Id="ServerEdit" Type="Edit" X="135" Y="86" Width="215" Height="15" Property="DB_SERVER" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
+        <Control Id="NameLabel" Type="Text" X="20" Y="106" Width="110" Height="12" Text="Datenbank (leer = ReleaseMaster):" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
+        <Control Id="NameEdit" Type="Edit" X="135" Y="104" Width="215" Height="15" Property="DB_NAME" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
+        <Control Id="DbAuthLabel" Type="Text" X="20" Y="124" Width="110" Height="12" Text="Anmeldung:" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
+        <Control Id="DbAuthGroup" Type="RadioButtonGroup" X="135" Y="122" Width="215" Height="30" Property="DB_AUTH_UI" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;">
+          <RadioButtonGroup Property="DB_AUTH_UI">
+            <RadioButton Value="Windows" X="0" Y="0" Width="215" Height="13" Text="Windows (Computerkonto oder gMSA, empfohlen)" />
+            <RadioButton Value="Sql" X="0" Y="15" Width="215" Height="13" Text="SQL-Login mit Passwort" />
+          </RadioButtonGroup>
+        </Control>
+        <Control Id="UserLabel" Type="Text" X="20" Y="158" Width="110" Height="12" Text="SQL-Login:" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot; OR DB_AUTH_UI &lt;&gt; &quot;Sql&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot; AND DB_AUTH_UI = &quot;Sql&quot;" />
+        <Control Id="UserEdit" Type="Edit" X="135" Y="156" Width="215" Height="15" Property="DB_USER" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot; OR DB_AUTH_UI &lt;&gt; &quot;Sql&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot; AND DB_AUTH_UI = &quot;Sql&quot;" />
+        <Control Id="PasswordLabel" Type="Text" X="20" Y="176" Width="110" Height="12" Text="Passwort:" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot; OR DB_AUTH_UI &lt;&gt; &quot;Sql&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot; AND DB_AUTH_UI = &quot;Sql&quot;" />
+        <Control Id="PasswordEdit" Type="Edit" X="135" Y="174" Width="215" Height="15" Password="yes" Property="DB_PASSWORD" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot; OR DB_AUTH_UI &lt;&gt; &quot;Sql&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot; AND DB_AUTH_UI = &quot;Sql&quot;" />
+        <Control Id="StrictBox" Type="CheckBox" X="135" Y="194" Width="215" Height="13" Property="DB_STRICT" CheckBoxValue="1" Text="TLS nach TDS 8 (Encrypt=Strict, ab SQL Server 2022)" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
+        <Control Id="TrustBox" Type="CheckBox" X="135" Y="210" Width="215" Height="13" Property="DB_TRUST_CERT" CheckBoxValue="true" Text="Zertifikat nicht prüfen (nur für Tests)" DisableCondition="DB_UI &lt;&gt; &quot;SqlServer&quot;" EnableCondition="DB_UI = &quot;SqlServer&quot;" />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="DbMissingDlg" Width="260" Height="85" Title="Release Master einrichten">
+        <Control Id="Text" Type="Text" X="15" Y="12" Width="230" Height="40" NoPrefix="yes" Text="Bitte den SQL Server angeben, bei SQL-Login auch Login und Passwort." />
+        <Control Id="OK" Type="PushButton" X="102" Y="58" Width="56" Height="17" Default="yes" Cancel="yes" Text="OK">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+
       <!-- Bei einem Update wird nicht erneut gefragt: Die bestehende Einrichtung bleibt. -->
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="ModeDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="Installed OR WIX_UPGRADE_DETECTED" />
@@ -98,9 +145,17 @@
       <Publish Dialog="ServerDlg" Control="Next" Property="WixShellExecTarget" Value="https://localhost:[PORT]" Order="1" Condition="PORT" />
       <Publish Dialog="ServerDlg" Control="Next" Property="WixShellExecTarget" Value="https://localhost" Order="1" Condition="NOT PORT" />
       <Publish Dialog="ServerDlg" Control="Next" Event="SpawnDialog" Value="ServerMissingDlg" Order="2" Condition="(AUTH_UI = &quot;Windows&quot; AND NOT ADMIN_GROUP) OR (AUTH_UI = &quot;Oidc&quot; AND NOT INITIAL_ADMIN)" />
-      <Publish Dialog="ServerDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="NOT ((AUTH_UI = &quot;Windows&quot; AND NOT ADMIN_GROUP) OR (AUTH_UI = &quot;Oidc&quot; AND NOT INITIAL_ADMIN))" />
+      <Publish Dialog="ServerDlg" Control="Next" Event="NewDialog" Value="DbDlg" Order="3" Condition="NOT ((AUTH_UI = &quot;Windows&quot; AND NOT ADMIN_GROUP) OR (AUTH_UI = &quot;Oidc&quot; AND NOT INITIAL_ADMIN))" />
 
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ServerDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND MODE_UI = &quot;Server&quot;" />
+      <Publish Dialog="DbDlg" Control="Back" Event="NewDialog" Value="ServerDlg" />
+      <Publish Dialog="DbDlg" Control="Next" Property="DB" Value="[DB_UI]" Order="1" />
+      <Publish Dialog="DbDlg" Control="Next" Property="DB_AUTH" Value="[DB_AUTH_UI]" Order="1" Condition="DB_UI = &quot;SqlServer&quot;" />
+      <Publish Dialog="DbDlg" Control="Next" Property="DB_ENCRYPT" Value="Strict" Order="1" Condition="DB_UI = &quot;SqlServer&quot; AND DB_STRICT" />
+      <Publish Dialog="DbDlg" Control="Next" Property="DB_ENCRYPT" Value="Mandatory" Order="1" Condition="DB_UI = &quot;SqlServer&quot; AND NOT DB_STRICT" />
+      <Publish Dialog="DbDlg" Control="Next" Event="SpawnDialog" Value="DbMissingDlg" Order="2" Condition="(DB_UI = &quot;SqlServer&quot; AND NOT DB_SERVER) OR (DB_UI = &quot;SqlServer&quot; AND DB_AUTH_UI = &quot;Sql&quot; AND (NOT DB_USER OR NOT DB_PASSWORD))" />
+      <Publish Dialog="DbDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="NOT ((DB_UI = &quot;SqlServer&quot; AND NOT DB_SERVER) OR (DB_UI = &quot;SqlServer&quot; AND DB_AUTH_UI = &quot;Sql&quot; AND (NOT DB_USER OR NOT DB_PASSWORD)))" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="DbDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND MODE_UI = &quot;Server&quot;" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ModeDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND MODE_UI &lt;&gt; &quot;Server&quot;" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Condition="NOT Installed AND WIX_UPGRADE_DETECTED" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Condition="Installed" />

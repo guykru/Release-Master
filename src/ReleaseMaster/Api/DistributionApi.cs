@@ -20,7 +20,7 @@ public static class DistributionApi
     private sealed record Rcpt(long Id, long ReleaseId, string Name, string Email, string Audience, string SentAt, string OpenedAt, string AckAt, string Question, string QuestionAt);
 
     private const string Cols = "id, release_id, name, email, audience, sent_at, opened_at, ack_at, question, question_at";
-    private static Rcpt Read(Microsoft.Data.Sqlite.SqliteDataReader r) => new(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4),
+    private static Rcpt Read(System.Data.Common.DbDataReader r) => new(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4),
         r.GetString(5), r.GetString(6), r.GetString(7), r.GetString(8), r.GetString(9));
 
     /// <summary>So lange gilt ein persönlicher Link. Danach braucht es «Erinnern» oder eine neue Verteilung.</summary>

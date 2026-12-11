@@ -57,7 +57,7 @@ public static class HeatApi
             db.Write(tx =>
             {
                 foreach (var (k, v) in values)
-                    tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v);
+                    tx.SetSetting(k, v);
                 if (input.RemoveKey == true && key.Length == 0) tx.Exec("DELETE FROM settings WHERE key=$a", HeatSettings.KeyApiKey);
                 tx.Audit(u.Login(), "Heat-Anbindung eingerichtet",
                     $"{variant}, {(host.Length > 0 ? host : "ohne Adresse")}, alle {interval} Minuten, genehmigt: {string.Join(", ", approved)}"

@@ -50,12 +50,15 @@ public static class Seal
     /// Alle Glieder der Kette in Reihenfolge: versiegelte Fassungen und Platzhalter gelöschter Fassungen (Inhalt dann NULL).
     /// Spalten: id, content, hash, prev_hash.
     /// </summary>
-    public const string ChainSql =
-        "SELECT id, content, hash, prev_hash FROM seals UNION ALL SELECT seal_id, NULL, hash, prev_hash FROM seal_tombstones ORDER BY 1";
+    public const string ChainSql = ChainSelect + " ORDER BY 1";
+
+    /// <summary>Wie <see cref="ChainSql"/>, aber ohne Reihenfolge: zum Einbetten als Unterabfrage.</summary>
+    public const string ChainSelect =
+        "SELECT id, content, hash, prev_hash FROM seals UNION ALL SELECT seal_id, NULL, hash, prev_hash FROM seal_tombstones";
 
     /// <summary>Prüfwert des letzten Glieds der Kette, auch wenn diese Fassung inzwischen gelöscht wurde.</summary>
     public static string LastHash(Db.Tx tx) =>
-        tx.Scalar("SELECT hash FROM (SELECT id, hash FROM seals UNION ALL SELECT seal_id, hash FROM seal_tombstones) ORDER BY id DESC LIMIT 1") as string ?? "";
+        tx.Scalar("SELECT hash FROM (SELECT id, hash FROM seals UNION ALL SELECT seal_id, hash FROM seal_tombstones) c ORDER BY id DESC LIMIT 1") as string ?? "";
 
     /// <summary>Prüft ein Glied: Vorgänger stimmt, und bei erhaltenen Fassungen auch der Prüfwert des Inhalts.</summary>
     public static bool LinkOk(string expectedPrev, string? content, string hash, string prevHash) =>

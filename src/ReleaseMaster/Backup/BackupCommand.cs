@@ -22,7 +22,7 @@ public static class BackupCommand
         {
             var password = Password(options);
             DataDir.EnsureProtected(dataDir);
-            var db = new Db(Path.Combine(dataDir, "releasemaster.db"), pooling: false);
+            var db = Data.DbConfig.Open(dataDir);
             db.Init();
             if (args[0] == "backup")
             {

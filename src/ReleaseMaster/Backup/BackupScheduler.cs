@@ -79,18 +79,18 @@ public sealed class BackupScheduler(Db db, IDataProtectionProvider dp, IConfigur
             run = new BackupRun(now, file, new FileInfo(file).Length, true, message);
         }
         catch (Exception e) when (e is BackupException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
-            or Microsoft.Data.Sqlite.SqliteException)
+            or System.Data.Common.DbException)
         {
             Backups.TryDelete(tmp);
             run = new BackupRun(now, file, 0, false, e is BackupException ? e.Message
-                : e is Microsoft.Data.Sqlite.SqliteException ? $"Datenbank konnte nicht gesichert werden: {e.Message}" : $"Ordner nicht beschreibbar: {e.Message}");
+                : e is System.Data.Common.DbException ? $"Datenbank konnte nicht gesichert werden: {e.Message}" : $"Ordner nicht beschreibbar: {e.Message}");
         }
         db.Write(tx =>
         {
             tx.Exec("INSERT INTO backup_runs(ts, file, size, ok, message) VALUES($a,$b,$c,$d,$e)", now.ToString("o"), run.File, run.Size, run.Ok ? 1 : 0, run.Message);
             tx.Exec("DELETE FROM backup_runs WHERE id NOT IN (SELECT id FROM backup_runs ORDER BY id DESC LIMIT 100)");
-            tx.Exec("INSERT INTO meta(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", LastAttemptKey, now.ToString("o"));
-            if (run.Ok) tx.Exec("INSERT INTO meta(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", LastOkKey, now.ToString("o"));
+            tx.SetMeta(LastAttemptKey, now.ToString("o"));
+            if (run.Ok) tx.SetMeta(LastOkKey, now.ToString("o"));
             tx.Audit(user, run.Ok ? "Sicherung erstellt" : "Sicherung fehlgeschlagen", run.Ok ? $"{run.File} ({run.Message})" : run.Message);
             return 0;
         });

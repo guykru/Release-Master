@@ -244,6 +244,9 @@ msiexec /i ReleaseMaster.msi /qn MODE=Server PORT=443 HOSTNAME=releases.bank.loc
 | `AUTH` | `Windows`, `Oidc` oder `Local` |
 | `ADMIN_GROUP` | AD-Gruppe der Administratoren (Pflicht bei `Windows` auf einem Server) |
 | `INITIAL_ADMIN` | erster Administrator bei `Local` oder `Oidc` (optional, sonst Ersteinrichtung im Browser) |
+| `DB` | `Sqlite` (Standard, lokal) oder `SqlServer` |
+| `DB_SERVER`, `DB_NAME` | SQL Server (auch auf einer anderen Maschine) und Datenbank, z. B. `sqlhost.bank.local`, `ReleaseMaster` |
+| `DB_AUTH` | `Windows` (Computerkonto oder gMSA) oder `Sql` mit `DB_USER` und `DB_PASSWORD` |
 
 Eine PFX-Datei statt eines Zertifikats aus dem Speicher wird nach der Installation mit
 `ReleaseMaster.exe configure --cert-path <Datei> --cert-password <Passwort>` hinterlegt, damit das Passwort
@@ -269,6 +272,10 @@ werden auch die Daten gelöscht). Daten liegen in `/Library/Application Support/
 
 Solange keine Zertifikate hinterlegt sind, sind die Installer unsigniert und beide Systeme warnen beim
 Öffnen. Was zu hinterlegen ist, steht in [docs/SIGNIERUNG.md](docs/SIGNIERUNG.md).
+
+**Datenbank:** lokal (SQLite) oder Microsoft SQL Server, auch auf einer anderen Maschine. Das Setup fragt im
+Schritt «Datenbank» danach und prüft die Verbindung vor dem Start. Einrichtung auf dem SQL Server mit Computerkonto,
+gMSA oder SQL-Login, Rechte, Firewall und TLS: [docs/SQLSERVER.md](docs/SQLSERVER.md).
 
 **Als Docker-Container:** siehe [Docker-Variante](#docker-variante) unten und die Einzelheiten in [docs/DOCKER.md](docs/DOCKER.md).
 
@@ -471,9 +478,10 @@ wer wann von welcher auf welche Version aktualisiert hat.
 
 ## Aufbau
 
-- `src/ReleaseMaster`: Dienst (.NET 8, ASP.NET Core, SQLite).
+- `src/ReleaseMaster`: Dienst (.NET 10, ASP.NET Core, SQLite oder SQL Server).
   - `Auth/`: Anmeldung, Rollen, Passwörter. `Domain/`: Risiko, Vollständigkeit, Gates, Siegel, Diff, Import,
     Nachweis-Paket, Mailversand, Assistent.
+  - `Data/`: Datenbankzugriff mit Dialekt für SQLite und SQL Server, Schema, Verbindungstest.
   - `Backup/`: Sicherungsdatei, Sichern und Wiederherstellen, automatische Sicherung, Kommandozeile.
   - `Api/`: Schnittstellen nach Bereich. `wwwroot/`: Oberfläche (eine Seite, ohne eingebetteten Code) sowie
     die öffentlichen Seiten für Empfänger und Prüfer.

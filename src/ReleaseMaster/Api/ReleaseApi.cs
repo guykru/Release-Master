@@ -234,7 +234,7 @@ public static class ReleaseApi
         // Rechnet den Prüfwert nach und prüft, ob die Fassung richtig in der Kette steht.
         app.MapGet("/api/archive/{id:long}/verify", (long id, Db db) =>
         {
-            var rows = db.Query($"SELECT * FROM ({Seal.ChainSql}) WHERE id<=$a ORDER BY id DESC LIMIT 2",
+            var rows = db.Query($"SELECT * FROM ({Seal.ChainSelect}) c WHERE id<=$a ORDER BY id DESC LIMIT 2",
                 x => (Id: x.GetInt64(0), Content: x.IsDBNull(1) ? null : x.GetString(1), Hash: x.GetString(2), Prev: x.GetString(3)), id);
             if (rows.Count == 0 || rows[0].Id != id || rows[0].Content is null) return Results.NotFound();
             var s = rows[0];

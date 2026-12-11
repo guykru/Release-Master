@@ -427,13 +427,8 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
         var j = JsonDocument.Parse(text).RootElement;
         Assert.True(j.GetProperty("hasKey").GetBoolean());
         Assert.Equal("firma.ivanticloud.com", j.GetProperty("host").GetString());
-        using var c = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + app.DbPath);
-        c.Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT value FROM settings WHERE key='Heat:ApiKey'";
-        Assert.DoesNotContain("GEHEIM-REF-123", (string)cmd.ExecuteScalar()!);
-        cmd.CommandText = "SELECT detail FROM audit WHERE action='Heat-Anbindung eingerichtet'";
-        Assert.DoesNotContain("GEHEIM", (string)cmd.ExecuteScalar()!);
+        Assert.DoesNotContain("GEHEIM-REF-123", app.Strings("SELECT value FROM settings WHERE key='Heat:ApiKey'").Single());
+        Assert.DoesNotContain("GEHEIM", app.Strings("SELECT detail FROM audit WHERE action='Heat-Anbindung eingerichtet'").Single());
 
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Cloud", host = "https://firma.ivanticloud.com" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Cloud", host = "heat.firma.ch" })).StatusCode);
@@ -520,7 +515,7 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
     public void Abgleich_ohne_Spalten_behaelt_die_Angaben_aus_dem_Export()
     {
         app.Admin();
-        var db = new Db(app.DbPath, pooling: false);
+        var db = app.OpenDb();
         HeatStore.Save(db, [new HeatChange("58901", "Requested", "A", new Dictionary<string, string> { ["Technology"] = "Citrix" })], "Export", "test", "1 Change");
         HeatStore.Save(db, [new HeatChange("58901", "Approved", "A")], "API", "system", "1 Change");
         var extra = db.Query("SELECT status, extra FROM heat_changes WHERE number='58901'", r => (r.GetString(0), r.GetString(1))).Single();

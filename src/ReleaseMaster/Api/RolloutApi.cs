@@ -134,7 +134,7 @@ public static class RolloutApi
                     if (eid is null) return Results.NotFound();
                     tx.Exec("UPDATE entries SET origin=$a WHERE id=$b", origin, eid.Value);
                 }
-                tx.Exec("INSERT OR IGNORE INTO release_apps(release_id, app_id) VALUES($a,$b)", rel.Id, id);
+                tx.InsertIgnore("release_apps", ["release_id", "app_id"], ["release_id", "app_id"], rel.Id, id);
                 Rollouts.Decide(tx, id, t.Version, Rollouts.Planned, rel.Id, "", who);
                 tx.Audit(who, "Verteilung eingeplant", $"#{id} {a.Name} {t.Version}, Kunde {a.Customer}: Release #{rel.Id} {rel.Name} ({rel.Planned})");
                 return Results.Ok(new { release = rel.Name, releaseId = rel.Id });

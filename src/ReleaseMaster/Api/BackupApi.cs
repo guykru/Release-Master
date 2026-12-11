@@ -89,7 +89,7 @@ public static class BackupApi
             db.Write(tx =>
             {
                 foreach (var (k, v) in values)
-                    tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v);
+                    tx.SetSetting(k, v);
                 tx.Audit(u.Login(), "Sicherung eingerichtet",
                     $"{(enabled ? "ein" : "aus")}, {folder}, {values["Backup:Time"]}, {keep} Stände, {(encrypt ? "verschlüsselt" : "unverschlüsselt")}"
                     + (input.Password is { Length: > 0 } ? ", Passwort geändert" : ""));

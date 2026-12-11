@@ -94,7 +94,7 @@ public static class InventoryApi
                     // Neuere Version als bei allen anderen Kunden: wird Zielversion, die übrigen Kunden bekommen sie als Vorschlag.
                     if (customer.Length > 0) Rollouts.NoteVersion(tx, rec.Name, v, $"Inventar {Truncate(input.Computer)}, Kunde {customer}", user);
                     if (!string.IsNullOrWhiteSpace(up.Found) && up.Found.Length <= 300 && !up.Found.Equals(rec.Name, StringComparison.OrdinalIgnoreCase))
-                        tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", InventoryReader.AliasKey(customer, up.Found), rec.Id.ToString());
+                        tx.SetSetting(InventoryReader.AliasKey(customer, up.Found), rec.Id.ToString());
                 }
                 var added = new List<string>();
                 foreach (var n in news)

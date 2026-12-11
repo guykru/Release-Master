@@ -154,8 +154,8 @@ public static class Autopilot
             if (rolling.Contains(a.Id) || text.Contains(a.Name, StringComparison.OrdinalIgnoreCase)) continue;
             var prev = db.Query($"""
                 SELECT {string.Join(", ", Entry.Columns.Split(", ").Select(c => "e." + c))}, r.name FROM entries e JOIN releases r ON r.id=e.release_id
-                WHERE e.release_id<>$a AND e.impact LIKE $b AND lower(trim(r.customer))=lower(trim($c)) ORDER BY r.planned DESC, e.id DESC LIMIT 5
-                """, x => (E: Entry.Read(x), Release: x.GetString(Entry.ColumnCount)), releaseId, "%" + a.Name + "%", r.Customer)
+                WHERE e.release_id<>$a AND lower(e.impact) LIKE lower($b) ESCAPE '!' AND lower(trim(r.customer))=lower(trim($c)) ORDER BY r.planned DESC, e.id DESC LIMIT 5
+                """, x => (E: Entry.Read(x), Release: x.GetString(Entry.ColumnCount)), releaseId, "%" + Data.SqlDialect.LikeLiteral(a.Name) + "%", r.Customer)
                 .FirstOrDefault(x => Verify.Mentions(x.E.Impact, a.Name));
             EntryIn e;
             string src;
@@ -260,7 +260,7 @@ public static class Autopilot
     public static Dictionary<long, string> VersionsOn(Db db, Inventory inv, List<AppRecord> apps, string customer)
     {
         // Alle gemerkten Zuordnungen in einer Abfrage statt einer je Programm (ein Inventar hat Hunderte Programme).
-        var alias = db.Query("SELECT key, value FROM settings WHERE substr(key, 1, $a)=$b", x => (x.GetString(0), x.GetString(1)),
+        var alias = db.Query("SELECT key, value FROM settings WHERE substring(key, 1, $a)=$b", x => (x.GetString(0), x.GetString(1)),
             InventoryReader.AliasPrefix.Length, InventoryReader.AliasPrefix).ToDictionary(x => x.Item1, x => x.Item2);
         var res = InventoryReader.Compute(inv, apps, customer, found =>
             alias.TryGetValue(InventoryReader.AliasKey(customer, found), out var v) && long.TryParse(v, out var id) ? id : null);
@@ -340,7 +340,7 @@ public static class Autopilot
                 if (p.Kind == "rollout" && Rollouts.ParseKey(p.Key) is { } rk
                     && tx.Scalar("SELECT 1 FROM applications WHERE id=$a", rk.AppId) is not null)
                 {
-                    tx.Exec("INSERT OR IGNORE INTO release_apps(release_id, app_id) VALUES($a,$b)", releaseId, rk.AppId);
+                    tx.InsertIgnore("release_apps", ["release_id", "app_id"], ["release_id", "app_id"], releaseId, rk.AppId);
                     Rollouts.Decide(tx, rk.AppId, rk.Version, Rollouts.Planned, releaseId, "", user);
                 }
                 ids.Add(id.Value);

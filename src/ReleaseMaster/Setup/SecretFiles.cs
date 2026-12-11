@@ -13,7 +13,7 @@ public static class SecretFiles
     /// Nur diese Schlüssel: Andere Programme kennen eigene *_FILE-Variablen (PIP_CONFIG_FILE, SSL_CERT_FILE …), die
     /// weder gelesen noch ein Startfehler sein sollen.
     /// </summary>
-    public static readonly string[] Keys = ["Auth:Oidc:ClientSecret", "Https:CertificatePassword"];
+    public static readonly string[] Keys = ["Auth:Oidc:ClientSecret", "Https:CertificatePassword", "Database:Password"];
 
     /// <summary>Liest die *_FILE-Angaben. Fehlt eine Datei, startet die Anwendung nicht (sonst liefe sie ohne Geheimnis).</summary>
     public static int AddTo(IConfigurationBuilder builder, IConfiguration current)

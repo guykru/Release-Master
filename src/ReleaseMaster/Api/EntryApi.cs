@@ -37,7 +37,7 @@ public static class EntryApi
     private static Entry? Get(Db db, long id) => db.Query($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
 
     private static void Author(Db.Tx tx, long releaseId, long entryId, string user) =>
-        tx.Exec("INSERT OR IGNORE INTO authors(release_id, entry_id, user) VALUES($a,$b,$c)", releaseId, entryId, user);
+        tx.InsertIgnore("authors", ["release_id", "entry_id", "user"], ["release_id", "entry_id", "user"], releaseId, entryId, user);
 
     /// <summary>Nach einer Änderung an einem freigegebenen Release braucht es eine neue Freigabe.</summary>
     internal static void Reopen(Db.Tx tx, long releaseId, string user)

@@ -1,17 +1,57 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
+using ReleaseMaster.Data;
 
 namespace ReleaseMaster;
 
-/// <summary>Lokale SQLite-Datenbank. Ein Schreibzugriff zur Zeit, das genügt für diese Grösse.</summary>
-public sealed class Db(string path, bool pooling = true)
+/// <summary>
+/// Die Datenbank: lokal eine SQLite-Datei oder ein Microsoft SQL Server (auch auf einer anderen Maschine).
+/// Ein Schreibzugriff zur Zeit, das genügt für diese Grösse; bei SQL Server gilt das auch über mehrere Prozesse
+/// (Sperre <c>sp_getapplock</c> in jeder Änderung).
+/// </summary>
+public sealed class Db
 {
     public const int SchemaVersion = 14;
     private const string LegacyAuditKey = "audit_legacy_max_id";
+    /// <summary>Schemaversion bei SQL Server (dort gibt es kein PRAGMA user_version).</summary>
+    internal const string SchemaVersionKey = "schema_version";
+    private const string WriteLockName = "ReleaseMaster.Write";
 
-    private readonly string _cs = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = pooling }.ToString();
+    private readonly string _cs;
     private readonly object _lock = new();
+    private readonly SqlDialect _dialect;
+
+    public Db(string path, bool pooling = true) : this(DbSettings.Sqlite(path), pooling) { }
+
+    public Db(DbSettings settings, bool pooling = true)
+    {
+        Settings = settings;
+        Path = settings.SqliteFile;
+        if (settings.Kind == DbKind.SqlServer)
+        {
+            settings.Validate();
+            _dialect = new SqlServerDialect();
+            _cs = settings.SqlServerConnectionString(pooling);
+        }
+        else
+        {
+            _dialect = SqlDialect.Sqlite;
+            _cs = new SqliteConnectionStringBuilder { DataSource = settings.SqliteFile, ForeignKeys = true, Pooling = pooling }.ToString();
+        }
+    }
+
+    /// <summary>Angaben, mit denen diese Datenbank geöffnet wurde.</summary>
+    public DbSettings Settings { get; }
+
+    /// <summary>Hinweis aus der Einrichtung, z. B. wenn Lesen ohne Warten nicht eingeschaltet werden konnte.</summary>
+    public string? Warning { get; private set; }
+
+    /// <summary>Welche Datenbank dahinter steht.</summary>
+    public DbKind Kind => _dialect.Kind;
+    public SqlDialect Dialect => _dialect;
     // Lesen darf nebeneinander und neben einer Änderung laufen (WAL). Nur das Ersetzen der ganzen Datenbank schliesst alle aus.
     private readonly ReaderWriterLockSlim _whole = new(LockRecursionPolicy.SupportsRecursion);
 
@@ -21,6 +61,7 @@ public sealed class Db(string path, bool pooling = true)
     /// </summary>
     public void UseWal()
     {
+        if (Kind == DbKind.SqlServer) { UseSnapshotReads(); return; }
         lock (_lock)
         {
             using var c = Open();
@@ -30,17 +71,49 @@ public sealed class Db(string path, bool pooling = true)
         }
     }
 
-    public string Path { get; } = path;
-
-    private SqliteConnection Open()
+    /// <summary>
+    /// SQL Server: Lesende sehen den letzten bestätigten Stand und warten nicht auf eine laufende Änderung
+    /// (READ_COMMITTED_SNAPSHOT), wie bei SQLite mit WAL. Braucht das Recht, die Datenbank zu ändern (db_owner);
+    /// fehlt es, läuft alles weiter, nur warten Lesende kurz.
+    /// </summary>
+    private void UseSnapshotReads()
     {
-        var c = new SqliteConnection(_cs);
+        using var c = Open();
+        using var check = Command(c, "SELECT is_read_committed_snapshot_on FROM sys.databases WHERE database_id = DB_ID()", []);
+        if (Convert.ToInt64(DbRow.Normalize(check.ExecuteScalar() ?? 0L)) == 1) return;
+        try
+        {
+            using var alter = Command(c, "ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE", []);
+            alter.CommandTimeout = 30;
+            alter.ExecuteNonQuery();
+        }
+        catch (SqlException e)
+        {
+            Warning = "READ_COMMITTED_SNAPSHOT ist aus und konnte nicht eingeschaltet werden: " + e.Message;
+        }
+    }
+
+    /// <summary>Pfad der SQLite-Datei; leer bei SQL Server.</summary>
+    public string Path { get; }
+
+    private DbConnection Open()
+    {
+        DbConnection c = Kind == DbKind.SqlServer ? new SqlConnection(_cs) : new SqliteConnection(_cs);
         c.Open();
         return c;
     }
 
+    /// <summary>Offene Verbindung für Kopier- und Prüfwerkzeuge (Sicherung, Umzug). Wer sie öffnet, schliesst sie.</summary>
+    internal DbConnection OpenConnection() => Open();
+
     /// <summary>Legt das Schema an oder hebt eine ältere Datenbank auf den aktuellen Stand.</summary>
-    public void Init() => Write(tx =>
+    public void Init()
+    {
+        if (Kind == DbKind.SqlServer) { SqlServerSchema.Init(this); return; }
+        InitSqlite();
+    }
+
+    private void InitSqlite() => Write(tx =>
     {
         var version = (long)tx.Scalar("PRAGMA user_version")!;
         if (version < SchemaVersion)
@@ -431,22 +504,29 @@ public sealed class Db(string path, bool pooling = true)
             """);
     }
 
-    private static void Bind(SqliteCommand cmd, object[] args)
+    private DbCommand Command(DbConnection c, string sql, object[] args, DbTransaction? t = null)
     {
+        var cmd = c.CreateCommand();
+        cmd.Transaction = t;
+        cmd.CommandText = _dialect.Translate(sql);
         for (var i = 0; i < args.Length; i++)
-            cmd.Parameters.AddWithValue("$" + (char)('a' + i), args[i]);
+        {
+            var p = cmd.CreateParameter();
+            p.ParameterName = _dialect.ParamPrefix + (char)('a' + i);
+            p.Value = args[i] ?? DBNull.Value;
+            cmd.Parameters.Add(p);
+        }
+        return cmd;
     }
 
-    public List<T> Query<T>(string sql, Func<SqliteDataReader, T> map, params object[] args)
+    public List<T> Query<T>(string sql, Func<DbDataReader, T> map, params object[] args)
     {
         _whole.EnterReadLock();
         try
         {
             using var c = Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = sql;
-            Bind(cmd, args);
-            using var r = cmd.ExecuteReader();
+            using var cmd = Command(c, sql, args);
+            using var r = Reader(cmd);
             var list = new List<T>();
             while (r.Read()) list.Add(map(r));
             return list;
@@ -467,7 +547,8 @@ public sealed class Db(string path, bool pooling = true)
             {
                 using var c = Open();
                 using var t = c.BeginTransaction();
-                var tx = new Tx(c, t);
+                if (Kind == DbKind.SqlServer) TakeWriteLock(c, t);
+                var tx = new Tx(this, c, t);
                 var result = work(tx);
                 if (tx.Aborted) t.Rollback(); else t.Commit();
                 return result;
@@ -476,15 +557,37 @@ public sealed class Db(string path, bool pooling = true)
         }
     }
 
-    /// <summary>Konsistenter Schnappschuss der ganzen Datenbank in eine neue Datei (auch während andere lesen).</summary>
+    private DbDataReader Reader(DbCommand cmd)
+    {
+        var r = cmd.ExecuteReader();
+        return Kind == DbKind.SqlServer ? new DbRow(r) : r;
+    }
+
+    /// <summary>Eine Änderung zur Zeit, auch wenn mehrere Prozesse dieselbe Datenbank nutzen. Gilt bis zum Ende der Transaktion.</summary>
+    internal void TakeWriteLock(DbConnection c, DbTransaction t)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = t;
+        cmd.CommandText = "DECLARE @r int; EXEC @r = sp_getapplock @Resource = @n, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 60000; SELECT @r;";
+        var p = cmd.CreateParameter();
+        p.ParameterName = "@n";
+        p.Value = WriteLockName;
+        cmd.Parameters.Add(p);
+        if (Convert.ToInt32(cmd.ExecuteScalar()) < 0)
+            throw new TimeoutException("Die Datenbank ist seit einer Minute durch eine andere Änderung gesperrt.");
+    }
+
+    /// <summary>
+    /// Konsistenter Schnappschuss der ganzen Datenbank in eine neue SQLite-Datei (auch während andere lesen).
+    /// Bei SQL Server werden alle Tabellen in eine neue Datei kopiert: so bleibt das Sicherungsformat für beide gleich.
+    /// </summary>
     public void SnapshotTo(string target)
     {
+        if (Kind == DbKind.SqlServer) { lock (_lock) DbCopy.ToSqliteFile(this, target); return; }
         lock (_lock)
         {
             using var c = Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "VACUUM INTO $a";
-            cmd.Parameters.AddWithValue("$a", target);
+            using var cmd = Command(c, "VACUUM INTO $a", [target]);
             cmd.ExecuteNonQuery();
         }
     }
@@ -495,6 +598,16 @@ public sealed class Db(string path, bool pooling = true)
     /// </summary>
     public void ReplaceFrom(string source)
     {
+        if (Kind == DbKind.SqlServer)
+        {
+            lock (_lock)
+            {
+                _whole.EnterWriteLock();
+                try { DbCopy.FromSqliteFile(source, this); }
+                finally { _whole.ExitWriteLock(); }
+            }
+            return;
+        }
         lock (_lock)
         {
             _whole.EnterWriteLock();
@@ -502,7 +615,7 @@ public sealed class Db(string path, bool pooling = true)
             {
                 using var src = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = source, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
                 src.Open();
-                using var dst = Open();
+                using var dst = (SqliteConnection)Open();
                 src.BackupDatabase(dst);
             }
             finally { _whole.ExitWriteLock(); }
@@ -531,13 +644,11 @@ public sealed class Db(string path, bool pooling = true)
         lock (_lock)
         {
             using var c = Open();
-            using var meta = c.CreateCommand();
-            meta.CommandText = $"SELECT value FROM meta WHERE key='{LegacyAuditKey}'";
+            using var meta = Command(c, $"SELECT value FROM meta WHERE key='{LegacyAuditKey}'", []);
             var legacyMax = long.Parse(meta.ExecuteScalar() as string ?? "0");
 
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT id, ts, user, action, detail, hash FROM audit ORDER BY id";
-            using var r = cmd.ExecuteReader();
+            using var cmd = Command(c, "SELECT id, ts, user, action, detail, hash FROM audit ORDER BY id", []);
+            using var r = Reader(cmd);
             var prev = "";
             var count = 0;
             while (r.Read())
@@ -558,10 +669,14 @@ public sealed class Db(string path, bool pooling = true)
     /// <summary>Eine laufende Änderung. Wird nur von <see cref="Write{T}"/> erzeugt.</summary>
     public sealed class Tx
     {
-        private readonly SqliteConnection _c;
-        private readonly SqliteTransaction _t;
+        private readonly Db _db;
+        private readonly DbConnection _c;
+        private readonly DbTransaction _t;
 
-        internal Tx(SqliteConnection c, SqliteTransaction t) => (_c, _t) = (c, t);
+        internal Tx(Db db, DbConnection c, DbTransaction t) => (_db, _c, _t) = (db, c, t);
+
+        /// <summary>Welche Datenbank dahinter steht.</summary>
+        public DbKind Kind => _db.Kind;
 
         internal bool Aborted { get; private set; }
 
@@ -569,14 +684,7 @@ public sealed class Db(string path, bool pooling = true)
         /// (Fehlerantwort nach den ersten Änderungen: nichts davon darf gespeichert bleiben).</summary>
         public T Abort<T>(T result) { Aborted = true; return result; }
 
-        private SqliteCommand Command(string sql, object[] args)
-        {
-            var cmd = _c.CreateCommand();
-            cmd.Transaction = _t;
-            cmd.CommandText = sql;
-            Bind(cmd, args);
-            return cmd;
-        }
+        private DbCommand Command(string sql, object[] args) => _db.Command(_c, sql, args, _t);
 
         public int Exec(string sql, params object[] args)
         {
@@ -587,20 +695,34 @@ public sealed class Db(string path, bool pooling = true)
         public object? Scalar(string sql, params object[] args)
         {
             using var cmd = Command(sql, args);
-            return cmd.ExecuteScalar();
+            return cmd.ExecuteScalar() is { } v ? DbRow.Normalize(v) : null;
         }
 
-        public List<T> Read<T>(string sql, Func<SqliteDataReader, T> map, params object[] args)
+        public List<T> Read<T>(string sql, Func<DbDataReader, T> map, params object[] args)
         {
             using var cmd = Command(sql, args);
-            using var r = cmd.ExecuteReader();
+            using var r = _db.Reader(cmd);
             var list = new List<T>();
             while (r.Read()) list.Add(map(r));
             return list;
         }
 
         public long Insert(string sql, params object[] args) =>
-            (long)Scalar(sql + "; SELECT last_insert_rowid();", args)!;
+            Convert.ToInt64(Scalar(_db._dialect.InsertReturningId(sql), args));
+
+        /// <summary>Fügt ein oder ändert, je nachdem ob es <paramref name="keys"/> schon gibt. Werte in der Reihenfolge von <paramref name="columns"/>.</summary>
+        public int Upsert(string table, string[] keys, string[] columns, params object[] values) =>
+            Exec(_db._dialect.Upsert(table, keys, columns), values);
+
+        /// <summary>Fügt ein, ausser es gibt <paramref name="keys"/> schon. Gibt die Zahl eingefügter Zeilen zurück.</summary>
+        public int InsertIgnore(string table, string[] keys, string[] columns, params object[] values) =>
+            Math.Max(0, Exec(_db._dialect.InsertIgnore(table, keys, columns), values));
+
+        /// <summary>Setzt eine Einstellung (Tabelle settings).</summary>
+        public int SetSetting(string key, string value) => Upsert("settings", ["key"], ["key", "value"], key, value);
+
+        /// <summary>Setzt einen internen Wert (Tabelle meta).</summary>
+        public int SetMeta(string key, string value) => Upsert("meta", ["key"], ["key", "value"], key, value);
 
         /// <summary>Hängt einen Audit-Eintrag an. Jeder Eintrag enthält den Prüfwert des vorherigen.</summary>
         public void Audit(string user, string action, string detail)

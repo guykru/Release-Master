@@ -6,9 +6,19 @@ using ReleaseMaster.Api;
 using ReleaseMaster.Auth;
 using ReleaseMaster.Setup;
 
+// Zahlen, Daten und Sortierung wie bisher unabhängig von der Spracheinstellung des Servers (z. B. de-CH).
+System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
+System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
+
 // Vom Setup aufgerufen: schreibt die Startkonfiguration und beendet sich.
 if (args is ["configure", ..])
     return ConfigureCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default);
+
+// Prüft die Verbindung zum SQL Server Schritt für Schritt (Installer-Knopf «Verbindung testen», Betrieb).
+if (args is ["db-test", ..])
+    return DbTestCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.Out);
 
 // Notfallzugang, wenn keine zweite administrierende Person mehr bestätigen kann.
 // macOS: Befehle, die Daten ändern, laufen unter dem Dienstkonto weiter, auch wenn sie mit sudo gestartet werden.
@@ -76,9 +86,11 @@ builder.WebHost.ConfigureKestrel(o =>
 });
 
 DataDir.EnsureProtected(dataDir);
-var db = new Db(Path.Combine(dataDir, "releasemaster.db"));
+var db = new Db(ReleaseMaster.Data.DbConfig.Load(builder.Configuration, dataDir));
+Console.WriteLine($"Datenbank: {db.Settings.Describe()}");
 db.Init();
 db.UseWal();
+if (db.Warning is not null) Console.WriteLine($"Hinweis zur Datenbank: {db.Warning}");
 builder.Services.AddSingleton(db);
 builder.Services.AddSingleton<ReleaseMaster.Domain.Mailer>();
 // Keine Weiterleitungen: Schlüssel in Kopfzeilen (api-key, x-api-key) gingen sonst an die neue Adresse mit.
@@ -183,7 +195,19 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
-app.MapGet("/api/health", () => Results.Ok(new { status = "ok", version = typeof(Db).Assembly.GetName().Version?.ToString() })).AllowAnonymous();
+// Ohne Anmeldung, darum ohne Einzelheiten: bei SQL Server nur, ob die Datenbank antwortet.
+app.MapGet("/api/health", (Db d) =>
+{
+    if (d.Kind == ReleaseMaster.Data.DbKind.SqlServer)
+    {
+        try { d.Query("SELECT 1", r => r.GetInt64(0)); }
+        catch (Exception e) when (e is System.Data.Common.DbException or InvalidOperationException)
+        {
+            return Results.Json(new { status = "database" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+    return Results.Ok(new { status = "ok", version = typeof(Db).Assembly.GetName().Version?.ToString() });
+}).AllowAnonymous();
 
 AuthApi.Map(app, dataDir);
 ReleaseApi.Map(app);
@@ -212,9 +236,10 @@ UpdateApi.Map(app);
 
 // Neueste zuerst, 200 je Abruf. «before» blättert zu älteren, «q» sucht in Benutzer, Ereignis und Detail.
 app.MapGet("/api/audit", (long? before, string? q, Db d) => d.Query(
-    "SELECT id, ts, user, action, detail, hash FROM audit WHERE ($a=0 OR id<$a) AND ($b='' OR instr(lower(user||' '||action||' '||detail), lower($b))>0) ORDER BY id DESC LIMIT 200",
+    "SELECT id, ts, user, action, detail, hash FROM audit WHERE ($a=0 OR id<$a) AND ($b='' OR lower(user||' '||action||' '||detail) LIKE lower($c) ESCAPE '!') ORDER BY id DESC LIMIT 200",
     r => new AuditDto(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)),
-    before ?? 0, (q ?? "").Trim() is { Length: <= 200 } s ? s : ""))
+    before ?? 0, (q ?? "").Trim() is { Length: <= 200 } s ? s : "",
+    "%" + ReleaseMaster.Data.SqlDialect.LikeLiteral((q ?? "").Trim()) + "%"))
     .RequireAuthorization(AuthSetup.AuditPolicy);
 
 // Rechnet die Kette des Audit-Trails nach und meldet den ersten Eintrag, der nicht mehr stimmt.
