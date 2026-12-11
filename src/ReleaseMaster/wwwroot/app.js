@@ -454,13 +454,61 @@ function loginPage() {
     h('a', { class: 'btn p', href: '/api/auth/oidc', text: 'Mit Firmenkonto anmelden' })));
   if (authStatus.mode === 'Windows') return setPage(h('div', { class: 'card stack login' }, h('h1', { text: 'Anmeldung' }),
     note('Die Anmeldung mit Ihrem Windows-Konto hat nicht geklappt. Bitte öffnen Sie die App im Firmennetz mit einem angemeldeten Windows-Konto oder wenden Sie sich an die IT.')));
+  // Link aus der Mail «neues Passwort setzen»: Benutzer und Schlüssel stehen hinter dem #, gehen also nie an den Server oder in Protokolle.
+  if (location.hash.startsWith('#/passwort-neu')) {
+    const q = new URLSearchParams(location.hash.split('?')[1] || '');
+    history.replaceState(null, '', location.pathname + '#/passwort-neu');
+    if (q.get('t')) return resetPage(q.get('u') || '', q.get('t'));
+  }
   const login = h('input', { autocomplete: 'username', required: true });
   const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
   setPage(h('form', { class: 'card stack login', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/auth/login', 'POST', { login: login.value, password: pw.value }); me = null; route(); }
     catch (e) { err.replaceChildren(note(e.message, 'bad')); } } },
-    h('h1', { text: 'Anmelden' }), field('Benutzername', login), field('Passwort', pw), err, h('button', { class: 'btn p', text: 'Anmelden' })));
+    h('h1', { text: 'Anmelden' }), field('Benutzername', login), field('Passwort', pw), err, h('button', { class: 'btn p', text: 'Anmelden' }),
+    h('div', { class: 'row', style: 'justify-content:space-between;gap:12px;flex-wrap:wrap' },
+      h('button', { type: 'button', class: 'linkbtn', text: 'Passwort vergessen?', onclick: () => forgotPage(login.value) }),
+      h('button', { type: 'button', class: 'linkbtn', text: 'Ich habe einen Code', onclick: () => resetPage(login.value) }))));
   login.focus();
+}
+
+/** Passwort vergessen: Antrag an die Administratoren (oder Link per Mail, wenn eingeschaltet und eine Adresse hinterlegt ist). */
+function forgotPage(prefill) {
+  const err = h('div');
+  const login = h('input', { autocomplete: 'username', required: true, value: prefill || '' });
+  const back = h('button', { type: 'button', class: 'linkbtn', text: 'Zurück zur Anmeldung', onclick: () => loginPage() });
+  setPage(h('form', { class: 'card stack login', onsubmit: async ev => { ev.preventDefault();
+    try {
+      const r = await api('/api/auth/forgot', 'POST', { login: login.value });
+      setPage(h('div', { class: 'card stack login' }, h('h1', { text: 'Antrag ist unterwegs' }),
+        note(r.message, 'info'),
+        h('p', { text: 'Melden Sie sich bei Ihren Administratoren. Sie prüfen, ob Sie es wirklich sind, und geben Ihnen einen Einmal-Code. Er gilt 30 Minuten und nur einmal. Bis dahin gilt Ihr bisheriges Passwort weiter.' }),
+        h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Ich habe einen Code', onclick: () => resetPage(login.value) })), back));
+    } catch (e) { err.replaceChildren(note(e.message, 'bad')); } } },
+    h('h1', { text: 'Neues Passwort anfordern' }),
+    h('p', { class: 'sub', text: 'Ihr Antrag geht an die Administratoren. Sie prüfen, ob Sie es wirklich sind (z. B. mit einem Rückruf), und geben Ihnen einen Einmal-Code.' }),
+    field('Benutzername', login), err, h('button', { class: 'btn p', text: 'Antrag senden' }), back));
+  login.focus();
+}
+
+/** Einmal-Code (vom Administrator) oder Link aus der Mail einlösen und selbst ein neues Passwort setzen. */
+function resetPage(prefill, token) {
+  const err = h('div');
+  const login = h('input', { autocomplete: 'username', required: true, value: prefill || '', readonly: !!token });
+  const code = h('input', { autocomplete: 'one-time-code', required: !token, placeholder: 'XXXX-XXXX', spellcheck: 'false' });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: '12' });
+  const pw2 = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: '12' });
+  setPage(h('form', { class: 'card stack login', onsubmit: async ev => { ev.preventDefault();
+    if (pw.value !== pw2.value) { err.replaceChildren(note('Die beiden Passwörter sind nicht gleich.', 'bad')); return; }
+    try { await api('/api/auth/reset', 'POST', { login: login.value, code: token || code.value, new: pw.value }); me = null; location.hash = '#/'; await route(); toast('Passwort geändert. Alle anderen Sitzungen dieses Kontos sind beendet.'); }
+    catch (e) { err.replaceChildren(note(e.message, 'bad')); } } },
+    h('h1', { text: 'Neues Passwort setzen' }),
+    h('p', { class: 'sub', text: token ? 'Der Link gilt 30 Minuten und nur einmal.' : 'Den Einmal-Code erhalten Sie von Ihren Administratoren. Er gilt 30 Minuten und nur einmal.' }),
+    field('Benutzername', login), token ? null : field('Einmal-Code', code),
+    field('Neues Passwort (mindestens 12 Zeichen)', pw), field('Neues Passwort wiederholen', pw2), err,
+    h('button', { class: 'btn p', text: 'Passwort setzen und anmelden' }),
+    h('button', { type: 'button', class: 'linkbtn', text: 'Zurück zur Anmeldung', onclick: () => { location.hash = '#/'; loginPage(); } })));
+  (token || prefill ? (token ? pw : code) : login).focus();
 }
 
 const PROVIDER_NAMES = { Lokal: 'Sprachmodell im eigenen Netz', Claude: 'Claude (Anthropic)', AzureOpenAI: 'Azure OpenAI', OpenAI: 'OpenAI' };
@@ -3704,11 +3752,17 @@ async function authSection() {
       ? [field('Aussteller (Authority)', authority), field('Client-ID', client), h('p', { class: 'muted', text: 'Das Client-Secret legt das Setup in der Konfigurationsdatei ab, nicht in der Datenbank.' })] : []));
   };
   draw();
+  const byMail = h('input', { type: 'checkbox', checked: (all['Auth:ResetByMail'] ? all['Auth:ResetByMail'].value : 'aus') === 'an' });
+  const resetBox = me.mode === 'Local' ? h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Passwort vergessen (eigene Benutzer)' }),
+    h('p', { class: 'muted', text: 'Immer möglich: Antrag auf der Anmeldeseite, eine administrierende Person prüft die Identität und gibt einen Einmal-Code mündlich weiter.' }),
+    h('label', { class: 'row' }, byMail, 'Zusätzlich: Link per Mail an die hinterlegte Adresse (30 Minuten gültig)'),
+    h('p', { class: 'muted', text: 'Gilt nur für Konten mit Mailadresse und nie für Administratoren und Freigeber. Braucht den Mailversand (Bereich E-Mail) und die Adresse des Tools (Bereich Allgemein). Fehlt etwas davon, geht der Antrag an die Administratoren.' })) : null;
   return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
-    try { await api('/api/settings', 'PUT', { 'Auth:Mode': mode, 'Auth:AdminGroup': group.value, 'Auth:Oidc:Authority': authority.value, 'Auth:Oidc:ClientId': client.value });
+    try { await api('/api/settings', 'PUT', Object.assign({ 'Auth:Mode': mode, 'Auth:AdminGroup': group.value, 'Auth:Oidc:Authority': authority.value, 'Auth:Oidc:ClientId': client.value },
+      me.mode === 'Local' ? { 'Auth:ResetByMail': byMail.checked ? 'an' : 'aus' } : {}));
       toast(mode === me.mode ? 'Gespeichert.' : 'Gespeichert. Die neue Anmeldeart gilt nach einem Neustart des Dienstes. Prüfen Sie vorher, dass Sie sich damit anmelden können.', mode === me.mode ? 'ok' : 'warn'); } catch (e) { fail(e); } } },
     h('h2', { text: 'Anmeldung' }), h('p', { class: 'muted', text: 'Aktiv ist jetzt: ' + M.find(m => m[0] === me.mode)[1] + '.' }),
-    h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Wie melden sich Benutzer an?' }), box), extra,
+    h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Wie melden sich Benutzer an?' }), box), extra, resetBox,
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
 }
 
@@ -3862,6 +3916,39 @@ async function certSection() {
     h('p', { class: 'muted', text: 'Das HTTPS-Zertifikat wählt das Setup aus dem Windows-Zertifikatsspeicher oder als .pfx-Datei. Zum Ersetzen das Setup erneut ausführen. Das Signaturzertifikat des Installers gehört zum Bauprozess, nicht hierher.' }));
 }
 
+/** Offene Anträge «Passwort vergessen». Der Einmal-Code erscheint nur einmal, direkt hier, und wird mündlich weitergegeben. */
+async function resetRequestsCard() {
+  const list = await api('/api/password-resets');
+  const card = h('div', { class: 'card stack' });
+  const time = iso => iso ? new Date(iso).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' }) : '';
+  const day = iso => iso ? new Date(iso).toLocaleString('de-CH', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const act = (url, msg) => async () => { try { await api(url, 'POST'); toast(msg); settingsPage(); } catch (e) { fail(e); } };
+  const showCode = (r, res) => card.replaceChildren(h('h2', { text: 'Einmal-Code für ' + r.display + ' (' + r.login + ')' }),
+    h('div', { class: 'code-big', text: res.code, 'aria-label': 'Einmal-Code ' + res.code.split('').join(' ') }),
+    note(res.pending ? 'Der Code gilt erst, wenn eine zweite administrierende Person ihn hier bestätigt hat. Ab dann ' + res.minutes + ' Minuten, einmal.'
+      : 'Gilt ' + res.minutes + ' Minuten und nur einmal. Er wird nur jetzt angezeigt.', res.pending ? 'warn' : 'info'),
+    h('p', { text: 'Bitte nur mündlich weitergeben (Telefon, persönlich), nie per Mail oder Chat. Die Person gibt ihn auf der Anmeldeseite unter «Ich habe einen Code» ein und setzt selbst ein neues Passwort.' }),
+    h('div', null, h('button', { type: 'button', class: 'btn', text: 'Fertig', onclick: () => settingsPage() })));
+  const rows = list.map(r => {
+    const mine = (r.codeBy || '').toLowerCase() === me.login.toLowerCase();
+    const status = r.state === 'offen' ? pill('Wartet auf Identitätsprüfung', 'warn')
+      : r.state === 'bestaetigen' ? pill('Code erstellt von ' + r.codeBy + ', wartet auf zweite Person', 'warn')
+      : pill(r.kind === 'mail' ? 'Link per Mail, gültig bis ' + time(r.expiresAt) : 'Code aktiv bis ' + time(r.expiresAt), 'ok');
+    const buttons = [
+      r.state === 'offen' && r.login.toLowerCase() !== me.login.toLowerCase() ? h('button', { type: 'button', class: 'btn s p', text: 'Identität geprüft, Code erstellen', onclick: async () => {
+        try { showCode(r, await api('/api/password-resets/' + r.id + '/code', 'POST')); } catch (e) { fail(e); } } }) : null,
+      r.state === 'bestaetigen' && !mine && r.login.toLowerCase() !== me.login.toLowerCase() ? h('button', { type: 'button', class: 'btn s p', text: 'Bestätigen', onclick: act('/api/password-resets/' + r.id + '/confirm', 'Bestätigt. Der Code gilt jetzt 30 Minuten.') }) : null,
+      h('button', { type: 'button', class: 'btn s', text: r.state === 'offen' ? 'Ablehnen' : 'Zurückziehen', onclick: act('/api/password-resets/' + r.id + '/reject', 'Antrag geschlossen.') })];
+    return h('tr', null, h('td', null, h('strong', { text: r.display }), h('div', { class: 'muted', text: r.login + (r.privileged ? ' · Administrator oder Freigeber' : '') })),
+      h('td', null, day(r.createdAt), h('div', { class: 'muted', text: r.origin ? 'von ' + r.origin : '' })), h('td', null, status), h('td', null, h('div', { class: 'row' }, ...buttons)));
+  });
+  card.replaceChildren(h('h2', { text: 'Passwort vergessen' + (list.length ? ' (' + list.length + ' offen)' : '') }),
+    list.length ? h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Person', 'Antrag', 'Stand', ''].map(t => h('th', { text: t })))), h('tbody', null, ...rows)))
+      : h('p', { class: 'muted', text: 'Keine offenen Anträge. Wer das Passwort vergessen hat, stellt auf der Anmeldeseite einen Antrag; er erscheint dann hier.' }),
+    h('p', { class: 'muted', text: 'Vor dem Code immer prüfen, ob es wirklich die Person ist: Rückruf auf die bekannte Nummer oder persönlich. Bei Administratoren und Freigebern gilt der Code erst nach dem OK einer zweiten administrierenden Person.' }));
+  return card;
+}
+
 async function usersSection() {
   const users = await api('/api/users');
   const roleBoxes = (selected, prefix) => h('div', { class: 'row checks' }, ...ROLES.map(r => h('label', null, h('input', { type: 'checkbox', value: r, checked: selected.includes(r), 'data-g': prefix }), r)));
@@ -3869,7 +3956,8 @@ async function usersSection() {
   const rows = users.map(u => {
     const boxes = roleBoxes(u.roles.concat(u.pendingRoles), 'u' + u.id);
     const active = h('input', { type: 'checkbox', checked: u.active });
-    return h('tr', null, h('td', null, h('strong', { text: u.display }), h('div', { class: 'muted', text: u.login })),
+    const mail = h('input', { type: 'email', value: u.email || '', placeholder: 'Mailadresse (freiwillig)', 'aria-label': 'Mailadresse von ' + u.login, style: 'margin-top:6px;min-width:180px' });
+    return h('tr', null, h('td', null, h('strong', { text: u.display }), h('div', { class: 'muted', text: u.login }), mail),
       h('td', null, boxes, u.pendingRoles.length ? h('div', { class: 'row' }, pill('Wartet auf Bestätigung: ' + u.pendingRoles.join(', '), 'warn'),
         u.pendingBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'von Ihnen beantragt' }) : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/users/' + u.id + '/confirm', 'POST'); toast('Bestätigt.'); settingsPage(); } catch (e) { fail(e); } } })) : null,
         u.pendingChange ? h('div', { class: 'row' }, pill('Wartet auf Bestätigung: ' + u.pendingChange, 'warn'),
@@ -3877,22 +3965,24 @@ async function usersSection() {
           h('button', { type: 'button', class: 'btn s', text: 'Verwerfen', onclick: async () => { try { await api('/api/users/' + u.id + '/reject', 'POST'); toast('Verworfen.'); settingsPage(); } catch (e) { fail(e); } } })) : null),
       h('td', null, h('label', { class: 'row' }, active, 'Aktiv')),
       h('td', null, h('div', { class: 'stack' }, h('button', { type: 'button', class: 'btn s', text: 'Speichern', onclick: async () => {
-        try { const r = await api('/api/users/' + u.id, 'PUT', { roles: pickRoles(boxes), active: active.checked }); const waits = r.pending.concat(r.pendingChange ? [r.pendingChange] : []);
+        try { const r = await api('/api/users/' + u.id, 'PUT', { roles: pickRoles(boxes), active: active.checked, email: mail.value }); const waits = r.pending.concat(r.pendingChange ? [r.pendingChange] : []);
           toast(waits.length ? 'Gespeichert. ' + waits.join(', ') + ' wird wirksam, wenn eine zweite administrierende Person bestätigt.' : 'Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } }),
         me.mode === 'Local' ? h('button', { type: 'button', class: 'btn s', text: 'Passwort setzen', onclick: async () => { const pw = prompt('Neues Passwort für ' + u.login + ' (mindestens 12 Zeichen)');
           if (pw) try { const r = await api('/api/users/' + u.id + '/password', 'POST', { new: pw });
             toast(r && r.pending ? 'Beantragt. Das neue Passwort gilt, wenn eine zweite administrierende Person bestätigt.' : 'Passwort gesetzt. Alle Sitzungen dieser Person sind beendet.'); settingsPage(); } catch (e) { fail(e); } } }) : null)));
   });
   const login = h('input', { required: true }), display = h('input'), pw = h('input', { type: 'password', autocomplete: 'new-password' });
+  const email = h('input', { type: 'email', autocomplete: 'off' });
   const newRoles = roleBoxes(['Leser'], 'neu');
   return h('div', { class: 'stack' },
+    me.mode === 'Local' ? await resetRequestsCard() : null,
     h('div', { class: 'card stack' }, h('h2', { text: 'Benutzer' }),
       h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Name', 'Rollen', 'Status', ''].map(t => h('th', { text: t })))), h('tbody', null, ...rows))),
       h('p', { class: 'muted', text: 'Freigeber und Administrator werden erst wirksam, wenn eine zweite administrierende Person bestätigt. Dasselbe gilt, wenn eine andere administrierende Person gesperrt wird, die Rolle verliert oder ein neues Passwort bekommt. Wer an einem Release mitgeschrieben hat, kann es nicht freigeben, auch nicht als Administrator.' })),
     h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
-      try { await api('/api/users', 'POST', { login: login.value, display: display.value, password: pw.value, roles: pickRoles(newRoles) }); toast('Benutzer angelegt.'); settingsPage(); } catch (e) { fail(e); } } },
+      try { await api('/api/users', 'POST', { login: login.value, display: display.value, password: pw.value, roles: pickRoles(newRoles), email: email.value }); toast('Benutzer angelegt.'); settingsPage(); } catch (e) { fail(e); } } },
       h('h2', { text: 'Benutzer hinzufügen' }), h('div', { class: 'grid2' }, field('Benutzername', login), field('Name', display),
-        me.mode === 'Local' ? field('Startpasswort (mindestens 12 Zeichen)', pw) : null), newRoles,
+        me.mode === 'Local' ? field('Startpasswort (mindestens 12 Zeichen)', pw) : null, field('Mailadresse (freiwillig)', email)), newRoles,
       me.mode !== 'Local' ? h('p', { class: 'muted', text: 'Bei Windows- oder SSO-Anmeldung entspricht der Benutzername dem Konto. Wer sich zum ersten Mal anmeldet, wird automatisch als Leser angelegt.' }) : null,
       h('div', null, h('button', { class: 'btn p', text: 'Anlegen' }))),
     h('div', { class: 'card' }, h('h2', { text: 'Was jede Rolle darf' }), h('div', { class: 'scroll' }, h('table', null,

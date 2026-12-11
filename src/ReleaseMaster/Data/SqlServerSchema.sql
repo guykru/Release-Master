@@ -1,4 +1,4 @@
--- Release Master: Schema für Microsoft SQL Server (entspricht SQLite-Schema 14).
+-- Release Master: Schema für Microsoft SQL Server (entspricht SQLite-Schema 15).
 -- Erzeugt aus dem SQLite-Schema mit tools/sqlserver/gen_schema.py, danach von Hand geprüft. Blöcke durch GO getrennt.
 
 CREATE TABLE [releases](
@@ -108,9 +108,32 @@ CREATE TABLE [users](
   [pending_change] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_pending_change] DEFAULT (N''),
   [pending_change_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_pending_change_by] DEFAULT (N''),
   [pending_hash] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_pending_hash] DEFAULT (N''),
+  [email] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_email] DEFAULT (N''),
   CONSTRAINT [pk_users] PRIMARY KEY ([id]),
   CONSTRAINT [uq_users_login] UNIQUE ([login])
 );
+GO
+
+CREATE TABLE [password_resets](
+  [id] BIGINT IDENTITY(1,1) NOT NULL,
+  [user_id] BIGINT NOT NULL,
+  [kind] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [state] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [created_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [origin] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_password_resets_origin] DEFAULT (N''),
+  [code_hash] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_password_resets_code_hash] DEFAULT (N''),
+  [code_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_password_resets_code_by] DEFAULT (N''),
+  [code_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_password_resets_code_at] DEFAULT (N''),
+  [confirmed_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_password_resets_confirmed_by] DEFAULT (N''),
+  [expires_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_password_resets_expires_at] DEFAULT (N''),
+  [tries] BIGINT NOT NULL CONSTRAINT [df_password_resets_tries] DEFAULT (0),
+  [closed_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_password_resets_closed_at] DEFAULT (N''),
+  [closed_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_password_resets_closed_by] DEFAULT (N''),
+  CONSTRAINT [pk_password_resets] PRIMARY KEY ([id]),
+  CONSTRAINT [fk_password_resets_user_id] FOREIGN KEY ([user_id]) REFERENCES [users]([id])
+);
+GO
+CREATE INDEX [password_resets_user] ON [password_resets]([user_id]);
 GO
 
 CREATE TABLE [assistant_keys](

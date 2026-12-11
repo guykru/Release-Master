@@ -7,7 +7,7 @@ using ReleaseMaster.Domain;
 namespace ReleaseMaster.Api;
 
 public sealed record RuleIn(string? Value);
-public sealed record UserIn(string? Login, string? Display, string[]? Roles, string? Password, bool? Active);
+public sealed record UserIn(string? Login, string? Display, string[]? Roles, string? Password, bool? Active, string? Email = null);
 
 public static class AdminApi
 {
@@ -15,7 +15,7 @@ public static class AdminApi
     public static readonly (string Key, string Default)[] Settings =
     [
         ("General:Company", ""), ("General:Language", "Deutsch (Schweiz)"), ("General:TimeZone", "Europe/Zurich"),
-        ("Auth:Mode", AuthModes.Local), ("Auth:AdminGroup", ""), ("Auth:Oidc:Authority", ""), ("Auth:Oidc:ClientId", ""),
+        ("Auth:Mode", AuthModes.Local), ("Auth:AdminGroup", ""), (PasswordResets.MailSetting, "aus"), ("Auth:Oidc:Authority", ""), ("Auth:Oidc:ClientId", ""),
         
         ("Import:Sure", "90"), ("Import:Check", "60"),
         ("Archive:Years", "10"), ("Archive:Format", "PDF/A mit eingebetteter Schrift, zusätzlich JSON und HTML"),
@@ -100,6 +100,7 @@ public static class AdminApi
                 if (v.Length > Limits.Reference) return Results.BadRequest($"Wert für {k} ist zu lang");
                 if (k == "Auth:Mode" && !AuthModes.All.Contains(v)) return Results.BadRequest("Unbekannte Anmeldeart");
                 if (k == "Assistant:Import" && v is not ("an" or "aus")) return Results.BadRequest("Assistant:Import ist an oder aus");
+                if (k == PasswordResets.MailSetting && v is not ("an" or "aus")) return Results.BadRequest(PasswordResets.MailSetting + " ist an oder aus");
                 if (k == AiHelp.SettingKey && v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(x => !AiHelp.All.Contains(x)))
                     return Results.BadRequest("Unbekannte KI-Hilfe. Erlaubt: " + string.Join(", ", AiHelp.All));
                 if (k is "Import:Sure" or "Import:Check" or "Archive:Years" or "Mail:Port" && !int.TryParse(v, out _))
@@ -277,11 +278,11 @@ public static class AdminApi
         }).RequireAuthorization(Roles.Admin);
 
         // ---------- Benutzer ----------
-        app.MapGet("/api/users", (Db db) => db.Query($"SELECT {User.Columns}, last_seen FROM users ORDER BY display", r =>
+        app.MapGet("/api/users", (Db db) => db.Query($"SELECT {User.Columns}, last_seen, email FROM users ORDER BY display", r =>
         {
             var u = User.Read(r);
             return new { u.Id, u.Login, u.Display, roles = Roles.Parse(u.Roles), pendingRoles = Roles.Parse(u.PendingRoles), u.PendingBy, u.Active,
-                hasPassword = u.PasswordHash.Length > 0, u.PendingChange, u.PendingChangeBy };
+                hasPassword = u.PasswordHash.Length > 0, u.PendingChange, u.PendingChangeBy, email = r.GetString(13) };
         })).RequireAuthorization(Roles.Admin);
 
         app.MapPost("/api/users", (UserIn input, ClaimsPrincipal me, Db db) =>
@@ -293,6 +294,8 @@ public static class AdminApi
             var display = string.IsNullOrWhiteSpace(input.Display) ? login : input.Display.Trim();
             if (display.Length > Limits.Name) return Results.BadRequest("Name ist zu lang");
             var wanted = Roles.Parse(string.Join(',', input.Roles ?? [Roles.Reader]));
+            var email = input.Email?.Trim() ?? "";
+            if (email.Length > 0 && !PasswordResets.ValidEmail(email)) return Results.BadRequest("Die Mailadresse ist ungültig.");
             var pw = input.Password ?? "";
             if (state.Mode == AuthModes.Local && pw.Length < Passwords.MinLength)
                 return Results.BadRequest($"Das Startpasswort braucht mindestens {Passwords.MinLength} Zeichen.");
@@ -302,8 +305,8 @@ public static class AdminApi
             var pending = alone ? [] : wanted.Intersect(Roles.Privileged).ToArray();
             var id = db.Write(tx =>
             {
-                var id = tx.Insert("INSERT INTO users(login, display, roles, pending_roles, pending_by, password_hash) VALUES($a,$b,$c,$d,$e,$f)",
-                    login, display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", pw.Length > 0 ? Passwords.Hash(pw) : "");
+                var id = tx.Insert("INSERT INTO users(login, display, roles, pending_roles, pending_by, password_hash, email) VALUES($a,$b,$c,$d,$e,$f,$g)",
+                    login, display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", pw.Length > 0 ? Passwords.Hash(pw) : "", email);
                 tx.Audit(me.Login(), "Benutzer angelegt", $"{login}, Rollen: {Roles.Join(direct)}" + (pending.Length > 0 ? $", wartet auf Bestätigung: {Roles.Join(pending)}" : "")
                     + (alone && wanted.Intersect(Roles.Privileged).Any() ? ", ohne zweite Bestätigung, da kein weiterer Administrator" : ""));
                 return id;
@@ -321,6 +324,9 @@ public static class AdminApi
             var active = input.Active ?? u.Active;
             var display = string.IsNullOrWhiteSpace(input.Display) ? u.Display : input.Display.Trim();
             if (display.Length > Limits.Name) return Results.BadRequest("Name ist zu lang");
+            var oldEmail = db.Query("SELECT email FROM users WHERE id=$a", r => r.GetString(0), id).Single();
+            var email = input.Email is null ? oldEmail : input.Email.Trim();
+            if (email.Length > 0 && !PasswordResets.ValidEmail(email)) return Results.BadRequest("Die Mailadresse ist ungültig.");
             // Gewährte privilegierte Rollen bleiben, neue warten auf Bestätigung.
             var alone = !OtherAdminExists(db, me.Login());
             var direct = wanted.Where(r => alone || !Roles.Privileged.Contains(r) || current.Contains(r)).ToArray();
@@ -344,6 +350,11 @@ public static class AdminApi
                 tx.Exec("UPDATE users SET display=$a, roles=$b, pending_roles=$c, pending_by=$d, active=$e WHERE id=$f",
                     display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", active ? 1 : 0, id);
                 if (!active) Users.EndSessions(tx, id);
+                if (email != oldEmail)
+                {
+                    tx.Exec("UPDATE users SET email=$a WHERE id=$b", email, id);
+                    tx.Audit(me.Login(), "Mailadresse geändert", $"{u.Login}: {(email.Length > 0 ? email : "keine")}");
+                }
                 if (change.Length > 0)
                     tx.Exec("UPDATE users SET pending_change=$a, pending_change_by=$b, pending_hash='' WHERE id=$c", change, me.Login(), id);
                 tx.Audit(me.Login(), "Benutzer geändert", $"{u.Login}: Rollen {Roles.Join(direct)}, aktiv {(active ? "ja" : "nein")}"
@@ -425,7 +436,10 @@ public static class AdminApi
                 {
                     tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), id);
                     Users.EndSessions(tx, id);
-                    tx.Audit(me.Login(), "Passwort zurückgesetzt", u.Login + ", alle Sitzungen beendet");
+                    // Ein offener Antrag «Passwort vergessen» ist damit erledigt, ein schon erstellter Code gilt nicht mehr.
+                    var closed = tx.Exec("UPDATE password_resets SET state=$a, closed_at=$b, closed_by=$c WHERE user_id=$d AND state IN ($e,$f,$g)",
+                        PasswordResets.Done, PasswordResets.Now(), me.Login(), id, PasswordResets.Open, PasswordResets.AwaitingConfirm, PasswordResets.Active);
+                    tx.Audit(me.Login(), "Passwort zurückgesetzt", u.Login + ", alle Sitzungen beendet" + (closed > 0 ? ", offener Antrag «Passwort vergessen» erledigt" : ""));
                 }
                 return 0;
             });
