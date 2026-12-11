@@ -503,6 +503,14 @@ dotnet run --project src/ReleaseMaster
 dotnet test tests/ReleaseMaster.Tests
 ```
 
+## Testdaten zum Ausprobieren
+
+`tools/beispiele/ReleaseMaster-Testdaten.zip` enthält frei erfundene Beispieldateien (alle Namen, Firmen, Nummern und
+E-Mail-Adressen sind erfunden), mit denen sich die Importe ohne echte Daten testen lassen: 7 Excel-Dateien mit
+Applikationsliste samt Kunden, Changes (zwei Stände für den Nachimport), Incidents, Problems sowie Kunden und
+Kontakten, dazu eine eigene `README.md` mit der Zuordnung, welche Datei wo importiert wird. Reihenfolge: zuerst die
+Applikationsliste, dann die Heat-Dateien. Die Kunden- und Kontaktdateien lassen sich in der App noch nicht importieren.
+
 ## Logo
 
 Das Zeichen ist ein Schild mit einer Zeitleiste: frühere Versionen und die aktuelle, freigegebene Fassung.
