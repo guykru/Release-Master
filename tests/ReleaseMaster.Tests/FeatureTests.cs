@@ -320,7 +320,7 @@ public sealed class FeatureTests(AppFactory app) : IClassFixture<AppFactory>
         // Wer beantragt hat, kann nicht selbst bestätigen.
         Assert.Equal(HttpStatusCode.Forbidden, (await admin.PostAsync($"/api/users/{uid}/confirm", null)).StatusCode);
         var zweiter = app.As("zweiter-admin", "Administrator");
-        Assert.Equal(HttpStatusCode.OK, (await zweiter.PostAsync($"/api/users/{uid}/confirm", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Flow.ConfirmUser(zweiter, uid)).StatusCode);
     }
 
     [Fact]

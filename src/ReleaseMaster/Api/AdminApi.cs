@@ -8,6 +8,8 @@ namespace ReleaseMaster.Api;
 
 public sealed record RuleIn(string? Value);
 /// <summary>Die Werte, die die bestätigende Person gesehen hat. Weicht der Antrag inzwischen ab, gilt die Bestätigung nicht.</summary>
+/// <summary>Der angezeigte Antrag (Rollen und Änderung), den die bestätigende Person gesehen hat.</summary>
+public sealed record UserConfirmIn(string[]? Roles, string? Change);
 public sealed record AuthConfirmIn(Dictionary<string, string>? Values);
 public sealed record UserIn(string? Login, string? Display, string[]? Roles, string? Password, bool? Active, string? Email = null);
 
@@ -243,21 +245,26 @@ public static class AdminApi
             return Results.Ok(new { pending, value = pending ? cur : value });
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPost("/api/settings/author-rule/confirm", (ClaimsPrincipal u, Db db) =>
+        app.MapPost("/api/settings/author-rule/confirm", (RuleIn? input, ClaimsPrincipal u, Db db) =>
         {
             var me = u.Login();
             var value = AuthorRule.Get(db, AuthorRule.PendingKey);
             var by = AuthorRule.Get(db, AuthorRule.PendingByKey) ?? "";
             if (string.IsNullOrEmpty(value)) return Http.Fail(409, "Es wartet keine Änderung auf Bestätigung.");
             if (by.Equals(me, StringComparison.OrdinalIgnoreCase)) return Http.Fail(403, "Bestätigen muss eine andere administrierende Person.");
+            // Bestätigt wird genau der angezeigte Wert.
+            if (input?.Value != value) return Http.Fail(409, Changed);
             var cur = AuthorRule.Current(db);
-            db.Write(tx =>
+            var swapped = db.Write(tx =>
             {
+                if (tx.Scalar("SELECT value FROM settings WHERE key=$a", AuthorRule.PendingKey) as string != value
+                    || tx.Scalar("SELECT value FROM settings WHERE key=$a", AuthorRule.PendingByKey) as string != by) return true;
                 SetValue(tx, AuthorRule.Key, value);
                 tx.Exec("DELETE FROM settings WHERE key IN ($a,$b)", AuthorRule.PendingKey, AuthorRule.PendingByKey);
                 tx.Audit(me, "Freigaberegel geändert", $"{cur} → {value}, beantragt von {by}, bestätigt von {me}");
-                return 0;
+                return false;
             });
+            if (swapped) return Http.Fail(409, Changed);
             return Results.Ok(new { value });
         }).RequireAuthorization(Roles.Admin);
 
@@ -447,7 +454,7 @@ public static class AdminApi
             return Results.Ok(new { pending, pendingChange = change });
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPost("/api/users/{id:long}/confirm", (long id, ClaimsPrincipal me, Db db) =>
+        app.MapPost("/api/users/{id:long}/confirm", (long id, UserConfirmIn? input, ClaimsPrincipal me, Db db) =>
         {
             var u = Users.Get(db, id);
             if (u is null) return Results.NotFound();
@@ -457,12 +464,20 @@ public static class AdminApi
             bool Same(string a) => a.Equals(me.Login(), StringComparison.OrdinalIgnoreCase);
             // Neue Rechte bestätigt nie die Person selbst. Dem Entzug der eigenen Rechte darf sie dagegen zustimmen.
             var rolesOk = u.PendingRoles.Length > 0 && !Same(u.PendingBy) && !Same(u.Login);
-            var changeOk = u.PendingChange.Length > 0 && !Same(u.PendingChangeBy);
+            // Ein neues Passwort bestätigt nie die betroffene Person: Die beantragende Person kennt es.
+            var changeOk = u.PendingChange.Length > 0 && !Same(u.PendingChangeBy) && !(u.PendingChange == PendingChanges.Password && Same(u.Login));
             if (!rolesOk && !changeOk) return Http.Fail(403, "Bestätigen muss eine zweite administrierende Person.");
+            // Bestätigt wird genau der angezeigte Antrag: Wurde er inzwischen ausgetauscht (z. B. Freigeber → Administrator), zuerst neu ansehen.
+            if (input is null || Roles.Join(Roles.Parse(string.Join(',', input.Roles ?? []))) != Roles.Join(Roles.Parse(u.PendingRoles)) || (input.Change ?? "") != u.PendingChange)
+                return Http.Fail(409, Changed);
             if (changeOk && u.PendingChange is PendingChanges.Deactivate or PendingChanges.RemoveAdmin && AdminCount(db) <= 1)
                 return Http.Fail(409, "Der letzte Administrator kann nicht entfernt oder gesperrt werden.");
-            db.Write(tx =>
+            var swapped = db.Write(tx =>
             {
+                // In derselben Transaktion nochmals: Zwischen Lesen und Schreiben darf der Antrag nicht ausgetauscht werden.
+                var now = tx.Read("SELECT pending_roles, pending_by, pending_change, pending_change_by, pending_hash FROM users WHERE id=$a",
+                    r => (r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4)), id).SingleOrDefault();
+                if (now != (u.PendingRoles, u.PendingBy, u.PendingChange, u.PendingChangeBy, u.PendingHash)) return true;
                 if (rolesOk)
                 {
                     tx.Exec("UPDATE users SET roles=$a, pending_roles='', pending_by='' WHERE id=$b", Roles.Join(Roles.Parse(u.Roles + "," + u.PendingRoles)), id);
@@ -484,8 +499,9 @@ public static class AdminApi
                     Users.EndSessions(tx, id);
                     tx.Audit(me.Login(), "Änderung bestätigt", $"{u.Login}: {u.PendingChange}, beantragt von {u.PendingChangeBy}");
                 }
-                return 0;
+                return false;
             });
+            if (swapped) return Http.Fail(409, Changed);
             return Results.Ok();
         }).RequireAuthorization(Roles.Admin);
 
@@ -513,8 +529,14 @@ public static class AdminApi
             if ((input.New ?? "").Length < Passwords.MinLength) return Results.BadRequest($"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
             // Mit dem Passwort einer anderen administrierenden Person könnte man sich als sie anmelden und sich selbst bestätigen.
             // Dasselbe gilt für Freigeber (eigenes Release freigeben) und für gesperrte Konten mit diesen Rollen.
-            // Die betroffene Person zählt nicht als zweite: Sie kann ihr eigenes neues Passwort nicht bestätigen.
-            var wait = HasPrivileged(u) && !u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) && OtherAdminExists(db, me.Login(), u.Login);
+            // Bestätigen muss eine dritte Person: Stimmte die betroffene Person selbst zu, kennte die beantragende ihr gültiges Passwort.
+            // Gibt es ausser der betroffenen keine zweite administrierende Person, gilt das Passwort auch nicht sofort (Entscheid Guy 12.12.2026):
+            // Sonst setzte bei genau zwei Admins der eine das Passwort des anderen und bestätigte sich als dieser selbst. Dann hilft «notfall-admin».
+            var privileged = HasPrivileged(u) && !u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase);
+            var wait = privileged && OtherAdminExists(db, me.Login(), u.Login);
+            if (privileged && !wait && OtherAdminExists(db, me.Login()))
+                return Http.Fail(409, "Das Passwort einer anderen administrierenden Person braucht die Bestätigung durch eine dritte, die es nicht gibt. "
+                    + $"Sie kann es selbst unter «Mein Konto» ändern, sonst bitte den Notfallbefehl «ReleaseMaster notfall-admin {u.Login}» am Server verwenden.");
             db.Write(tx =>
             {
                 if (wait)
@@ -568,6 +590,8 @@ public static class AdminApi
 
     private static bool IsOtherAdmin(User u, string me) =>
         u.Active && Roles.Parse(u.Roles).Contains(Roles.Admin) && !u.Login.Equals(me, StringComparison.OrdinalIgnoreCase);
+
+    private const string Changed = "Der Antrag hat sich geändert. Bitte die Seite neu laden und die aktuellen Werte prüfen.";
 
     private static bool HasPrivileged(User u) => Roles.Parse(u.Roles).Intersect(Roles.Privileged).Any();
 

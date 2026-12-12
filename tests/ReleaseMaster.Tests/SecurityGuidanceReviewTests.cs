@@ -46,7 +46,7 @@ public sealed class SecurityGuidanceReviewTests
         var code = await Code(admin, await RequestId(admin));
         var id = app.ScalarLong("SELECT id FROM users WHERE login='anna'");
         app.Sql("UPDATE users SET pending_roles='Administrator', pending_by='admin' WHERE login='anna'");
-        Assert.Equal(HttpStatusCode.OK, (await c.PostAsync($"/api/users/{id}/confirm", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Flow.ConfirmUser(c, id)).StatusCode);
         Assert.Equal(PasswordResets.Expired, app.Strings("SELECT state FROM password_resets").Single());
         var r = await app.CreateClient().PostAsJsonAsync("/api/auth/reset", new { login = "anna", code, @new = "ganz-neues-passwort-42" });
         Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);

@@ -108,11 +108,11 @@ public sealed class AuthorRuleTwoAdminTests(AppFactory app) : IClassFixture<AppF
         Assert.Equal("admin", s.GetProperty("pendingBy").GetString());
 
         Assert.Equal(HttpStatusCode.Forbidden, (await admin.PostAsync("/api/settings/author-rule/confirm", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await admin2.PostAsync("/api/settings/author-rule/confirm", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Flow.ConfirmAuthorRule(admin2)).StatusCode);
         s = await admin.GetFromJsonAsync<JsonElement>("/api/settings/author-rule");
         Assert.Equal("Aus", s.GetProperty("value").GetString());
         Assert.Equal("", s.GetProperty("pending").GetString());
-        Assert.Equal(HttpStatusCode.Conflict, (await admin2.PostAsync("/api/settings/author-rule/confirm", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Flow.ConfirmAuthorRule(admin2)).StatusCode);
 
         var t = await admin2.PutAsJsonAsync("/api/settings/author-rule", new { value = "Streng" });
         Assert.False((await t.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("pending").GetBoolean());

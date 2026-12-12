@@ -4133,7 +4133,7 @@ async function ruleSection() {
   const pending = r.pending ? h('div', { class: 'card row' }, pill('Wartet auf Bestätigung', 'warn'),
     h('span', { text: 'Änderung auf «' + r.pending + '», beantragt von ' + r.pendingBy + '.' }),
     r.pendingBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'Bestätigen muss eine andere administrierende Person.' })
-      : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/settings/author-rule/confirm', 'POST'); toast('Bestätigt. Die Regel gilt ab sofort.'); settingsPage(); } catch (e) { fail(e); } } })) : null;
+      : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/settings/author-rule/confirm', 'POST', { value: r.pending }); toast('Bestätigt. Die Regel gilt ab sofort.'); settingsPage(); } catch (e) { fail(e); } } })) : null;
   return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     try { const x = await api('/api/settings/author-rule', 'PUT', { value: pick });
       toast(x.pending ? 'Beantragt. Die Lockerung gilt, sobald eine zweite administrierende Person bestätigt.' : 'Gespeichert. Die Regel gilt ab sofort.', x.pending ? 'warn' : 'ok'); settingsPage(); } catch (e) { fail(e); } } },
@@ -4309,13 +4309,17 @@ async function usersSection() {
   const pickRoles = (root) => [...root.querySelectorAll('input[type=checkbox]:checked')].map(i => i.value);
   const rows = users.map(u => {
     const boxes = roleBoxes(u.roles.concat(u.pendingRoles), 'u' + u.id);
+    // Mitgeschickt wird der angezeigte Antrag: Hat er sich inzwischen geändert, lehnt der Server ab.
+    const confirmUser = async () => { try { await api('/api/users/' + u.id + '/confirm', 'POST', { roles: u.pendingRoles, change: u.pendingChange }); toast('Bestätigt.'); settingsPage(); } catch (e) { fail(e); } };
     const active = h('input', { type: 'checkbox', checked: u.active });
     const mail = h('input', { type: 'email', value: u.email || '', placeholder: 'Mailadresse (freiwillig)', 'aria-label': 'Mailadresse von ' + u.login, style: 'margin-top:6px;min-width:180px' });
     return h('tr', null, h('td', null, h('strong', { text: u.display }), h('div', { class: 'muted', text: u.login }), mail),
       h('td', null, boxes, u.pendingRoles.length ? h('div', { class: 'row' }, pill('Wartet auf Bestätigung: ' + u.pendingRoles.join(', '), 'warn'),
-        u.pendingBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'von Ihnen beantragt' }) : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/users/' + u.id + '/confirm', 'POST'); toast('Bestätigt.'); settingsPage(); } catch (e) { fail(e); } } })) : null,
+        u.pendingBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'von Ihnen beantragt' }) : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: confirmUser })) : null,
         u.pendingChange ? h('div', { class: 'row' }, pill('Wartet auf Bestätigung: ' + u.pendingChange, 'warn'),
-          u.pendingChangeBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'von Ihnen beantragt' }) : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/users/' + u.id + '/confirm', 'POST'); toast('Bestätigt.'); settingsPage(); } catch (e) { fail(e); } } }),
+          u.pendingChangeBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'von Ihnen beantragt' })
+            : u.pendingChange === 'Passwort zurücksetzen' && u.login.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'bestätigt eine andere administrierende Person' })
+            : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: confirmUser }),
           h('button', { type: 'button', class: 'btn s', text: 'Verwerfen', onclick: async () => { try { await api('/api/users/' + u.id + '/reject', 'POST'); toast('Verworfen.'); settingsPage(); } catch (e) { fail(e); } } })) : null),
       h('td', null, h('label', { class: 'row' }, active, 'Aktiv')),
       h('td', null, h('div', { class: 'stack' }, h('button', { type: 'button', class: 'btn s', text: 'Speichern', onclick: async () => {

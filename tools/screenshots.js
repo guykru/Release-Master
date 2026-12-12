@@ -49,7 +49,9 @@ const PW = 'beispiel-passwort-1234';
   const brunner = await loginAs('sbrunner');
   for (const [login, display, roles] of [['lfrei', 'L. Frei', ['Freigeber']], ['mkeller', 'M. Keller', ['Autor']], ['bank-it', 'IT-Betrieb Musterbank', ['Leser']], ['phuber', 'P. Huber', ['Autor', 'Freigeber']]])
     await mk(login, display, roles);
-  await call(brunner, 'POST', `/api/users/${ids.lfrei}/confirm`);
+  // Bestätigt wird der angezeigte Antrag (wie in der Oberfläche).
+  const shown = (await call(brunner, 'GET', '/api/users')).find(u => u.id === ids.lfrei);
+  await call(brunner, 'POST', `/api/users/${ids.lfrei}/confirm`, { roles: shown.pendingRoles, change: shown.pendingChange });
   const frei = await loginAs('lfrei');
   const keller = await loginAs('mkeller');
 

@@ -45,7 +45,9 @@ public static class EvidenceFiles
         name = sb.ToString().Trim().TrimStart('.').Trim();
         if (name.Length > MaxName)
         {
+            // Eine überlange «Endung» (Punkt weit vorne) würde sonst den Ausschnitt negativ machen.
             var ext = Path.GetExtension(name);
+            if (ext.Length > 20) ext = "";
             name = name[..(MaxName - ext.Length)] + ext;
         }
         return name;
@@ -110,6 +112,11 @@ public static class EvidenceFiles
                 if (n.Equals(mainPart, StringComparison.OrdinalIgnoreCase)) main = true;
                 if (n.EndsWith("vbaProject.bin", StringComparison.OrdinalIgnoreCase) || n.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) && n.Contains("activeX", StringComparison.OrdinalIgnoreCase))
                     return false;
+                // Eingebettete OLE-Objekte (oleObject*.bin, Pakete mit Programmen) führen beim Doppelklick Code aus.
+                // Erlaubt bleiben eingebettete Office-Dateien ohne Makros (z. B. die Tabelle hinter einem Diagramm) und Bilder.
+                if (n.Contains("/embeddings/", StringComparison.OrdinalIgnoreCase) && !SafeEmbedding.Contains(Path.GetExtension(n)))
+                    return false;
+                if (n.EndsWith(".rels", StringComparison.OrdinalIgnoreCase) && !Relations(e)) return false;
             }
             if (!main) return false;
             var types = zip.GetEntry("[Content_Types].xml");
@@ -119,6 +126,30 @@ public static class EvidenceFiles
             return !xml.Contains("macroEnabled", StringComparison.OrdinalIgnoreCase) && !xml.Contains("vbaProject", StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception e) when (e is InvalidDataException or IOException or NotSupportedException) { return false; }
+    }
+
+    private static readonly HashSet<string> SafeEmbedding = new(StringComparer.OrdinalIgnoreCase) { ".xlsx", ".docx", ".pptx", ".png", ".jpg", ".jpeg", ".gif", ".emf", ".wmf" };
+
+    /// <summary>
+    /// Externe Verweise nur als Hyperlink: Eine externe Vorlage (attachedTemplate) oder ein externes OLE-Objekt
+    /// lädt Office beim Öffnen von einem fremden Server nach (Remote-Template-Injection, «Follina»).
+    /// </summary>
+    private static bool Relations(ZipArchiveEntry e)
+    {
+        if (e.Length > 1024 * 1024) return false;
+        using var stream = e.Open();
+        using var reader = System.Xml.XmlReader.Create(stream, new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null });
+        try
+        {
+            while (reader.Read())
+            {
+                if (reader.NodeType != System.Xml.XmlNodeType.Element || reader.LocalName != "Relationship") continue;
+                if (!string.Equals(reader.GetAttribute("TargetMode"), "External", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!(reader.GetAttribute("Type") ?? "").EndsWith("/hyperlink", StringComparison.Ordinal)) return false;
+            }
+        }
+        catch (System.Xml.XmlException) { return false; }
+        return true;
     }
 
     /// <summary>Grösse lesbar: «412 KB», «3.4 MB».</summary>

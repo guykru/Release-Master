@@ -52,30 +52,32 @@ public sealed class LogicReviewTests
     }
 
     [Fact]
-    public async Task Zwei_Administratoren_Code_gilt_ohne_Bestaetigung_durch_die_vergessliche_Person()
+    public async Task Zwei_Administratoren_kein_Code_fuer_den_anderen_Admin()
     {
         using var app = new AppFactory();
         var admin = app.Admin();
         app.As("b-admin", "Administrator");
         (await app.CreateClient().PostAsJsonAsync("/api/auth/forgot", new { login = "b-admin" })).EnsureSuccessStatusCode();
         var id = (await admin.GetFromJsonAsync<JsonElement>("/api/password-resets")).EnumerateArray().Single().GetProperty("id").GetInt64();
-        var body = await (await admin.PostAsync($"/api/password-resets/{id}/code", null)).Content.ReadFromJsonAsync<JsonElement>();
-        // Niemand ausser b-admin selbst könnte bestätigen: Der Code gilt sofort (wie allein als Administrator).
-        Assert.False(body.GetProperty("pending").GetBoolean());
-        var r = await app.CreateClient().PostAsJsonAsync("/api/auth/reset", new { login = "b-admin", code = body.GetProperty("code").GetString(), @new = "ganz-neues-passwort-42" });
-        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        // Entscheid Guy 12.12.2026: Sonst löste der erstellende Admin den Code selbst ein und bestätigte sich als b-admin.
+        var r = await admin.PostAsync($"/api/password-resets/{id}/code", null);
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Contains("notfall-admin", await r.Content.ReadAsStringAsync());
     }
 
     [Fact]
-    public async Task Zwei_Administratoren_Passwort_setzen_wartet_nicht_auf_die_betroffene_Person()
+    public async Task Zwei_Administratoren_Passwort_des_anderen_nur_per_Notfallbefehl()
     {
         using var app = new AppFactory();
         var admin = app.Admin();
         app.As("b-admin", "Administrator");
         var bid = app.ScalarLong("SELECT id FROM users WHERE login='b-admin'");
-        (await admin.PostAsJsonAsync($"/api/users/{bid}/password", new { @new = "ganz-neues-passwort-42" })).EnsureSuccessStatusCode();
+        // Entscheid Guy 12.12.2026: Weder sofort noch mit Zustimmung von b-admin (der Admin kennte das Passwort).
+        var r = await admin.PostAsJsonAsync($"/api/users/{bid}/password", new { @new = "ganz-neues-passwort-42" });
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Contains("notfall-admin", await r.Content.ReadAsStringAsync());
         Assert.Equal("", app.Strings($"SELECT pending_change FROM users WHERE id={bid}").Single());
-        Assert.Equal(HttpStatusCode.OK, (await app.CreateClient().PostAsJsonAsync("/api/auth/login", new { login = "b-admin", password = "ganz-neues-passwort-42" })).StatusCode);
+        Assert.NotEqual(HttpStatusCode.OK, (await app.CreateClient().PostAsJsonAsync("/api/auth/login", new { login = "b-admin", password = "ganz-neues-passwort-42" })).StatusCode);
     }
 
     [Fact]
@@ -88,6 +90,9 @@ public sealed class LogicReviewTests
         var bid = app.ScalarLong("SELECT id FROM users WHERE login='b-admin'");
         (await admin.PostAsJsonAsync($"/api/users/{bid}/password", new { @new = "ganz-neues-passwort-42" })).EnsureSuccessStatusCode();
         Assert.NotEqual("", app.Strings($"SELECT pending_change FROM users WHERE id={bid}").Single());
+        // Die betroffene Person bestätigt ihr neues Passwort nicht selbst: Die beantragende Person kennt es.
+        Assert.Equal(HttpStatusCode.Forbidden, (await Flow.ConfirmUser(app.As("b-admin", "Administrator"), bid)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Flow.ConfirmUser(app.As("c-admin", "Administrator"), bid)).StatusCode);
     }
 
     [Fact]

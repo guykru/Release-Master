@@ -163,13 +163,18 @@ public static class AuthApi
             };
         });
 
-        app.MapPost("/api/auth/password", async (PasswordIn input, ClaimsPrincipal u, HttpContext ctx, Db db) =>
+        app.MapPost("/api/auth/password", async (PasswordIn input, ClaimsPrincipal u, HttpContext ctx, Db db, LoginThrottle throttle) =>
         {
             var user = Users.Find(db, u.Login());
             if (state.Mode != AuthModes.Local || user is null) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
             if (db.IsDemo) return Http.Fail(409, DemoMode.AccountsBlocked);
-            if (!Passwords.Verify(input.Current ?? "", user.PasswordHash)) return Http.Fail(403, "Das bisherige Passwort stimmt nicht.");
+            if ((input.Current ?? "").Length > 1000 || (input.New ?? "").Length > 1000) return Http.Fail(400, "Das Passwort ist zu lang.");
+            // Wie bei der Anmeldung gebremst: Eine offene Sitzung soll das bisherige Passwort nicht beliebig oft durchprobieren können.
+            var key = "pw:" + user.Login;
+            if (throttle.Blocked(key)) return Http.Fail(429, "Zu viele Fehlversuche. Bitte in 5 Minuten erneut versuchen.");
+            if (!Passwords.Verify(input.Current ?? "", user.PasswordHash)) { throttle.Fail(key); return Http.Fail(403, "Das bisherige Passwort stimmt nicht."); }
             if ((input.New ?? "").Length < Passwords.MinLength) return Http.Fail(400, $"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
+            throttle.Success(key);
             db.Write(tx =>
             {
                 tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), user.Id);

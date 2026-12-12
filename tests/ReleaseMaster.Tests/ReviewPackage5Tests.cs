@@ -41,7 +41,7 @@ public sealed class ReviewPackage5Tests : IDisposable
         Assert.Equal(PendingChangesText, r.GetProperty("pendingChange").GetString());
         Assert.Equal(0, _app.ScalarLong($"SELECT active FROM users WHERE id={id}"));
         Assert.Equal(HttpStatusCode.Forbidden, (await a.PostAsync($"/api/users/{id}/confirm", null)).StatusCode);
-        (await _app.As("zweite", "Administrator").PostAsync($"/api/users/{id}/confirm", null)).EnsureSuccessStatusCode();
+        (await Flow.ConfirmUser(_app.As("zweite", "Administrator"), id)).EnsureSuccessStatusCode();
         Assert.Equal(1, _app.ScalarLong($"SELECT active FROM users WHERE id={id}"));
     }
 
