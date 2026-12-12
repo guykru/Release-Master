@@ -135,6 +135,8 @@ public static class RolloutApi
                     tx.Exec("UPDATE entries SET origin=$a WHERE id=$b", origin, eid.Value);
                 }
                 tx.InsertIgnore("release_apps", ["release_id", "app_id"], ["release_id", "app_id"], rel.Id, id);
+                // Die Zielversion ist die neue Version dieser Applikation im Release (wird nach der Nachbetrachtung zurückgeschrieben).
+                tx.Exec("UPDATE release_apps SET new_version=$a WHERE release_id=$b AND app_id=$c AND new_version=''", t.Version.Trim(), rel.Id, id);
                 Rollouts.Decide(tx, id, t.Version, Rollouts.Planned, rel.Id, "", who);
                 tx.Audit(who, "Verteilung eingeplant", $"#{id} {a.Name} {t.Version}, Kunde {a.Customer}: Release #{rel.Id} {rel.Name} ({rel.Planned})");
                 return Results.Ok(new { release = rel.Name, releaseId = rel.Id });

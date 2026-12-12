@@ -359,6 +359,7 @@ public static class Autopilot
                     && tx.Scalar("SELECT 1 FROM applications WHERE id=$a", rk.AppId) is not null)
                 {
                     tx.InsertIgnore("release_apps", ["release_id", "app_id"], ["release_id", "app_id"], releaseId, rk.AppId);
+                    tx.Exec("UPDATE release_apps SET new_version=$a WHERE release_id=$b AND app_id=$c AND new_version=''", rk.Version.Trim(), releaseId, rk.AppId);
                     Rollouts.Decide(tx, rk.AppId, rk.Version, Rollouts.Planned, releaseId, "", user);
                 }
                 ids.Add((p.Key, id.Value));

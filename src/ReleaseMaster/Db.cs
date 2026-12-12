@@ -14,7 +14,7 @@ namespace ReleaseMaster;
 /// </summary>
 public sealed class Db
 {
-    public const int SchemaVersion = 17;
+    public const int SchemaVersion = 18;
     private const string LegacyAuditKey = "audit_legacy_max_id";
     /// <summary>Schemaversion bei SQL Server (dort gibt es kein PRAGMA user_version).</summary>
     internal const string SchemaVersionKey = "schema_version";
@@ -138,6 +138,7 @@ public sealed class Db
             if (version < 15) MigrateV15(tx);
             if (version < 16) MigrateV16(tx);
             if (version < 17) MigrateV17(tx);
+            if (version < 18) MigrateV18(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -557,6 +558,25 @@ public sealed class Db
             ("releases", "versions_at", "TEXT NOT NULL DEFAULT ''"), ("releases", "versions_by", "TEXT NOT NULL DEFAULT ''") })
             if (Convert.ToInt64(tx.Scalar($"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{col}'")) == 0)
                 tx.Exec($"ALTER TABLE {table} ADD COLUMN {col} {type}");
+    }
+
+    /// <summary>
+    /// Schema 18: Neue Version je verknüpfter Applikation, schon beim Hinzufügen zum Release festgehalten (mitversiegelt),
+    /// und ein Versionsverlauf je Applikation. Der Verlauf merkt sich die vorherige Herkunft, damit ein Rollback sie zurückholt.
+    /// </summary>
+    private static void MigrateV18(Tx tx)
+    {
+        if (Convert.ToInt64(tx.Scalar("SELECT COUNT(*) FROM pragma_table_info('release_apps') WHERE name='new_version'")) == 0)
+            tx.Exec("ALTER TABLE release_apps ADD COLUMN new_version TEXT NOT NULL DEFAULT ''");
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS app_versions(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, app_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+              release_id INTEGER NOT NULL DEFAULT 0, from_version TEXT NOT NULL, to_version TEXT NOT NULL, source TEXT NOT NULL,
+              changed_at TEXT NOT NULL, changed_by TEXT NOT NULL, prev_from TEXT NOT NULL DEFAULT '', prev_at TEXT NOT NULL DEFAULT '',
+              prev_release_id INTEGER NOT NULL DEFAULT 0);
+            CREATE INDEX IF NOT EXISTS app_versions_app ON app_versions(app_id);
+            CREATE INDEX IF NOT EXISTS app_versions_release ON app_versions(release_id);
+            """);
     }
 
     private DbCommand Command(DbConnection c, string sql, object[] args, DbTransaction? t = null)

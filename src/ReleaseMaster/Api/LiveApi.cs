@@ -195,6 +195,8 @@ public static class LiveApi
                 var past = PastPonr(Steps(db, id));
                 tx.Exec("UPDATE releases SET live_state=$a, live_ended_at=$b, rollback_reason=$c WHERE id=$d", RolledBack, Now, reason, id);
                 tx.Audit(u.Login(), "Rollback ausgelöst", $"Release #{id}{(past ? " nach dem Point of no Return" : "")}: {reason}");
+                // Schon übernommene Versionen gelten nach dem Rollback nicht mehr: zurück auf den Stand davor.
+                VersionTakeover.Reset(tx, id, tx.Scalar("SELECT name FROM releases WHERE id=$a", id) as string ?? "", "zurückgerollt (Go-Live)", u.Login());
                 return Results.Ok();
             });
         });

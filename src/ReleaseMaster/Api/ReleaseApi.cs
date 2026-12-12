@@ -27,6 +27,8 @@ public static class ReleaseApi
         tx.Exec("DELETE FROM app_rollouts WHERE release_id=$a AND state<>$b", id, Rollouts.Skipped);
         // «Zuletzt aktualisiert in» darf nicht auf ein gelöschtes Release verweisen; der Name bleibt als Text stehen.
         tx.Exec("UPDATE applications SET version_release_id=0 WHERE version_release_id=$a", id);
+        tx.Exec("UPDATE app_versions SET release_id=0 WHERE release_id=$a", id);
+        tx.Exec("UPDATE app_versions SET prev_release_id=0 WHERE prev_release_id=$a", id);
         tx.Exec("DELETE FROM releases WHERE id=$a", id);
         return entries;
     }
@@ -284,9 +286,9 @@ public static class ReleaseApi
             if (n is null) return Results.NotFound();
             var (rel, hash, sealId, draft) = n.Value;
             // Mitversiegelte Applikationen, sonst (ältere Fassungen) die heute verknüpften.
-            var apps = rel.Apps is { } sealedApps ? sealedApps.Select(a => new { name = a.Name, version = a.Version, owner = a.Owner, criticality = a.Criticality }).ToList()
-                : db.Query("SELECT a.name, a.version, a.owner, a.criticality FROM release_apps ra JOIN applications a ON a.id=ra.app_id WHERE ra.release_id=$a ORDER BY a.name",
-                    x => new { name = x.GetString(0), version = x.GetString(1), owner = x.GetString(2), criticality = x.GetString(3) }, id);
+            var apps = rel.Apps is { } sealedApps ? sealedApps.Select(a => new { name = a.Name, version = a.Version, owner = a.Owner, criticality = a.Criticality, newVersion = a.NewVersion ?? "" }).ToList()
+                : db.Query("SELECT a.name, a.version, a.owner, a.criticality, ra.new_version FROM release_apps ra JOIN applications a ON a.id=ra.app_id WHERE ra.release_id=$a ORDER BY a.name",
+                    x => new { name = x.GetString(0), version = x.GetString(1), owner = x.GetString(2), criticality = x.GetString(3), newVersion = x.GetString(4) }, id);
             return Results.Ok(new
             {
                 draft, sealId, hash, release = rel, apps,
@@ -332,9 +334,9 @@ public static class ReleaseApi
     internal static SealedApp[]? SealedApps(Db db, long id)
     {
         var apps = db.Query("""
-            SELECT a.name, a.version, a.owner, a.criticality FROM release_apps ra JOIN applications a ON a.id=ra.app_id
+            SELECT a.name, a.version, a.owner, a.criticality, ra.new_version FROM release_apps ra JOIN applications a ON a.id=ra.app_id
             WHERE ra.release_id=$a ORDER BY a.name COLLATE NOCASE
-            """, x => new SealedApp(x.GetString(0), x.GetString(1), x.GetString(2), x.GetString(3)), id);
+            """, x => new SealedApp(x.GetString(0), x.GetString(1), x.GetString(2), x.GetString(3), x.GetString(4).Trim() is { Length: > 0 } n ? n : null), id);
         return apps.Count > 0 ? apps.ToArray() : null;
     }
 

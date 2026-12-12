@@ -391,7 +391,7 @@ public static class PdfArchive
             {
                 Section("Applikationen", apps.Length.ToString());
                 Table(["Applikation", "Version", "Verantwortlich", "Kritikalität"], [3.2, 1.4, 2, 1.4],
-                    apps.Select(a => (new[] { a.Name, Or(a.Version), Or(a.Owner), Or(a.Criticality) }, false)), -1, 0);
+                    apps.Select(a => (new[] { a.Name, Or(a.VersionText()), Or(a.Owner), Or(a.Criticality) }, false)), -1, 0);
             }
             if (changes.Count > 0)
             {
