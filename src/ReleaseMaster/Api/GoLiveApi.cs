@@ -7,6 +7,8 @@ namespace ReleaseMaster.Api;
 
 public sealed record GoLiveIn(string? WindowFrom, string? WindowTo, int[]? Announce);
 public sealed record ReviewIn(string? Result, string? Issues, string? Lesson);
+public sealed record VersionItemIn(long AppId, string? Version);
+public sealed record VersionsIn(VersionItemIn[]? Items);
 
 /// <summary>Rund um den Go-Live: Wartungsfenster, automatische Vorankündigung und Nachbetrachtung.</summary>
 public static class GoLiveApi
@@ -130,7 +132,7 @@ public static class GoLiveApi
             });
         }).RequireAuthorization(Roles.Author);
 
-        app.MapPut("/api/releases/{id:long}/review", (long id, ReviewIn input, ClaimsPrincipal u, Db db) =>
+        app.MapPut("/api/releases/{id:long}/review", (long id, ReviewIn input, ClaimsPrincipal u, Db db, IConfiguration cfg) =>
         {
             if (!u.IsInRole(Roles.Author) && !u.IsInRole(Roles.Approver)) return Results.Forbid();
             var result = input.Result ?? "";
@@ -139,6 +141,7 @@ public static class GoLiveApi
             if (!Results3.Contains(result)) return Results.BadRequest("Ergebnis muss Erfolgreich, Mit Problemen oder Zurückgerollt sein");
             if (issues.Length > Limits.Text || lesson.Length > Limits.Text) return Results.BadRequest($"Text ist länger als {Limits.Text} Zeichen");
             if (result != Results3[0] && issues.Length == 0) return Results.BadRequest("Bitte kurz beschreiben, was nicht wie geplant lief.");
+            var auto = AdminApi.Setting(db, cfg, VersionTakeover.AutoSetting) == "an";
             return db.Write(tx =>
             {
                 var r = ReleaseApi.Get(db, id);
@@ -148,7 +151,48 @@ public static class GoLiveApi
                 tx.Exec("UPDATE releases SET review_result=$a, review_issues=$b, review_lesson=$c, review_by=$d, review_at=$e WHERE id=$f",
                     result, issues, lesson, u.Login(), DateTime.UtcNow.ToString("o"), id);
                 tx.Audit(u.Login(), "Nachbetrachtung", $"Release #{id}: {result}" + (lesson.Length > 0 ? ", Lehre festgehalten" : ""));
+                // Auf Wunsch (Einstellung) die bekannten neuen Versionen gleich in die Applikationsliste übernehmen.
+                if (auto && VersionTakeover.ResultAllows(result) && (string)tx.Scalar("SELECT versions_at FROM releases WHERE id=$a", id)! is { Length: 0 })
+                {
+                    var open = VersionTakeover.KnownOpen(tx, id);
+                    if (open.Count > 0) VersionTakeover.Apply(tx, id, r.Name, open, u.Login(), auto: true);
+                }
                 return Results.Ok();
+            });
+        });
+
+        // Versionen nach dem Release in die Applikationsliste übernehmen («Zuletzt aktualisiert in»).
+        app.MapGet("/api/releases/{id:long}/versions", (long id, Db db, IConfiguration cfg) =>
+        {
+            var r = ReleaseApi.Get(db, id);
+            if (r is null) return Results.NotFound();
+            var (result, at, by) = db.Query("SELECT review_result, versions_at, versions_by FROM releases WHERE id=$a",
+                x => (x.GetString(0), x.GetString(1), x.GetString(2)), id).Single();
+            var rows = db.Write(tx => VersionTakeover.Proposals(tx, id));
+            return Results.Ok(new
+            {
+                ready = r.Status == Statuses.Approved && VersionTakeover.ResultAllows(result), result, doneAt = at, doneBy = by,
+                auto = AdminApi.Setting(db, cfg, VersionTakeover.AutoSetting) == "an",
+                rows = rows.Select(p => new { p.AppId, p.Name, p.Customer, from = p.From, to = p.To, p.Known, p.Current }),
+            });
+        }).RequireAuthorization(AuthSetup.WorkPolicy);
+
+        app.MapPost("/api/releases/{id:long}/versions", (long id, VersionsIn input, ClaimsPrincipal u, Db db) =>
+        {
+            if (!u.IsInRole(Roles.Author) && !u.IsInRole(Roles.Approver)) return Results.Forbid();
+            var items = (input.Items ?? []).Select(i => (i.AppId, i.Version ?? "")).ToList();
+            return db.Write(tx =>
+            {
+                var r = ReleaseApi.Get(db, id);
+                if (r is null) return Results.NotFound();
+                if (r.Status != Statuses.Approved) return Http.Fail(409, "Versionen lassen sich erst nach dem Go übernehmen.");
+                var (result, at) = tx.Read("SELECT review_result, versions_at FROM releases WHERE id=$a", x => (x.GetString(0), x.GetString(1)), id).Single();
+                if (!VersionTakeover.ResultAllows(result))
+                    return Http.Fail(409, result.Length == 0 ? "Bitte zuerst die Nachbetrachtung ausfüllen." : "Das Release wurde zurückgerollt; die Versionen bleiben unverändert.");
+                if (at.Length > 0) return Http.Fail(409, "Die Versionen dieses Release wurden schon übernommen.");
+                var (changed, error) = VersionTakeover.Apply(tx, id, r.Name, items, u.Login(), auto: false);
+                if (error is not null) return tx.Abort(Results.BadRequest(error));
+                return Results.Ok(new { changed = changed.Count });
             });
         });
     }

@@ -4,7 +4,9 @@ using Microsoft.Data.Sqlite;
 namespace ReleaseMaster.Domain;
 
 /// <summary>Eine Applikation der Applikationsliste. <c>F</c> hält die festen Felder, Schlüssel ist der Spaltenname.</summary>
-public sealed record AppRecord(long Id, Dictionary<string, string> F, Dictionary<string, string> Extra, string Origin, string UpdatedAt, string UpdatedBy)
+/// <c>VersionFrom</c>, <c>VersionAt</c> und <c>VersionReleaseId</c> sagen, woher die aktuelle Version stammt (Release, Inventar, Import, von Hand) und seit wann.
+public sealed record AppRecord(long Id, Dictionary<string, string> F, Dictionary<string, string> Extra, string Origin, string UpdatedAt, string UpdatedBy,
+    string VersionFrom = "", string VersionAt = "", long VersionReleaseId = 0)
 {
     public string Name => F["name"];
     public string Customer => F["customer"];
@@ -26,7 +28,10 @@ public static class Apps
     public static readonly string[] Statuses = ["Aktiv", "Ausser Betrieb"];
     public const int MaxExtra = 50, MaxExtraValue = 1000;
 
-    private static readonly string Columns = "id, " + string.Join(", ", Fields.Select(f => f.Column)) + ", extra, origin, updated_at, updated_by";
+    private static readonly string Columns = "id, " + string.Join(", ", Fields.Select(f => f.Column)) + ", extra, origin, updated_at, updated_by, version_from, version_at, version_release_id";
+
+    /// <summary>Herkunft einer Version. Ein Release schreibt «Release «Name»», die übrigen Wege ihren festen Namen.</summary>
+    public const string FromHand = "Von Hand", FromImport = "Import", FromInventory = "Inventar";
 
     /// <summary>Wiedererkennung über Name und Kunde, ohne Gross- und Kleinschreibung.</summary>
     public static string Key(string name, string customer) => name.Trim().ToLowerInvariant() + "\u0001" + customer.Trim().ToLowerInvariant();
@@ -36,7 +41,8 @@ public static class Apps
         var f = new Dictionary<string, string>();
         for (var i = 0; i < Fields.Length; i++) f[Fields[i].Column] = r.GetString(i + 1);
         var n = Fields.Length + 1;
-        return new AppRecord(r.GetInt64(0), f, ParseExtra(r.GetString(n)), r.GetString(n + 1), r.GetString(n + 2), r.GetString(n + 3));
+        return new AppRecord(r.GetInt64(0), f, ParseExtra(r.GetString(n)), r.GetString(n + 1), r.GetString(n + 2), r.GetString(n + 3),
+            r.GetString(n + 4), r.GetString(n + 5), r.GetInt64(n + 6));
     }
 
     public static Dictionary<string, string> ParseExtra(string json)
@@ -66,23 +72,42 @@ public static class Apps
         return null;
     }
 
-    public static long Insert(Db.Tx tx, Dictionary<string, string> f, Dictionary<string, string> extra, string origin, string user)
+    public static long Insert(Db.Tx tx, Dictionary<string, string> f, Dictionary<string, string> extra, string origin, string user, string versionFrom = "")
     {
         var cols = Fields.Select(x => x.Column).ToArray();
+        var now = DateTime.UtcNow.ToString("o");
+        var hasVersion = f.GetValueOrDefault("version", "").Trim().Length > 0;
         var values = cols.Select(c => (object)f.GetValueOrDefault(c, c == "status" ? "Aktiv" : "").Trim())
-            .Concat([ExtraJson(extra), origin, DateTime.UtcNow.ToString("o"), user]).ToArray();
-        var names = string.Join(", ", cols) + ", extra, origin, updated_at, updated_by";
+            .Concat([ExtraJson(extra), origin, now, user, hasVersion ? versionFrom : "", hasVersion && versionFrom.Length > 0 ? now : ""]).ToArray();
+        var names = string.Join(", ", cols) + ", extra, origin, updated_at, updated_by, version_from, version_at";
         var ps = string.Join(", ", values.Select((_, i) => "$" + (char)('a' + i)));
         Customers.Ensure(tx, f.GetValueOrDefault("customer", ""));
         return tx.Insert($"INSERT INTO applications({names}) VALUES({ps})", values);
     }
 
-    public static void Update(Db.Tx tx, long id, Dictionary<string, string> f, Dictionary<string, string> extra, string origin, string user)
+    /// <summary>Speichert alle Felder. Ändert sich die Version, hält <paramref name="versionFrom"/> fest, woher die neue stammt
+    /// (der Bezug zu einem Release entfällt dann).</summary>
+    public static void Update(Db.Tx tx, long id, Dictionary<string, string> f, Dictionary<string, string> extra, string origin, string user, string versionFrom)
     {
+        var before = tx.Scalar("SELECT version FROM applications WHERE id=$a", id) as string ?? "";
+        var after = f.GetValueOrDefault("version", "").Trim();
+        if (!before.Trim().Equals(after, StringComparison.OrdinalIgnoreCase))
+            tx.Exec("UPDATE applications SET version_from=$a, version_at=$b, version_release_id=0 WHERE id=$c",
+                after.Length > 0 ? versionFrom : "", after.Length > 0 ? DateTime.UtcNow.ToString("o") : "", id);
         var cols = Fields.Select(x => x.Column).ToArray();
         var values = cols.Select(c => (object)f.GetValueOrDefault(c, "").Trim()).Concat([ExtraJson(extra), origin, DateTime.UtcNow.ToString("o"), user, id]).ToArray();
         var sets = string.Join(", ", cols.Concat(["extra", "origin", "updated_at", "updated_by"]).Select((c, i) => $"{c}=${(char)('a' + i)}"));
         Customers.Ensure(tx, f.GetValueOrDefault("customer", ""));
         tx.Exec($"UPDATE applications SET {sets} WHERE id=${(char)('a' + values.Length - 1)}", values);
     }
+
+    /// <summary>Übernimmt die Version aus einem Release (nach der Nachbetrachtung). Herkunft wird «Release «Name»» mit Verweis aufs Release.</summary>
+    public static void SetFromRelease(Db.Tx tx, long id, string version, long releaseId, string releaseName, string user)
+    {
+        var now = DateTime.UtcNow.ToString("o");
+        tx.Exec("UPDATE applications SET version=$a, version_from=$b, version_at=$c, version_release_id=$d, updated_at=$c, updated_by=$e WHERE id=$f",
+            version.Trim(), FromRelease(releaseName), now, releaseId, user, id);
+    }
+
+    public static string FromRelease(string releaseName) => $"Release «{releaseName.Trim()}»";
 }

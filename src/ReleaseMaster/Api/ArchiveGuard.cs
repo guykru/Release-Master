@@ -5,7 +5,7 @@ namespace ReleaseMaster.Api;
 /// <summary>
 /// Ein archiviertes Release ist abgeschlossen: kein Schreibweg ändert es mehr (Einträge, Applikationen, Empfänger,
 /// Termin, Go-Live-Ablauf, Kommentare). Zentral geprüft, damit ein neuer Endpunkt die Sperre nicht vergessen kann.
-/// Erlaubt bleiben: Release Notes verschicken und erinnern, Soll/Ist nach dem Go-Live, Bearbeitungssperre lösen,
+/// Erlaubt bleiben: Release Notes verschicken und erinnern, Soll/Ist nach dem Go-Live, Versionen in die Applikationsliste übernehmen, Bearbeitungssperre lösen,
 /// Löschen im Vier-Augen-Prinzip durch Administrierende (ArchiveDeleteApi).
 /// </summary>
 public static partial class ArchiveGuard
@@ -24,7 +24,7 @@ public static partial class ArchiveGuard
     [GeneratedRegex(@"^/api/recipients/([^/]+)/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RecipientPath();
 
-    private static readonly HashSet<string> Allowed = new(StringComparer.OrdinalIgnoreCase) { "send", "remind", "verify/read", "verify/seal", "delete-request", "delete-confirm" };
+    private static readonly HashSet<string> Allowed = new(StringComparer.OrdinalIgnoreCase) { "send", "remind", "verify/read", "verify/seal", "versions", "delete-request", "delete-confirm" };
 
     /// <summary>Kennung wie das Routing sie liest ({id:long} nimmt auch «+5», « 5», «005»), sonst -1.
     /// So kommt keine Schreibweise an der Sperre vorbei, die der Endpunkt danach doch als Kennung annimmt.</summary>

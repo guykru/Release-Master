@@ -34,6 +34,7 @@ internal static class SqlServerSchema
                 throw new InvalidOperationException($"Die Datenbank hat Schema {version}; für SQL Server gibt es keinen Schritt von dort zu {Db.SchemaVersion}.");
             if (version < 15) MigrateV15(c, t);
             if (version < 16) MigrateV16(c, t);
+            if (version < 17) MigrateV17(c, t);
             if (version < Db.SchemaVersion)
                 Exec(c, t, "UPDATE meta SET value = N'" + Db.SchemaVersion + "' WHERE [key] = N'" + Db.SchemaVersionKey + "'");
         }
@@ -55,6 +56,17 @@ internal static class SqlServerSchema
     {
         if (Scalar(c, t, "SELECT OBJECT_ID(N'dbo.entry_files', N'U')") is not (null or DBNull)) return;
         foreach (var batch in Batches().Where(b => b.Contains("[entry_files]", StringComparison.Ordinal))) Exec(c, t, batch);
+    }
+
+    /// <summary>Schema 17 (wie SQLite): Herkunft der Version je Applikation, Übernahme der Versionen je Release.</summary>
+    private static void MigrateV17(DbConnection c, DbTransaction t)
+    {
+        const string Text = "NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC";
+        foreach (var (table, col, type, def) in new[] {
+            ("applications", "version_from", Text, "N''"), ("applications", "version_at", Text, "N''"), ("applications", "version_release_id", "BIGINT", "0"),
+            ("releases", "versions_at", Text, "N''"), ("releases", "versions_by", Text, "N''") })
+            if (Scalar(c, t, $"SELECT COL_LENGTH(N'dbo.{table}', N'{col}')") is null or DBNull)
+                Exec(c, t, $"ALTER TABLE [{table}] ADD [{col}] {type} NOT NULL CONSTRAINT [df_{table}_{col}] DEFAULT ({def})");
     }
 
     /// <summary>Die Blöcke des Skripts (durch Zeilen mit GO getrennt).</summary>

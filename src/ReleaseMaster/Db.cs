@@ -14,7 +14,7 @@ namespace ReleaseMaster;
 /// </summary>
 public sealed class Db
 {
-    public const int SchemaVersion = 16;
+    public const int SchemaVersion = 17;
     private const string LegacyAuditKey = "audit_legacy_max_id";
     /// <summary>Schemaversion bei SQL Server (dort gibt es kein PRAGMA user_version).</summary>
     internal const string SchemaVersionKey = "schema_version";
@@ -137,6 +137,7 @@ public sealed class Db
             if (version < 14) MigrateV14(tx);
             if (version < 15) MigrateV15(tx);
             if (version < 16) MigrateV16(tx);
+            if (version < 17) MigrateV17(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -541,6 +542,20 @@ public sealed class Db
               sha256 TEXT NOT NULL, uploaded_by TEXT NOT NULL, uploaded_at TEXT NOT NULL, content BLOB NOT NULL);
             CREATE INDEX IF NOT EXISTS entry_files_entry ON entry_files(entry_id);
             """);
+    }
+
+    /// <summary>
+    /// Schema 17: Woher die Version einer Applikation stammt (Release, Inventar, Import, von Hand), seit wann und aus welchem
+    /// Release. Je Release, ob und von wem die Versionen nach der Nachbetrachtung in die Applikationsliste übernommen wurden.
+    /// </summary>
+    private static void MigrateV17(Tx tx)
+    {
+        foreach (var (table, col, type) in new[] {
+            ("applications", "version_from", "TEXT NOT NULL DEFAULT ''"), ("applications", "version_at", "TEXT NOT NULL DEFAULT ''"),
+            ("applications", "version_release_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("releases", "versions_at", "TEXT NOT NULL DEFAULT ''"), ("releases", "versions_by", "TEXT NOT NULL DEFAULT ''") })
+            if (Convert.ToInt64(tx.Scalar($"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{col}'")) == 0)
+                tx.Exec($"ALTER TABLE {table} ADD COLUMN {col} {type}");
     }
 
     private DbCommand Command(DbConnection c, string sql, object[] args, DbTransaction? t = null)

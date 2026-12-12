@@ -89,7 +89,7 @@ public static class Rollouts
                 if (dec.TryGetValue((a.Id, t.Version.ToLowerInvariant()), out var d))
                 {
                     if (d.State == Planned && d.ReleaseOpen) return Cell(Planned, a.Version.Length > 0 ? a.Version : "–", $"→ {t.Version} in {d.ReleaseName}" + (d.ReleasePlanned.Length > 0 ? $" ({Ch(d.ReleasePlanned)})" : ""), d);
-                    if (d.State == Planned) return Cell(Planned, a.Version.Length > 0 ? a.Version : "–", $"→ {t.Version} in {d.ReleaseName}, wartet auf Inventar", d);
+                    if (d.State == Planned) return Cell(Planned, a.Version.Length > 0 ? a.Version : "–", $"→ {t.Version} in {d.ReleaseName}, Version noch nicht übernommen (Cockpit des Release oder Inventar)", d);
                     if (d.State == Later) return Cell(Later, a.Version.Length > 0 ? a.Version : "–", $"→ {t.Version} nach {d.ReleaseName}", d);
                     if (d.State == Skipped) return Cell(Skipped, a.Version.Length > 0 ? a.Version : "–", $"{t.Version} ausgelassen" + (d.Reason.Length > 0 ? ": " + d.Reason : ""), d);
                 }

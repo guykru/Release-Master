@@ -36,6 +36,8 @@ public static class AppApi
             a.Id, recurring, holdUntil = hold.Until ?? "", holdReason = hold.Reason ?? "", name = a.F["name"], customer = a.F["customer"], version = a.F["version"], owner = a.F["owner"], criticality = a.F["criticality"],
             status = a.F["status"], vendor = a.F["vendor"], dataClass = a.F["data_class"], operatingHours = a.F["operating_hours"],
             description = a.F["description"], extra = a.Extra.Select(e => new { key = e.Key, value = e.Value }), a.Origin, a.UpdatedAt, a.UpdatedBy,
+            // Woher die aktuelle Version stammt: «Release «Mai»» (mit Verweis, solange es das Release gibt), Inventar, Import oder von Hand.
+            versionFrom = a.VersionFrom, versionAt = a.VersionAt, versionReleaseId = a.VersionReleaseId,
             releases = rel.Select(r => new { r.Id, r.Name, r.Status, r.Planned }),
             nextRelease = rel.Where(r => string.CompareOrdinal(r.Planned, today) >= 0).OrderBy(r => r.Planned).Select(r => r.Planned).FirstOrDefault() ?? "",
         };
@@ -94,7 +96,7 @@ public static class AppApi
             return db.Write(tx =>
             {
                 if (Exists(tx, f["name"], f["customer"], 0)) return Http.Fail(409, "Diese Applikation gibt es für diesen Kunden schon.");
-                var id = Apps.Insert(tx, f, extra, $"Von Hand erfasst am {DateTime.Now:dd.MM.yyyy} durch {u.Display()}", u.Login());
+                var id = Apps.Insert(tx, f, extra, $"Von Hand erfasst am {DateTime.Now:dd.MM.yyyy} durch {u.Display()}", u.Login(), Apps.FromHand);
                 tx.Audit(u.Login(), "Applikation erfasst", $"#{id} {f["name"]} ({(f["customer"].Length > 0 ? f["customer"] : "ohne Kunde")})");
                 return Results.Ok(new { id });
             });
@@ -112,7 +114,7 @@ public static class AppApi
                 var changed = Apps.Fields.Where(x => old.F[x.Column] != f[x.Column]).Select(x => $"{x.Label}: {old.F[x.Column]} → {f[x.Column]}").ToList();
                 if (Apps.ExtraJson(old.Extra) != Apps.ExtraJson(extra)) changed.Add("Weitere Angaben");
                 if (changed.Count == 0) return Results.Ok();
-                Apps.Update(tx, id, f, extra, old.Origin.StartsWith("Von Hand", StringComparison.Ordinal) ? old.Origin : old.Origin + $" · bearbeitet am {DateTime.Now:dd.MM.yyyy}", u.Login());
+                Apps.Update(tx, id, f, extra, old.Origin.StartsWith("Von Hand", StringComparison.Ordinal) ? old.Origin : old.Origin + $" · bearbeitet am {DateTime.Now:dd.MM.yyyy}", u.Login(), Apps.FromHand);
                 tx.Audit(u.Login(), "Applikation geändert", $"#{id} {f["name"]}: {string.Join("; ", changed)}");
                 return Results.Ok();
             });

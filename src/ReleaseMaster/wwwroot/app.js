@@ -1418,6 +1418,7 @@ async function cockpitPage(rid) {
     c.live.live === 'Zurückgerollt' ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'Zurückgerollt. ' }), c.live.rollbackReason) : null,
     riskCard(rid, c.pilot.warnings, c.lessons),
     r.status === 'Freigegeben' && (c.stage === 'Nachbetrachtung' || c.review.result || c.archived) ? reviewCard(rid, c) : null,
+    r.status === 'Freigegeben' && (c.review.result === 'Erfolgreich' || c.review.result === 'Mit Problemen') ? versionsCard(rid, r) : null,
     h('section', { class: 'card stack readiness', 'aria-label': 'Bis Go und Gates' },
       goListBox(rid, c.pilot.goList, r),
       h('div', { class: 'row wrap gatesline' },
@@ -1502,6 +1503,46 @@ function reviewCard(rid, c) {
     field('3 · Eine Lehre für das nächste Mal', lesson),
     h('p', { class: 'muted', text: 'Die Lehre erscheint im Cockpit jedes späteren Release, das dieselbe Applikation betrifft.' }),
     edit ? h('div', null, h('button', { class: 'btn p', text: 'Nachbetrachtung speichern' })) : null);
+}
+
+/** Nach der Nachbetrachtung: neue Versionen der Applikationen des Release in die Applikationsliste übernehmen.
+ *  Bekannte Versionen (eingeplante Zielversion) sind vorbelegt und angehakt; für andere verknüpfte Applikationen lässt sich die Version eintragen. */
+function versionsCard(rid, r) {
+  const box = h('section', { class: 'card stack', 'aria-label': 'Versionen nachführen' }, h('p', { class: 'muted', text: 'Versionen werden geladen …' }));
+  api('/api/releases/' + rid + '/versions').then(v => {
+    if (!v.ready || !v.rows.length) { box.remove(); return; }
+    const title = h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Versionen in der Applikationsliste nachführen' }));
+    if (v.doneAt) {
+      box.replaceChildren(title, h('p', { class: 'muted mt0', text: 'Erledigt ' + dt(v.doneAt) + ' von ' + v.doneBy + '. Bei jeder übernommenen Applikation steht «Zuletzt aktualisiert in ' + r.name + '».' }),
+        link('#/applikationen', 'Zur Applikationsliste'));
+      return;
+    }
+    const edit = can('Autor') || can('Freigeber');
+    const lines = v.rows.map(x => {
+      const cb = h('input', { type: 'checkbox', checked: x.known && !x.current, disabled: !edit || x.current, 'aria-label': x.name + ' übernehmen' });
+      const inp = h('input', { value: x.current ? x.from : x.to, placeholder: 'neue Version', maxlength: '200', disabled: !edit || x.current, 'aria-label': 'Neue Version von ' + x.name,
+        oninput: () => { cb.checked = inp.value.trim().length > 0 && inp.value.trim() !== (x.from || '').trim(); } });
+      const row = h('tr', null, h('td', null, cb), h('td', null, h('strong', { text: x.name }), x.customer ? h('div', { class: 'muted', text: x.customer }) : null),
+        h('td', { text: x.from || '–' }), h('td', null, inp),
+        h('td', { class: 'muted', text: x.current ? 'gilt schon' : x.known ? 'eingeplant' : 'Version eintragen' }));
+      return { x, cb, inp, row };
+    });
+    const send = async (items) => {
+      try { const res = await api('/api/releases/' + rid + '/versions', 'POST', { items });
+        toast(res.changed ? res.changed + (res.changed === 1 ? ' Version' : ' Versionen') + ' übernommen.' : 'Erledigt, keine Version geändert.'); cockpitPage(rid); } catch (e) { fail(e); } };
+    const take = () => send(lines.filter(l => l.cb.checked && !l.x.current).map(l => ({ appId: l.x.appId, version: l.inp.value.trim() })));
+    const auto = can('Administrator') ? h('label', { class: 'checkline', title: 'Gilt für alle Releases: Nach der Nachbetrachtung (erfolgreich oder mit Problemen) werden eingeplante Versionen ohne Rückfrage übernommen.' },
+      h('input', { type: 'checkbox', checked: v.auto, onchange: async e => {
+        try { await api('/api/settings', 'PUT', { 'Apps:VersionsAuto': e.target.checked ? 'an' : 'aus' }); toast(e.target.checked ? 'Künftig automatisch.' : 'Künftig mit Rückfrage.'); }
+        catch (err) { e.target.checked = !e.target.checked; fail(err); } } }), 'Künftig automatisch übernehmen, ohne Rückfrage') : null;
+    box.replaceChildren(title,
+      h('p', { class: 'muted mt0', text: 'Das Release ist eingeführt. Angehakte Versionen gelten danach in der Applikationsliste, mit «Zuletzt aktualisiert in ' + r.name + '». Steht im Audit-Trail.' }),
+      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['', 'Applikation', 'Bisher', 'Neu', ''].map(t => h('th', { text: t })))), h('tbody', null, ...lines.map(l => l.row)))),
+      edit ? h('div', { class: 'row wrap' }, h('button', { type: 'button', class: 'btn p', text: 'Übernehmen', onclick: take }),
+        h('button', { type: 'button', class: 'btn', text: 'Nichts übernehmen', title: 'Schliesst die Frage ab, ohne eine Version zu ändern.', onclick: () => { if (confirm('Keine Version übernehmen und die Frage abschliessen?')) send([]); } }),
+        h('span', { class: 'grow' }), auto) : h('p', { class: 'muted', text: 'Übernehmen dürfen Autoren oder Freigeber.' }));
+  }).catch(() => box.remove());
+  return box;
 }
 
 // ---------- Kalender ----------
@@ -2135,6 +2176,14 @@ async function addToReleaseDialog(apps) {
   d.append(...body);
 }
 
+/** «Zuletzt aktualisiert in»: woher die aktuelle Version stammt. Ein Release verlinkt, sonst Inventar, Import oder von Hand. */
+function versionSource(a, short) {
+  if (!a.versionFrom) return null;
+  const when = a.versionAt ? new Date(a.versionAt).toLocaleDateString('de-CH') : '';
+  const text = (short && a.versionReleaseId ? a.versionFrom.replace(/^Release /, '') : a.versionFrom) + (when ? ' · ' + when : '');
+  return a.versionReleaseId ? h('a', { href: '#/release/' + a.versionReleaseId, text, onclick: e => e.stopPropagation() }) : h('span', { class: 'muted', text });
+}
+
 async function appsPage(selId) {
   const all = await api('/api/apps');
   const customers = [...new Set(all.map(a => a.customer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
@@ -2172,9 +2221,10 @@ async function appsPage(selId) {
         onchange: e => { e.target.checked ? picked.add(a.id) : picked.delete(a.id); draw(); } })) : null,
       h('td', null, h('a', { href: '#/applikationen/' + a.id, text: a.name }), a.recurring ? h('div', null, pill('Immer dabei')) : null, a.status === 'Aktiv' ? null : h('div', null, pill('Ausser Betrieb'))),
       h('td', { text: a.version || '–' }), h('td', { class: 'opt', text: a.owner || '–' }), h('td', { text: a.customer || '–' }), h('td', null, critPill(a.criticality)),
+      h('td', { class: 'opt' }, versionSource(a, true) || '–'),
       h('td', { class: 'opt', text: a.nextRelease ? dateCh(a.nextRelease) : '–' }))));
     count.textContent = (view.length < list.length ? 'die ersten ' + view.length + ' von ' + list.length + ' Treffern, bitte Suche eingrenzen · ' : list.length + ' von ') + all.length + (view.length < list.length ? ' insgesamt' : ' angezeigt');
-    if (!list.length) body.append(h('tr', null, h('td', { colspan: multi ? '7' : '6', class: 'muted', text: all.length ? 'Keine Applikation passt zur Suche.' : 'Noch keine Applikationen. Importieren Sie eine Liste aus Excel oder Word oder erfassen Sie eine von Hand.' })));
+    if (!list.length) body.append(h('tr', null, h('td', { colspan: multi ? '8' : '7', class: 'muted', text: all.length ? 'Keine Applikation passt zur Suche.' : 'Noch keine Applikationen. Importieren Sie eine Liste aus Excel oder Word oder erfassen Sie eine von Hand.' })));
   };
   const search = h('input', { type: 'search', value: appsFilter.q, placeholder: 'Suchen nach Name, Verantwortliche, Kunde', 'aria-label': 'Applikation suchen', oninput: debounce(e => { appsFilter.q = e.target.value; draw(); }, 150) });
   const chips = h('div', { class: 'chips' });
@@ -2195,7 +2245,7 @@ async function appsPage(selId) {
       tile(active.filter(a => !a.owner).length, 'Ohne Verantwortliche'), tile(active.filter(a => a.nextRelease && a.nextRelease <= soon).length, 'Mit Release in den nächsten 30 Tagen')),
     h('div', { class: 'boardwrap' + (panel ? ' withpanel' : '') },
       h('section', { class: 'card stack' }, h('div', { class: 'row' }, search), chips, multi ? bulk : null,
-        h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, multi ? h('th', { class: 'pick' }, allBox) : null, ...[['Applikation'], ['Version'], ['Verantwortlich', 'opt'], ['Kunde'], ['Kritikalität'], ['Nächstes Release', 'opt']].map(([t, c]) => h('th', { class: c, text: t })))), body)),
+        h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, multi ? h('th', { class: 'pick' }, allBox) : null, ...[['Applikation'], ['Version'], ['Verantwortlich', 'opt'], ['Kunde'], ['Kritikalität'], ['Zuletzt aktualisiert in', 'opt'], ['Nächstes Release', 'opt']].map(([t, c]) => h('th', { class: c, text: t })))), body)),
         count),
       panel));
   draw();
@@ -2219,7 +2269,8 @@ function appDetail(a) {
         try { await api('/api/apps/' + a.id + '/recurring', 'PUT', { recurring: e.target.checked }); toast(e.target.checked ? 'Kommt künftig in jedes neue Release von ' + a.customer + '.' : 'Nicht mehr automatisch dabei.'); appsPage(a.id); }
         catch (err) { e.target.checked = !e.target.checked; fail(err); } } }),
       a.customer ? 'Immer dabei in neuen Releases von ' + a.customer : 'Immer dabei (zuerst Kunden eintragen)') : (a.recurring ? pill('Immer dabei') : null),
-    h('dl', { class: 'facts' }, ...facts.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])),
+    h('dl', { class: 'facts' }, ...facts.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]),
+      ...(a.versionFrom ? [h('dt', { text: 'Zuletzt aktualisiert in' }), h('dd', null, versionSource(a, false))] : [])),
     h('h3', { class: 'mt0', text: 'Releases dieser Applikation' }),
     a.releases.length ? h('div', { class: 'stack tight' }, ...a.releases.map(r => h('a', { class: 'relline', href: '#/release/' + r.id },
       h('strong', { class: 'grow', text: r.name }), h('span', { class: 'muted', text: (r.planned ? dateCh(r.planned) + ' · ' : '') + r.status }))))
@@ -4665,7 +4716,7 @@ function helpPage() {
     ['Verteilen und Kenntnisnahme', 'Unter «Verteilen» erfassen Sie Empfänger je Zielgruppe. Jede Person erhält einen eigenen Link, liest ihre Fassung ohne Anmeldung, bestätigt «gelesen und verstanden» oder stellt eine Frage. Das Cockpit zählt die Bestätigungen.'],
     ['Vorankündigen', 'Unter «Verteilen» tragen Sie das Wartungsfenster ein und schalten die Vorankündigung 7 und 1 Tag vorher ein. Die App schreibt den Text selbst und schickt bei einem neuen Termin eine Korrektur.'],
     ['Go-Live-Tag', 'Im Tab «Go-Live» planen Sie den Ablauf mit Uhrzeit, Person und Point of no Return, übernehmen ihn auf Wunsch aus einem früheren Release und haken ihn am Einführungstag ab. Ein Rollback braucht einen Grund. Empfänger sehen den Stand über ihren Link.'],
-    ['Nachbetrachtung', 'Am Tag nach der Einführung erscheint im Cockpit die Nachbetrachtung: Ergebnis, was nicht wie geplant lief, und eine Lehre. Erst danach lässt sich das Release archivieren. Die Lehre zeigt das Cockpit bei späteren Releases derselben Applikation.'],
+    ['Nachbetrachtung', 'Am Tag nach der Einführung erscheint im Cockpit die Nachbetrachtung: Ergebnis, was nicht wie geplant lief, und eine Lehre. Erst danach lässt sich das Release archivieren. Die Lehre zeigt das Cockpit bei späteren Releases derselben Applikation. Danach fragt das Cockpit, welche neuen Versionen in die Applikationsliste übernommen werden; jede Applikation zeigt dann «Zuletzt aktualisiert in» mit dem Release.'],
     ['Nachweisen', 'Im Prüfer-Modus prüfen Sie Siegel und Audit-Kette, laden das Nachweis-Paket als ZIP und sehen mit der Zeitreise jeden früheren Stand. Externe Prüfer erhalten einen befristeten Lese-Link.']];
   const faq = [['Gibt es eine einfachere Arbeitsweise ohne Prüfung?', 'Ja. Unter Einstellungen › Arbeitsweise schaltet ein Administrator den «Einfachen Modus» ein. Dann gibt es nur Entwurf und Veröffentlicht: Einträge mit Titel und Beschreibung erfassen und mit «Als PDF veröffentlichen» eine versiegelte Fassung ins Archiv legen. Gates, Vier-Augen-Freigabe, Go-Live, Verteilen und Prüfer-Modus sind ausgeblendet, aber nicht gelöscht. Zurückschalten geht jederzeit.'],
     ['Kann ein Change oder Incident ohne CAB-Freigabe ins Release?', 'Ja, als Ausnahme. Im Eintrag «Ohne CAB-Freigabe ins Release nehmen» ankreuzen und begründen, oder beim Anhängen aus Bibliothek › Heat «ohne CAB-Freigabe» wählen. Das Gate «Heat-Changes vom CAB genehmigt» zählt den Eintrag dann als erledigt und nennt ihn im Cockpit. Begründung, Person und Zeit stehen im Audit-Trail und in der versiegelten Fassung.'],
