@@ -33,7 +33,7 @@ public static class AppSuggestApi
                 var release = tx.Scalar("SELECT name FROM releases WHERE id=$a", id) as string ?? "";
                 foreach (var h in take) tx.InsertIgnore("release_apps", ["release_id", "app_id"], ["release_id", "app_id"], id, h.AppId);
                 EntryApi.Reopen(tx, id, u.Login());
-                tx.Audit(u.Login(), "Applikationen aus Heat bestätigt", $"Release #{id} {release}: " + string.Join("; ",
+                tx.Audit(u.Login(), "Applikationen aus Tickets bestätigt", $"Release #{id} {release}: " + string.Join("; ",
                     take.Select(h => $"+ {h.Name} (aus {h.Column} «{h.Matched}», {string.Join(" ", h.Tickets)})")));
                 return Results.Ok(new { linked = take.Count });
             });

@@ -67,7 +67,9 @@ Gilt für den Stand von `main`. Wo etwas noch nicht gebaut ist, steht es ausdrü
 | Domänencontroller, DNS | Windows-Anmeldung (Kerberos), Gruppen | 88, 389/636, 53 | bei Anmeldeart Windows |
 | Anmeldeanbieter (z. B. `login.microsoftonline.com`) | SSO über OpenID Connect | 443 | bei Anmeldeart SSO |
 | Mailserver (SMTP) | Links für Empfänger, Vorankündigung | meist 25 oder 587 | nur mit Mailversand |
-| Ivanti Service Manager (Heat), Cloud oder eigener Server | Changes lesen | 443 | nur mit Heat-Anbindung |
+| Ivanti Service Manager (Heat), Cloud oder eigener Server | Changes lesen | 443 | nur mit direkter Anbindung an Ivanti |
+| ServiceNow (z. B. `firma.service-now.com`) | Changes lesen (Table-API) | 443 | nur mit direkter Anbindung an ServiceNow |
+| Jira Service Management (`firma.atlassian.net` oder eigener Server) | Changes lesen (Suche) | 443 | nur mit direkter Anbindung an Jira |
 | `api.anthropic.com` | Assistent mit Claude | 443 | nur wenn gewählt |
 | Azure-OpenAI-Ressource der Firma | Assistent mit Azure | 443 | nur wenn gewählt |
 | `api.openai.com` | Assistent mit OpenAI | 443 | nur wenn gewählt |
@@ -77,10 +79,10 @@ Gilt für den Stand von `main`. Wo etwas noch nicht gebaut ist, steht es ausdrü
 
 - [ ] Alles andere ausgehend sperren (Default Deny). Der Dienst braucht kein offenes Internet.
 - [ ] **Proxy:** Für die Update-Suche gibt es unter Einstellungen › Updates ein eigenes Feld (z. B.
-      `http://proxy.bank.local:8080`). Heat und KI-Anbieter haben kein eigenes Feld und gehen über die Einstellung
-      des Systems. Nach der Einrichtung mit dem **Verbindungstest** (Heat) und einem Testtext (Assistent) prüfen.
+      `http://proxy.bank.local:8080`). Ticket-System und KI-Anbieter haben kein eigenes Feld und gehen über die Einstellung
+      des Systems. Nach der Einrichtung mit dem **Verbindungstest** (Einstellungen › Ticket-System) und einem Testtext (Assistent) prüfen.
       Wenn ein Proxy TLS aufbricht, muss das Firmen-Stammzertifikat auf dem Server vertraut sein.
-- [ ] Heat: Der Server wird nur mit `https://` angesprochen. Ein eigener Ivanti-Server braucht ein Zertifikat,
+- [ ] Ticket-System: Der Server wird nur mit `https://` angesprochen. Ein eigener Server (Ivanti, Jira Data Center) braucht ein Zertifikat,
       dem dieser Server vertraut. In Ivanti die Freigabe der Server-IP für die API prüfen.
 - [ ] Mail: Relay erlaubt Versand von der Server-IP (Release Master meldet sich am Relay nicht an). Absenderadresse
       freigeben; SPF/DKIM der Absenderdomäne beachten, sonst landen Links im Spam.
@@ -141,10 +143,10 @@ Unter Einstellungen (Administratoren). Jede Änderung steht im Audit-Trail.
       Links: Ordner nur für Dienst und Mailserver zugänglich). Test: Empfänger verteilen und Mail ankommen sehen.
       Die Vorankündigung und Erinnerungen laufen über denselben Weg.
 - [ ] **Kalender:** Wartungstage und Freeze-Fenster (Banken: Quartalsabschluss, Jahresende, Regulatorik) hinterlegen.
-- [ ] **Heat/Ivanti-Anbindung:** Assistent in Einstellungen › Heat-Anbindung (liest Changes, Incidents und Problems). Beim Ivanti-Admin ein Lese-Konto und einen
+- [ ] **Heat/Ivanti-Anbindung:** Assistent in Einstellungen › Ticket-System, Tool Ivanti (liest Changes, Incidents und Problems). Beim Ivanti-Admin ein Lese-Konto und einen
       API-Schlüssel anfordern (die Checkliste im Assistenten nennt die Rechte). Eigener Server: ab ISM 2017.3.
       Verbindungstest bestehen. CAB-Status-Namen des Kunden prüfen (Vorgabe: Approved, Scheduled, Implemented).
-      Ohne API-Zugang: Export aus Heat als CSV oder Excel importieren. Der Schlüssel wird verschlüsselt gespeichert;
+      Ohne API-Zugang: Export als CSV oder Excel importieren. ServiceNow und Jira werden gleich eingerichtet (Lese-Konto, Schlüssel oder Token, Verbindungstest); die übrigen Tools nur über den Export. Der Schlüssel wird verschlüsselt gespeichert;
       Konto in Ivanti nur lesend.
 - [ ] **Assistent (KI):** Nur geschäftliche Konten, keine privaten. Claude (Anthropic) ist empfohlen, daneben Azure OpenAI,
       OpenAI mit Firmen-Organisation oder ein eigenes Sprachmodell im Netz (Daten verlassen das Netz nicht).
@@ -175,7 +177,7 @@ Unter Einstellungen (Administratoren). Jede Änderung steht im Audit-Trail.
 - [ ] **Wiederherstellung üben:** auf einem Testserver die Datei einspielen (Vorschau prüfen, Audit-Trail wird nachgerechnet).
       Zeit messen und Ziele festhalten (RPO: höchstens ein Tag, RTO nach Ihrer Vorgabe). Mindestens einmal jährlich wiederholen.
 - [ ] **Nicht in der Sicherung:** HTTPS-Zertifikat, Servername, Port, Sitzungen, das Passwort der automatischen
-      Sicherung. Schlüssel für Heat und Assistent sind an den Server gebunden: nach einem Umzug Heat-Verbindungstest
+      Sicherung. Schlüssel für Ticket-System und Assistent sind an den Server gebunden: nach einem Umzug Verbindungstest des Ticket-Systems
       machen und Schlüssel prüfen bzw. neu eingeben. Dienst vor `restore` anhalten.
 - [ ] Überwachung: Fehlgeschlagene Sicherungen stehen in der Liste und im Ereignisprotokoll. Alarm dafür einrichten.
 - [ ] **Demo-Modus** (Einstellungen › Demo-Modus): Die Beispieldaten liegen im Ordner `demo` des Datenverzeichnisses und
@@ -231,11 +233,11 @@ Mit einem Testkunden und Testdaten durchführen und das Ergebnis mit Datum, Vers
 - [ ] Sitzung läuft nach 30 Minuten ohne Aktivität ab; Sperren beendet die Sitzung sofort.
 - [ ] Release anlegen, Einträge importieren (Word/Excel/CSV), Texte je Zielgruppe schreiben, Applikationen verknüpfen.
 - [ ] Eigene Änderung kann nicht selbst freigegeben werden (Vier-Augen-Prinzip, je nach Regel).
-- [ ] Gates: ein Release ohne Rollback-Test, ausserhalb eines Freeze-Fensters und mit offenem Heat-Change kann nicht live gehen.
+- [ ] Gates: ein Release ohne Rollback-Test, ausserhalb eines Freeze-Fensters und mit offenem (nicht genehmigtem) Change kann nicht live gehen.
 - [ ] Go erteilen, Siegel entsteht; Fassung als PDF/A und HTML herunterladen.
 - [ ] Empfänger verteilen: Mail kommt an, Link öffnet von einem Gerät ohne Anmeldung, Bestätigung «gelesen und verstanden» wird erfasst; ein Erinnerungs-Link macht den alten ungültig.
 - [ ] Vorankündigung und Go-Live-Tag (Ablauf, Rollback, Live-Status, Nachbetrachtung) einmal durchspielen.
-- [ ] Heat: Verbindungstest grün, Abgleich zeigt die Changes; (falls genutzt) Gate «Heat-Changes vom CAB genehmigt».
+- [ ] Ticket-System: Verbindungstest grün, Abgleich zeigt die Changes; (falls genutzt) Gate «Changes vom CAB genehmigt».
 - [ ] Assistent (falls genutzt): Testtext mit persönlichem Schlüssel; Nutzung steht im Audit-Trail ohne Inhalt.
 - [ ] Prüfer-Modus: Kette prüfen ist grün, Nachweis-Paket (ZIP) enthält `SHA256SUMS.txt`, Zeitreise funktioniert; Prüfer-Link
       für einen Testkunden erstellen, nur versiegelte Releases sichtbar, widerrufen.
@@ -258,7 +260,7 @@ Mit einem Testkunden und Testdaten durchführen und das Ergebnis mit Datum, Vers
 
 - Wer ersetzt die Administratoren in den Ferien? Mindestens zwei Personen mit Zugang zu Server und Passwort-Tresor.
 - Das Passwort der verschlüsselten Sicherung und die Zugangsdaten des Notfallkontos liegen nur im Tresor, nicht beim Server.
-- Zertifikat, OIDC-Secret, API-Schlüssel (Heat), Schlüssel der KI-Konten: Ablaufdaten kennen, Erneuerung planen.
+- Zertifikat, OIDC-Secret, API-Schlüssel und Tokens (Ticket-System), Schlüssel der KI-Konten: Ablaufdaten kennen, Erneuerung planen.
 - Externe Empfänger (Kunden) erreichen die Links nur, wenn Netz und Name von aussen funktionieren; sonst im Test auffällig spät.
 - Die Prüfsumme der Installer und die Herkunft: Installer nur aus der eigenen, geprüften Quelle verteilen.
 - Der Datenordner gehört zur Sicherungs- und zur Löschvorgabe der Firma (Archivdauer, Löschkonzept bei Kundenende).

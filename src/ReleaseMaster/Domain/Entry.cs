@@ -44,7 +44,7 @@ public sealed record Entry(
 /// <summary>Prüft, ob ein Eintrag alles hat, was für die Freigabe nötig ist.</summary>
 public static class Completeness
 {
-    public const string Ticket = "Heat-Ticket", Test = "Testnachweis", Owner = "Verantwortliche Person", Rollback = "Rollback";
+    public const string Ticket = "Ticket", Test = "Testnachweis", Owner = "Verantwortliche Person", Rollback = "Rollback";
 
     public static string[] Gaps(Entry e)
     {

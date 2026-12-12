@@ -106,8 +106,9 @@ const PW = 'beispiel-passwort-1234';
   await admin.goto(BASE + '/#/einstellungen'); await admin.getByRole('button', { name: 'Benutzer und Rollen' }).click(); await admin.locator('tbody tr').first().waitFor(); await shot(admin, 'benutzer');
   await admin.getByRole('button', { name: 'Anmeldung' }).click(); await admin.locator('.choice').first().waitFor(); await shot(admin, 'einstellungen');
   await admin.getByRole('button', { name: 'Freigabe', exact: true }).click(); await admin.getByText('Darf ein Mitautor freigeben?').waitFor(); await shot(admin, 'freigaberegel');
-  await admin.getByRole('button', { name: 'Heat-Anbindung' }).click(); await admin.getByLabel('Adresse Ihrer Ivanti-Cloud').fill('musterbank.ivanticloud.com');
-  await admin.getByRole('button', { name: 'Weiter' }).click(); await admin.getByText('Das muss der Ivanti-Admin tun').waitFor(); await shot(admin, 'heat');
+  await admin.getByRole('button', { name: 'Ticket-System' }).click(); await admin.getByRole('tab', { name: /Direkte Anbindung/ }).click();
+  await admin.getByLabel('Adresse von Ivanti Service Manager (Heat)').fill('musterbank.ivanticloud.com');
+  await admin.getByRole('button', { name: 'Weiter' }).click(); await admin.getByText(/Das muss der Admin von/).waitFor(); await shot(admin, 'heat');
 
   // Sicherung: automatische Sicherung in einen Ordner, ein Lauf, dann die Vorschau einer Wiederherstellung.
   const folder = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'rm-sicherung-'));

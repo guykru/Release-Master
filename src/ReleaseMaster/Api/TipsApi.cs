@@ -142,7 +142,7 @@ public static class TipsApi
             {
                 var hints = AiHelp.ParseHeat(await a.Complete(system, user, me.Id, 2000, ct), changes);
                 db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt",
-                    $"Heat-Changes zum Release #{r.Id}: {changes.Count} Changes, {apps.Count} Applikationen, {hints.Count} Vorschläge, {a.Provider}, {a.Model}"); return 0; });
+                    $"Changes zum Release #{r.Id}: {changes.Count} Changes, {apps.Count} Applikationen, {hints.Count} Vorschläge, {a.Provider}, {a.Model}"); return 0; });
                 return Results.Ok(new { hints });
             }
             catch (AssistantException x) { return Http.Fail(503, x.Message); }
@@ -166,7 +166,7 @@ public static class TipsApi
             {
                 var hints = AiHelp.ParseNames(await a.Complete(system, user, me.Id, 2000, ct), tickets);
                 db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt",
-                    $"Kurznamen für {tickets.Count} Heat-{(kind == "incidents" ? "Incidents" : kind == "problems" ? "Problems" : "Changes")}: {hints.Count} Vorschläge, {a.Provider}, {a.Model}"); return 0; });
+                    $"Kurznamen für {tickets.Count} {(kind == "incidents" ? "Incidents" : kind == "problems" ? "Problems" : "Changes")}: {hints.Count} Vorschläge, {a.Provider}, {a.Model}"); return 0; });
                 return Results.Ok(new { hints });
             }
             catch (AssistantException x) { return Http.Fail(503, x.Message); }

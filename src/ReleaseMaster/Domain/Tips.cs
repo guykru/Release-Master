@@ -25,7 +25,7 @@ public static class Tips
         ("immer", "«Immer dabei» ohne Eintrag"), ("freeze", "Einführung im Freeze"), ("incident", "Offener Incident im Release"),
         ("fehlt", "Was vor dem Go noch fehlt"), ("pruefung", "Prüfung wartet"), ("vorankuendigung", "Vorankündigung nicht eingeschaltet"),
         ("doppelt", "Doppelt erfasst"), ("lehre", "Lehre aus einem früheren Release"), ("nachbetrachtung", "Nachbetrachtung fällig"),
-        ("fachtext", "Fachtext fehlt"), ("hypercare", "Incidents nach dem Go-Live"), ("heat", "Heat-Changes ohne Release"), ("zusammenfassung", "Zusammenfassung für die Geschäftsleitung"),
+        ("fachtext", "Fachtext fehlt"), ("hypercare", "Incidents nach dem Go-Live"), ("heat", "Changes ohne Release"), ("zusammenfassung", "Zusammenfassung für die Geschäftsleitung"),
     ];
 
     public const int Max = 30;
@@ -234,11 +234,11 @@ public static class Tips
             if (free > 0)
             {
                 var withAi = ai.Contains(AiHelp.Heat);
-                list.Add(new($"heat:{upcoming.Id}:{free}", "heat", false, "Heat",
-                    $"{free} Heat-{(free == 1 ? "Change ist" : "Changes sind")} noch keinem Release zugeordnet",
+                list.Add(new($"heat:{upcoming.Id}:{free}", "heat", false, "Tickets",
+                    $"{free} {(free == 1 ? "Change ist" : "Changes sind")} noch keinem Release zugeordnet",
                     withAi ? $"Der Assistent kann vorschlagen, welche davon zu «{upcoming.Name}» passen. Gesendet werden nur Nummer, Titel und Kurzbeschreibung."
-                        : $"Vielleicht gehören welche zu «{upcoming.Name}». In der Heat-Liste lassen sie sich mit einem Klick anhängen.",
-                    withAi ? "Mit KI vorschlagen" : "Heat-Liste öffnen", "#/heat", upcoming.Id, Ai: withAi ? AiHelp.Heat : null));
+                        : $"Vielleicht gehören welche zu «{upcoming.Name}». In der Ticket-Liste lassen sie sich mit einem Klick anhängen.",
+                    withAi ? "Mit KI vorschlagen" : "Ticket-Liste öffnen", "#/heat", upcoming.Id, Ai: withAi ? AiHelp.Heat : null));
             }
         }
         return list.OrderByDescending(t => t.Important).Take(Max).ToList();

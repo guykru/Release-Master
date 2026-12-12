@@ -84,7 +84,7 @@ public static class AppSuggest
         var unclear = new List<AppUnclear>();
         if (tickets.Count == 0)
         {
-            notes.Add("Im Release steht noch kein Heat-Ticket. Changes, Incidents oder Problems zuerst anhängen.");
+            notes.Add("Im Release steht noch kein Ticket. Changes, Incidents oder Problems zuerst anhängen.");
             return new(cols, configured.Length == 0, 0, hits, unclear, notes);
         }
         if (cols.Length == 0)

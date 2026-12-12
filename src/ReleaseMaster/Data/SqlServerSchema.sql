@@ -351,6 +351,7 @@ CREATE TABLE [heat_changes](
   [short_title] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_heat_changes_short_title] DEFAULT (N''),
   [short_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_heat_changes_short_by] DEFAULT (N''),
   [short_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_heat_changes_short_at] DEFAULT (N''),
+  [tool] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_heat_changes_tool] DEFAULT (N''),
   CONSTRAINT [pk_heat_changes] PRIMARY KEY ([number])
 );
 GO
@@ -364,6 +365,7 @@ CREATE TABLE [heat_incidents](
   [short_title] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_heat_incidents_short_title] DEFAULT (N''),
   [short_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_heat_incidents_short_by] DEFAULT (N''),
   [short_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_heat_incidents_short_at] DEFAULT (N''),
+  [tool] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_heat_incidents_tool] DEFAULT (N''),
   CONSTRAINT [pk_heat_incidents] PRIMARY KEY ([number])
 );
 GO
@@ -377,6 +379,7 @@ CREATE TABLE [heat_problems](
   [short_title] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_heat_problems_short_title] DEFAULT (N''),
   [short_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_heat_problems_short_by] DEFAULT (N''),
   [short_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_heat_problems_short_at] DEFAULT (N''),
+  [tool] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_heat_problems_tool] DEFAULT (N''),
   CONSTRAINT [pk_heat_problems] PRIMARY KEY ([number])
 );
 GO

@@ -452,9 +452,9 @@ public static class PdfArchive
                 var detail = aud switch
                 {
                     "voll" when r.Simple => e.Reference.Length > 0 ? "Ticket: " + e.Reference : "",
-                    "voll" => $"Heat: {Or(e.Reference)} · Risiko: {e.Risk} · Verantwortlich: {Or(e.Owner)} · Betroffen: {Or(e.Impact)} · Test: {Or(e.TestEvidence)} · Rollback: {Or(e.Rollback)}"
+                    "voll" => $"Ticket: {Or(e.Reference)} · Risiko: {e.Risk} · Verantwortlich: {Or(e.Owner)} · Betroffen: {Or(e.Impact)} · Test: {Or(e.TestEvidence)} · Rollback: {Or(e.Rollback)}"
                         + (e.CabException is { Length: > 0 } cab ? $" · Ohne CAB-Freigabe: {cab}" : ""),
-                    "it" => $"Heat: {Or(e.Reference)} · Risiko: {e.Risk} · Betroffen: {Or(e.Impact)} · Ausfall: {Or(e.Downtime)} · Rollback: {Or(e.Rollback)}",
+                    "it" => $"Ticket: {Or(e.Reference)} · Risiko: {e.Risk} · Betroffen: {Or(e.Impact)} · Ausfall: {Or(e.Downtime)} · Rollback: {Or(e.Rollback)}",
                     "mgmt" => $"Risiko: {e.Risk}",
                     _ => "",
                 };
@@ -486,9 +486,9 @@ public static class PdfArchive
         var originals = aud == "voll" ? list.Where(e => !string.IsNullOrWhiteSpace(e.Original)).ToList() : [];
         if (originals.Count > 0)
         {
-            Section("Anhang: Originaltitel aus Heat", originals.Count.ToString());
+            Section("Anhang: Originaltitel aus dem Ticket-System", originals.Count.ToString());
             Block(PdfBlockLevelElementTag.Paragraph, "Die Release Notes zeigen Kurznamen. Massgebend für die Nachverfolgung ist der Titel im Ticketsystem.", small, Grey, 4);
-            Table(["Nummer", "Kurzname", "Original aus Heat"], [1.3, 2.6, 4.2],
+            Table(["Nummer", "Kurzname", "Originaltitel"], [1.3, 2.6, 4.2],
                 originals.Select(e => (new[] { Ref(e), e.Title, e.Original! }, false)), 0, -1);
         }
 

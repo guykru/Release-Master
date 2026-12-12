@@ -428,15 +428,15 @@ public static class GoList
         if (Open("heat") && gates.First(g => g.Id == "heat") is { } heat)
         {
             var stale = heat.Detail.Contains("älter als 24 Stunden") || heat.Detail.Contains("Noch kein erfolgreicher Abgleich");
-            list.Add(new("heat", "Heat-Changes sind nicht alle vom CAB genehmigt", PilotStore.Cut(heat.Detail, 300), true,
-                stale && u.IsInRole(Roles.Admin) ? new("Jetzt abgleichen", null, [new TipCall("POST", "/api/heat/sync", null)], "Heat abgeglichen.") : new("Heat ansehen", "#/heat")));
+            list.Add(new("heat", "Changes sind nicht alle vom CAB genehmigt", PilotStore.Cut(heat.Detail, 300), true,
+                stale && u.IsInRole(Roles.Admin) ? new("Jetzt abgleichen", null, [new TipCall("POST", "/api/heat/sync", null)], "Abgeglichen.") : new("Tickets ansehen", "#/heat")));
         }
 
         // Offener Incident, den ein Eintrag nennt (hält das Go nicht auf, sollte aber geklärt sein).
         var incidents = db.Query("SELECT number, status FROM heat_incidents", x => (x.GetString(0), x.GetString(1))).ToDictionary(x => x.Item1, x => x.Item2);
         var openInc = entries.SelectMany(e => HeatSettings.IncidentNumbers(e.Reference).Select(n => (n, e))).Where(x => incidents.TryGetValue(x.n, out var s) && Tips.IncidentOpen(s)).ToList();
         if (openInc.Count > 0)
-            list.Add(new("incident", $"Incident {openInc[0].n} ist in Heat noch offen", $"{T(openInc[0].e)} nennt ihn. Vor dem Go klären, ob er gelöst ist.", false,
+            list.Add(new("incident", $"Incident {openInc[0].n} ist im Ticket-System noch offen", $"{T(openInc[0].e)} nennt ihn. Vor dem Go klären, ob er gelöst ist.", false,
                 new("Eintrag öffnen", $"#/eintrag/{openInc[0].e.Id}")));
 
         // Vorankündigung: bald live, noch niemand informiert.

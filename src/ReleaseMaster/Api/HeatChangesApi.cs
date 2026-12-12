@@ -25,8 +25,12 @@ public static class HeatChangesApi
     private static readonly Kind IncidentKind = new("incidents", "Incident", "INC ", HeatSettings.IncidentNumbers, "Fehlerbehebung");
     private static readonly Kind ProblemKind = new("problems", "Problem", "PRB ", HeatSettings.ProblemNumbers, "Fehlerbehebung");
 
+    /// <summary>Inhalt des Feldes «Ticket» für eine Nummer: Incidents «INC n», Problems «PRB n», Changes die Nummer allein,
+    /// kurze Change-Nummern (z. B. aus Jira) als «CHG n», damit sie als Change erkannt werden.</summary>
+    private static string Ref(Kind k, string number) => k.RefPrefix.Length == 0 && number.Length < 3 ? "CHG " + number : k.RefPrefix + number;
+
     private sealed record Row(string Number, string Status, string Subject, string Source, string FetchedAt, Dictionary<string, string> Extra,
-        string ShortTitle = "", string ShortBy = "", string ShortAt = "")
+        string ShortTitle = "", string ShortBy = "", string ShortAt = "", string Tool = "")
     {
         /// <summary>Angezeigter Name: bestätigter Kurzname, sonst Vorschlag der Regel.</summary>
         public string Display => ShortTitle.Length > 0 ? ShortTitle : HeatNames.Suggest(Subject);
@@ -67,10 +71,10 @@ public static class HeatChangesApi
     }
 
     private static List<Row> Rows(Db db, Kind k) =>
-        db.Query(k == ChangeKind ? "SELECT number, status, subject, source, fetched_at, extra, short_title, short_by, short_at FROM heat_changes"
-                : $"SELECT number, status, subject, 'Export', fetched_at, extra, short_title, short_by, short_at FROM {HeatNames.Table(k.Path)}",
+        db.Query(k == ChangeKind ? "SELECT number, status, subject, source, fetched_at, extra, short_title, short_by, short_at, tool FROM heat_changes"
+                : $"SELECT number, status, subject, 'Export', fetched_at, extra, short_title, short_by, short_at, tool FROM {HeatNames.Table(k.Path)}",
             r => new Row(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), Parse(r.GetString(5)),
-                r.GetString(6), r.GetString(7), r.GetString(8)));
+                r.GetString(6), r.GetString(7), r.GetString(8), r.GetString(9)));
 
     /// <summary>Welche Einträge welche Nummer im Feld «Heat-Ticket» nennen.</summary>
     private static ILookup<string, Use> Uses(Db db, Kind k) =>
@@ -107,7 +111,7 @@ public static class HeatChangesApi
         if (cabException?.Length > Limits.CabReason) return Failed(400, $"Begründung für die Ausnahme ohne CAB ist länger als {Limits.CabReason} Zeichen");
         if (category is not null && !Limits.Categories.Contains(category)) return Failed(400, "Unbekannte Kategorie");
         var rows = Rows(db, k).Where(c => numbers.Contains(c.Number)).ToDictionary(c => c.Number);
-        if (numbers.Length == 1 && rows.Count == 0) return Failed(404, $"{k.Label} {numbers[0]} ist nicht gespeichert. Zuerst den Heat-Export importieren.");
+        if (numbers.Length == 1 && rows.Count == 0) return Failed(404, $"{k.Label} {numbers[0]} ist nicht gespeichert. Zuerst den Export aus dem Ticket-System importieren.");
             var relRow = ReleaseApi.Get(db, rid);
             var relCard = relRow is null ? null : Customers.Find(db, relRow.Customer);
             var cards = Customers.All(db); var apps = Apps.All(db);
@@ -131,10 +135,10 @@ public static class HeatChangesApi
                 { skipped.Add((n, $"{k.Label} {n} gehört zu einem anderen Kunden als das Release ({relRow.Customer}).")); continue; }
                 // Titel ist der Kurzname (bestätigt oder Vorschlag der Regel); der Betreff aus Heat bleibt beim Ticket gespeichert.
                 var entry = new EntryIn(category ?? k.DefaultCategory, Cut(c.Display.Length > 0 ? c.Display : $"{k.Label} {c.Number}", Limits.Title),
-                    Cut(Pick(c.Extra, DescriptionCols), Limits.Text), "", k.RefPrefix + c.Number, Owner: Cut(Pick(c.Extra, OwnerCols), Limits.Reference))
+                    Cut(Pick(c.Extra, DescriptionCols), Limits.Text), "", Ref(k, c.Number), Owner: Cut(Pick(c.Extra, OwnerCols), Limits.Reference))
                     { CabException = string.IsNullOrWhiteSpace(cabException) ? null : cabException,
                       SpecialTest = specialTest == true ? true : null, TestHint = specialTest == true ? testHint : null };
-                created.Add(EntryApi.Create(tx, rid, entry, user, $"Release #{rid}, aus Heat-{k.Label} {c.Number}")!.Value);
+                created.Add(EntryApi.Create(tx, rid, entry, user, $"Release #{rid}, aus {k.Label} {c.Number}")!.Value);
                 existing[n] = entry.Title!;
             }
             return new AttachResult(null, created, skipped);
@@ -182,11 +186,13 @@ public static class HeatChangesApi
                 dataAt = isChange ? state.DataAt?.ToString("o") : rows.Select(r => r.FetchedAt).Max(),
                 source = isChange ? state.Source : "Export", approvedStatuses = isChange ? state.Approved : Array.Empty<string>(),
                 columns, releases, hiddenOther, hiddenUnknown,
-                // subject ist der angezeigte Name (Kurzname oder Vorschlag der Regel), original der Betreff aus Heat.
+                // subject ist der angezeigte Name (Kurzname oder Vorschlag der Regel), original der Betreff aus dem Ticket-System.
                 changes = rows.OrderByDescending(r => long.TryParse(r.Number, out var n) ? n : 0).Select(r => new
                 {
                     r.Number, r.Status, subject = r.Display, original = r.Subject, r.ShortTitle, r.ShortBy, r.ShortAt,
                     r.Source, r.FetchedAt, approved = isChange && state.IsApproved(r.Number), extra = r.Extra,
+                    // Aus welchem Ticket-System; ältere Daten ohne Angabe stammen aus Ivanti (Heat).
+                    tool = r.Tool.Length > 0 ? r.Tool : ItsmTools.Ivanti, toolName = ItsmTools.ShortName(ItsmTools.Get(r.Tool.Length > 0 ? r.Tool : ItsmTools.Ivanti)),
                     uses = uses[r.Number].Select(x => new { x.EntryId, x.ReleaseId, release = x.Release, x.Title, x.Archived, noCab = x.NoCab, specialTest = x.SpecialTest }),
                 }),
             };
@@ -226,7 +232,7 @@ public static class HeatChangesApi
                 tx.Exec($"UPDATE {HeatNames.Table(k.Path)} SET short_title=$a, short_by=$b, short_at=$c WHERE number=$d",
                     title, title.Length > 0 ? user : "", title.Length > 0 ? DateTime.UtcNow.ToString("o") : "", number);
                 var after = title.Length > 0 ? title : HeatNames.Suggest(row.Subject);
-                tx.Audit(user, title.Length > 0 ? "Kurzname gesetzt" : "Kurzname zurückgesetzt", $"{k.Label} {number}: «{after}», Heat-Betreff «{row.Subject}»");
+                tx.Audit(user, title.Length > 0 ? "Kurzname gesetzt" : "Kurzname zurückgesetzt", $"{k.Label} {number}: «{after}», Betreff im Ticket-System «{row.Subject}»");
                 var old = new HashSet<string>([before, row.Subject.Trim(), Cut(row.Subject.Trim(), Limits.Title), HeatNames.Suggest(row.Subject)]);
                 var updated = 0; var skipped = 0;
                 var ids = Uses(db, k)[number].Where(x => !x.Archived).Select(x => x.EntryId).Distinct().ToArray();

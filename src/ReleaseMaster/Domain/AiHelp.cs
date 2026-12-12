@@ -27,8 +27,8 @@ public static class AiHelp
     public static readonly Dictionary<string, string> Labels = new()
     {
         [Text] = "Fach- und Management-Text formulieren", [Check] = "Kundentext prüfen (Fachjargon, interne Namen)",
-        [Fields] = "Kategorie und Auswirkung vorschlagen", [Heat] = "Passende Heat-Changes zu einem Release finden",
-        [Summary] = "Zusammenfassung für die Geschäftsleitung", [Names] = "Kurznamen für Heat-Tickets vorschlagen",
+        [Fields] = "Kategorie und Auswirkung vorschlagen", [Heat] = "Passende Changes zu einem Release finden",
+        [Summary] = "Zusammenfassung für die Geschäftsleitung", [Names] = "Kurznamen für Tickets vorschlagen",
         [Notes] = "Release Notes für drei Leser und fehlende Fachtexte entwerfen", [Ask] = "«Fragen Sie das Release» (Fragen mit Quellen, Aktionen als Vorschlag)",
     };
     public const string SettingKey = "Assistant:Helpers";
@@ -105,7 +105,7 @@ public static class AiHelp
         foreach (Match m in Ip.Matches(text)) Add(m.Value, "IP-Adresse", "Weglassen");
         foreach (Match m in Host.Matches(text)) if (!Email.IsMatch(m.Value) && !list.Any(x => x.Text.Contains(m.Value, StringComparison.OrdinalIgnoreCase)))
             Add(m.Value, "Sieht nach internem Server- oder Systemnamen aus", "Für Kunden verständlich umschreiben");
-        foreach (Match m in Ticket.Matches(text)) Add(m.Value, "Interne Ticketnummer", "Weglassen, die Nummer steht im Feld «Heat-Ticket»");
+        foreach (Match m in Ticket.Matches(text)) Add(m.Value, "Interne Ticketnummer", "Weglassen, die Nummer steht im Feld «Ticket»");
         if (text.Contains('ß')) Add("ß", "In der Schweiz schreibt man «ss»", "ss");
         return list.Take(20).ToList();
     }

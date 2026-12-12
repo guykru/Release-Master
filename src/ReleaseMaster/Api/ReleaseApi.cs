@@ -308,7 +308,7 @@ public static class ReleaseApi
             if (r.Simple) h.Append("<p>Im einfachen Modus ohne Prüfung veröffentlicht.</p>");
             if (!string.IsNullOrEmpty(r.AuthorException)) h.Append($"<p><strong>Ausnahme vom Vier-Augen-Prinzip:</strong> {E(r.AuthorException)}</p>");
             foreach (var e in r.Entries)
-                h.Append($"<h2>{E(e.Category)}: {E(e.Title)}</h2><p>{E(e.Description)}</p><p>Heat: {E(e.Reference)} · Risiko: {E(e.Risk)} · Verantwortlich: {E(e.Owner)} · Betroffen: {E(e.Impact)}</p>");
+                h.Append($"<h2>{E(e.Category)}: {E(e.Title)}</h2><p>{E(e.Description)}</p><p>Ticket: {E(e.Reference)} · Risiko: {E(e.Risk)} · Verantwortlich: {E(e.Owner)} · Betroffen: {E(e.Impact)}</p>");
             h.Append($"<hr><p>Prüfwert (SHA-256): {E(s.Hash)}</p></body></html>");
             return Results.File(Encoding.UTF8.GetBytes(h.ToString()), "text/html; charset=utf-8", $"ReleaseNotes-{id}.html");
         });
