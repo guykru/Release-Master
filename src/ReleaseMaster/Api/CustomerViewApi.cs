@@ -30,7 +30,7 @@ public static class CustomerViewApi
                 items.Add(new
                 {
                     type = "App", nr = "", title = a.Name + (version.Length > 0 ? " " + version : ""), original = a.Name,
-                    status = AppState(state), date = cell?.ReleasePlanned ?? "", customer = a.Customer.Trim(),
+                    status = AppState(state), date = cell?.ReleasePlanned is { Length: > 0 } planned ? planned : a.VersionAt.Length >= 10 ? a.VersionAt[..10] : "", customer = a.Customer.Trim(),
                     open = state is Rollouts.Open or Rollouts.Later, id = a.Id,
                 });
             }

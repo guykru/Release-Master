@@ -223,15 +223,15 @@ public static class AppImport
         var (plan, preview, missing) = Compute(Apps.All(tx), r);
         foreach (var p in plan)
         {
-            if (p.Row.Status == StatusNew) Apps.Insert(tx, p.F, p.Extra, p.Origin, user);
-            else if (p.Row.Status == StatusChanged) Apps.Update(tx, p.Existing!.Id, p.F, p.Extra, p.Origin, user);
+            if (p.Row.Status == StatusNew) Apps.Insert(tx, p.F, p.Extra, p.Origin, user, Apps.FromImport);
+            else if (p.Row.Status == StatusChanged) Apps.Update(tx, p.Existing!.Id, p.F, p.Extra, p.Origin, user, Apps.FromImport);
         }
         var retired = 0;
         if (r.RetireMissing)
             foreach (var a in missing)
             {
                 var f = new Dictionary<string, string>(a.F) { ["status"] = "Ausser Betrieb" };
-                Apps.Update(tx, a.Id, f, a.Extra, $"Ausser Betrieb gesetzt, fehlte in {r.File} · {DateTime.Now:dd.MM.yyyy}", user);
+                Apps.Update(tx, a.Id, f, a.Extra, $"Ausser Betrieb gesetzt, fehlte in {r.File} · {DateTime.Now:dd.MM.yyyy}", user, Apps.FromImport);
                 retired++;
             }
         if (r.SaveTemplate)

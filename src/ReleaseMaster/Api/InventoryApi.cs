@@ -89,7 +89,7 @@ public static class InventoryApi
                     if (v.Length == 0 || v.Length > 200) return tx.Abort(Results.BadRequest($"Version von {rec.Name} ist leer oder zu lang."));
                     if (v == rec.F["version"]) continue;
                     var f = new Dictionary<string, string>(rec.F) { ["version"] = v };
-                    Apps.Update(tx, rec.Id, f, rec.Extra, origin, user);
+                    Apps.Update(tx, rec.Id, f, rec.Extra, origin, user, Apps.FromInventory);
                     changed.Add($"{rec.Name}: {(rec.F["version"].Length > 0 ? rec.F["version"] : "leer")} → {v}");
                     // Neuere Version als bei allen anderen Kunden: wird Zielversion, die übrigen Kunden bekommen sie als Vorschlag.
                     if (customer.Length > 0) Rollouts.NoteVersion(tx, rec.Name, v, $"Inventar {Truncate(input.Computer)}, Kunde {customer}", user);
@@ -102,7 +102,7 @@ public static class InventoryApi
                     var f = new Dictionary<string, string> { ["name"] = n.Name!.Trim(), ["customer"] = customer, ["version"] = (n.Version ?? "").Trim(), ["status"] = "Aktiv" };
                     if (Apps.Check(f, []) is { } bad) return tx.Abort(Results.BadRequest(bad + "."));
                     if (all.Values.Any(x => x.Key == Apps.Key(f["name"], customer))) continue;
-                    Apps.Insert(tx, f, [], origin, user);
+                    Apps.Insert(tx, f, [], origin, user, Apps.FromInventory);
                     added.Add(f["name"]);
                 }
                 string kbText = "";

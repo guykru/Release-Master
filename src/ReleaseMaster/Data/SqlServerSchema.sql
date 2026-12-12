@@ -28,6 +28,8 @@ CREATE TABLE [releases](
   [delete_requested_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_releases_delete_requested_by] DEFAULT (N''),
   [delete_requested_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_releases_delete_requested_at] DEFAULT (N''),
   [delete_reason] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_releases_delete_reason] DEFAULT (N''),
+  [versions_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_releases_versions_at] DEFAULT (N''),
+  [versions_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_releases_versions_by] DEFAULT (N''),
   CONSTRAINT [pk_releases] PRIMARY KEY ([id])
 );
 GO
@@ -65,6 +67,9 @@ CREATE TABLE [applications](
   [recurring] BIGINT NOT NULL CONSTRAINT [df_applications_recurring] DEFAULT (0),
   [hold_until] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_applications_hold_until] DEFAULT (N''),
   [hold_reason] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_applications_hold_reason] DEFAULT (N''),
+  [version_from] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_applications_version_from] DEFAULT (N''),
+  [version_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_applications_version_at] DEFAULT (N''),
+  [version_release_id] BIGINT NOT NULL CONSTRAINT [df_applications_version_release_id] DEFAULT (0),
   CONSTRAINT [pk_applications] PRIMARY KEY ([id]),
   CONSTRAINT [uq_applications_name_customer] UNIQUE ([name], [customer])
 );

@@ -245,6 +245,7 @@ public static class AppExport
             var rowH = cells.Max(c => c.Count) * lh + 2 * Pad;
             var details = new List<(string Label, string Text)>();
             if (a.F["description"].Length > 0) details.Add(("Beschreibung: ", a.F["description"]));
+            if (a.VersionFrom.Length > 0) details.Add(("Version aus: ", a.VersionFrom + (DateTime.TryParse(a.VersionAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var at) ? ", " + at.ToLocalTime().ToString("dd.MM.yyyy") : "")));
             details.AddRange(a.Extra.Select(e => (e.Key + ": ", e.Value)));
             var dh = small.Size * 1.3;
             // Zeile und wenigstens die erste Detailzeile bleiben zusammen.
