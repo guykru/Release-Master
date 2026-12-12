@@ -3876,7 +3876,7 @@ async function authSection() {
     h('ul', { class: 'mt0' }, ...Object.entries(ap.values).map(([k, v]) => h('li', { text: (NAMES[k] || k) + ': ' + (v || '(leer)') }))),
     h('div', { class: 'row' },
       ap.by.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'Bestätigen muss eine andere administrierende Person.' })
-        : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { const r = await api('/api/settings/auth-pending/confirm', 'POST');
+        : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { const r = await api('/api/settings/auth-pending/confirm', 'POST', { values: ap.values });
           toast(r.restartNeeded ? 'Bestätigt. Die neue Anmeldeart gilt nach einem Neustart des Dienstes.' : 'Bestätigt. Gilt nach einem Neustart des Dienstes.', 'warn'); settingsPage(); } catch (e) { fail(e); } } }),
       h('button', { type: 'button', class: 'btn s', text: 'Verwerfen', onclick: async () => { try { await api('/api/settings/auth-pending', 'DELETE'); toast('Verworfen.'); settingsPage(); } catch (e) { fail(e); } } }))) : null;
   const byMail = h('input', { type: 'checkbox', checked: (all['Auth:ResetByMail'] ? all['Auth:ResetByMail'].value : 'aus') === 'an' });

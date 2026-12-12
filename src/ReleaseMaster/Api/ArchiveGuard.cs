@@ -17,14 +17,19 @@ public static partial class ArchiveGuard
     /// was beantragt wurde. Erlaubt sind nur Bestätigen, Ablehnen und Zurückziehen.</summary>
     private static readonly HashSet<string> AllowedWhilePending = new(StringComparer.OrdinalIgnoreCase) { "delete-request", "delete-confirm" };
 
-    [GeneratedRegex(@"^/api/releases/(\d{1,18})/(.+?)/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^/api/releases/([^/]+)/(.+?)/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ReleasePath();
-    [GeneratedRegex(@"^/api/entries/(\d{1,18})(/.*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^/api/entries/([^/]+)(/.*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EntryPath();
-    [GeneratedRegex(@"^/api/recipients/(\d{1,18})/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^/api/recipients/([^/]+)/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RecipientPath();
 
     private static readonly HashSet<string> Allowed = new(StringComparer.OrdinalIgnoreCase) { "send", "remind", "verify/read", "verify/seal", "delete-request", "delete-confirm" };
+
+    /// <summary>Kennung wie das Routing sie liest ({id:long} nimmt auch «+5», « 5», «005»), sonst -1.
+    /// So kommt keine Schreibweise an der Sperre vorbei, die der Endpunkt danach doch als Kennung annimmt.</summary>
+    private static long Id(string segment) =>
+        long.TryParse(segment, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : -1;
 
     /// <summary>Wahr, wenn die schreibende Anfrage ein archiviertes Release ändern würde (oder eines mit offenem Löschantrag).</summary>
     public static bool Blocks(Db db, string method, string path) => Reason(db, method, path) is not null;
@@ -38,19 +43,20 @@ public static partial class ArchiveGuard
         {
             archivedOk = Allowed.Contains(r.Groups[2].Value);
             pendingOk = AllowedWhilePending.Contains(r.Groups[2].Value);
-            (sql, id) = ("SELECT archived_at, delete_requested_by FROM releases WHERE id=$a", long.Parse(r.Groups[1].Value));
+            (sql, id) = ("SELECT archived_at, delete_requested_by FROM releases WHERE id=$a", Id(r.Groups[1].Value));
         }
         else if (EntryPath().Match(path) is { Success: true } e)
         {
             archivedOk = pendingOk = e.Groups[2].Value.TrimEnd('/').Equals("/unlock", StringComparison.OrdinalIgnoreCase);
-            (sql, id) = ("SELECT r.archived_at, r.delete_requested_by FROM entries e JOIN releases r ON r.id=e.release_id WHERE e.id=$a", long.Parse(e.Groups[1].Value));
+            (sql, id) = ("SELECT r.archived_at, r.delete_requested_by FROM entries e JOIN releases r ON r.id=e.release_id WHERE e.id=$a", Id(e.Groups[1].Value));
         }
         else if (RecipientPath().Match(path) is { Success: true } p)
         {
             archivedOk = pendingOk = false;
-            (sql, id) = ("SELECT r.archived_at, r.delete_requested_by FROM recipients x JOIN releases r ON r.id=x.release_id WHERE x.id=$a", long.Parse(p.Groups[1].Value));
+            (sql, id) = ("SELECT r.archived_at, r.delete_requested_by FROM recipients x JOIN releases r ON r.id=x.release_id WHERE x.id=$a", Id(p.Groups[1].Value));
         }
         else return null;
+        if (id < 0) return null;
         if (archivedOk && pendingOk) return null;
         if (db.Query(sql, x => (Archived: x.GetString(0), Pending: x.GetString(1)), id) is not [var state, ..]) return null;
         if (state.Pending.Length > 0 && !pendingOk) return DeletePending;

@@ -25,7 +25,7 @@ public static class InventoryApi
             try
             {
                 var inv = InventoryReader.Parse(ms.ToArray());
-                var found = db.Query("SELECT id, name, customer, status FROM releases WHERE name=$a COLLATE NOCASE ORDER BY id DESC LIMIT 1",
+                var found = db.Query("SELECT id, name, customer, status FROM releases WHERE name=$a COLLATE NOCASE AND archived_at='' AND delete_requested_by='' ORDER BY id DESC LIMIT 1",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), customer = r.GetString(2), status = r.GetString(3) }, inv.Release);
                 var release = found.Count > 0 ? found[0] : null;
                 var cust = !string.IsNullOrWhiteSpace(customer) ? customer.Trim() : release?.customer ?? "";
@@ -108,6 +108,10 @@ public static class InventoryApi
                 string kbText = "";
                 if (kbs.Count > 0 && input.ReleaseId is { } rid)
                 {
+                    // Archivierte Releases und solche mit beantragter Löschung bleiben unverändert (wie ArchiveGuard für die übrigen Schreibwege).
+                    var rel = tx.Read("SELECT archived_at, delete_requested_by FROM releases WHERE id=$a", r => (Archived: r.GetString(0), Pending: r.GetString(1)), rid);
+                    if (rel is [var st, ..] && st.Pending.Length > 0) return tx.Abort(Http.Fail(409, ArchiveGuard.DeletePending));
+                    if (rel is [var st2, ..] && st2.Archived.Length > 0) return tx.Abort(Http.Fail(409, ArchiveGuard.Message));
                     var existing = string.Join("\n", tx.Read("SELECT description FROM entries WHERE release_id=$a", r => r.GetString(0), rid));
                     var fresh = kbs.Where(k => !existing.Contains(k.Id!, StringComparison.OrdinalIgnoreCase)).ToList();
                     if (fresh.Count > 0)

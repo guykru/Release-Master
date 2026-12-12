@@ -85,8 +85,10 @@ public static class TableReader
         var sheets = new List<(string Name, string Path)>();
         if (zip.GetEntry("xl/workbook.xml") is not null && zip.GetEntry("xl/_rels/workbook.xml.rels") is not null)
         {
-            var rels = Load("xl/_rels/workbook.xml.rels").Descendants(P + "Relationship")
-                .ToDictionary(r => (string)r.Attribute("Id")!, r => (string)r.Attribute("Target")!);
+            // Fehlerhafte Verweise (doppelte oder fehlende Id/Target) überspringen statt mit Fehler 500 abzubrechen.
+            var rels = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var r in Load("xl/_rels/workbook.xml.rels").Descendants(P + "Relationship"))
+                if ((string?)r.Attribute("Id") is { Length: > 0 } rid && (string?)r.Attribute("Target") is { Length: > 0 } tg) rels.TryAdd(rid, tg);
             foreach (var sh in Load("xl/workbook.xml").Descendants(S + "sheet"))
                 if (rels.TryGetValue((string?)sh.Attribute(R + "id") ?? "", out var target))
                     sheets.Add(((string?)sh.Attribute("name") ?? "", target.StartsWith('/') ? target.TrimStart('/') : "xl/" + target));

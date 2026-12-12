@@ -10,15 +10,21 @@ public static class SharePaths
 {
     public const string Key = "Network:AllowedShares";
 
-    public static bool IsShare(string path) => path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal);
+    /// <summary>Wahr für \\server\freigabe, //server/freigabe, gemischte Trenner (/\) und NT-Pfade wie \??\UNC\…,
+    /// die Windows ebenfalls als Netzwerkpfad öffnet.</summary>
+    public static bool IsShare(string path)
+    {
+        var p = path.Replace('/', '\\');
+        return p.StartsWith(@"\\", StringComparison.Ordinal) || p.StartsWith(@"\??\", StringComparison.Ordinal);
+    }
 
     /// <summary>\\server\freigabe einer Adresse, klein geschrieben; leer, wenn keine gewöhnliche Freigabe.</summary>
     public static string Root(string path)
     {
         if (!IsShare(path)) return "";
         var parts = path.Replace('/', '\\').TrimStart('\\').Split('\\', StringSplitOptions.RemoveEmptyEntries);
-        // \\?\… und \\.\… sind Gerätepfade, keine Freigaben.
-        if (parts.Length < 2 || parts[0] is "?" or "." ) return "";
+        // \\?\…, \\.\… und \??\… sind Gerätepfade, keine gewöhnlichen Freigaben.
+        if (parts.Length < 2 || parts[0] is "?" or "." or "??") return "";
         return $@"\\{parts[0]}\{parts[1]}".ToLowerInvariant();
     }
 

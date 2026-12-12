@@ -92,7 +92,8 @@ public static class PasswordResetApi
             if (login.Length is 0 or > Limits.Name || code.Length is 0 or > 200) return Http.Fail(400, WrongCode);
             if ((input.New ?? "").Length < Passwords.MinLength) return Http.Fail(400, $"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
             if (input.New!.Length > 1000) return Http.Fail(400, "Das Passwort ist zu lang.");
-            var sender = "ip:" + ctx.Connection.RemoteIpAddress;
+            // Eigener Zähler je Adresse: Einlösungen (auch erfolgreiche) sollen die Anmeldung aus demselben Büro nicht sperren.
+            var sender = "reset-ip:" + ctx.Connection.RemoteIpAddress;
             var name = "reset:" + login;
             if (throttle.Blocked(name) || throttle.Blocked(sender, LoginThrottle.SenderLimit))
                 return Http.Fail(429, "Zu viele Fehlversuche. Bitte in 5 Minuten erneut versuchen.");
@@ -198,8 +199,10 @@ public static class PasswordResetApi
                 if (u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase)) return "Ihr eigenes Passwort ändern Sie unter «Mein Konto». Den Code für Sie erstellt eine andere administrierende Person.";
                 if (!u.Active) return "Das Konto ist gesperrt.";
                 // Wie beim Passwort setzen: Wer Administrator oder Freigeber ist, bekommt einen gültigen Code nur mit einer zweiten Person.
+                // Die Person, die das Passwort vergessen hat, zählt nicht: Sie kann nicht bestätigen (wie beim Einlösen).
                 wait = Privileged(u) && tx.Read("SELECT login, roles FROM users WHERE active=1", x => (x.GetString(0), x.GetString(1)))
-                    .Any(x => !x.Item1.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) && Roles.Parse(x.Item2).Contains(Roles.Admin));
+                    .Any(x => !x.Item1.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) && !x.Item1.Equals(u.Login, StringComparison.OrdinalIgnoreCase)
+                        && Roles.Parse(x.Item2).Contains(Roles.Admin));
                 var now = Now();
                 tx.Exec("UPDATE password_resets SET state=$a, code_hash=$b, code_by=$c, code_at=$d, expires_at=$e WHERE id=$f",
                     wait ? AwaitingConfirm : Active, hash, me.Login(), now, wait ? "" : DateTime.UtcNow.Add(CodeLifetime).ToString("o"), id);

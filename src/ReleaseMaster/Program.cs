@@ -265,12 +265,14 @@ CustomerViewApi.Map(app);
 UpdateApi.Map(app);
 DemoApi.Map(app);
 
+// Zu lange Suchbegriffe kürzen statt die Suche abzuschalten (sonst erschienen die neuesten Einträge als Treffer).
+static string Short(string? q) { var s = (q ?? "").Trim(); return s.Length > 200 ? s[..200] : s; }
+
 // Neueste zuerst, 200 je Abruf. «before» blättert zu älteren, «q» sucht in Benutzer, Ereignis und Detail.
 app.MapGet("/api/audit", (long? before, string? q, Db d) => d.Query(
     "SELECT id, ts, user, action, detail, hash FROM audit WHERE ($a=0 OR id<$a) AND ($b='' OR lower(user||' '||action||' '||detail) LIKE lower($c) ESCAPE '!') ORDER BY id DESC LIMIT 200",
     r => new AuditDto(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)),
-    before ?? 0, (q ?? "").Trim() is { Length: <= 200 } s ? s : "",
-    "%" + ReleaseMaster.Data.SqlDialect.LikeLiteral((q ?? "").Trim()) + "%"))
+    before ?? 0, Short(q), "%" + ReleaseMaster.Data.SqlDialect.LikeLiteral(Short(q)) + "%"))
     .RequireAuthorization(AuthSetup.AuditPolicy);
 
 // Rechnet die Kette des Audit-Trails nach und meldet den ersten Eintrag, der nicht mehr stimmt.

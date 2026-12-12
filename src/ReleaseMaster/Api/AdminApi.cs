@@ -7,6 +7,8 @@ using ReleaseMaster.Domain;
 namespace ReleaseMaster.Api;
 
 public sealed record RuleIn(string? Value);
+/// <summary>Die Werte, die die bestätigende Person gesehen hat. Weicht der Antrag inzwischen ab, gilt die Bestätigung nicht.</summary>
+public sealed record AuthConfirmIn(Dictionary<string, string>? Values);
 public sealed record UserIn(string? Login, string? Display, string[]? Roles, string? Password, bool? Active, string? Email = null);
 
 /// <summary>Beantragte Änderung an den Anmelde-Einstellungen, die eine zweite administrierende Person bestätigt.</summary>
@@ -168,20 +170,27 @@ public static class AdminApi
             return Results.Ok(new { values, by });
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPost("/api/settings/auth-pending/confirm", (ClaimsPrincipal u, Db db, IConfiguration cfg) =>
+        app.MapPost("/api/settings/auth-pending/confirm", (AuthConfirmIn? input, ClaimsPrincipal u, Db db, IConfiguration cfg) =>
         {
             var me = u.Login();
+            var json = AuthorRule.Get(db, AuthPending.Key);
             var (values, by) = AuthPending.Get(db);
             if (values is null) return Http.Fail(409, "Es wartet keine Änderung auf Bestätigung.");
             if (by.Equals(me, StringComparison.OrdinalIgnoreCase)) return Http.Fail(403, "Bestätigen muss eine andere administrierende Person.");
+            // Bestätigt wird genau das, was angezeigt wurde: Hat die beantragende Person den Antrag inzwischen geändert, zuerst neu ansehen.
+            if (input?.Values is not { } seen || seen.Count != values.Count || values.Any(x => !seen.TryGetValue(x.Key, out var s) || s != x.Value))
+                return Http.Fail(409, "Der Antrag hat sich geändert. Bitte die Seite neu laden und die aktuellen Werte prüfen.");
             if (AuthChangeProblem(values, db, cfg) is { } problem) return Http.Fail(409, problem);
-            db.Write(tx =>
+            var changed = db.Write(tx =>
             {
+                // In derselben Transaktion nochmals: Zwischen Lesen und Schreiben darf der Antrag nicht ausgetauscht werden.
+                if (tx.Scalar("SELECT value FROM settings WHERE key=$a", AuthPending.Key) as string != json) return true;
                 foreach (var (k, v) in values) tx.SetSetting(k, v);
                 tx.Exec("DELETE FROM settings WHERE key IN ($a,$b)", AuthPending.Key, AuthPending.ByKey);
                 tx.Audit(me, "Anmelde-Einstellung geändert", string.Join(", ", values.Select(x => $"{x.Key} = {x.Value}")) + $", beantragt von {by}, bestätigt von {me}");
-                return 0;
+                return false;
             });
+            if (changed) return Http.Fail(409, "Der Antrag hat sich geändert. Bitte die Seite neu laden und die aktuellen Werte prüfen.");
             return Results.Ok(new { restartNeeded = values.TryGetValue("Auth:Mode", out var m) && m != state.Mode });
         }).RequireAuthorization(Roles.Admin);
 
@@ -503,7 +512,8 @@ public static class AdminApi
             if ((input.New ?? "").Length < Passwords.MinLength) return Results.BadRequest($"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
             // Mit dem Passwort einer anderen administrierenden Person könnte man sich als sie anmelden und sich selbst bestätigen.
             // Dasselbe gilt für Freigeber (eigenes Release freigeben) und für gesperrte Konten mit diesen Rollen.
-            var wait = HasPrivileged(u) && !u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) && OtherAdminExists(db, me.Login());
+            // Die betroffene Person zählt nicht als zweite: Sie kann ihr eigenes neues Passwort nicht bestätigen.
+            var wait = HasPrivileged(u) && !u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) && OtherAdminExists(db, me.Login(), u.Login);
             db.Write(tx =>
             {
                 if (wait)
@@ -560,8 +570,9 @@ public static class AdminApi
 
     private static bool HasPrivileged(User u) => Roles.Parse(u.Roles).Intersect(Roles.Privileged).Any();
 
-    internal static bool OtherAdminExists(Db db, string me) => db.Query("SELECT login, roles, active FROM users", r => (r.GetString(0), r.GetString(1), r.GetInt64(2)))
-        .Any(x => x.Item3 == 1 && !x.Item1.Equals(me, StringComparison.OrdinalIgnoreCase) && Roles.Parse(x.Item2).Contains(Roles.Admin));
+    internal static bool OtherAdminExists(Db db, string me, string? besides = null) => db.Query("SELECT login, roles, active FROM users", r => (r.GetString(0), r.GetString(1), r.GetInt64(2)))
+        .Any(x => x.Item3 == 1 && !x.Item1.Equals(me, StringComparison.OrdinalIgnoreCase) && !(besides is not null && x.Item1.Equals(besides, StringComparison.OrdinalIgnoreCase))
+            && Roles.Parse(x.Item2).Contains(Roles.Admin));
 
     private static int AdminCount(Db db) => db.Query("SELECT roles, active FROM users", r => (r.GetString(0), r.GetInt64(1)))
         .Count(x => x.Item2 == 1 && Roles.Parse(x.Item1).Contains(Roles.Admin));
