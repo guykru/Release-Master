@@ -970,7 +970,7 @@ async function entryPage(eid) {
     const lv = LEVEL(inp.impactLevel.value, inp.downtime.value, inp.rollback.value);
     riskBox.className = 'riskbox r-' + lv;
     riskBox.replaceChildren(h('span', { class: 'dot d-' + lv, 'aria-hidden': 'true' }), h('strong', { text: 'Risiko ' + lv }),
-      h('span', { text: lv === 'Offen' ? 'Bitte alle drei Angaben machen.' : 'Aus Auswirkung, Unterbrechung und Rollback berechnet.' }));
+      h('span', { text: lv === 'Offen' ? 'Für die Risikostufe bitte alle drei Angaben machen. Pflicht fürs Go ist nur der Rollback.' : 'Aus Auswirkung, Unterbrechung und Rollback berechnet.' }));
     const items = [['Heat-Ticket', inp.reference.value], ['Testnachweis', inp.testEvidence.value], ['Verantwortliche Person', inp.owner.value], ['Rollback', inp.rollback.value]];
     const open = items.filter(x => !x[1].trim()).length;
     checks.replaceChildren(...items.map(([n, v]) => h('div', { class: 'row checkrow' + (v.trim() ? ' done' : '') }, h('span', { class: 'mark', 'aria-hidden': 'true', text: v.trim() ? '✓' : '○' }),
@@ -1103,6 +1103,8 @@ async function entryPage(eid) {
     };
     const needs = [['Heat-Ticket', inp.reference], ['Verantwortliche Person', inp.owner], ['Testnachweis', inp.testEvidence], ['Rollback', inp.rollback]];
     const badge = Object.fromEntries(needs.map(([n]) => [n, h('span', { class: 'need' })]));
+    // Auswirkung und Unterbrechung sind keine Pflicht fürs Go, fliessen aber ins Risiko ein: neutrale Marke «offen».
+    const riskBadge = { impactLevel: h('span', { class: 'need' }), downtime: h('span', { class: 'need' }) };
     form.append(
       editable && e.status === 'Entwurf' ? prefillCard(inp, eid) : null,
       step(1, 'Worum geht es?', null,
@@ -1117,12 +1119,13 @@ async function entryPage(eid) {
           lf('Testnachweis', inp.testEvidence, 'Dokument, Ticket oder Datum genügt.', badge['Testnachweis'])),
         testBox(),
         h('div', { class: 'riskarea stack' },
-          h('div', { class: 'riskrow' }, h('span', { class: 'lbl', text: 'Auswirkung auf den Betrieb' }), chipSelect(inp.impactLevel, IMPACT, 'Auswirkung auf den Betrieb')),
-          h('div', { class: 'riskrow' }, h('span', { class: 'lbl', text: 'Erwartete Unterbrechung' }), chipSelect(inp.downtime, DOWNTIME, 'Erwartete Unterbrechung')),
+          h('div', { class: 'riskrow' }, h('span', { class: 'lbl' }, 'Auswirkung auf den Betrieb', riskBadge.impactLevel), chipSelect(inp.impactLevel, IMPACT, 'Auswirkung auf den Betrieb')),
+          h('div', { class: 'riskrow' }, h('span', { class: 'lbl' }, 'Erwartete Unterbrechung', riskBadge.downtime), chipSelect(inp.downtime, DOWNTIME, 'Erwartete Unterbrechung')),
           h('div', { class: 'riskrow' }, h('span', { class: 'lbl' }, 'Rollback', badge['Rollback']), chipSelect(inp.rollback, ROLLBACK, 'Rollback')),
           riskBox)),
       h('section', { class: 'card more' }, moreBox));
     const drawBadges = () => needs.forEach(([n, i]) => { const ok = !!i.value.trim(); badge[n].className = 'need ' + (ok ? 'ok' : 'bad'); badge[n].textContent = ok ? '✓' : 'fehlt'; });
+    const drawRiskBadges = () => [['impactLevel', inp.impactLevel], ['downtime', inp.downtime]].forEach(([n, i]) => { const ok = !!i.value.trim(); riskBadge[n].className = 'need ' + (ok ? 'ok' : 'open'); riskBadge[n].textContent = ok ? '✓' : 'offen'; });
     const comCount = h('span', { class: 'muted' });
     setPage(head('Release ' + rel.name + ' · ' + (e.reference ? 'Heat ' + e.reference + ' · ' : '') + e.status, e.title || 'Neuer Eintrag', null, link('#/board/' + e.releaseId + '/' + e.id, 'Zurück zum Board')),
       progress, lockMsg,
@@ -1139,9 +1142,9 @@ async function entryPage(eid) {
                 field('Neuer Kommentar', draft), h('div', null, h('button', { class: 'btn s', text: 'Kommentar speichern' })))))))));
     main().append(mainBox);
     comCount.textContent = String(comments.querySelectorAll('.comment').length);
-    Object.values(inp).forEach(i => i.addEventListener('input', () => { drawBadges(); drawMain(); touched(); }));
+    Object.values(inp).forEach(i => i.addEventListener('input', () => { drawBadges(); drawRiskBadges(); drawMain(); touched(); }));
     [cabOn, cabWhy, testOn, testHint].forEach(i => i.addEventListener(i.type === 'checkbox' ? 'change' : 'input', touched));
-    drawBadges(); drawMain();
+    drawBadges(); drawRiskBadges(); drawMain();
   }
   refresh();
 }
