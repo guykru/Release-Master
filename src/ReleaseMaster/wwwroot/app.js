@@ -1524,7 +1524,7 @@ function versionsCard(rid, r) {
         oninput: () => { cb.checked = inp.value.trim().length > 0 && inp.value.trim() !== (x.from || '').trim(); } });
       const row = h('tr', null, h('td', null, cb), h('td', null, h('strong', { text: x.name }), x.customer ? h('div', { class: 'muted', text: x.customer }) : null),
         h('td', { text: x.from || '–' }), h('td', null, inp),
-        h('td', { class: 'muted', text: x.current ? 'gilt schon' : x.known ? 'eingeplant' : 'Version eintragen' }));
+        h('td', { class: 'muted', text: x.current ? 'gilt schon' : x.explicit ? 'beim Verknüpfen festgehalten' : x.known ? 'eingeplant' : 'Version eintragen' }));
       return { x, cb, inp, row };
     });
     const send = async (items) => {
@@ -2012,7 +2012,7 @@ async function notesPage(rid) {
               h('div', { class: 'row' }, h('span', { class: 'nbadge', text: n.draft ? 'Entwurf, nicht veröffentlicht' : '✓ Versiegelt · ' + r.version }), r.planned ? h('span', { class: 'nbadge', text: 'Einführung ' + dateCh(r.planned) }) : null),
               h('div', { class: 'nsub', text: r.customer || 'Ohne Kunde' }),
               h('h1', { text: r.name }),
-              n.apps.length ? h('div', { class: 'nsub', text: n.apps.map(a => a.name + (a.version ? ' ' + a.version : '')).join(' · ') }) : null),
+              n.apps.length ? h('div', { class: 'nsub', text: n.apps.map(a => a.name + ((a.newVersion ? versionArrow(a.version, a.newVersion) : a.version) ? ' ' + (a.newVersion ? versionArrow(a.version, a.newVersion) : a.version) : '')).join(' · ') }) : null),
             h('div', { class: 'stack tight noprint', style: 'min-width:210px' },
               h('a', { class: 'btn w', href: '/api/releases/' + rid + '/pdf' + (aud === 'it' ? '' : '?fassung=' + aud), text: n.draft ? '⤓ Entwurf-PDF' : '⤓ PDF herunterladen' }),
               h('a', { class: 'btn g', href: '/api/releases/' + rid + '/pdf', text: 'Vollständige Fassung (PDF/A)' }))),
@@ -2022,7 +2022,7 @@ async function notesPage(rid) {
         n.apps.length && aud !== 'mgmt' ? h('section', { class: 'card stack tight' }, h('h2', { text: 'Applikationen (' + n.apps.length + ')' }),
           h('table', { class: 'napps' },
             h('thead', null, h('tr', null, ...['Applikation', 'Version', 'Verantwortlich', 'Kritikalität'].map(t => h('th', { text: t })))),
-            h('tbody', null, ...n.apps.map(a => h('tr', null, h('td', null, h('strong', { text: a.name })), h('td', { text: a.version || '–' }), h('td', { text: a.owner || '–' }), h('td', { text: a.criticality || '–' })))))) : null,
+            h('tbody', null, ...n.apps.map(a => h('tr', null, h('td', null, h('strong', { text: a.name })), h('td', { text: (a.newVersion ? versionArrow(a.version, a.newVersion) : a.version) || '–' }), h('td', { text: a.owner || '–' }), h('td', { text: a.criticality || '–' })))))) : null,
         todo.length ? h('section', { class: 'card ntodo stack tight' }, h('h2', { text: 'Was Sie tun müssen' }),
           ...todo.map((e, i) => h('div', { text: (i + 1) + '. ' + e.title + (textOf(e) ? ': ' + textOf(e) : '') }))) : null,
         es.some(e => e.specialTest != null) ? h('section', { class: 'card ntodo stack tight' }, h('h2', { text: 'Speziell zu testen' }),
@@ -2163,17 +2163,44 @@ async function addToReleaseDialog(apps) {
     const go = h('button', { type: 'button', class: 'btn', text: 'Hinzufügen', onclick: async () => {
       go.disabled = true;
       try {
-        const r = await api('/api/releases/' + sel.value + '/apps/add', 'POST', { appIds: apps.map(a => a.id) });
+        const r = await api('/api/releases/' + sel.value + '/apps/add', 'POST', { appIds: apps.map(a => a.id), versions: nv.read() });
         d.close();
         toast(r.added + (r.added === 1 ? ' Applikation' : ' Applikationen') + ' hinzugefügt.' + (r.skipped.length ? ' Nicht übernommen: ' + r.skipped.map(x => x.name + ' (' + x.reason + ')').join(', ') + '.' : ''));
         location.hash = '#/applikationen'; appsPage();
       } catch (e) { go.disabled = false; fail(e); }
     } });
-    body.push(h('p', { text: apps.length + (apps.length === 1 ? ' Applikation' : ' Applikationen') + ' von ' + customers[0] + ':' }),
-      h('ul', null, ...apps.slice(0, 10).map(a => h('li', { text: a.name + (a.version ? ' ' + a.version : '') })), apps.length > 10 ? h('li', { class: 'muted', text: '… und ' + (apps.length - 10) + ' weitere' }) : null),
+    const nv = newVersionInputs(apps);
+    body.push(h('p', { text: apps.length + (apps.length === 1 ? ' Applikation' : ' Applikationen') + ' von ' + customers[0] + '. Neue Version nach diesem Release (leer, wenn gleich):' }),
+      nv.table,
       h('label', null, 'Release', sel), note, h('div', { class: 'row' }, go, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => d.close() })));
   }
   d.append(...body);
+}
+
+/** «24.4 → 24.10», wenn eine neue Version festgehalten ist und sich von der heutigen unterscheidet. */
+const versionArrow = (from, to) => to && (to || '').trim().toLowerCase() !== (from || '').trim().toLowerCase() ? (from || '–') + ' → ' + to : (from || '');
+
+/** Vorbelegung der neuen Version: die Zielversion, wenn die App sie noch nicht hat. */
+const suggestedVersion = (a) => a.target && a.target.trim().toLowerCase() !== (a.version || '').trim().toLowerCase() ? a.target : '';
+
+/** Eingabefelder «neue Version» je Applikation (Popup beim Hinzufügen zum Release). Gibt Zeilen und eine Lesefunktion zurück. */
+function newVersionInputs(apps) {
+  const rows = apps.map(a => ({ a, inp: h('input', { value: suggestedVersion(a), placeholder: 'leer lassen, wenn gleich', maxlength: '200', 'aria-label': 'Neue Version von ' + a.name }) }));
+  const table = h('div', { class: 'scroll' }, h('table', null,
+    h('thead', null, h('tr', null, ...['Applikation', 'Heute', 'Neue Version'].map(t => h('th', { text: t })))),
+    h('tbody', null, ...rows.map(r => h('tr', null, h('td', null, h('strong', { text: r.a.name })), h('td', { text: r.a.version || '–' }),
+      h('td', null, r.inp, suggestedVersion(r.a) ? h('div', { class: 'muted', text: 'Zielversion' }) : null))))));
+  return { table, read: () => rows.map(r => ({ appId: r.a.id, version: r.inp.value.trim() })).filter(x => x.version) };
+}
+
+/** Popup: neue Version beim Hinzufügen zum Release. */
+function newVersionDialog(apps, onSave) {
+  const nv = newVersionInputs(apps);
+  const go = h('button', { type: 'button', class: 'btn p', text: 'Hinzufügen', onclick: async () => { go.disabled = true; try { await onSave(nv.read()); d.close(); } catch (e) { go.disabled = false; fail(e); } } });
+  const d = assistDialog(apps.length === 1 ? apps[0].name + ' zum Release hinzufügen' : apps.length + ' Applikationen zum Release hinzufügen',
+    h('p', { class: 'muted', text: 'Welche Version hat die Applikation nach diesem Release? Sie steht in Release Notes und PDF und wird nach der Nachbetrachtung in die Applikationsliste übernommen. Leer lassen, wenn sich die Version nicht ändert.' }),
+    nv.table, h('div', { class: 'row' }, go, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => d.close() })));
+  return d;
 }
 
 /** «Zuletzt aktualisiert in»: woher die aktuelle Version stammt. Ein Release verlinkt, sonst Inventar, Import oder von Hand. */
@@ -2182,6 +2209,21 @@ function versionSource(a, short) {
   const when = a.versionAt ? new Date(a.versionAt).toLocaleDateString('de-CH') : '';
   const text = (short && a.versionReleaseId ? a.versionFrom.replace(/^Release /, '') : a.versionFrom) + (when ? ' · ' + when : '');
   return a.versionReleaseId ? h('a', { href: '#/release/' + a.versionReleaseId, text, onclick: e => e.stopPropagation() }) : h('span', { class: 'muted', text });
+}
+
+/** Versionsverlauf einer Applikation (neueste zuerst), aufklappbar. */
+function versionHistory(appId) {
+  const box = h('details', { hidden: true }, h('summary', null, h('strong', { text: 'Versionsverlauf' })));
+  api('/api/apps/' + appId + '/versions').then(list => {
+    if (!list.length) return;
+    box.querySelector('summary').append(h('span', { class: 'muted', text: ' · ' + list.length + (list.length === 1 ? ' Änderung' : ' Änderungen') }));
+    box.append(h('ul', { class: 'stack tight' }, ...list.map(v => h('li', null,
+      h('strong', { text: (v.from || 'leer') + ' → ' + (v.to || 'leer') }), ' ',
+      v.releaseId && v.source.startsWith('Release') ? h('a', { href: '#/release/' + v.releaseId, text: v.source }) : h('span', { text: v.source }),
+      h('div', { class: 'muted', text: new Date(v.at).toLocaleString('de-CH', { dateStyle: 'short', timeStyle: 'short' }) + ' · ' + v.by })))));
+    box.hidden = false;
+  }).catch(() => {});
+  return box;
 }
 
 async function appsPage(selId) {
@@ -2276,6 +2318,7 @@ function appDetail(a) {
       h('strong', { class: 'grow', text: r.name }), h('span', { class: 'muted', text: (r.planned ? dateCh(r.planned) + ' · ' : '') + r.status }))))
       : h('p', { class: 'muted mt0', text: 'Noch in keinem Release verknüpft. Verknüpfen im Cockpit des Release.' }),
     a.extra.length ? [h('h3', { class: 'mt0', text: 'Weitere Angaben' }), h('dl', { class: 'facts' }, ...a.extra.flatMap(e => [h('dt', { text: e.key }), h('dd', { text: e.value })]))] : null,
+    versionHistory(a.id),
     h('h3', { class: 'mt0', text: 'Herkunft' }), h('p', { class: 'muted mt0', text: a.origin || '–' }),
     h('div', { class: 'row' }, can('Autor') ? h('button', { type: 'button', class: 'btn', text: 'Bearbeiten', onclick: () => { appEditing = a.id; appsPage(a.id); } }) : null,
       can('Administrator') ? h('button', { type: 'button', class: 'btn', text: 'Löschen', onclick: del }) : null));
@@ -3226,20 +3269,27 @@ function releaseAppsCard(rid) {
   (async () => {
     const [linked, all] = await Promise.all([api('/api/releases/' + rid + '/apps'), api('/api/apps')]);
     const ids = new Set(linked.map(a => a.id));
-    const save = async (next) => { try { await api('/api/releases/' + rid + '/apps', 'PUT', { appIds: [...next] }); card.replaceWith(releaseAppsCard(rid)); } catch (e) { fail(e); } };
+    const reload = () => card.replaceWith(releaseAppsCard(rid));
+    const save = async (next, versions) => { await api('/api/releases/' + rid + '/apps', 'PUT', { appIds: [...next], versions: versions || [] }); reload(); };
+    const editVersion = (a) => { const inp = h('input', { value: a.newVersion || suggestedVersion(a), maxlength: '200', placeholder: 'leer: Version ändert sich nicht', 'aria-label': 'Neue Version von ' + a.name });
+      const ok = h('button', { type: 'button', class: 'btn p', text: 'Speichern', onclick: async () => { try { await api('/api/releases/' + rid + '/apps/' + a.id + '/version', 'PUT', { version: inp.value.trim() }); d.close(); reload(); } catch (e) { fail(e); } } });
+      const d = assistDialog('Neue Version von ' + a.name, h('p', { class: 'muted', text: 'Heute ' + (a.version || 'ohne Version') + '. ' + (currentReleaseInfo && currentReleaseInfo.status === 'Freigegeben' ? 'Das Release ist freigegeben: die Änderung öffnet es wieder und braucht ein neues Go.' : '') }),
+        field('Version nach diesem Release', inp), h('div', { class: 'row' }, ok, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => d.close() }))); inp.focus(); };
     const rel = currentReleaseInfo;
     const options = all.filter(a => !ids.has(a.id) && a.status === 'Aktiv' && (!rel || !rel.customer || (a.customer || '').trim().toLowerCase() === rel.customer.trim().toLowerCase())).sort((a, b) => (b.customer === (rel && rel.customer)) - (a.customer === (rel && rel.customer)) || a.name.localeCompare(b.name, 'de'));
     const list = h('datalist', { id: 'relapps-' + rid }, ...options.map(a => h('option', { value: a.name + (a.customer ? ' · ' + a.customer : '') })));
     const add = h('input', { type: 'search', list: 'relapps-' + rid, placeholder: 'Applikation suchen …', 'aria-label': 'Applikation hinzufügen', hidden: true });
-    const pick = () => { const o = options.find(a => a.name + (a.customer ? ' · ' + a.customer : '') === add.value); if (o) save(new Set([...ids, o.id])); };
+    const pick = () => { const o = options.find(a => a.name + (a.customer ? ' · ' + a.customer : '') === add.value); if (o) { add.value = ''; newVersionDialog([o], (versions) => save(new Set([...ids, o.id]), versions)); } };
     add.addEventListener('change', pick);
     const plus = h('button', { type: 'button', class: 'btn s', text: '+ Hinzufügen', onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.focus(); } });
     card.replaceChildren(h('div', { class: 'fchead' }, h('h2', { class: 'grow mt0', text: 'Applikationen' }), h('span', { class: 'cnt', text: String(linked.length) }), can('Autor') && options.length ? plus : null),
       can('Autor') && options.length ? h('div', { class: 'fcadd' }, add, list) : null,
       linked.length ? h('ul', { class: 'frows' }, ...linked.map(a => h('li', { class: 'frow app' },
-        h('div', { class: 'fmain' }, h('a', { class: 'ftitle', href: '#/applikationen/' + a.id, text: a.name }), a.owner ? h('div', { class: 'muted fmeta', text: a.owner }) : null),
+        h('div', { class: 'fmain' }, h('a', { class: 'ftitle', href: '#/applikationen/' + a.id, text: a.name }),
+          h('div', { class: 'muted fmeta', text: [a.newVersion ? versionArrow(a.version, a.newVersion) : (a.version ? a.version + ', keine neue Version' : ''), a.owner].filter(Boolean).join(' · ') })),
         critPill(a.criticality),
-        can('Autor') ? h('button', { type: 'button', class: 'fx', title: 'Aus dem Release entfernen', 'aria-label': a.name + ' entfernen', text: '×', onclick: () => { const n = new Set(ids); n.delete(a.id); save(n); } }) : null)))
+        can('Autor') ? h('button', { type: 'button', class: 'btn s', title: 'Neue Version nach diesem Release', text: 'Version', onclick: () => editVersion(a) }) : null,
+        can('Autor') ? h('button', { type: 'button', class: 'fx', title: 'Aus dem Release entfernen', 'aria-label': a.name + ' entfernen', text: '×', onclick: () => { const n = new Set(ids); n.delete(a.id); save(n).catch(fail); } }) : null)))
         : h('p', { class: 'muted fempty', text: all.length ? 'Noch keine Applikation verknüpft.' : 'Die Applikationsliste ist noch leer. Zuerst Applikationen erfassen oder importieren.' }),
       can('Autor') ? appSuggestBlock(rid, () => card.replaceWith(releaseAppsCard(rid))) : null,
       h('div', { class: 'ffoot' }, h('a', { href: '#/applikationen', text: 'Zur Applikationsliste' })));

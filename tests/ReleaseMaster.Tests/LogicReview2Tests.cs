@@ -26,19 +26,29 @@ public sealed class LogicReview2Tests : IDisposable
     }
 
     [Fact]
-    public async Task Zurueckgerollt_erst_nachdem_uebernommene_Versionen_korrigiert_sind()
+    public async Task Zurueckgerollt_setzt_uebernommene_Versionen_zurueck()
     {
         var (rid, approver, kern) = await Taken("Mai");
         (await approver.PutAsJsonAsync($"/api/releases/{rid}/review", new { result = "Erfolgreich" })).EnsureSuccessStatusCode();
         (await approver.PostAsJsonAsync($"/api/releases/{rid}/versions", new { items = new[] { new { appId = kern, version = "24.10" } } })).EnsureSuccessStatusCode();
 
-        var res = await approver.PutAsJsonAsync($"/api/releases/{rid}/review", new { result = "Zurückgerollt", issues = "Rollback am Folgetag." });
-        Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
-        Assert.Contains("Kernbank (Musterbank AG)", await res.Content.ReadAsStringAsync());
-
-        // Version von Hand zurückgesetzt: der Bezug zum Release fällt weg, jetzt geht «Zurückgerollt».
-        (await _app.Admin().PutAsJsonAsync($"/api/apps/{kern}", new { name = "Kernbank", customer = "Musterbank AG", version = "24.4" })).EnsureSuccessStatusCode();
+        // Mit Versionsverlauf (Schema 18): «Zurückgerollt» holt den Stand davor zurück.
         (await approver.PutAsJsonAsync($"/api/releases/{rid}/review", new { result = "Zurückgerollt", issues = "Rollback am Folgetag." })).EnsureSuccessStatusCode();
+        Assert.Equal("24.4", (await approver.GetFromJsonAsync<JsonElement>($"/api/apps/{kern}")).GetProperty("version").GetString());
+    }
+
+    [Fact]
+    public async Task Zurueckgerollt_ohne_Versionsverlauf_verlangt_Korrektur()
+    {
+        // Ohne Verlauf (Übernahme vor Schema 18): zuerst in der Applikationsliste korrigieren.
+        var (rid2, approver2) = await Flow.SealedRelease(_app, "Juni alt");
+        var crm = await Flow.Id(await _app.Admin().PostAsJsonAsync("/api/apps", new { name = "CRM", customer = "Musterbank AG", version = "7.2" }));
+        _app.Sql($"UPDATE applications SET version_release_id={rid2}, version_from='Release «Juni alt»' WHERE id={crm}");
+        var res = await approver2.PutAsJsonAsync($"/api/releases/{rid2}/review", new { result = "Zurückgerollt", issues = "Rollback am Folgetag." });
+        Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
+        Assert.Contains("CRM (Musterbank AG)", await res.Content.ReadAsStringAsync());
+        (await _app.Admin().PutAsJsonAsync($"/api/apps/{crm}", new { name = "CRM", customer = "Musterbank AG", version = "7.1" })).EnsureSuccessStatusCode();
+        (await approver2.PutAsJsonAsync($"/api/releases/{rid2}/review", new { result = "Zurückgerollt", issues = "Rollback am Folgetag." })).EnsureSuccessStatusCode();
     }
 
     [Fact]

@@ -481,11 +481,31 @@ GO
 CREATE TABLE [release_apps](
   [release_id] BIGINT NOT NULL,
   [app_id] BIGINT NOT NULL,
+  [new_version] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_release_apps_new_version] DEFAULT (N''),
   CONSTRAINT [pk_release_apps] PRIMARY KEY ([release_id], [app_id]),
   CONSTRAINT [fk_release_apps_app_id] FOREIGN KEY ([app_id]) REFERENCES [applications]([id]) ON DELETE CASCADE,
   CONSTRAINT [fk_release_apps_release_id] FOREIGN KEY ([release_id]) REFERENCES [releases]([id])
 );
 CREATE INDEX [release_apps_app] ON [release_apps]([app_id]);
+GO
+
+CREATE TABLE [app_versions](
+  [id] BIGINT IDENTITY(1,1) NOT NULL,
+  [app_id] BIGINT NOT NULL,
+  [release_id] BIGINT NOT NULL CONSTRAINT [df_app_versions_release_id] DEFAULT (0),
+  [from_version] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [to_version] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [source] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [changed_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [changed_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [prev_from] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_app_versions_prev_from] DEFAULT (N''),
+  [prev_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_app_versions_prev_at] DEFAULT (N''),
+  [prev_release_id] BIGINT NOT NULL CONSTRAINT [df_app_versions_prev_release_id] DEFAULT (0),
+  CONSTRAINT [pk_app_versions] PRIMARY KEY ([id]),
+  CONSTRAINT [fk_app_versions_app_id] FOREIGN KEY ([app_id]) REFERENCES [applications]([id]) ON DELETE CASCADE
+);
+CREATE INDEX [app_versions_app] ON [app_versions]([app_id]);
+CREATE INDEX [app_versions_release] ON [app_versions]([release_id]);
 GO
 
 CREATE TABLE [release_checks](

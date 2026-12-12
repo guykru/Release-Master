@@ -148,23 +148,23 @@ public static class GoLiveApi
                 if (r is null) return Results.NotFound();
                 if (r.Status != Statuses.Approved) return Http.Fail(409, "Die Nachbetrachtung gibt es erst nach dem Go.");
                 if ((string)tx.Scalar("SELECT archived_at FROM releases WHERE id=$a", id)! is { Length: > 0 }) return Http.Fail(409, "Das Release ist archiviert.");
-                // Wurden die Versionen schon übernommen, darf «Zurückgerollt» sie nicht stehen lassen: zuerst in der Applikationsliste korrigieren.
+                // Wurden die Versionen schon übernommen, darf «Zurückgerollt» sie nicht stehen lassen: zurücksetzen, soweit der
+                // Versionsverlauf den Stand davor kennt; sonst zuerst in der Applikationsliste korrigieren.
                 if (!VersionTakeover.ResultAllows(result))
                 {
+                    VersionTakeover.Reset(tx, id, r.Name, "zurückgerollt (Nachbetrachtung)", u.Login());
                     var still = VersionTakeover.StillFromRelease(tx, id);
                     if (still.Count > 0)
-                        return Http.Fail(409, "Die Versionen dieses Release sind schon in der Applikationsliste übernommen. Bitte dort zuerst die Version zurücksetzen: " +
-                            string.Join(", ", still) + ".");
+                        return tx.Abort(Http.Fail(409, "Die Versionen dieses Release sind schon in der Applikationsliste übernommen. Bitte dort zuerst die Version zurücksetzen: " +
+                            string.Join(", ", still) + "."));
                 }
                 tx.Exec("UPDATE releases SET review_result=$a, review_issues=$b, review_lesson=$c, review_by=$d, review_at=$e WHERE id=$f",
                     result, issues, lesson, u.Login(), DateTime.UtcNow.ToString("o"), id);
                 tx.Audit(u.Login(), "Nachbetrachtung", $"Release #{id}: {result}" + (lesson.Length > 0 ? ", Lehre festgehalten" : ""));
                 // Auf Wunsch (Einstellung) die bekannten neuen Versionen gleich in die Applikationsliste übernehmen.
-                if (auto && VersionTakeover.ResultAllows(result) && !VersionTakeover.LiveRolledBack(tx, id) && (string)tx.Scalar("SELECT versions_at FROM releases WHERE id=$a", id)! is { Length: 0 })
-                {
-                    var open = VersionTakeover.KnownOpen(tx, id);
-                    if (open.Count > 0) VersionTakeover.Apply(tx, id, r.Name, open, u.Login(), auto: true);
-                }
+                // Beim Verknüpfen festgehaltene Versionen immer, eingeplante Zielversionen nur mit der Einstellung «automatisch».
+                if (VersionTakeover.ResultAllows(result) && !VersionTakeover.LiveRolledBack(tx, id) && (string)tx.Scalar("SELECT versions_at FROM releases WHERE id=$a", id)! is { Length: 0 })
+                    VersionTakeover.AfterReview(tx, id, r.Name, u.Login(), auto);
                 return Results.Ok();
             });
         });
@@ -181,7 +181,7 @@ public static class GoLiveApi
             {
                 ready = r.Status == Statuses.Approved && VersionTakeover.ResultAllows(result) && !db.Write(tx => VersionTakeover.LiveRolledBack(tx, id)), result, doneAt = at, doneBy = by,
                 auto = AdminApi.Setting(db, cfg, VersionTakeover.AutoSetting) == "an",
-                rows = rows.Select(p => new { p.AppId, p.Name, p.Customer, from = p.From, to = p.To, p.Known, p.Current }),
+                rows = rows.Select(p => new { p.AppId, p.Name, p.Customer, from = p.From, to = p.To, p.Known, p.Current, @explicit = p.Explicit }),
             });
         }).RequireAuthorization(AuthSetup.WorkPolicy);
 

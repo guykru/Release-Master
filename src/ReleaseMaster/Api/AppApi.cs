@@ -9,7 +9,12 @@ namespace ReleaseMaster.Api;
 public sealed record AppIn(string? Name, string? Customer, string? Version, string? Owner, string? Criticality, string? Status,
     string? Vendor, string? DataClass, string? OperatingHours, string? Description, Dictionary<string, string>? Extra);
 
-public sealed record AppLinksIn(long[]? AppIds);
+public sealed record AppVersionIn(long AppId, string? Version);
+
+/// <summary>Applikationen eines Release. <c>Versions</c>: neue Version je neu verknüpfter Applikation (leer: Version ändert sich nicht).</summary>
+public sealed record AppLinksIn(long[]? AppIds, AppVersionIn[]? Versions = null);
+
+public sealed record NewVersionIn(string? Version);
 
 public sealed record AppRecurringIn(bool Recurring);
 
@@ -27,7 +32,8 @@ public static class AppApi
     private static Dictionary<long, (string Until, string Reason)> Holds(Db db) => db.Query("SELECT id, hold_until, hold_reason FROM applications WHERE hold_until>=$a",
         r => (r.GetInt64(0), r.GetString(1), r.GetString(2)), DateTime.Now.ToString("yyyy-MM-dd")).ToDictionary(x => x.Item1, x => (x.Item2, x.Item3));
 
-    private static object Dto(AppRecord a, IEnumerable<Linked> releases, bool recurring, (string Until, string Reason) hold = default)
+    private static object Dto(AppRecord a, IEnumerable<Linked> releases, bool recurring, (string Until, string Reason) hold = default,
+        string target = "", string newVersion = "")
     {
         var today = DateTime.Now.ToString("yyyy-MM-dd");
         var rel = releases.ToList();
@@ -38,6 +44,8 @@ public static class AppApi
             description = a.F["description"], extra = a.Extra.Select(e => new { key = e.Key, value = e.Value }), a.Origin, a.UpdatedAt, a.UpdatedBy,
             // Woher die aktuelle Version stammt: «Release «Mai»» (mit Verweis, solange es das Release gibt), Inventar, Import oder von Hand.
             versionFrom = a.VersionFrom, versionAt = a.VersionAt, versionReleaseId = a.VersionReleaseId,
+            // Zielversion des Namens (zum Vorbelegen der neuen Version) und, in einem Release, die dort festgehaltene neue Version.
+            target, newVersion,
             releases = rel.Select(r => new { r.Id, r.Name, r.Status, r.Planned }),
             nextRelease = rel.Where(r => string.CompareOrdinal(r.Planned, today) >= 0).OrderBy(r => r.Planned).Select(r => r.Planned).FirstOrDefault() ?? "",
         };
@@ -55,6 +63,19 @@ public static class AppApi
         (a.Extra ?? []).Where(e => e.Key.Trim().Length > 0 && (e.Value ?? "").Trim().Length > 0)
             .GroupBy(e => e.Key.Trim()).ToDictionary(g => g.Key, g => g.Last().Value.Trim());
 
+    /// <summary>Neue Versionen aus der Anfrage, geprüft. Fehlermeldung oder null.</summary>
+    private static (Dictionary<long, string> Map, string? Error) NewVersions(AppVersionIn[]? input)
+    {
+        var map = new Dictionary<long, string>();
+        foreach (var v in input ?? [])
+        {
+            var text = (v.Version ?? "").Trim();
+            if (text.Length > VersionTakeover.MaxVersion) return (map, $"Version ist länger als {VersionTakeover.MaxVersion} Zeichen.");
+            if (text.Length > 0) map[v.AppId] = text;
+        }
+        return (map, null);
+    }
+
     private static bool Exists(Db.Tx tx, string name, string customer, long exceptId) => Apps.All(tx)
         .Any(x => x.Id != exceptId && x.Key == Apps.Key(name, customer));
 
@@ -62,8 +83,8 @@ public static class AppApi
     {
         app.MapGet("/api/apps", (Db db) =>
         {
-            var links = Links(db); var rec = Recurring(db); var holds = Holds(db);
-            return Apps.All(db).Select(a => Dto(a, links[a.Id], rec.Contains(a.Id), holds.GetValueOrDefault(a.Id)));
+            var links = Links(db); var rec = Recurring(db); var holds = Holds(db); var targets = Rollouts.Targets(db);
+            return Apps.All(db).Select(a => Dto(a, links[a.Id], rec.Contains(a.Id), holds.GetValueOrDefault(a.Id), targets.GetValueOrDefault(a.Name.Trim())?.Version ?? ""));
         });
 
         app.MapGet("/api/apps/{id:long}", (long id, Db db) =>
@@ -207,14 +228,17 @@ public static class AppApi
         app.MapGet("/api/releases/{id:long}/apps", (long id, Db db) =>
         {
             if (ReleaseApi.Get(db, id) is null) return Results.NotFound();
-            var ids = db.Query("SELECT app_id FROM release_apps WHERE release_id=$a", r => r.GetInt64(0), id).ToHashSet();
-            var links = Links(db); var rec = Recurring(db);
-            return Results.Ok(Apps.All(db).Where(a => ids.Contains(a.Id)).Select(a => Dto(a, links[a.Id], rec.Contains(a.Id))));
+            var ids = db.Query("SELECT app_id, new_version FROM release_apps WHERE release_id=$a", r => (r.GetInt64(0), r.GetString(1)), id).ToDictionary(x => x.Item1, x => x.Item2);
+            var links = Links(db); var rec = Recurring(db); var targets = Rollouts.Targets(db);
+            return Results.Ok(Apps.All(db).Where(a => ids.ContainsKey(a.Id))
+                .Select(a => Dto(a, links[a.Id], rec.Contains(a.Id), default, targets.GetValueOrDefault(a.Name.Trim())?.Version ?? "", ids[a.Id])));
         });
 
         app.MapPut("/api/releases/{id:long}/apps", (long id, AppLinksIn input, ClaimsPrincipal u, Db db) => db.Write(tx =>
         {
             if (tx.Scalar("SELECT name FROM releases WHERE id=$a", id) is not string release) return Results.NotFound();
+            var (versions, verr) = NewVersions(input.Versions);
+            if (verr is not null) return Results.BadRequest(verr);
             var wanted = (input.AppIds ?? []).Distinct().ToHashSet();
             var all = Apps.All(tx).ToDictionary(a => a.Id);
             if (wanted.Any(w => !all.ContainsKey(w))) return Results.BadRequest("Unbekannte Applikation");
@@ -225,13 +249,13 @@ public static class AppApi
             var relCustomer = (tx.Scalar("SELECT customer FROM releases WHERE id=$a", id) as string ?? "").Trim();
             if (relCustomer.Length > 0 && add.FirstOrDefault(a => !string.Equals(all[a].Customer.Trim(), relCustomer, StringComparison.OrdinalIgnoreCase)) is var bad && bad != 0)
                 return Results.BadRequest($"«{all[bad].Name}» gehört zu {(all[bad].Customer.Length > 0 ? all[bad].Customer : "keinem Kunden")}, das Release zu {relCustomer}.");
-            foreach (var a in add) tx.Exec("INSERT INTO release_apps(release_id, app_id) VALUES($a,$b)", id, a);
+            foreach (var a in add) tx.Exec("INSERT INTO release_apps(release_id, app_id, new_version) VALUES($a,$b,$c)", id, a, versions.GetValueOrDefault(a, ""));
             foreach (var a in remove) tx.Exec("DELETE FROM release_apps WHERE release_id=$a AND app_id=$b", id, a);
             // Die Applikationen gehören zur freigegebenen Fassung: wie bei einem Eintrag braucht die Änderung ein neues Go.
             if (add.Count + remove.Count > 0) EntryApi.Reopen(tx, id, u.Login());
             if (add.Count + remove.Count > 0)
                 tx.Audit(u.Login(), "Applikationen verknüpft", $"Release #{id} {release}: " + string.Join("; ",
-                    add.Select(a => "+ " + all[a].Name).Concat(remove.Select(a => "− " + (all.TryGetValue(a, out var x) ? x.Name : "#" + a)))));
+                    add.Select(a => "+ " + all[a].Name + (versions.TryGetValue(a, out var nv) ? $" (neu {nv})" : "")).Concat(remove.Select(a => "− " + (all.TryGetValue(a, out var x) ? x.Name : "#" + a)))));
             return Results.Ok();
         })).RequireAuthorization(Roles.Author);
 
@@ -243,6 +267,8 @@ public static class AppApi
             if (rel.Name is null) return Results.NotFound();
             var wanted = (input.AppIds ?? []).Distinct().ToList();
             if (wanted.Count == 0) return Results.BadRequest("Keine Applikation gewählt.");
+            var (versions, verr) = NewVersions(input.Versions);
+            if (verr is not null) return Results.BadRequest(verr);
             var all = Apps.All(tx).ToDictionary(a => a.Id);
             if (wanted.Any(w => !all.ContainsKey(w))) return Results.BadRequest("Unbekannte Applikation");
             var holdDay = rel.Planned.Length > 0 ? rel.Planned : DateTime.Now.ToString("yyyy-MM-dd");
@@ -258,8 +284,8 @@ public static class AppApi
                 else if (rel.Customer.Length > 0 && !string.Equals(a.Customer.Trim(), rel.Customer, StringComparison.OrdinalIgnoreCase)) why = "gehört zu " + (a.Customer.Length > 0 ? a.Customer : "keinem Kunden");
                 else if (holds.TryGetValue(w, out var h) && string.CompareOrdinal(h, holdDay) >= 0) why = "gesperrt bis " + h;
                 if (why is not null) { skipped.Add(new { name = a.Name, reason = why }); continue; }
-                tx.Exec("INSERT INTO release_apps(release_id, app_id) VALUES($a,$b)", id, w);
-                added.Add(a.Name);
+                tx.Exec("INSERT INTO release_apps(release_id, app_id, new_version) VALUES($a,$b,$c)", id, w, versions.GetValueOrDefault(w, ""));
+                added.Add(a.Name + (versions.TryGetValue(w, out var nv) ? $" (neu {nv})" : ""));
             }
             if (added.Count > 0)
             {
@@ -268,6 +294,28 @@ public static class AppApi
             }
             return Results.Ok(new { added = added.Count, skipped });
         })).RequireAuthorization(Roles.Author);
+
+        // Neue Version einer verknüpften Applikation ändern. Sie gehört zur freigegebenen Fassung: nach dem Go öffnet die Änderung
+        // das Release wieder (wie bei einem Eintrag). Archivierte Releases blockt der ArchiveGuard.
+        app.MapPut("/api/releases/{id:long}/apps/{appId:long}/version", (long id, long appId, NewVersionIn input, ClaimsPrincipal u, Db db) => db.Write(tx =>
+        {
+            var v = (input.Version ?? "").Trim();
+            if (v.Length > VersionTakeover.MaxVersion) return Results.BadRequest($"Version ist länger als {VersionTakeover.MaxVersion} Zeichen.");
+            if (tx.Scalar("SELECT name FROM releases WHERE id=$a", id) is not string release) return Results.NotFound();
+            if (tx.Scalar("SELECT new_version FROM release_apps WHERE release_id=$a AND app_id=$b", id, appId) is not string old)
+                return Results.BadRequest("Diese Applikation gehört nicht zum Release.");
+            if (old.Trim() == v) return Results.Ok();
+            tx.Exec("UPDATE release_apps SET new_version=$a WHERE release_id=$b AND app_id=$c", v, id, appId);
+            EntryApi.Reopen(tx, id, u.Login());
+            var name = tx.Scalar("SELECT name FROM applications WHERE id=$a", appId) as string ?? "#" + appId;
+            tx.Audit(u.Login(), "Neue Version festgehalten", $"Release #{id} {release}: {name} {(old.Length > 0 ? old : "keine")} → {(v.Length > 0 ? v : "keine")}");
+            return Results.Ok();
+        })).RequireAuthorization(Roles.Author);
+
+        // Versionsverlauf einer Applikation: wer, wann, von → nach, woher.
+        app.MapGet("/api/apps/{id:long}/versions", (long id, Db db) => db.Query("""
+            SELECT from_version, to_version, source, changed_at, changed_by, release_id FROM app_versions WHERE app_id=$a ORDER BY id DESC LIMIT 50
+            """, r => new { from = r.GetString(0), to = r.GetString(1), source = r.GetString(2), at = r.GetString(3), by = r.GetString(4), releaseId = r.GetInt64(5) }, id));
     }
 
     /// <summary>Kunden aus Releases und Applikationen, für die Auswahl «Kunde für Zeilen ohne Kunden-Spalte».</summary>

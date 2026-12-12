@@ -35,6 +35,7 @@ internal static class SqlServerSchema
             if (version < 15) MigrateV15(c, t);
             if (version < 16) MigrateV16(c, t);
             if (version < 17) MigrateV17(c, t);
+            if (version < 18) MigrateV18(c, t);
             if (version < Db.SchemaVersion)
                 Exec(c, t, "UPDATE meta SET value = N'" + Db.SchemaVersion + "' WHERE [key] = N'" + Db.SchemaVersionKey + "'");
             EnsureTicketTool(c, t);
@@ -77,6 +78,15 @@ internal static class SqlServerSchema
             ("releases", "versions_at", Text, "N''"), ("releases", "versions_by", Text, "N''") })
             if (Scalar(c, t, $"SELECT COL_LENGTH(N'dbo.{table}', N'{col}')") is null or DBNull)
                 Exec(c, t, $"ALTER TABLE [{table}] ADD [{col}] {type} NOT NULL CONSTRAINT [df_{table}_{col}] DEFAULT ({def})");
+    }
+
+    /// <summary>Schema 18 (wie SQLite): neue Version je verknüpfter Applikation, Versionsverlauf.</summary>
+    private static void MigrateV18(DbConnection c, DbTransaction t)
+    {
+        if (Scalar(c, t, "SELECT COL_LENGTH(N'dbo.release_apps', N'new_version')") is null or DBNull)
+            Exec(c, t, "ALTER TABLE [release_apps] ADD [new_version] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_release_apps_new_version] DEFAULT (N'')");
+        if (Scalar(c, t, "SELECT OBJECT_ID(N'dbo.app_versions', N'U')") is not (null or DBNull)) return;
+        foreach (var batch in Batches().Where(b => b.Contains("CREATE TABLE [app_versions]", StringComparison.Ordinal))) Exec(c, t, batch);
     }
 
     /// <summary>Die Blöcke des Skripts (durch Zeilen mit GO getrennt).</summary>

@@ -16,7 +16,16 @@ public sealed record SealedEntry(string Reference, string Category, string Title
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Original = null);
 
 /// <summary>Eine Applikation, die zum Release gehört, mit Version zum Zeitpunkt des Versiegelns.</summary>
-public sealed record SealedApp(string Name, string Version, string Owner, string Criticality);
+/// <c>NewVersion</c>: die Version nach dem Release, beim Verknüpfen festgehalten. Nur geschrieben, wenn gesetzt: ältere Fassungen
+/// bleiben Zeichen für Zeichen gleich.
+public sealed record SealedApp(string Name, string Version, string Owner, string Criticality,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? NewVersion = null)
+{
+    /// <summary>«24.4 → 24.10», wenn eine neue Version festgehalten ist, sonst die Version. Eine Methode, keine Eigenschaft:
+    /// sie darf nicht ins JSON der Fassung geraten.</summary>
+    public string VersionText() => NewVersion is { Length: > 0 } n && !n.Equals(Version, StringComparison.OrdinalIgnoreCase)
+        ? (Version.Length > 0 ? Version : "–") + " → " + n : Version;
+}
 
 public sealed record SealedRelease(long ReleaseId, string Name, string Customer, string Version, string Planned,
     string ApprovedBy, string[] Authors, string Ts, SealedEntry[] Entries, string? AuthorException = null,

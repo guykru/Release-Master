@@ -112,7 +112,8 @@ public sealed class VersionTakeoverTests : IDisposable
         Assert.Equal("Release «August»", app.GetProperty("versionFrom").GetString());
         // Ohne bekannte Version bleibt die Applikation unverändert.
         Assert.Equal("7.1", (await approver.GetFromJsonAsync<JsonElement>($"/api/apps/{crm}")).GetProperty("version").GetString());
-        Assert.NotEqual("", (await approver.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/versions")).GetProperty("doneAt").GetString());
+        // CRM hat keine bekannte Version: die Übernahme bleibt offen, das Cockpit fragt nach dem Rest.
+        Assert.Equal("", (await approver.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/versions")).GetProperty("doneAt").GetString());
         Assert.Contains((await _app.Admin().GetFromJsonAsync<JsonElement>("/api/audit")).EnumerateArray(),
             x => x.GetProperty("action").GetString() == "Versionen automatisch übernommen");
         Assert.Equal(HttpStatusCode.BadRequest, (await _app.Admin().PutAsJsonAsync("/api/settings", new Dictionary<string, string> { ["Apps:VersionsAuto"] = "ja" })).StatusCode);
