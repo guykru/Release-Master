@@ -204,7 +204,12 @@ function renderTop(active) {
       svg(a.icon === 'gear' ? ICON_GEAR : ICONS[a.icon]),
       sub ? h('span', { class: 'nvt' }, h('span', { text: a.label }), h('span', { class: 'k', text: sub })) : h('span', { text: a.label }));
   };
-  const logout = async () => { await api('/api/auth/logout', 'POST'); me = null; location.hash = '#/'; route(); };
+  const logout = async () => {
+    const r = await api('/api/auth/logout', 'POST'); me = null;
+    // Firmenkonto: auch beim Anbieter abmelden (er leitet danach zur App zurück).
+    if (r && r.logoutUrl && /^https:\/\//.test(r.logoutUrl)) { location.href = r.logoutUrl; return; }
+    if (r && r.windows) toast('Abgemeldet. Mit der Windows-Anmeldung meldet der Browser Sie beim nächsten Aufruf wieder an. Am geteilten Rechner den Browser schliessen.', 'warn');
+    location.hash = '#/'; route(); };
   top.replaceChildren(
     h('a', { class: 'brand', href: '#/' }, logoImg(), h('span', { text: 'Release Master' })),
     h('button', { type: 'button', class: 'searchbtn', onclick: openPalette }, svg(ICONS.search), h('span', { text: 'Suchen' }), h('kbd', { text: 'Strg K' })),
@@ -3772,16 +3777,29 @@ async function authSection() {
       ? [field('Aussteller (Authority)', authority), field('Client-ID', client), h('p', { class: 'muted', text: 'Das Client-Secret legt das Setup in der Konfigurationsdatei ab, nicht in der Datenbank.' })] : []));
   };
   draw();
+  const ap = await api('/api/settings/auth-pending');
+  const NAMES = { 'Auth:Mode': 'Anmeldeart', 'Auth:AdminGroup': 'AD-Gruppe', 'Auth:Oidc:Authority': 'Aussteller', 'Auth:Oidc:ClientId': 'Client-ID' };
+  const authPendingBox = ap.values ? h('div', { class: 'card stack' },
+    h('div', { class: 'row' }, pill('Wartet auf Bestätigung', 'warn'), h('span', { text: 'Beantragt von ' + ap.by + ':' })),
+    h('ul', { class: 'mt0' }, ...Object.entries(ap.values).map(([k, v]) => h('li', { text: (NAMES[k] || k) + ': ' + (v || '(leer)') }))),
+    h('div', { class: 'row' },
+      ap.by.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'Bestätigen muss eine andere administrierende Person.' })
+        : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { const r = await api('/api/settings/auth-pending/confirm', 'POST');
+          toast(r.restartNeeded ? 'Bestätigt. Die neue Anmeldeart gilt nach einem Neustart des Dienstes.' : 'Bestätigt. Gilt nach einem Neustart des Dienstes.', 'warn'); settingsPage(); } catch (e) { fail(e); } } }),
+      h('button', { type: 'button', class: 'btn s', text: 'Verwerfen', onclick: async () => { try { await api('/api/settings/auth-pending', 'DELETE'); toast('Verworfen.'); settingsPage(); } catch (e) { fail(e); } } }))) : null;
   const byMail = h('input', { type: 'checkbox', checked: (all['Auth:ResetByMail'] ? all['Auth:ResetByMail'].value : 'aus') === 'an' });
   const resetBox = me.mode === 'Local' ? h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Passwort vergessen (eigene Benutzer)' }),
     h('p', { class: 'muted', text: 'Immer möglich: Antrag auf der Anmeldeseite, eine administrierende Person prüft die Identität und gibt einen Einmal-Code mündlich weiter.' }),
     h('label', { class: 'row' }, byMail, 'Zusätzlich: Link per Mail an die hinterlegte Adresse (30 Minuten gültig)'),
     h('p', { class: 'muted', text: 'Gilt nur für Konten mit Mailadresse und nie für Administratoren und Freigeber. Braucht den Mailversand (Bereich E-Mail) und die Adresse des Tools (Bereich Allgemein). Fehlt etwas davon, geht der Antrag an die Administratoren.' })) : null;
   return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
-    try { await api('/api/settings', 'PUT', Object.assign({ 'Auth:Mode': mode, 'Auth:AdminGroup': group.value, 'Auth:Oidc:Authority': authority.value, 'Auth:Oidc:ClientId': client.value },
+    try { const x = await api('/api/settings', 'PUT', Object.assign({ 'Auth:Mode': mode, 'Auth:AdminGroup': group.value, 'Auth:Oidc:Authority': authority.value, 'Auth:Oidc:ClientId': client.value },
       me.mode === 'Local' ? { 'Auth:ResetByMail': byMail.checked ? 'an' : 'aus' } : {}));
+      if (x && x.pending) { toast('Beantragt. Die Änderung an der Anmeldung gilt, sobald eine zweite administrierende Person bestätigt.', 'warn'); settingsPage(); return; }
       toast(mode === me.mode ? 'Gespeichert.' : 'Gespeichert. Die neue Anmeldeart gilt nach einem Neustart des Dienstes. Prüfen Sie vorher, dass Sie sich damit anmelden können.', mode === me.mode ? 'ok' : 'warn'); } catch (e) { fail(e); } } },
     h('h2', { text: 'Anmeldung' }), h('p', { class: 'muted', text: 'Aktiv ist jetzt: ' + M.find(m => m[0] === me.mode)[1] + '.' }),
+    authPendingBox,
+    h('p', { class: 'muted', text: 'Anmeldeart, AD-Gruppe der Administratoren und SSO-Anbieter entscheiden, wer Administrator wird. Eine Änderung gilt erst, wenn eine zweite administrierende Person sie bestätigt (gibt es nur einen Administrator, gilt sie sofort).' }),
     h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Wie melden sich Benutzer an?' }), box), extra, resetBox,
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
 }

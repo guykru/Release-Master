@@ -164,6 +164,10 @@ Unter Einstellungen (Administratoren). Jede Änderung steht im Audit-Trail.
 - [ ] **Automatische Sicherung** einschalten: Zielordner auf einem anderen System (`\\server\freigabe`), Uhrzeit,
       Anzahl Stände, **mit Passwort** (mindestens 12 Zeichen, AES-256). Bei der OIDC-Anmeldung steckt das
       Client-Secret in der Sicherung, deshalb immer mit Passwort.
+- [ ] **Freigabe erlauben:** Netzwerkfreigaben gelten in der Weboberfläche nur, wenn sie in `config.json` stehen,
+      z. B. `"Network:AllowedShares": "\\\\server\\freigabe"` (mehrere mit Komma). Gilt auch für den Mail-Ablageordner.
+      So kann kein einzelnes Admin-Konto den Server per UNC-Pfad bei einem fremden Rechner anmelden lassen (NTLM-Relay).
+      Eine schon vor dem Update eingetragene Freigabe bleibt gültig.
 - [ ] Auf der Freigabe braucht das **Computerkonto** (`DOMÄNE\SERVER$`) Schreibrechte, (das Dienstkonto
       tritt im Netz als Computerkonto auf). Freigabe nur für diesen Zweck, nur lesbar für die Sicherungsstelle.
 - [ ] **Passwort der Sicherung** in den Tresor, getrennt von der Sicherung. Ohne Passwort ist sie unbrauchbar.

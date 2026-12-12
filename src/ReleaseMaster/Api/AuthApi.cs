@@ -131,7 +131,7 @@ public static class AuthApi
         app.MapGet("/api/auth/oidc", () => Results.Challenge(new AuthenticationProperties { RedirectUri = "/" }, [AuthSetup.OidcScheme]))
             .AllowAnonymous();
 
-        app.MapPost("/api/auth/logout", async (HttpContext ctx, Db db, DemoMode demo) =>
+        app.MapPost("/api/auth/logout", async (HttpContext ctx, Db db, DemoMode demo, IConfiguration cfg) =>
         {
             // Abmelden beendet alle Sitzungen dieser Person, auch auf anderen Geräten und in kopierten Cookies.
             if (ctx.User.HasClaim(c => c.Type == AuthSetup.ActiveClaim) && Users.Find(db, ctx.User.Login()) is { } user)
@@ -142,7 +142,12 @@ public static class AuthApi
                     demo.Real.Write(tx => { Users.EndSessions(tx, real.Id); return 0; });
             }
             await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-            return Results.Ok();
+            // Firmenkonto (OIDC): Auch beim Anbieter abmelden, sonst meldet «Anmelden mit SSO» am geteilten Rechner
+            // die vorherige Person ohne Rückfrage wieder an. Die Seite leitet dorthin weiter.
+            if (state.Mode == AuthModes.Oidc)
+                return Results.Ok(new { logoutUrl = await OidcLogoutUrl(ctx, db, cfg) });
+            // Windows-Anmeldung: Der Browser meldet beim nächsten Aufruf automatisch wieder an.
+            return Results.Ok(new { windows = state.Mode == AuthModes.Windows });
         }).AllowAnonymous();
 
         app.MapGet("/api/auth/me", (ClaimsPrincipal u, Db db) =>
@@ -186,6 +191,23 @@ public static class AuthApi
 
     private static Task SignIn(HttpContext ctx, string login) => ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
         new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, login)], CookieAuthenticationDefaults.AuthenticationScheme)));
+
+    /// <summary>Abmeldeadresse des OIDC-Anbieters (end_session_endpoint) mit Rücksprung auf die App, oder null.</summary>
+    private static async Task<string?> OidcLogoutUrl(HttpContext ctx, Db db, IConfiguration cfg)
+    {
+        try
+        {
+            var options = ctx.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>>().Get(AuthSetup.OidcScheme);
+            if (options.ConfigurationManager is null) return null;
+            var conf = await options.ConfigurationManager.GetConfigurationAsync(ctx.RequestAborted);
+            if (string.IsNullOrEmpty(conf.EndSessionEndpoint) || !Uri.TryCreate(conf.EndSessionEndpoint, UriKind.Absolute, out var end) || end.Scheme != "https") return null;
+            var back = AdminApi.Setting(db, cfg, "General:BaseUrl").TrimEnd('/');
+            if (back.Length == 0) back = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
+            var sep = end.Query.Length > 0 ? "&" : "?";
+            return $"{end}{sep}client_id={Uri.EscapeDataString(options.ClientId ?? "")}&post_logout_redirect_uri={Uri.EscapeDataString(back + "/")}";
+        }
+        catch (Exception) { return null; }
+    }
 }
 
 public static class Http

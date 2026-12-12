@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using ReleaseMaster.Auth;
 using ReleaseMaster.Backup;
+using ReleaseMaster.Domain;
 
 namespace ReleaseMaster.Api;
 
@@ -69,12 +70,13 @@ public static class BackupApi
             };
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPut("/api/backup/settings", (BackupSettingsIn input, ClaimsPrincipal u, Db db, IDataProtectionProvider dp) =>
+        app.MapPut("/api/backup/settings", (BackupSettingsIn input, ClaimsPrincipal u, Db db, IDataProtectionProvider dp, IConfiguration cfg) =>
         {
             var current = BackupSettings.Load(db, dp);
             var folder = input.Folder?.Trim() ?? current.Folder;
             if (folder.Length > 400) return Http.Fail(400, "Der Ordnerpfad ist zu lang.");
             if (folder.Length > 0 && !Path.IsPathFullyQualified(folder)) return Http.Fail(400, "Bitte einen vollständigen Pfad angeben, z. B. D:\\Sicherung oder \\\\server\\freigabe.");
+            if (SharePaths.Problem(folder, cfg, current.Folder, cfg["Backup:Folder"]) is { } share) return Http.Fail(400, share);
             var time = current.Time;
             if (input.Time is not null && !TimeOnly.TryParseExact(input.Time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out time))
                 return Http.Fail(400, "Die Uhrzeit bitte als HH:mm angeben, z. B. 02:00.");
@@ -106,10 +108,12 @@ public static class BackupApi
             return Results.Ok();
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPost("/api/backup/test-folder", (FolderIn input) =>
+        app.MapPost("/api/backup/test-folder", (FolderIn input, Db db, IDataProtectionProvider dp, IConfiguration cfg) =>
         {
             var folder = input.Folder?.Trim() ?? "";
             if (folder.Length > 0 && !Path.IsPathFullyQualified(folder)) return Http.Fail(400, "Bitte einen vollständigen Pfad angeben, z. B. D:\\Sicherung oder \\\\server\\freigabe.");
+            // Schon der Test meldet den Dienst bei der Freigabe an: dieselbe Prüfung wie beim Speichern.
+            if (SharePaths.Problem(folder, cfg, BackupSettings.Load(db, dp).Folder, cfg["Backup:Folder"]) is { } share) return Http.Fail(400, share);
             return BackupScheduler.TestFolder(folder) is { } error ? Http.Fail(400, error) : Results.Ok();
         }).RequireAuthorization(Roles.Admin);
 
