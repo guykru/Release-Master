@@ -114,7 +114,7 @@ public static class CustomerApi
             var notes = input.Notes?.Trim() ?? "";
             int nth = input.RhythmNth ?? 0, wd = input.RhythmWeekday ?? 0, lead = input.RhythmLead ?? 21;
             if (shortName.Length > 60) return Http.Fail(400, "Kurzname ist länger als 60 Zeichen.");
-            if (heat.Length > 1000 || notes.Length > Limits.Text) return Http.Fail(400, "Heat-Namen oder Notizen sind zu lang.");
+            if (heat.Length > 1000 || notes.Length > Limits.Text) return Http.Fail(400, "Namen im Ticket-System oder Notizen sind zu lang.");
             if (nth is < 0 or > 5 || wd is < 0 or > 7 || (nth == 0) != (wd == 0)) return Http.Fail(400, "Rhythmus: Woche (1. bis 4. oder letzte) und Wochentag zusammen wählen, oder beides leer lassen.");
             if (lead is < 1 or > Customers.MaxLead) return Http.Fail(400, $"Vorlauf muss zwischen 1 und {Customers.MaxLead} Tagen liegen.");
             var announce = Announce.JoinDays(input.Announce ?? []);
@@ -127,7 +127,7 @@ public static class CustomerApi
                 var now = tx.Read($"SELECT {Customer.Columns} FROM customers WHERE id=$a", Customer.Read, id).First();
                 var changes = new List<string>();
                 if (old.ShortName != now.ShortName) changes.Add($"Kurzname «{now.ShortName}»");
-                if (old.HeatNames != now.HeatNames) changes.Add($"Heat-Namen «{now.HeatNames}»");
+                if (old.HeatNames != now.HeatNames) changes.Add($"Namen im Ticket-System «{now.HeatNames}»");
                 if (old.Notes != now.Notes) changes.Add("Notizen");
                 if ((old.RhythmNth, old.RhythmWeekday, old.RhythmLead) != (now.RhythmNth, now.RhythmWeekday, now.RhythmLead)) changes.Add($"Rhythmus: {Customers.RhythmText(now)}");
                 if (old.Announce != now.Announce) changes.Add($"Vorankündigung {(now.Announce.Length > 0 ? now.Announce + " Tage vorher" : "aus")}");

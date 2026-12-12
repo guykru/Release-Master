@@ -181,9 +181,10 @@ public sealed class Db
             CREATE TABLE IF NOT EXISTS heat_problems(
               number TEXT PRIMARY KEY, status TEXT NOT NULL, subject TEXT NOT NULL, fetched_at TEXT NOT NULL, extra TEXT NOT NULL DEFAULT '{}');
             """);
-        // Kurzname pro Ticket (was und warum), bestätigt von einer Person. Der Heat-Betreff bleibt unverändert daneben.
+        // Kurzname pro Ticket (was und warum), bestätigt von einer Person. Der Betreff aus dem Ticket-System bleibt unverändert daneben.
+        // «tool»: aus welchem Ticket-System das Ticket stammt (z. B. «servicenow»); leer bei älteren Daten, das heisst Ivanti (Heat).
         foreach (var table in new[] { "heat_changes", "heat_incidents", "heat_problems" })
-            foreach (var col in new[] { "short_title", "short_by", "short_at" })
+            foreach (var col in new[] { "short_title", "short_by", "short_at", "tool" })
                 if (Convert.ToInt64(tx.Scalar($"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{col}'")) == 0)
                     tx.Exec($"ALTER TABLE {table} ADD COLUMN {col} TEXT NOT NULL DEFAULT ''");
         return 0;

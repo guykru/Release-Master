@@ -134,14 +134,14 @@ public static class Autopilot
                 if (!heat.IsApproved(c.Number)) { notApproved++; continue; }
                 var title = c.Short.Length > 0 ? c.Short : HeatNames.Suggest(c.Subject);
                 var e = FromProposals(db, releaseId, new EntryIn(null, Cut(title.Length > 0 ? title : "Change " + c.Number, Limits.Title), null, null, "CHG " + c.Number), c.Number);
-                var src = $"Heat-Change {c.Number}, geplant {D(when.Value)}, Status {c.Status}" + (how.Length > 0 ? ", " + how : "");
-                list.Add(new("chg:" + c.Number, "heat", "Heat-Change", e.Title!, src, e, Open(e)));
+                var src = $"Change {c.Number}, geplant {D(when.Value)}, Status {c.Status}" + (how.Length > 0 ? ", " + how : "");
+                list.Add(new("chg:" + c.Number, "heat", "Ticket", e.Title!, src, e, Open(e)));
             }
             if (notApproved > 0) notes.Add($"{notApproved} Changes im Zeitfenster sind noch nicht vom CAB genehmigt und fehlen deshalb.");
-            if (noDate > 0) notes.Add($"{noDate} Changes ohne geplantes Datum in Heat wurden nicht berücksichtigt.");
-            if (otherCustomer > 0 && r.Customer.Length > 0) notes.Add($"{otherCustomer} Changes im Zeitfenster gehören zu einem anderen Kunden oder lassen sich keinem zuordnen. Heat-Namen des Kunden in der Kundenkartei ergänzen.");
+            if (noDate > 0) notes.Add($"{noDate} Changes ohne geplantes Datum im Ticket-System wurden nicht berücksichtigt.");
+            if (otherCustomer > 0 && r.Customer.Length > 0) notes.Add($"{otherCustomer} Changes im Zeitfenster gehören zu einem anderen Kunden oder lassen sich keinem zuordnen. Namen des Kunden im Ticket-System in der Kundenkartei ergänzen.");
         }
-        else notes.Add("Keine Heat-Daten: Heat-Anbindung einrichten oder einen Export importieren.");
+        else notes.Add("Keine Tickets: unter Einstellungen › Ticket-System die Anbindung einrichten oder einen Export importieren.");
 
         // 2a Neue Zielversion einer Applikation, die dieser Kunde noch nicht hat (gleiche App bei mehreren Kunden).
         var rolling = new HashSet<long>();

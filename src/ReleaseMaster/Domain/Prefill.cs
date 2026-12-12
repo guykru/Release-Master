@@ -25,7 +25,7 @@ public static class Prefill
 
     private static readonly Dictionary<string, string> Labels = new()
     {
-        ["title"] = "Titel", ["description"] = "Beschreibung", ["category"] = "Art der Änderung", ["reference"] = "Heat-Ticket",
+        ["title"] = "Titel", ["description"] = "Beschreibung", ["category"] = "Art der Änderung", ["reference"] = "Ticket",
         ["owner"] = "Verantwortliche Person", ["testEvidence"] = "Testnachweis", ["rollback"] = "Rollback",
         ["impactLevel"] = "Auswirkung", ["downtime"] = "Unterbrechung", ["impact"] = "Betroffene Systeme",
     };
@@ -105,7 +105,7 @@ public static class Prefill
                     foreach (var (k, v) in extra) if (k.Contains(nm, StringComparison.OrdinalIgnoreCase) && v.Trim().Length > 0) { which = k.Trim(); return v; }
                 which = ""; return "";
             }
-            var src = $"Heat {number}";
+            var src = $"Change {number}";
             Add("reference", "CHG " + number, "Heat", src);
             Add("title", c.Item1, "Heat", src + ", Titel");
             var d = Col(DescriptionCols, out var dc); Add("description", d, "Heat", $"{src}, Spalte «{dc}»");

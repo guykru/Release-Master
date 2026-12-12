@@ -35,6 +35,7 @@ internal static class SqlServerSchema
             if (version < 15) MigrateV15(c, t);
             if (version < Db.SchemaVersion)
                 Exec(c, t, "UPDATE meta SET value = N'" + Db.SchemaVersion + "' WHERE [key] = N'" + Db.SchemaVersionKey + "'");
+            EnsureTicketTool(c, t);
         }
         t.Commit();
     }
@@ -47,6 +48,15 @@ internal static class SqlServerSchema
         if (Scalar(c, t, "SELECT OBJECT_ID(N'dbo.password_resets', N'U')") is not (null or DBNull)) return;
         // Derselbe Block wie im Skript für neue Datenbanken, damit beide Wege dasselbe Schema ergeben.
         foreach (var batch in Batches().Where(b => b.Contains("[password_resets]", StringComparison.Ordinal))) Exec(c, t, batch);
+    }
+
+    /// <summary>Spalte «tool» der Tickets (aus welchem Ticket-System), wie bei SQLite ausserhalb der Schemaversion.
+    /// Wird bei jedem Start geprüft und nur ergänzt, wenn sie fehlt.</summary>
+    private static void EnsureTicketTool(DbConnection c, DbTransaction t)
+    {
+        foreach (var table in new[] { "heat_changes", "heat_incidents", "heat_problems" })
+            if (Scalar(c, t, $"SELECT COL_LENGTH(N'dbo.{table}', N'tool')") is null or DBNull)
+                Exec(c, t, $"ALTER TABLE [{table}] ADD [tool] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_{table}_tool] DEFAULT (N'')");
     }
 
     /// <summary>Die Blöcke des Skripts (durch Zeilen mit GO getrennt).</summary>

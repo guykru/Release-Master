@@ -62,14 +62,14 @@ public static class Gates
         return auto.Count > 0 ? [complete, confirmed, rollback, approved, freeze, heat, texts] : [complete, rollback, approved, freeze, heat, texts];
     }
 
-    public const string HeatTitle = "Heat-Changes vom CAB genehmigt";
+    public const string HeatTitle = "Changes vom CAB genehmigt";
     public const string ConfirmedTitle = "Vorschläge des Autopiloten bestätigt";
 
     /// <summary>Jeder Eintrag braucht mindestens einen Heat-Change, und alle seine Changes müssen einen genehmigten Status haben.
     /// Inaktiv, solange weder ein Schlüssel hinterlegt noch ein Export importiert ist.</summary>
     public static Gate HeatGate(IReadOnlyList<Entry> all, HeatState h, DateTime now)
     {
-        if (!h.Active) return new Gate("heat", HeatTitle, false, false, "Inaktiv: Heat-Anbindung unter Einstellungen einrichten oder einen Export importieren.");
+        if (!h.Active) return new Gate("heat", HeatTitle, false, false, "Inaktiv: unter Einstellungen › Ticket-System die Anbindung einrichten oder einen Export importieren.");
         if (all.Count == 0) return new Gate("heat", HeatTitle, true, false, "Noch keine Einträge");
         // Einträge, die bewusst ohne CAB-Freigabe im Release sind, zählen als erledigt; der Text nennt sie immer.
         var exempt = all.Where(e => e.CabExempt).ToList();
@@ -78,9 +78,9 @@ public static class Gates
             + string.Join(", ", exempt.Take(5).Select(e => (e.Reference.Length > 0 ? e.Reference : "«" + e.Title + "»") + " (" + e.CabException.Trim() + ")"))
             + (exempt.Count > 5 ? " …" : "");
         if (entries.Count == 0) return new Gate("heat", HeatTitle, true, true, ex);
-        if (h.DataAt is null) return new Gate("heat", HeatTitle, true, false, "Noch kein erfolgreicher Abgleich mit Heat.");
+        if (h.DataAt is null) return new Gate("heat", HeatTitle, true, false, "Noch kein erfolgreicher Abgleich mit dem Ticket-System.");
         if (now - h.DataAt.Value > HeatState.MaxAge)
-            return new Gate("heat", HeatTitle, true, false, $"Stand aus Heat ist älter als 24 Stunden ({h.DataAt.Value.ToLocalTime():dd.MM.yyyy HH:mm}). Abgleich oder Export erneuern.");
+            return new Gate("heat", HeatTitle, true, false, $"Stand aus dem Ticket-System ist älter als 24 Stunden ({h.DataAt.Value.ToLocalTime():dd.MM.yyyy HH:mm}). Abgleich oder Export erneuern.");
         string T(Entry e) => "«" + (e.Title.Length > 0 ? e.Title : "ohne Titel") + "»";
         var noTicket = entries.Where(e => HeatSettings.Numbers(e.Reference).Length == 0).ToList();
         var unknown = entries.SelectMany(e => HeatSettings.Numbers(e.Reference)).Where(n => !h.Status.ContainsKey(n)).Distinct().ToList();
@@ -89,12 +89,12 @@ public static class Gates
         var problems = new List<string>();
         if (stale.Count > 0) problems.Add("Stand älter als 24 Stunden: " + string.Join(", ", stale.Take(5)));
         if (noTicket.Count > 0) problems.Add("ohne Ticketnummer: " + string.Join(", ", noTicket.Select(T).Take(3)));
-        if (unknown.Count > 0) problems.Add("nicht in Heat gefunden: " + string.Join(", ", unknown.Take(5)));
+        if (unknown.Count > 0) problems.Add("nicht im Ticket-System gefunden: " + string.Join(", ", unknown.Take(5)));
         if (open.Count > 0) problems.Add("nicht genehmigt: " + string.Join(", ", open.Take(5).Select(n => $"{n} ({h.Status[n]})")));
         var count = entries.SelectMany(e => HeatSettings.Numbers(e.Reference)).Distinct().Count();
         if (ex.Length > 0) problems.Add(ex);
         return problems.Count == (ex.Length > 0 ? 1 : 0)
-            ? new Gate("heat", HeatTitle, true, true, $"{count} von {count} Changes genehmigt · " + (ex.Length > 0 ? ex + " · " : "") + $"Stand {h.DataAt.Value.ToLocalTime():dd.MM. HH:mm}, Quelle {h.Source}")
+            ? new Gate("heat", HeatTitle, true, true, $"{count} von {count} Changes genehmigt · " + (ex.Length > 0 ? ex + " · " : "") + $"Stand {h.DataAt.Value.ToLocalTime():dd.MM. HH:mm}, Quelle {(h.Source == "Heat" ? "API" : h.Source)}")
             : new Gate("heat", HeatTitle, true, false, string.Join(" · ", problems));
     }
 

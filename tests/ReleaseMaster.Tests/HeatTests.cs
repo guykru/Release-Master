@@ -29,7 +29,15 @@ public sealed class HeatUnitTests
     {
         Assert.Equal(new[] { "4711" }, HeatSettings.Numbers("CHG 4711"));
         Assert.Equal(["4711", "4712"], HeatSettings.Numbers("4711, 4712"));
-        Assert.Empty(HeatSettings.Numbers("CHG-1"));
+        // Ohne Kürzel erst ab drei Stellen, mit «CHG» davor auch kurze Nummern (Jira, Freshservice).
+        Assert.Empty(HeatSettings.Numbers("Version 12"));
+        Assert.Equal(["1"], HeatSettings.Numbers("CHG-1"));
+        Assert.Equal(["7"], HeatSettings.IncidentNumbers("INC 7"));
+        Assert.Empty(HeatSettings.Numbers("INC 7, PRB 12"));
+        // ServiceNow-Nummern und lange Znuny-Nummern.
+        Assert.Equal(["30001"], HeatSettings.Numbers("CHG0030001"));
+        Assert.Equal(["10001"], HeatSettings.IncidentNumbers("INC0010001"));
+        Assert.Equal(["2026121210000012"], HeatSettings.Numbers("2026121210000012"));
         Assert.Equal(["123"], HeatSettings.Numbers("00123"));
     }
 
@@ -140,7 +148,7 @@ public sealed class HeatUnitTests
         var g = Gates.HeatGate([E("4711"), E("4713"), E("ohne")], S(now, ("4711", "Requested")), now);
         Assert.False(g.Ok);
         Assert.Contains("nicht genehmigt: 4711 (Requested)", g.Detail);
-        Assert.Contains("nicht in Heat gefunden: 4713", g.Detail);
+        Assert.Contains("nicht im Ticket-System gefunden: 4713", g.Detail);
         Assert.Contains("ohne Ticketnummer", g.Detail);
         var old = Gates.HeatGate([E("4711")], S(now.AddHours(-25), ("4711", "Approved")), now);
         Assert.False(old.Ok);
@@ -428,7 +436,7 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.True(j.GetProperty("hasKey").GetBoolean());
         Assert.Equal("firma.ivanticloud.com", j.GetProperty("host").GetString());
         Assert.DoesNotContain("GEHEIM-REF-123", app.Strings("SELECT value FROM settings WHERE key='Heat:ApiKey'").Single());
-        Assert.DoesNotContain("GEHEIM", app.Strings("SELECT detail FROM audit WHERE action='Heat-Anbindung eingerichtet'").Single());
+        Assert.DoesNotContain("GEHEIM", app.Strings("SELECT detail FROM audit WHERE action='Anbindung Ticket-System eingerichtet'").Single());
 
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Cloud", host = "https://firma.ivanticloud.com" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Cloud", host = "heat.firma.ch" })).StatusCode);
@@ -508,7 +516,7 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.Equal(rid, c.GetProperty("uses").EnumerateArray().Single().GetProperty("releaseId").GetInt64());
 
         var audit = await admin.GetStringAsync("/api/audit");
-        Assert.Contains("aus Heat-Change 58801", audit);
+        Assert.Contains("aus Change 58801", audit);
     }
 
     [Fact]

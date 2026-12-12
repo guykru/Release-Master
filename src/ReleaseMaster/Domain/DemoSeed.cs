@@ -33,10 +33,10 @@ public static class DemoSeed
         new("Applikationsliste-Testdaten", "Applikationsliste", "35 Applikationen, 5 Kunden", "Applikationen, Kundenkartei"),
         new("Testkunden", "Testkunden", "8 Kunden, 20 Kontakte", "Kunden-Import: Kundenkartei und Zielgruppen"),
         new("Customer Export", "Customer Export (Heat)", "20 Kontaktpersonen", "Kunden-Import, Organization = Kunde"),
-        new("Change Export to Excel - All Columns, inkl. Technology (Testdaten Stand 1)", "Change Export, Stand 1", "36 Changes", "Heat-Import"),
-        new("Incident Export", "Incident Export", "40 Incidents", "Heat-Import"),
-        new("Problem Export", "Problem Export", "21 Problems", "Heat-Import"),
-        new("Change Export to Excel - All Columns, inkl. Technology (Testdaten Stand 2)", "Change Export, Stand 2", "Nachimport: Statuswechsel, neue und fehlende Changes", "Heat-Import, auf Knopfdruck"),
+        new("Change Export to Excel - All Columns, inkl. Technology (Testdaten Stand 1)", "Change Export, Stand 1", "36 Changes", "Ticket-Import (Ivanti)"),
+        new("Incident Export", "Incident Export", "40 Incidents", "Ticket-Import (Ivanti)"),
+        new("Problem Export", "Problem Export", "21 Problems", "Ticket-Import (Ivanti)"),
+        new("Change Export to Excel - All Columns, inkl. Technology (Testdaten Stand 2)", "Change Export, Stand 2", "Nachimport: Statuswechsel, neue und fehlende Changes", "Ticket-Import (Ivanti), auf Knopfdruck"),
     ];
 
     /// <summary>Erfundene Personen der Beispieldaten. Sie können sich nicht anmelden (gesperrt, ohne Passwort).</summary>
@@ -231,7 +231,7 @@ public static class DemoSeed
                 var what = c.Subject.Contains(" - ", StringComparison.Ordinal) ? c.Subject[..c.Subject.LastIndexOf(" - ", StringComparison.Ordinal)].Trim() : c.Subject;
                 var title = app.Length > 0 ? $"{app}: {what}" : what;
                 tx.Exec("UPDATE heat_changes SET short_title=$a, short_by=$b, short_at=$c WHERE number=$d", title, Reviewer, DateTime.UtcNow.ToString("o"), c.Number);
-                tx.Audit(Reviewer, "Kurzname gesetzt", $"Change {c.Number}: «{title}», Heat-Betreff «{c.Subject}»");
+                tx.Audit(Reviewer, "Kurzname gesetzt", $"Change {c.Number}: «{title}», Betreff im Ticket-System «{c.Subject}»");
             }
             return 0;
         });

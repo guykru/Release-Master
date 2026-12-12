@@ -67,7 +67,7 @@ public sealed class CustomerImportTests(AppFactory app) : IClassFixture<AppFacto
         read.EnsureSuccessStatusCode();
         var t = (await read.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("tables")[0];
         Assert.True(t.GetProperty("usable").GetBoolean());
-        var req = new { file = "Kunden.csv", tables = new[] { new { name = "x", header = new[] { "Kunde", "Kurzname", "Name in Heat", "Notizen" }, rows = new[] { new[] { "Vorlagebank AG", "VB", "Vorlage Bank", "Wichtig" } }, lines = new[] { 2 }, mapping = new[] { "Kunde", "Kurzname", "Name in Heat", "Notizen" } } } };
+        var req = new { file = "Kunden.csv", tables = new[] { new { name = "x", header = new[] { "Kunde", "Kurzname", "Name in Heat", "Notizen" }, rows = new[] { new[] { "Vorlagebank AG", "VB", "Vorlage Bank", "Wichtig" } }, lines = new[] { 2 }, mapping = new[] { "Kunde", "Kurzname", "Name im Ticket-System", "Notizen" } } } };
         (await admin.PostAsJsonAsync("/api/customers/import/commit", req)).EnsureSuccessStatusCode();
         var req2 = new { file = "K2.csv", tables = new[] { new { name = "x", header = new[] { "Kunde", "Name", "E-Mail" }, rows = new[] { new[] { "Vorlage Bank", "Carl", "carl@vb.example" } }, lines = new[] { 2 }, mapping = new[] { "Kunde", "Kontakt: Name", "E-Mail" } } } };
         var r2 = await (await admin.PostAsJsonAsync("/api/customers/import/commit", req2)).Content.ReadFromJsonAsync<JsonElement>();

@@ -68,7 +68,7 @@ public sealed class AppSuggestTests : IDisposable
         Assert.Equal(System.Net.HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"/api/releases/{rid}/app-suggestions/apply", new { appIds = new[] { sap } })).StatusCode);
         Assert.Equal(System.Net.HttpStatusCode.OK, (await admin.PostAsJsonAsync($"/api/releases/{rid}/app-suggestions/apply", new { appIds = new[] { ebank } })).StatusCode);
         Assert.Equal(1, (await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/apps")).GetArrayLength());
-        Assert.Equal(1L, Db.Query("SELECT COUNT(*) FROM audit WHERE action='Applikationen aus Heat bestätigt'", r => r.GetInt64(0)).Single());
+        Assert.Equal(1L, Db.Query("SELECT COUNT(*) FROM audit WHERE action='Applikationen aus Tickets bestätigt'", r => r.GetInt64(0)).Single());
         // Schon verknüpft: kein Vorschlag mehr.
         Assert.Empty((await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/app-suggestions")).GetProperty("hits").EnumerateArray());
     }

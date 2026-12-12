@@ -44,7 +44,7 @@ public static class NetGuard
         catch (Exception e) when (e is SocketException or OperationCanceledException or ArgumentException) { return []; }
     }
 
-    public const string HeatRefused = "Diese Adresse zeigt auf den Release-Master-Server selbst oder auf eine automatisch vergebene Adresse. Bitte den Namen des Heat-Servers eingeben.";
+    public const string HeatRefused = "Diese Adresse zeigt auf den Release-Master-Server selbst oder auf eine automatisch vergebene Adresse. Bitte den Namen des Servers des Ticket-Systems eingeben.";
 
     /// <summary>Heat steht nie auf diesem Rechner. So lässt sich der Server nicht dazu bringen, seine eigenen Dienste abzufragen.</summary>
     public static async Task<string?> HeatProblem(string host, CancellationToken ct) =>

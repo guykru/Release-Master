@@ -21,7 +21,7 @@ public sealed class MyDayTests(AppFactory app) : IClassFixture<AppFactory>
         var t = Assert.Single(await Tasks(autorin, rid));
         Assert.Equal("ergaenzen", t.GetProperty("kind").GetString());
         Assert.Equal(eid, t.GetProperty("entryId").GetInt64());
-        Assert.Contains("Heat-Ticket", t.GetProperty("what").GetString());
+        Assert.Contains("Ticket", t.GetProperty("what").GetString());
         Assert.Equal("#/eintrag/" + eid, t.GetProperty("href").GetString());
         // Wer nur prüft, hat mit einem Entwurf nichts zu tun.
         Assert.Empty(await Tasks(app.As("md-pruefer", "Prüfer"), rid));

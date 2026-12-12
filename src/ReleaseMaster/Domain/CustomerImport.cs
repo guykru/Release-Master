@@ -17,7 +17,7 @@ public sealed record CustomerImportPreview(List<CustomerImportRow> Rows, int New
 public static class CustomerImport
 {
     public const string Skip = "Nicht übernehmen";
-    public const string FCustomer = "Kunde", FShort = "Kurzname", FHeat = "Name in Heat", FNotes = "Notizen", FName = "Kontakt: Name",
+    public const string FCustomer = "Kunde", FShort = "Kurzname", FHeat = "Name im Ticket-System", FNotes = "Notizen", FName = "Kontakt: Name",
         FFirst = "Kontakt: Vorname", FLast = "Kontakt: Nachname", FEmail = "E-Mail", FAudience = "Zielgruppe", FRole = "Rolle";
     public static readonly string[] Choices = [FCustomer, FShort, FHeat, FNotes, FName, FFirst, FLast, FEmail, FAudience, FRole, Skip];
 
@@ -25,7 +25,7 @@ public static class CustomerImport
 
     private static readonly (string Field, string[] Words)[] Keywords =
     [
-        (FHeat, ["name in heat", "heat-name", "heat name", "heat"]),
+        (FHeat, ["name im ticket-system", "name in heat", "heat-name", "heat name", "heat", "ticket-system"]),
         (FShort, ["kurzname", "kürzel", "kuerzel", "short name", "shortname", "abkürzung"]),
         (FNotes, ["notiz", "notizen", "bemerkung", "bemerkungen", "notes", "note", "kommentar"]),
         (FEmail, ["e-mail", "email", "mail", "e-mail-adresse", "emailadresse"]),
@@ -127,7 +127,7 @@ public static class CustomerImport
                 if (cname.Length == 0) { if (row.Any(x => !string.IsNullOrWhiteSpace(x))) Err("Kunde", "Kunde fehlt."); continue; }
                 if (cname.Length > Limits.Name) { Err("Kunde", "Kundenname ist zu lang."); continue; }
                 var shortName = Cell(row, FShort); var heat = Cell(row, FHeat); var notes = Cell(row, FNotes);
-                if (shortName.Length > Limits.Name || heat.Length > Limits.Text || notes.Length > Limits.Text) { Err("Kunde", "Kurzname, Heat-Namen oder Notizen sind zu lang."); continue; }
+                if (shortName.Length > Limits.Name || heat.Length > Limits.Text || notes.Length > Limits.Text) { Err("Kunde", "Kurzname, Namen im Ticket-System oder Notizen sind zu lang."); continue; }
                 var c = Find(cname);
                 if (c is null) { c = new Cust { Name = cname, IsNew = true, Dirty = true }; custs.Add(c); }
                 if (!c.Seen) { c.Seen = true; order.Add(c); }
@@ -136,7 +136,7 @@ public static class CustomerImport
                 {
                     var have = c.Aliases().Select(a => a.ToLowerInvariant()).ToHashSet();
                     var add = heat.Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(a => !have.Contains(a.ToLowerInvariant())).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                    if (add.Count > 0) { c.Heat = string.Join(", ", new[] { c.Heat }.Where(x => x.Length > 0).Concat(add)); c.Changes.Add("Heat-Namen: " + string.Join(", ", add)); c.Dirty = true; }
+                    if (add.Count > 0) { c.Heat = string.Join(", ", new[] { c.Heat }.Where(x => x.Length > 0).Concat(add)); c.Changes.Add("Namen im Ticket-System: " + string.Join(", ", add)); c.Dirty = true; }
                 }
                 if (notes.Length > 0 && notes != c.Notes) { c.Changes.Add("Notizen"); c.Notes = notes; c.Dirty = true; }
 

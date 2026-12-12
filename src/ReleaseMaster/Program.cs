@@ -122,6 +122,11 @@ AuthSetup.Add(builder, db);
 builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Backup.BackupScheduler>(sp, db));
 builder.Services.AddHttpClient<ReleaseMaster.Domain.HeatClient>(c => { c.Timeout = TimeSpan.FromSeconds(30); c.MaxResponseContentBufferSize = 256 * 1024 * 1024; })
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddHttpClient<ReleaseMaster.Domain.ServiceNowClient>(c => { c.Timeout = TimeSpan.FromSeconds(30); c.MaxResponseContentBufferSize = 256 * 1024 * 1024; })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddHttpClient<ReleaseMaster.Domain.JiraClient>(c => { c.Timeout = TimeSpan.FromSeconds(30); c.MaxResponseContentBufferSize = 256 * 1024 * 1024; })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddTransient<ReleaseMaster.Domain.ItsmClients>();
 builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Domain.HeatScheduler>(sp, db));
 builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Api.AnnounceScheduler>(sp, db,
     new ReleaseMaster.Domain.Mailer(db, sp.GetRequiredService<IConfiguration>())));

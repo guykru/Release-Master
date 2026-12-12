@@ -8,22 +8,40 @@ using Microsoft.AspNetCore.DataProtection;
 namespace ReleaseMaster.Domain;
 
 /// <summary>
-/// Einstellungen der Heat-Anbindung (Ivanti Service Manager, Cloud oder eigener Server). Der API-Schlüssel ist hier im
-/// Klartext, gespeichert wird er mit Data Protection geschützt und nie an den Browser zurückgegeben.
+/// Einstellungen der direkten Anbindung an das Ticket-System (Ivanti/Heat, ServiceNow oder Jira Service Management). Der
+/// Schlüssel (API-Schlüssel, Token oder Passwort) ist hier im Klartext, gespeichert wird er mit Data Protection geschützt
+/// und nie an den Browser zurückgegeben. Er gehört zum Tool und zur Adresse, mit denen er gespeichert wurde
+/// (<see cref="ApiTool"/>, <see cref="Host"/>), und geht nie an ein anderes Tool oder eine andere Adresse.
 /// </summary>
 public sealed record HeatSettings(string Variant, string Host, string? ApiKey, bool KeyUnreadable, int IntervalMinutes, string[] ApprovedStatuses)
 {
     public const string Cloud = "Cloud", Server = "Server";
+    /// <summary>Anmeldeart bei ServiceNow: API-Schlüssel (Kopfzeile x-sn-apikey) oder technischer Benutzer mit Passwort.</summary>
+    public const string AuthApiKey = "apikey", AuthBasic = "basic";
     public const string Purpose = "ReleaseMaster.Heat.ApiKey";
     public const string KeyVariant = "Heat:Variant", KeyHost = "Heat:Url", KeyApiKey = "Heat:ApiKey",
-        KeyInterval = "Heat:IntervalMinutes", KeyApproved = "Heat:ApprovedStatuses";
+        KeyInterval = "Heat:IntervalMinutes", KeyApproved = "Heat:ApprovedStatuses",
+        KeyApiTool = "Heat:ApiTool", KeyUser = "Heat:User", KeyAuth = "Heat:Auth", KeyProject = "Heat:Project";
     public const string DefaultApproved = "Approved, Scheduled, Implemented";
 
-    public bool Configured => Host.Length > 0 && ApiKey is not null;
+    /// <summary>Gewähltes Tool (Einstellungen › Ticket-System). Ohne Wahl: Ivanti.</summary>
+    public string Tool { get; init; } = ItsmTools.Ivanti;
+    /// <summary>Tool, für das Adresse und Schlüssel gespeichert wurden. Alte Installationen: Ivanti.</summary>
+    public string ApiTool { get; init; } = ItsmTools.Ivanti;
+    /// <summary>ServiceNow: technischer Benutzer bei Anmeldeart «basic». Jira Cloud: E-Mail des Kontos zum API-Token.</summary>
+    public string User { get; init; } = "";
+    /// <summary>ServiceNow: «apikey» oder «basic».</summary>
+    public string Auth { get; init; } = AuthApiKey;
+    /// <summary>Jira: Projektschlüssel, z. B. «ITSM». Daraus wird «ITSM-12» für die Nummer 12.</summary>
+    public string Project { get; init; } = "";
+
+    /// <summary>Direkte Anbindung eingerichtet und für das gewählte Tool gespeichert.</summary>
+    public bool Configured => Host.Length > 0 && ApiKey is not null && ApiTool == Tool && ItsmTools.Get(Tool).Api.Length > 0
+        && (Tool != ItsmTools.Jira || Project.Length > 0);
 
     public static HeatSettings Load(Db db, IDataProtectionProvider dp)
     {
-        var v = db.Query("SELECT key, value FROM settings WHERE key LIKE 'Heat:%'", r => (r.GetString(0), r.GetString(1)))
+        var v = db.Query("SELECT key, value FROM settings WHERE key LIKE 'Heat:%' OR key=$a", r => (r.GetString(0), r.GetString(1)), ItsmTools.KeyTool)
             .ToDictionary(x => x.Item1, x => x.Item2);
         string? key = null;
         var stored = v.GetValueOrDefault(KeyApiKey) ?? "";
@@ -32,21 +50,32 @@ public sealed record HeatSettings(string Variant, string Host, string? ApiKey, b
             try { key = dp.CreateProtector(Purpose).Unprotect(stored); }
             catch (System.Security.Cryptography.CryptographicException) { key = null; }
         }
+        var tool = ItsmTools.Get(v.GetValueOrDefault(ItsmTools.KeyTool)).Id;
         return new HeatSettings(
             v.GetValueOrDefault(KeyVariant) == Server ? Server : Cloud,
             v.GetValueOrDefault(KeyHost) ?? "",
             key, key is null && stored.Length > 0,
             int.TryParse(v.GetValueOrDefault(KeyInterval), out var m) && m is >= 5 and <= 1440 ? m : 15,
-            ParseStatuses(v.GetValueOrDefault(KeyApproved) ?? DefaultApproved));
+            ParseStatuses(v.GetValueOrDefault(KeyApproved) ?? ItsmTools.Get(tool).DefaultApproved))
+        {
+            Tool = tool,
+            ApiTool = ItsmTools.Exists(v.GetValueOrDefault(KeyApiTool)) ? v[KeyApiTool] : ItsmTools.Ivanti,
+            User = v.GetValueOrDefault(KeyUser) ?? "",
+            Auth = v.GetValueOrDefault(KeyAuth) == AuthBasic ? AuthBasic : AuthApiKey,
+            Project = v.GetValueOrDefault(KeyProject) ?? "",
+        };
     }
 
-    public const string KeyAgain = "Die Adresse ist neu. Bitte den API-Schlüssel noch einmal eingeben: der gespeicherte Schlüssel wird nur an die bisherige Adresse gesendet.";
+    public const string KeyAgain = "Die Adresse ist neu. Bitte den Schlüssel noch einmal eingeben: der gespeicherte Schlüssel wird nur an die bisherige Adresse gesendet.";
+    public const string KeyAgainTool = "Das Tool ist neu. Bitte den Schlüssel noch einmal eingeben: der gespeicherte Schlüssel gehört zum bisherigen Tool.";
 
     public static string[] ParseStatuses(string s) =>
         s.Split((char[])[',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
     /// <summary>Prüft die Adresse: nur der Host (optional mit Port), ohne https:// und ohne Pfad. Gibt die Fehlermeldung zurück oder null.</summary>
-    public static string? HostProblem(string variant, string host)
+    public static string? HostProblem(string variant, string host) => HostProblem(ItsmTools.Ivanti, variant, host);
+
+    public static string? HostProblem(string tool, string variant, string host)
     {
         if (host.Length == 0) return null;
         if (host.Contains("://", StringComparison.Ordinal)) return "Bitte nur den Servernamen eingeben, ohne https://.";
@@ -54,23 +83,31 @@ public sealed record HeatSettings(string Variant, string Host, string? ApiKey, b
         if (host.Length > 253 || Uri.CheckHostName(host.Split(':')[0]) == UriHostNameType.Unknown
             || (host.Contains(':') && !(host.Split(':') is [_, var p] && int.TryParse(p, out var port) && port is > 0 and < 65536)))
             return "Das ist kein gültiger Servername.";
-        if (variant == Cloud && !host.Split(':')[0].EndsWith(".ivanticloud.com", StringComparison.OrdinalIgnoreCase))
+        var name = host.Split(':')[0];
+        if (tool == ItsmTools.Ivanti && variant == Cloud && !name.EndsWith(".ivanticloud.com", StringComparison.OrdinalIgnoreCase))
             return "Eine Ivanti-Cloud-Adresse endet auf .ivanticloud.com, z. B. firma.ivanticloud.com.";
+        if (tool == ItsmTools.Jira && variant == Cloud && !name.EndsWith(".atlassian.net", StringComparison.OrdinalIgnoreCase))
+            return "Eine Jira-Cloud-Adresse endet auf .atlassian.net, z. B. firma.atlassian.net.";
         return null;
     }
 
-    /// <summary>Ticketnummern aus dem Feld «Heat-Ticket», z. B. «CHG 4711» oder «4711, 4712». Nur Zahlen ab drei Stellen.
-    /// Nummern mit «INC» oder «PRB» davor sind Incidents und Problems und zählen hier nicht.</summary>
+    /// <summary>Jira-Projektschlüssel: Grossbuchstabe, dann Grossbuchstaben, Ziffern oder _, höchstens 20 Zeichen.</summary>
+    public static bool ValidProject(string p) => Regex.IsMatch(p, @"^[A-Z][A-Z0-9_]{0,19}$");
+
+    /// <summary>Change-Nummern aus dem Feld «Ticket», z. B. «CHG 4711» oder «4711, 4712». Ohne Kürzel nur Zahlen ab drei
+    /// Stellen; mit «CHG» davor auch kürzere (z. B. «CHG 12» aus Jira oder Freshservice). Nummern mit «INC» oder «PRB»
+    /// davor sind Incidents und Problems und zählen hier nicht.</summary>
     public static string[] Numbers(string reference) =>
-        Regex.Matches(reference ?? "", @"(?<!(?:INC|PRB|PROBLEM)[\s\-#:]*\d*)\d{3,10}", RegexOptions.IgnoreCase).Select(m => m.Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
+        Regex.Matches(reference ?? "", @"(?<![A-Z0-9])CHG[\s\-#:]*(\d{1,20})|(?<!(?:INC|PRB|PROBLEM|CHG)[\s\-#:]*\d*)(?<!\d)(\d{3,20})", RegexOptions.IgnoreCase)
+            .Select(m => (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
 
-    /// <summary>Incident-Nummern aus dem Feld «Heat-Ticket»: Zahlen mit «INC» davor, z. B. «INC 12345».</summary>
+    /// <summary>Incident-Nummern aus dem Feld «Ticket»: Zahlen mit «INC» davor, z. B. «INC 12345» oder «INC 7».</summary>
     public static string[] IncidentNumbers(string reference) =>
-        Regex.Matches(reference ?? "", @"INC[\s\-#:]*(\d{3,10})", RegexOptions.IgnoreCase).Select(m => m.Groups[1].Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
+        Regex.Matches(reference ?? "", @"(?<![A-Z0-9])INC[\s\-#:]*(\d{1,20})", RegexOptions.IgnoreCase).Select(m => m.Groups[1].Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
 
-    /// <summary>Problem-Nummern aus dem Feld «Heat-Ticket»: Zahlen mit «PRB» (oder «Problem») davor, z. B. «PRB 2031».</summary>
+    /// <summary>Problem-Nummern aus dem Feld «Ticket»: Zahlen mit «PRB» (oder «Problem») davor, z. B. «PRB 2031».</summary>
     public static string[] ProblemNumbers(string reference) =>
-        Regex.Matches(reference ?? "", @"(?:PRB|PROBLEM)[\s\-#:]*(\d{3,10})", RegexOptions.IgnoreCase).Select(m => m.Groups[1].Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
+        Regex.Matches(reference ?? "", @"(?<![A-Z0-9])(?:PRB|PROBLEM)[\s\-#:]*(\d{1,20})", RegexOptions.IgnoreCase).Select(m => m.Groups[1].Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
 }
 
 /// <summary>Ein Schritt des Verbindungstests.</summary>
@@ -140,7 +177,7 @@ public sealed class HeatClient(HttpClient http)
             {
                 var list = Parse(await res.Content.ReadAsStringAsync(ct));
                 return new HeatResult(true, [addr, Ok("key", "Schlüssel gültig", "Ivanti hat den Schlüssel angenommen."),
-                    Ok("perm", "Rechte reichen", "Change-Requests sind lesbar. Release Master schreibt nie etwas nach Heat.")], list.Count);
+                    Ok("perm", "Rechte reichen", "Change-Requests sind lesbar. Release Master schreibt nie etwas nach Ivanti.")], list.Count);
             }
             catch (JsonException)
             {
@@ -158,12 +195,12 @@ public sealed class HeatClient(HttpClient http)
             var filter = string.Join(" or ", chunk.Select(n => "ChangeNumber eq " + n));
             HttpResponseMessage res;
             try { res = await http.SendAsync(Get(host, key, "$select=" + Fields + "&$top=" + chunk.Length + "&$filter=" + Uri.EscapeDataString(filter)), ct); }
-            catch (Exception x) when (x is HttpRequestException or TaskCanceledException or AuthenticationException) { throw new HeatException("Heat ist nicht erreichbar: " + x.Message); }
+            catch (Exception x) when (x is HttpRequestException or TaskCanceledException or AuthenticationException) { throw new HeatException("Ivanti ist nicht erreichbar: " + x.Message); }
             using (res)
             {
-                if (!res.IsSuccessStatusCode) throw new HeatException($"Heat antwortet mit {(int)res.StatusCode} {res.ReasonPhrase}. Verbindungstest unter Einstellungen › Heat-Anbindung ausführen.");
+                if (!res.IsSuccessStatusCode) throw new HeatException($"Ivanti antwortet mit {(int)res.StatusCode} {res.ReasonPhrase}. Verbindungstest unter Einstellungen › Ticket-System ausführen.");
                 try { all.AddRange(Parse(await res.Content.ReadAsStringAsync(ct))); }
-                catch (JsonException) { throw new HeatException("Die Antwort von Heat ist kein gültiges JSON."); }
+                catch (JsonException) { throw new HeatException("Die Antwort von Ivanti ist kein gültiges JSON."); }
             }
         }
         return all;
@@ -195,14 +232,17 @@ public sealed record HeatState(bool Active, IReadOnlyDictionary<string, string> 
 
     public static HeatState Load(Db db)
     {
-        var settings = db.Query("SELECT key, value FROM settings WHERE key IN ('Heat:Url','Heat:ApiKey','Heat:ApprovedStatuses')", r => (r.GetString(0), r.GetString(1)))
+        var settings = db.Query("SELECT key, value FROM settings WHERE key IN ('Heat:Url','Heat:ApiKey','Heat:ApprovedStatuses','Heat:ApiTool','Itsm:Tool')", r => (r.GetString(0), r.GetString(1)))
             .ToDictionary(x => x.Item1, x => x.Item2);
+        var tool = ItsmTools.Get(settings.GetValueOrDefault(ItsmTools.KeyTool));
         var rows = db.Query("SELECT number, status, source, fetched_at FROM heat_changes", r => (r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)));
-        var hasApi = settings.GetValueOrDefault("Heat:Url", "").Length > 0 && settings.GetValueOrDefault("Heat:ApiKey", "").Length > 0;
+        // Die Anbindung zählt nur für das Tool, für das sie gespeichert wurde.
+        var hasApi = settings.GetValueOrDefault("Heat:Url", "").Length > 0 && settings.GetValueOrDefault("Heat:ApiKey", "").Length > 0
+            && (settings.GetValueOrDefault("Heat:ApiTool") ?? ItsmTools.Ivanti) == tool.Id && tool.Api.Length > 0;
         var last = db.Query("SELECT ts, source FROM heat_runs WHERE ok=1 ORDER BY id DESC LIMIT 1", r => (r.GetString(0), r.GetString(1))).FirstOrDefault();
         DateTime? at = last.Item1 is { } ts && DateTime.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var d) ? d : null;
         return new HeatState(hasApi || rows.Count > 0, rows.ToDictionary(x => x.Item1, x => x.Item2),
-            HeatSettings.ParseStatuses(settings.GetValueOrDefault("Heat:ApprovedStatuses") ?? HeatSettings.DefaultApproved),
+            HeatSettings.ParseStatuses(settings.GetValueOrDefault("Heat:ApprovedStatuses") ?? tool.DefaultApproved),
             at, last.Item2 ?? "")
         {
             FetchedAt = rows.Where(x => DateTime.TryParse(x.Item4, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
@@ -224,7 +264,7 @@ public sealed record HeatState(bool Active, IReadOnlyDictionary<string, string> 
 /// <summary>Speichert gelesene Changes und protokolliert den Lauf. Statuswechsel stehen im Audit-Trail.</summary>
 public static class HeatStore
 {
-    public static int Save(Db db, IReadOnlyCollection<HeatChange> changes, string source, string user, string detail)
+    public static int Save(Db db, IReadOnlyCollection<HeatChange> changes, string source, string user, string detail, string tool = "")
     {
         var now = DateTime.UtcNow.ToString("o");
         return db.Write(tx =>
@@ -238,22 +278,24 @@ public static class HeatStore
                 if (source == "Export" && old is not null && tx.Scalar("SELECT source FROM heat_changes WHERE number=$a", c.Number) as string == "Heat")
                 {
                     if (c.Extra is not null) tx.Exec("UPDATE heat_changes SET extra=$a WHERE number=$b", JsonSerializer.Serialize(c.Extra), c.Number);
+                    if (tool.Length > 0) tx.Exec("UPDATE heat_changes SET tool=$a WHERE number=$b AND tool=''", tool, c.Number);
                     continue;
                 }
                 var extra = c.Extra is null ? "" : JsonSerializer.Serialize(c.Extra);
                 // Gibt es den Change schon, bleibt die Quelle «Heat» gegenüber einem Export, und ohne neue Spalten die bisherigen.
                 tx.Exec(old is null
-                    ? "INSERT INTO heat_changes(number, status, subject, source, fetched_at, extra) VALUES($a,$b,$c,$d,$e,CASE WHEN $f='' THEN '{}' ELSE $f END)"
+                    ? "INSERT INTO heat_changes(number, status, subject, source, fetched_at, extra, tool) VALUES($a,$b,$c,$d,$e,CASE WHEN $f='' THEN '{}' ELSE $f END,$g)"
                     : """
                       UPDATE heat_changes SET status=$b, subject=$c, fetched_at=$e,
                         source=CASE WHEN source='Heat' AND $d='Export' THEN 'Heat' ELSE $d END,
-                        extra=CASE WHEN $f='' THEN extra ELSE $f END
+                        extra=CASE WHEN $f='' THEN extra ELSE $f END,
+                        tool=CASE WHEN $g='' THEN tool ELSE $g END
                       WHERE number=$a
-                      """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, source, now, extra);
+                      """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, source, now, extra, tool);
                 if (old != c.Status)
                 {
                     changed++;
-                    tx.Audit(user, "Heat-Status übernommen", $"Change {c.Number}: {(old is null ? "neu" : old)} → {c.Status} ({source})");
+                    tx.Audit(user, "Ticket-Status übernommen", $"Change {c.Number}: {(old is null ? "neu" : old)} → {c.Status} ({source})");
                 }
             }
             tx.Exec("INSERT INTO heat_runs(ts, source, ok, count, message) VALUES($a,$b,1,$c,$d)", now, source, changes.Count, detail);
@@ -282,12 +324,12 @@ public static class HeatStore
     });
 
     /// <summary>Speichert Incidents aus einem Export. Sie zählen nicht für das Gate und schreiben darum keinen Abgleich-Lauf.</summary>
-    public static int SaveIncidents(Db db, IReadOnlyCollection<HeatChange> incidents) => SaveTickets(db, "heat_incidents", incidents);
+    public static int SaveIncidents(Db db, IReadOnlyCollection<HeatChange> incidents, string tool = "") => SaveTickets(db, "heat_incidents", incidents, tool);
 
     /// <summary>Speichert Problems aus einem Export. Wie Incidents: zählen nicht für das Gate.</summary>
-    public static int SaveProblems(Db db, IReadOnlyCollection<HeatChange> problems) => SaveTickets(db, "heat_problems", problems);
+    public static int SaveProblems(Db db, IReadOnlyCollection<HeatChange> problems, string tool = "") => SaveTickets(db, "heat_problems", problems, tool);
 
-    private static int SaveTickets(Db db, string table, IReadOnlyCollection<HeatChange> incidents)
+    private static int SaveTickets(Db db, string table, IReadOnlyCollection<HeatChange> incidents, string tool)
     {
         var now = DateTime.UtcNow.ToString("o");
         return db.Write(tx =>
@@ -296,7 +338,7 @@ public static class HeatStore
             foreach (var c in incidents)
             {
                 if (tx.Scalar($"SELECT 1 FROM {table} WHERE number=$a", c.Number) is null) added++;
-                tx.Upsert(table, ["number"], ["number", "status", "subject", "fetched_at", "extra"], c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, now, JsonSerializer.Serialize(c.Extra ?? new Dictionary<string, string>()));
+                tx.Upsert(table, ["number"], ["number", "status", "subject", "fetched_at", "extra", "tool"], c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, now, JsonSerializer.Serialize(c.Extra ?? new Dictionary<string, string>()), tool);
             }
             return added;
         });
@@ -311,7 +353,27 @@ public static class HeatStore
             .SelectMany(HeatSettings.Numbers).Distinct().ToArray();
 }
 
-/// <summary>Gleicht regelmässig mit Heat ab, wenn ein Schlüssel hinterlegt ist. Nach einem Fehler beim nächsten Intervall erneut.</summary>
+/// <summary>Die direkten Anbindungen, je eine pro Tool mit API.</summary>
+public sealed record ItsmClients(HeatClient Ivanti, ServiceNowClient ServiceNow, JiraClient Jira)
+{
+    /// <summary>Verbindungstest für das Tool der Einstellungen. <c>null</c>, wenn das Tool keine Anbindung hat.</summary>
+    public Task<HeatResult>? Test(HeatSettings s, string secret, CancellationToken ct) => s.Tool switch
+    {
+        ItsmTools.Ivanti => Ivanti.Test(s.Host, secret, ct),
+        ItsmTools.ServiceNow => ServiceNow.Test(s, secret, ct),
+        ItsmTools.Jira => Jira.Test(s, secret, ct),
+        _ => null,
+    };
+
+    public Task<List<HeatChange>> Fetch(HeatSettings s, string secret, IReadOnlyCollection<string> numbers, CancellationToken ct) => s.Tool switch
+    {
+        ItsmTools.ServiceNow => ServiceNow.Fetch(s, secret, numbers, ct),
+        ItsmTools.Jira => Jira.Fetch(s, secret, numbers, ct),
+        _ => Ivanti.Fetch(s.Host, secret, numbers, ct),
+    };
+}
+
+/// <summary>Gleicht regelmässig mit dem Ticket-System ab, wenn eine Anbindung eingerichtet ist. Nach einem Fehler beim nächsten Intervall erneut.</summary>
 public sealed class HeatScheduler(Db db, IDataProtectionProvider dp, IServiceProvider sp, ILogger<HeatScheduler> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stop)
@@ -325,24 +387,25 @@ public sealed class HeatScheduler(Db db, IDataProtectionProvider dp, IServicePro
                 var s = HeatSettings.Load(db, dp);
                 if (!s.Configured || DateTime.UtcNow - last < TimeSpan.FromMinutes(s.IntervalMinutes)) continue;
                 last = DateTime.UtcNow;
-                await SyncNow(db, sp.GetRequiredService<HeatClient>(), s, "System", stop);
+                await SyncNow(db, sp.GetRequiredService<ItsmClients>(), s, "System", stop);
             }
-            catch (Exception x) when (x is not OperationCanceledException) { log.LogWarning(x, "Heat-Abgleich fehlgeschlagen"); }
+            catch (Exception x) when (x is not OperationCanceledException) { log.LogWarning(x, "Abgleich mit dem Ticket-System fehlgeschlagen"); }
         }
     }
 
-    public static async Task<(bool Ok, string Message, int Count)> SyncNow(Db db, HeatClient client, HeatSettings s, string user, CancellationToken ct)
+    public static async Task<(bool Ok, string Message, int Count)> SyncNow(Db db, ItsmClients clients, HeatSettings s, string user, CancellationToken ct)
     {
-        if (db.IsDemo) return (false, "Im Demo-Modus fragt die App Heat nicht ab.", 0);
-        if (!s.Configured) return (false, "Die Heat-Anbindung ist nicht eingerichtet.", 0);
+        var tool = ItsmTools.Get(s.Tool);
+        if (db.IsDemo) return (false, "Im Demo-Modus fragt die App das Ticket-System nicht ab.", 0);
+        if (!s.Configured) return (false, tool.Api.Length == 0 ? $"Für {tool.Name} gibt es keine direkte Anbindung. Bitte den Export importieren." : "Die Anbindung an das Ticket-System ist nicht eingerichtet.", 0);
         var numbers = HeatStore.OpenNumbers(db);
         try
         {
             if (await NetGuard.HeatProblem(s.Host, ct) is { } local) throw new HeatException(local);
-            var list = await client.Fetch(s.Host, s.ApiKey!, numbers, ct);
+            var list = await clients.Fetch(s, s.ApiKey!, numbers, ct);
             var missing = numbers.Length - list.Select(c => c.Number).Distinct().Count();
-            var msg = $"{list.Count} Changes gelesen" + (missing > 0 ? $", {missing} nicht gefunden" : "");
-            HeatStore.Save(db, list, "Heat", user, msg);
+            var msg = $"{list.Count} Changes aus {tool.Name} gelesen" + (missing > 0 ? $", {missing} nicht gefunden" : "");
+            HeatStore.Save(db, list, "Heat", user, msg, tool.Id);
             return (true, msg, list.Count);
         }
         catch (HeatException x)

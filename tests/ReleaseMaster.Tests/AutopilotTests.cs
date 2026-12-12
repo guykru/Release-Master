@@ -226,7 +226,7 @@ public sealed class AutopilotTests : IDisposable
         var cert = entries!.First(e => e.GetProperty("reference").GetString() == "CHG 70001");
         Assert.Equal("M. Keller", cert.GetProperty("owner").GetString());
         Assert.Equal("Getestet", cert.GetProperty("rollback").GetString());
-        Assert.StartsWith("Heat-Change", cert.GetProperty("origin").GetString());
+        Assert.StartsWith("Ticket · Change 70001", cert.GetProperty("origin").GetString());
         var virus = entries!.First(e => e.GetProperty("origin").GetString()!.StartsWith("Immer dabei"));
         Assert.Equal("", virus.GetProperty("testEvidence").GetString()); // nie aus früheren Daten oder Annahmen
 
