@@ -14,7 +14,7 @@ namespace ReleaseMaster;
 /// </summary>
 public sealed class Db
 {
-    public const int SchemaVersion = 15;
+    public const int SchemaVersion = 16;
     private const string LegacyAuditKey = "audit_legacy_max_id";
     /// <summary>Schemaversion bei SQL Server (dort gibt es kein PRAGMA user_version).</summary>
     internal const string SchemaVersionKey = "schema_version";
@@ -136,6 +136,7 @@ public sealed class Db
             if (version < 13) MigrateV13(tx);
             if (version < 14) MigrateV14(tx);
             if (version < 15) MigrateV15(tx);
+            if (version < 16) MigrateV16(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -525,6 +526,21 @@ public sealed class Db
               expires_at TEXT NOT NULL DEFAULT '', tries INTEGER NOT NULL DEFAULT 0, closed_at TEXT NOT NULL DEFAULT '',
               closed_by TEXT NOT NULL DEFAULT '');
             CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets(user_id);
+            """);
+    }
+
+    /// <summary>
+    /// Schema 16: Dokumente als Testnachweis je Eintrag. Der Inhalt liegt in der Datenbank, damit Sicherung,
+    /// Wiederherstellung, Umzug und SQL Server ihn ohne eigenen Ordner mitnehmen. Prüfsumme, Person und Zeit stehen daneben.
+    /// </summary>
+    private static void MigrateV16(Tx tx)
+    {
+        tx.Exec("""
+            CREATE TABLE IF NOT EXISTS entry_files(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+              release_id INTEGER NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL,
+              sha256 TEXT NOT NULL, uploaded_by TEXT NOT NULL, uploaded_at TEXT NOT NULL, content BLOB NOT NULL);
+            CREATE INDEX IF NOT EXISTS entry_files_entry ON entry_files(entry_id);
             """);
     }
 

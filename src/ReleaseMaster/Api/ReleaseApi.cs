@@ -21,7 +21,7 @@ public static class ReleaseApi
         var entries = (long)tx.Scalar("SELECT COUNT(*) FROM entries WHERE release_id=$a", id)!;
         tx.Exec("DELETE FROM comments WHERE entry_id IN (SELECT id FROM entries WHERE release_id=$a)", id);
         tx.Exec("DELETE FROM seal_logos WHERE seal_id IN (SELECT id FROM seals WHERE release_id=$a)", id);
-        foreach (var table in new[] { "authors", "recipients", "release_apps", "entry_history", "announcements", "golive_steps", "release_checks", "entries", "seals" })
+        foreach (var table in new[] { "authors", "recipients", "release_apps", "entry_history", "announcements", "golive_steps", "release_checks", "entry_files", "entries", "seals" })
             tx.Exec($"DELETE FROM {table} WHERE release_id=$a", id);
         // Verteilungen, die auf dieses Release zeigten, werden wieder offen (Auslassen gilt weiter).
         tx.Exec("DELETE FROM app_rollouts WHERE release_id=$a AND state<>$b", id, Rollouts.Skipped);
