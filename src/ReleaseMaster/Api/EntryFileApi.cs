@@ -96,8 +96,11 @@ public static class EntryFileApi
         }).RequireAuthorization(Roles.Author);
 
         // Immer als Anhang mit festem Inhaltstyp: Der Browser zeigt oder führt nichts aus der Datei selbst aus.
-        app.MapGet("/api/entries/{id:long}/files/{fid:long}", (long id, long fid, ClaimsPrincipal u, Db d) =>
+        app.MapGet("/api/entries/{id:long}/files/{fid:long}", (long id, long fid, ClaimsPrincipal u, Db d, HttpContext ctx) =>
         {
+            // Der Download schreibt ins Audit: Eine fremde Seite (Bild-Link, Windows-Anmeldung geht mit) soll keine Einträge erzeugen.
+            if (ctx.Request.Headers["Sec-Fetch-Site"].ToString() is { Length: > 0 } site && site is not ("same-origin" or "none"))
+                return Results.StatusCode(403);
             var row = d.Query("SELECT name, content_type, sha256, release_id, content FROM entry_files WHERE id=$a AND entry_id=$b",
                 r => (Name: r.GetString(0), Type: r.GetString(1), Hash: r.GetString(2), Rid: r.GetInt64(3), Content: (byte[])r.GetValue(4)), fid, id).FirstOrDefault();
             if (row.Name is null) return Results.NotFound();

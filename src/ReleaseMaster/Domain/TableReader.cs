@@ -51,7 +51,7 @@ public static class TableReader
     }
 
     /// <summary>Macht aus rohen Zeilen eine Tabelle: erste nicht leere Zeile ist die Kopfzeile, leere Zeilen fallen weg.</summary>
-    private static SourceTable? Build(string name, List<(int Line, string[] Cells)> raw)
+    private static SourceTable? Build(string name, List<(int Line, string[] Cells)> raw, ref long total)
     {
         var rows = raw.Select(r => (r.Line, Cells: r.Cells.Select(c => (c ?? "").Trim()).ToArray()))
             .Where(r => r.Cells.Any(c => c.Length > 0)).ToList();
@@ -62,6 +62,9 @@ public static class TableReader
         // Jede Zeile wird auf die volle Breite aufgefüllt: eine einzige überbreite Zeile vervielfacht sonst den Speicherbedarf.
         if (width > MaxCols) throw new ImportException($"«{name}» hat mehr als {MaxCols} Spalten.");
         if ((long)width * rows.Count > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
+        // Die Grenze gilt für die ganze Datei: sonst ergeben 100 Blätter oder viele Word-Tabellen je knapp unter der Grenze ein Vielfaches im Speicher.
+        total += (long)width * rows.Count;
+        if (total > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
         var headerCells = Enumerable.Range(0, width).Select(i => i < rows[0].Cells.Length ? rows[0].Cells[i] : "").ToArray();
         var header = headerCells.Select((h, i) => h.Length > 0 ? OneLine(h) : $"Spalte {i + 1}").ToArray();
         var data = rows.Skip(1).ToList();
@@ -102,6 +105,7 @@ public static class TableReader
         if (sheets.Count > MaxSheets) throw OfficeXml.TooLarge();
 
         var result = new List<SourceTable>();
+        long total = 0, read = 0;
         foreach (var (name, path) in sheets)
         {
             if (zip.GetEntry(path) is null) continue;
@@ -118,8 +122,9 @@ public static class TableReader
                     col = idx >= 0 ? idx : col + 1;
                     var v = CellValue(c, shared, styles);
                     cells[(rowNo, col)] = v;
+                    // Je Zelle und über alle Blätter prüfen: Zellen ohne «r» machen eine einzelne Zeile sonst beliebig breit.
+                    if (++read > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
                 }
-                if (cells.Count > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
             }
             // Verbundene Zellen: der Wert oben links gilt für den ganzen Bereich.
             // Obergrenzen: sonst beschäftigt eine kleine Datei mit Millionen überlappender Bereiche den Server stundenlang.
@@ -145,7 +150,7 @@ public static class TableReader
             if ((long)width * cells.Keys.Select(k => k.Row).Distinct().Count() > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
             var raw = cells.Keys.Select(k => k.Row).Distinct().Order()
                 .Select(r => (r, Enumerable.Range(0, width).Select(c => cells.GetValueOrDefault((r, c), "")).ToArray())).ToList();
-            if (Build($"Blatt «{name}»", raw) is { } t) result.Add(t);
+            if (Build($"Blatt «{name}»", raw, ref total) is { } t) result.Add(t);
         }
         return result;
     }
@@ -166,6 +171,7 @@ public static class TableReader
         if (body is null) return [];
 
         var result = new List<SourceTable>();
+        long total = 0, read = 0;
         var heading = "";
         var n = 0;
         foreach (var el in body.Elements())
@@ -194,12 +200,14 @@ public static class TableReader
                     var text = vm is not null && (string?)vm.Attribute(W + "val") != "restart"
                         ? above.GetValueOrDefault(col, "")
                         : string.Join('\n', tc.Elements(W + "p").Select(Text).Where(t => t.Length > 0));
+                    read += span;
+                    if (read > OfficeXml.MaxCells) throw OfficeXml.TooLarge();
                     for (var i = 0; i < span; i++) { cells.Add(text); above[col + i] = text; }
                 }
                 raw.Add((line, cells.ToArray()));
             }
             var name = heading.Length > 0 ? $"Tabelle {n} · {heading}" : $"Tabelle {n}";
-            if (Build(name, raw) is { } t) result.Add(t);
+            if (Build(name, raw, ref total) is { } t) result.Add(t);
         }
         return result;
     }
@@ -209,7 +217,8 @@ public static class TableReader
     // ---------- CSV ----------
     private static List<SourceTable> Csv(Stream content)
     {
-        return Build("Tabelle", ParseCsv(DecodeText(content))) is { } t ? [t] : [];
+        long total = 0;
+        return Build("Tabelle", ParseCsv(DecodeText(content)), ref total) is { } t ? [t] : [];
     }
 
     /// <summary>

@@ -513,8 +513,10 @@ public static class AdminApi
             if ((input.New ?? "").Length < Passwords.MinLength) return Results.BadRequest($"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
             // Mit dem Passwort einer anderen administrierenden Person könnte man sich als sie anmelden und sich selbst bestätigen.
             // Dasselbe gilt für Freigeber (eigenes Release freigeben) und für gesperrte Konten mit diesen Rollen.
-            // Die betroffene Person zählt nicht als zweite: Sie kann ihr eigenes neues Passwort nicht bestätigen.
-            var wait = HasPrivileged(u) && !u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) && OtherAdminExists(db, me.Login(), u.Login);
+            // Die betroffene Person zählt als zweite (Entscheid Guy 12.12.2026): Sie stimmt ihrem neuen Passwort selbst zu.
+            // Sonst setzte bei genau zwei Admins der eine das Passwort des anderen und bestätigte sich dann als dieser selbst.
+            // Kann sie sich nicht mehr anmelden, hilft der Notfallbefehl «notfall-admin» am Server.
+            var wait = HasPrivileged(u) && !u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) && OtherAdminExists(db, me.Login());
             db.Write(tx =>
             {
                 if (wait)

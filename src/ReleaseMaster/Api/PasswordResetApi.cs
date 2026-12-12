@@ -138,7 +138,7 @@ public static class PasswordResetApi
                 if (now is not { Active: true }) return false;
                 if (Privileged(now) && (reset!.Kind == KindMail || (reset.ConfirmedBy.Length == 0
                     && tx.Read("SELECT login, roles FROM users WHERE active=1", x => (x.GetString(0), x.GetString(1)))
-                        .Any(x => !x.Item1.Equals(reset.CodeBy, StringComparison.OrdinalIgnoreCase) && !x.Item1.Equals(now.Login, StringComparison.OrdinalIgnoreCase) && Roles.Parse(x.Item2).Contains(Roles.Admin)))))
+                        .Any(x => !x.Item1.Equals(reset.CodeBy, StringComparison.OrdinalIgnoreCase) && Roles.Parse(x.Item2).Contains(Roles.Admin)))))
                 {
                     tx.Exec("UPDATE password_resets SET state=$a, closed_at=$b, closed_by='System' WHERE id=$c", Expired, Now(), reset.Id);
                     tx.Audit(now.Login, "Passwort vergessen: Code ungültig", "Konto ist inzwischen Administrator oder Freigeber, der Code war nicht von einer zweiten Person bestätigt");
@@ -199,10 +199,14 @@ public static class PasswordResetApi
                 if (u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase)) return "Ihr eigenes Passwort ändern Sie unter «Mein Konto». Den Code für Sie erstellt eine andere administrierende Person.";
                 if (!u.Active) return "Das Konto ist gesperrt.";
                 // Wie beim Passwort setzen: Wer Administrator oder Freigeber ist, bekommt einen gültigen Code nur mit einer zweiten Person.
-                // Die Person, die das Passwort vergessen hat, zählt nicht: Sie kann nicht bestätigen (wie beim Einlösen).
-                wait = Privileged(u) && tx.Read("SELECT login, roles FROM users WHERE active=1", x => (x.GetString(0), x.GetString(1)))
-                    .Any(x => !x.Item1.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) && !x.Item1.Equals(u.Login, StringComparison.OrdinalIgnoreCase)
-                        && Roles.Parse(x.Item2).Contains(Roles.Admin));
+                // Die Person, die das Passwort vergessen hat, kann nicht bestätigen. Gibt es ausser ihr keine zweite administrierende Person,
+                // entsteht kein Code (Entscheid Guy 12.12.2026): Sonst löste die erstellende Person ihn selbst ein und bestätigte sich als die andere.
+                var admins = tx.Read("SELECT login, roles FROM users WHERE active=1", x => (x.GetString(0), x.GetString(1)))
+                    .Where(x => !x.Item1.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) && Roles.Parse(x.Item2).Contains(Roles.Admin)).Select(x => x.Item1).ToList();
+                wait = Privileged(u) && admins.Count > 0;
+                if (wait && admins.All(x => x.Equals(u.Login, StringComparison.OrdinalIgnoreCase)))
+                    return "Für diese Person braucht der Code eine Bestätigung durch eine dritte administrierende Person, die es nicht gibt. "
+                        + "Bitte den Notfallbefehl «ReleaseMaster notfall-admin " + u.Login + "» am Server verwenden.";
                 var now = Now();
                 tx.Exec("UPDATE password_resets SET state=$a, code_hash=$b, code_by=$c, code_at=$d, expires_at=$e WHERE id=$f",
                     wait ? AwaitingConfirm : Active, hash, me.Login(), now, wait ? "" : DateTime.UtcNow.Add(CodeLifetime).ToString("o"), id);
