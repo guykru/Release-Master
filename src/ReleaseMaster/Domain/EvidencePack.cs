@@ -112,10 +112,11 @@ public static class EvidencePack
     {
         var prev = "";
         var list = new List<(long, bool)>();
-        foreach (var (id, content, hash, prevHash) in db.Query("SELECT id, content, hash, prev_hash FROM seals ORDER BY id",
-                     r => (r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3))))
+        // Platzhalter gelöschter Fassungen zählen als Glied der Kette, erscheinen aber nicht in der Liste.
+        foreach (var (id, content, hash, prevHash) in db.Query(Seal.ChainSql,
+                     r => (r.GetInt64(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2), r.GetString(3))))
         {
-            list.Add((id, prevHash == prev && Seal.Hash(prevHash, content) == hash));
+            if (content is not null || prevHash != prev) list.Add((id, Seal.LinkOk(prev, content, hash, prevHash)));
             prev = hash;
         }
         return list;

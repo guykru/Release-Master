@@ -28,6 +28,68 @@ jobs:
           dotnet list src/ReleaseMaster package --vulnerable --include-transitive | tee vulnerable.txt
           ! grep -q "has the following vulnerable packages" vulnerable.txt
 
+  test-sqlserver:
+    # Dieselben Tests gegen Microsoft SQL Server. Tests mit Trait Db=SqliteOnly prüfen Eigenheiten der lokalen Datei.
+    runs-on: ubuntu-latest
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Rm-Ci-Passw0rd!
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Rm-Ci-Passw0rd!' -Q 'SELECT 1' -b"
+          --health-interval 10s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Tests gegen SQL Server
+        env:
+          # Nur der Test-Container im Runner; selbstsigniertes Zertifikat, darum hier TrustServerCertificate.
+          RM_TEST_SQLSERVER: Server=localhost,1433;User Id=sa;Password=Rm-Ci-Passw0rd!;Encrypt=true;TrustServerCertificate=true;Pooling=false
+        run: dotnet test tests/ReleaseMaster.Tests -c Release --filter "Db!=SqliteOnly"
+
+  frontend:
+    # Das Frontend ist nur JavaScript ohne Bauschritt: eine Syntaxlücke liesse die .NET-Tests grün, die Oberfläche aber leer.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: JavaScript auf Syntaxfehler prüfen
+        run: for f in src/ReleaseMaster/wwwroot/*.js tools/*.js tools/logo/*.js; do node --check "$f" || exit 1; done
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Anwendung starten
+        run: |
+          export DataDir="$RUNNER_TEMP/data"
+          nohup dotnet run --project src/ReleaseMaster -c Release > app.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:5080/api/health && break; sleep 2; done
+
+      - name: Hauptseiten im Browser laden
+        working-directory: tools/ui-test
+        run: |
+          # Feste Version laut Lockfile, keine Installationsskripte, keine Secrets.
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          node smoke.js
+
+      - name: Anwendungslog bei Fehler
+        if: failure()
+        run: tail -50 app.log
+
   pdfa:
     # Prüft das PDF/A aus dem Archiv mit veraPDF. PDFsharp nennt seine PDF/A-Unterstützung selbst eine Vorschau.
     runs-on: ubuntu-latest
@@ -57,9 +119,193 @@ jobs:
           path: |
             beispiel.pdf
             verapdf.txt
+  container:
+    # Docker-Image für Server (docs/DOCKER.md): bauen, als Container prüfen und nach Sicherheitslücken durchsuchen.
+    # Veröffentlicht wird erst im Job container-publish, nach dem GitHub-Release.
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Image bauen
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: release-master:test
+          build-args: VERSION=0.1.${{ github.run_number }}
+
+      - name: Container prüfen (ohne root, nur über Proxy mit HTTPS, Healthcheck)
+        run: tools/container-smoke.sh release-master:test
+
+      - name: Nach Sicherheitslücken suchen
+        # Bricht bei kritischen und hohen Lücken ab, für die es eine Korrektur gibt.
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --skip-version-check --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 release-master:test
+
+  container-publish:
+    # Bei einem Versions-Tag, nach dem GitHub-Release: Image für amd64 und arm64 nach GHCR, mit SBOM und einer von
+    # Signatur (cosign schlüssellos; prüfbar mit «cosign verify», siehe docs/DOCKER.md).
+    # Hängt nicht an den Mac-Jobs (siehe release). Läuft der Bau für ein Tag ein zweites Mal (Mac-Paket nachreichen),
+    # bleibt ein schon veröffentlichtes Image unverändert.
+    # always(): Wurde windows übersprungen (Setup schon im Release), gälte der Job sonst ebenfalls als übersprungen.
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.container.result == 'success' && needs.release.result == 'success'
+    needs: [container, release]
+    runs-on: ubuntu-latest
+    # Zwei Läufe für dasselbe Tag (Nachliefern, von Hand) veröffentlichen nacheinander, nie gleichzeitig.
+    concurrency:
+      group: image-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Namen und Version festlegen
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          { echo "VERSION=$VERSION"; echo "IMAGE=$IMAGE"; echo "MINOR=${VERSION%.*}"; } >> "$GITHUB_ENV"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Schon veröffentlicht?
+        id: exists
+        # Ein vorhandenes Image wird nicht neu gebaut. Signiert und geprüft wird es unten trotzdem: Scheiterte im
+        # ersten Lauf nur das Signieren, holt der zweite es für denselben Digest nach.
+        run: |
+          set -uo pipefail
+          for i in 1 2 3; do
+            if out=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' 2>&1); then
+              digest=$(jq -r '.digest // empty' <<< "$out")
+              case "$digest" in sha256:*) ;; *) echo "::error::Digest von $IMAGE:$VERSION nicht lesbar."; exit 1 ;; esac
+              { echo "skip=true"; echo "digest=$digest"; } >> "$GITHUB_OUTPUT"
+              echo "Image $IMAGE:$VERSION ist schon veröffentlicht ($digest), bleibt unverändert." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            # Eindeutig «gibt es nicht»: bauen. Alles andere (Zeitüberschreitung, Anmeldung) erst noch einmal versuchen,
+            # damit ein kurzer Ausfall der Registry kein veröffentlichtes Image durch einen Neubau ersetzt.
+            if grep -qiE 'not found|manifest unknown' <<< "$out"; then exit 0; fi
+            echo "::warning::Abfrage von $IMAGE:$VERSION fehlgeschlagen (Versuch $i von 3): $out"
+            sleep $((i * 15))
+          done
+          echo "::warning::Registry antwortet nicht eindeutig; das Image gilt als noch nicht veröffentlicht."
+
+      - name: Image bauen und veröffentlichen
+        id: push
+        if: steps.exists.outputs.skip != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            REVISION=${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:${{ env.VERSION }}
+            ${{ env.IMAGE }}:${{ env.MINOR }}
+            ${{ env.IMAGE }}:latest
+          # Beschreibung auch auf dem Mehrarchitektur-Index (nur dort liest GHCR sie für die Paketseite).
+          annotations: |
+            index:org.opencontainers.image.title=Release Master
+            index:org.opencontainers.image.description=Release Notes, Freigaben und Audit-Trail für IT-Releases. Serverbetrieb mit Anmeldung, Daten im Volume /data.
+            index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            index:org.opencontainers.image.documentation=${{ github.server_url }}/${{ github.repository }}/blob/main/docs/DOCKER.md
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Image signieren (cosign, schlüssellos)
+        # Schlüssellos über die OIDC-Identität dieses Laufs (Fulcio-Zertifikat, Eintrag im öffentlichen Rekor-Protokoll).
+        # Bei kurzen Ausfällen von Sigstore bis zu 5 Versuche mit wachsender Pause; schlägt es dennoch fehl, bricht der Lauf ab.
+        env:
+          DIGEST: ${{ steps.push.outputs.digest || steps.exists.outputs.digest }}
+          COSIGN_YES: "true"
+        run: |
+          case "$DIGEST" in sha256:*) ;; *) echo "::error::Kein Digest für $IMAGE:$VERSION."; exit 1 ;; esac
+          # Schon gültig signiert (zweiter Lauf für dasselbe Tag): nichts zu tun.
+          if cosign verify \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/build\.yml@refs/tags/v" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$IMAGE@$DIGEST" > /dev/null 2>&1; then
+            echo "Image ist bereits signiert." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for i in 1 2 3 4 5; do
+            if cosign sign "$IMAGE@$DIGEST"; then
+              echo "**Image signiert** (cosign, schlüssellos, Versuch $i)." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::warning::cosign sign Versuch $i von 5 fehlgeschlagen"
+            sleep $((i * 20))
+          done
+          echo "::error::Image konnte nicht signiert werden (Sigstore nicht erreichbar?). Lauf wiederholen."
+          exit 1
+
+      - name: Signatur prüfen
+        env:
+          DIGEST: ${{ steps.push.outputs.digest || steps.exists.outputs.digest }}
+        run: |
+          cosign verify \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/build\.yml@refs/tags/v" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$IMAGE@$DIGEST" > /dev/null
+
+      - name: Zusammenfassung
+        env:
+          DIGEST: ${{ steps.push.outputs.digest || steps.exists.outputs.digest }}
+        run: |
+          echo "Image: $IMAGE:$VERSION (Digest $DIGEST)" >> "$GITHUB_STEP_SUMMARY"
+
+  published:
+    # Zweiter Lauf für dasselbe Tag (Mac-Paket nachliefern): Liegt das Windows-Setup samt Signatur schon im Release,
+    # wird es nicht noch einmal gebaut und signiert. Das spart Signier-Kontingent, und die Schlüssel werden nicht
+    # für ein Ergebnis benutzt, das danach verworfen würde. In allen anderen Läufen meldet der Job «nein».
+    runs-on: ubuntu-latest
+    outputs:
+      msi: ${{ steps.check.outputs.msi }}
+    steps:
+      - name: Windows-Setup schon im Release?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          msi=false
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq '.assets[].name' 2>/dev/null || true)
+            if grep -qxF "ReleaseMaster-$version.msi" <<< "$assets" && grep -qxF "ReleaseMaster-$version.msi.sig" <<< "$assets"; then
+              msi=true
+              echo "Windows-Setup und Signatur liegen schon im Release $GITHUB_REF_NAME: kein neuer Bau." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "msi=$msi" >> "$GITHUB_OUTPUT"
+
   windows:
     # Auf main baut der Versions-Tag-Lauf die Setups (siehe version-tag); Pull Requests haben sie schon geprüft.
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: [published]
+    if: (github.event_name != 'push' || github.ref != 'refs/heads/main') && needs.published.outputs.msi != 'true'
     runs-on: windows-latest
     env:
       RUN_VERSION: 0.1.${{ github.run_number }}
@@ -317,6 +563,9 @@ jobs:
     # nur gebaut, signiert und auf die Architektur geprüft, aber nicht auf echter Hardware installiert.
     # Sobald die Runner wieder verfügbar sind: os: macos-latest und install: true zurück.
     runs-on: ${{ matrix.os }}
+    # Ein Lauf dauert sonst rund 5 Minuten (mit Notarisierung länger). Die Wartezeit auf einen Runner zählt hier nicht:
+    # Die bricht GitHub selbst ab. Release und Docker-Image warten darum nicht auf diesen Job (siehe release-macos).
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -526,9 +775,18 @@ jobs:
 
   release:
     # Bei einem Versions-Tag (v1.2.3): Setups signieren und als GitHub-Release veröffentlichen. Die App findet sie dort.
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, windows, macos]
+    # Wartet nicht auf die Mac-Pakete (Entscheid Guy, 11.12.2026): Bekommt GitHub keinen Mac-Runner, erscheinen
+    # Windows-Setup und Docker-Image trotzdem. Die Mac-Pakete hängt release-macos an, sobald sie gebaut sind.
+    # always(): Der Job läuft auch, wenn windows übersprungen wurde, weil das Setup schon im Release liegt.
+    if: >-
+      always() && startsWith(github.ref, 'refs/tags/v')
+      && needs.test.result == 'success' && needs.test-sqlserver.result == 'success' && needs.frontend.result == 'success'
+      && (needs.windows.result == 'success' || needs.published.outputs.msi == 'true')
+    needs: [published, test, test-sqlserver, frontend, windows]
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-assets-${{ github.ref }}
+      cancel-in-progress: false
     # Der Signierschlüssel liegt nur in dieser Umgebung. In den Einstellungen des Repositorys lässt sie sich so schützen,
     # dass jeder Lauf eine Freigabe braucht und nur von Tags v* starten darf (siehe docs/SIGNIERUNG.md).
     environment: release
@@ -557,6 +815,7 @@ jobs:
           dotnet-version: 10.0.x
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.published.outputs.msi != 'true'
         with:
           path: dist
           pattern: ReleaseMaster-*
@@ -566,24 +825,103 @@ jobs:
       - name: Signierprogramm bauen
         run: dotnet build src/ReleaseMaster -c Release -o signer
 
+      # Ohne den Schlüssel: Liegt das Setup schon im Release (zweiter Lauf), gilt die Signatur der veröffentlichten Datei.
+      - name: Veröffentlichte Setups übernehmen
+        if: needs.published.outputs.msi != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/release-take-published.sh "$GITHUB_REF_NAME" "dist/ReleaseMaster-${GITHUB_REF_NAME#v}.msi"
+
       - name: Setups signieren
+        if: needs.published.outputs.msi != 'true'
         env:
           RM_UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           test -n "$RM_UPDATE_SIGNING_KEY" || { echo "Secret UPDATE_SIGNING_KEY fehlt: ohne Signatur kein Release (siehe docs/UPDATES.md)."; exit 1; }
           VERSION="${GITHUB_REF_NAME#v}"
-          for f in dist/ReleaseMaster-$VERSION.msi dist/ReleaseMaster-$VERSION-osx-arm64.pkg dist/ReleaseMaster-$VERSION-osx-x64.pkg; do
-            test -f "$f" || { echo "Fehlt: $f"; ls dist; exit 1; }
-            dotnet signer/ReleaseMaster.dll sign-update "$f" "$VERSION"
-          done
+          f="dist/ReleaseMaster-$VERSION.msi"
+          test -f "$f" || { echo "Fehlt: $f"; ls dist; exit 1; }
+          dotnet signer/ReleaseMaster.dll sign-update "$f" "$VERSION"
 
       - name: GitHub-Release erstellen
+        if: needs.published.outputs.msi != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            # Zweiter Lauf für dasselbe Tag: nur hochladen, was noch fehlt.
+            bash .github/scripts/release-upload-missing.sh "$GITHUB_REF_NAME" "dist/ReleaseMaster-$VERSION.msi" "dist/ReleaseMaster-$VERSION.msi.sig"
+          else
+            gh release create "$GITHUB_REF_NAME" "dist/ReleaseMaster-$VERSION.msi" "dist/ReleaseMaster-$VERSION.msi.sig" --title "Release Master $VERSION" --generate-notes --verify-tag
+          fi
+          echo "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+
+  release-macos:
+    # Mac-Pakete an das Release hängen, sobald sie gebaut sind. Fehlen sie (kein Mac-Runner, Fehler im Mac-Bau),
+    # bietet das Release für Macs kein Update an: Mac-Installationen bleiben bei ihrer Version. Nachreichen:
+    # Actions › Lauf › «Re-run failed jobs» (baut nur die Mac-Pakete neu und hängt sie an), oder den Workflow
+    # für das Tag neu starten (Run workflow › Tag wählen); Windows-Setup und Image bleiben dabei unverändert.
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success'
+    needs: [release, macos]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-assets-${{ github.ref }}
+      cancel-in-progress: false
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          pattern: ReleaseMaster-*-osx-*
+          merge-multiple: true
+
+      - name: Signierprogramm bauen
+        run: dotnet build src/ReleaseMaster -c Release -o signer
+
+      - name: Veröffentlichte Mac-Pakete übernehmen
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" dist/ReleaseMaster-$VERSION* --title "Release Master $VERSION" --generate-notes --verify-tag
-          echo "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+          bash .github/scripts/release-take-published.sh "$GITHUB_REF_NAME" "dist/ReleaseMaster-$VERSION-osx-arm64.pkg" "dist/ReleaseMaster-$VERSION-osx-x64.pkg"
+
+      - name: Mac-Pakete signieren und anhängen
+        env:
+          RM_UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "$RM_UPDATE_SIGNING_KEY" || { echo "Secret UPDATE_SIGNING_KEY fehlt (siehe docs/UPDATES.md)."; exit 1; }
+          VERSION="${GITHUB_REF_NAME#v}"
+          files=(); missing=()
+          for rid in osx-arm64 osx-x64; do
+            f="dist/ReleaseMaster-$VERSION-$rid.pkg"
+            if [ -f "$f" ]; then
+              dotnet signer/ReleaseMaster.dll sign-update "$f" "$VERSION"
+              files+=("$f" "$f.sig")
+            else
+              missing+=("$rid")
+            fi
+          done
+          if [ ${#files[@]} -gt 0 ]; then
+            bash .github/scripts/release-upload-missing.sh "$GITHUB_REF_NAME" "${files[@]}"
+          fi
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::warning::Mac-Paket fehlt im Release $GITHUB_REF_NAME: ${missing[*]}. Nachreichen mit «Re-run failed jobs»."
+            echo "**Mac-Paket fehlt:** ${missing[*]}. Macs bleiben bei ihrer Version, bis es nachgereicht ist (Actions › dieser Lauf › «Re-run failed jobs»)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Mac-Pakete im Release $GITHUB_REF_NAME." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   version-tag:
     # Nach jedem Merge auf main: nächste Patch-Version taggen (v0.2.0 -> v0.2.1) und deren Bau mit Release starten.
@@ -592,7 +930,7 @@ jobs:
     # läuft auf dem Tag, darum gelten für den Release-Schritt dieselben Regeln wie bei einem Tag von Hand.
     # Dieser Job bekommt keine Secrets.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test]
+    needs: [test, test-sqlserver, frontend]
     runs-on: ubuntu-latest
     # Nie zwei gleichzeitig, sonst bekämen zwei Merges dieselbe Nummer.
     concurrency:
@@ -628,12 +966,18 @@ jobs:
 
   screenshots:
     # Hält die Bilder im README aktuell: startet die Anwendung und fotografiert sie.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Auf Pull Requests läuft er zur Probe mit (ohne zu schreiben), damit ein Fehler vor dem Merge auffällt.
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     # Nur auf die Tests warten, nicht auf die Installer-Bauten (macOS ist davon unabhängig).
     needs: [test]
     runs-on: ubuntu-latest
+    # Auf main nacheinander: Zwei Merges kurz hintereinander ergaben sonst zwei Bilder-PRs, die sich gegenseitig sperrten.
+    concurrency:
+      group: readme-bilder-${{ github.event_name == 'push' && 'main' || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -655,12 +999,38 @@ jobs:
           npx playwright install --with-deps chromium
           node tools/screenshots.js
 
-      - name: Bilder ins Repository schreiben
+      - name: Bilder per Pull Request nach main
+        # main nimmt Änderungen nur per Pull Request an (Ruleset «Main Branch»). Darum legt der Job einen kurzen
+        # PR an und mergt ihn selbst. Mit GITHUB_TOKEN gestartete PRs und Merges lösen keinen neuen Lauf aus.
+        # Braucht Settings › Actions › General › «Allow GitHub Actions to create and approve pull requests».
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Auf dem neuesten main aufsetzen: Inzwischen kann ein anderer Merge (auch ein Bilder-PR) dazugekommen sein.
+          rm -rf "$RUNNER_TEMP/bilder" && cp -r docs/screenshots "$RUNNER_TEMP/bilder"
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then echo "main wurde umgeschrieben, keine Bilder."; exit 0; fi
+          branch="readme-bilder/${GITHUB_SHA::12}"
+          git checkout --quiet --force -B "$branch" FETCH_HEAD
+          rm -rf docs/screenshots && cp -r "$RUNNER_TEMP/bilder" docs/screenshots
           git add docs/screenshots
           git diff --cached --quiet && exit 0
           git commit -m "README-Bilder aktualisiert [skip ci]"
-          git pull --rebase
-          git push
+          git push --force origin "$branch"
+          pr=""
+          # Was auch scheitert: kein offener PR und kein Branch bleiben liegen.
+          cleanup() {
+            code=$?
+            if [ "$code" != 0 ] && [ -n "$pr" ]; then gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$pr" -f state=closed > /dev/null 2>&1 || true; fi
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" > /dev/null 2>&1 || true
+            exit "$code"
+          }
+          trap cleanup EXIT
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="README-Bilder aktualisiert [skip ci]" \
+            -f head="$branch" -f base=main -f body="Automatisch vom Job screenshots nach ${GITHUB_SHA::12}." --jq .number)
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pr/merge" -f merge_method=squash \
+            -f commit_title="README-Bilder aktualisiert [skip ci]" > /dev/null

@@ -26,6 +26,12 @@ public static class AuditorApi
         return link;
     }
 
+    /// <summary>Gibt es den Link in dieser Datenbank (ohne Eintrag im Audit-Trail)? Für die Wahl der Datenbank im Demo-Modus.</summary>
+    private static bool Known(Db db, HttpContext ctx) =>
+        Tokens.FromRequest(ctx) is { } hash && db.Query("SELECT 1 FROM auditor_links WHERE token_hash=$a", r => 1, hash).Count > 0;
+
+    private static Db For(DemoMode demo, HttpContext ctx) => demo.ForLink(real => Known(real, ctx));
+
     /// <summary>Release gehört zum Kunden des Links und hat eine versiegelte Fassung. Sonst sieht der Prüfer es nicht.</summary>
     private static bool Visible(Db db, Link link, long id) =>
         ReleaseApi.Get(db, id) is { } r && r.Customer == link.Customer && DistributionApi.CurrentSeal(db, id) > 0;
@@ -63,7 +69,8 @@ public static class AuditorApi
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/releases/{id:long}/evidence", (long id, Db db) => Evidence(db, id, false));
+        // Enthält den ganzen Audit-Trail und die Empfängeradressen: nur für Rollen, die den Audit-Trail auch sonst sehen.
+        app.MapGet("/api/releases/{id:long}/evidence", (long id, Db db) => Evidence(db, id, false)).RequireAuthorization(ReleaseMaster.Auth.AuthSetup.AuditPolicy);
         app.MapGet("/api/releases/{id:long}/at", (long id, string? ts, Db db) => At(db, id, ts));
         app.MapGet("/api/verify", (Db db) => Verify(db));
 
@@ -104,8 +111,9 @@ public static class AuditorApi
         })).RequireAuthorization(Roles.Admin);
 
         // Öffentlich, nur mit gültigem Prüfer-Link; nur lesen.
-        app.MapGet("/api/public/audit", (HttpContext ctx, Db db) =>
+        app.MapGet("/api/public/audit", (HttpContext ctx, DemoMode demo) =>
         {
+            var db = For(demo, ctx);
             if (Auditor(db, ctx, "Übersicht") is not { } link) return Results.Unauthorized();
             var releases = db.Query("""
                 SELECT r.id, r.name, r.customer, s.version, s.ts, s.approved_by, s.hash, r.planned FROM releases r
@@ -115,15 +123,24 @@ public static class AuditorApi
             return Results.Ok(new { name = link.Name, customer = link.Customer, expires = link.Expires, releases });
         }).AllowAnonymous();
 
-        app.MapGet("/api/public/audit/verify", (HttpContext ctx, Db db) =>
-            Auditor(db, ctx, "Kette geprüft") is { } link ? Results.Ok(Verify(db, link.Customer)) : Results.Unauthorized()).AllowAnonymous();
+        app.MapGet("/api/public/audit/verify", (HttpContext ctx, DemoMode demo) =>
+        {
+            var db = For(demo, ctx);
+            return Auditor(db, ctx, "Kette geprüft") is { } link ? Results.Ok(Verify(db, link.Customer)) : Results.Unauthorized();
+        }).AllowAnonymous();
 
-        app.MapGet("/api/public/audit/releases/{id:long}/evidence", (long id, HttpContext ctx, Db db) =>
-            Auditor(db, ctx, $"Nachweis-Paket Release #{id}") is not { } link ? Results.Unauthorized()
-            : !Visible(db, link, id) ? Results.NotFound() : Evidence(db, id, true)).AllowAnonymous();
+        app.MapGet("/api/public/audit/releases/{id:long}/evidence", (long id, HttpContext ctx, DemoMode demo) =>
+        {
+            var db = For(demo, ctx);
+            return Auditor(db, ctx, $"Nachweis-Paket Release #{id}") is not { } link ? Results.Unauthorized()
+                : !Visible(db, link, id) ? Results.NotFound() : Evidence(db, id, true);
+        }).AllowAnonymous();
 
-        app.MapGet("/api/public/audit/releases/{id:long}/at", (long id, string? ts, HttpContext ctx, Db db) =>
-            Auditor(db, ctx, $"Zeitreise Release #{id} {ts}") is not { } link ? Results.Unauthorized()
-            : !Visible(db, link, id) ? Results.NotFound() : At(db, id, ts, sealedOnly: true)).AllowAnonymous();
+        app.MapGet("/api/public/audit/releases/{id:long}/at", (long id, string? ts, HttpContext ctx, DemoMode demo) =>
+        {
+            var db = For(demo, ctx);
+            return Auditor(db, ctx, $"Zeitreise Release #{id} {ts}") is not { } link ? Results.Unauthorized()
+                : !Visible(db, link, id) ? Results.NotFound() : At(db, id, ts, sealedOnly: true);
+        }).AllowAnonymous();
     }
 }

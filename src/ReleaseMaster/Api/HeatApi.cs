@@ -28,6 +28,7 @@ public static class HeatApi
                 active = state.Active, changes = state.Status.Count, dataAt = state.DataAt?.ToString("o"), source = state.Source, runs,
                 exportChanges = Convert.ToInt64(db.Query("SELECT COUNT(*) FROM heat_changes WHERE source='Export'", r => r.GetInt64(0)).Single()),
                 incidents = Convert.ToInt64(db.Query("SELECT COUNT(*) FROM heat_incidents", r => r.GetInt64(0)).Single()),
+                problems = Convert.ToInt64(db.Query("SELECT COUNT(*) FROM heat_problems", r => r.GetInt64(0)).Single()),
             };
         }).RequireAuthorization(Roles.Admin);
 
@@ -56,7 +57,7 @@ public static class HeatApi
             db.Write(tx =>
             {
                 foreach (var (k, v) in values)
-                    tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v);
+                    tx.SetSetting(k, v);
                 if (input.RemoveKey == true && key.Length == 0) tx.Exec("DELETE FROM settings WHERE key=$a", HeatSettings.KeyApiKey);
                 tx.Audit(u.Login(), "Heat-Anbindung eingerichtet",
                     $"{variant}, {(host.Length > 0 ? host : "ohne Adresse")}, alle {interval} Minuten, genehmigt: {string.Join(", ", approved)}"
@@ -94,14 +95,15 @@ public static class HeatApi
         // Alle aus Exporten importierten Changes und alle Incidents löschen. Einträge in Releases bleiben, wie sie sind.
         app.MapDelete("/api/heat/imported", (ClaimsPrincipal u, Db db) =>
         {
-            var (changes, incidents) = db.Write(tx =>
+            var (changes, incidents, problems) = db.Write(tx =>
             {
                 var c = tx.Exec("DELETE FROM heat_changes WHERE source='Export'");
                 var i = tx.Exec("DELETE FROM heat_incidents");
-                tx.Audit(u.Login(), "Heat-Importe gelöscht", $"{c} Changes aus Exporten und {i} Incidents gelöscht, Einträge in Releases unverändert");
-                return (c, i);
+                var pr = tx.Exec("DELETE FROM heat_problems");
+                tx.Audit(u.Login(), "Heat-Importe gelöscht", $"{c} Changes aus Exporten, {i} Incidents und {pr} Problems gelöscht, Einträge in Releases unverändert");
+                return (c, i, pr);
             });
-            return Results.Ok(new { changes, incidents });
+            return Results.Ok(new { changes, incidents, problems });
         }).RequireAuthorization(Roles.Admin);
 
         // Ohne commit=true nur Vorschau: erkannte Art (Changes oder Incidents), Anzahl und Spalten, nichts gespeichert.
@@ -109,7 +111,7 @@ public static class HeatApi
         app.MapPost("/api/heat/import", async (string? name, string? kind, bool? commit, ClaimsPrincipal u, Db db, HttpContext ctx) =>
         {
             if (string.IsNullOrWhiteSpace(name)) return Http.Fail(400, "Dateiname fehlt");
-            if (kind is not (null or "" or HeatImport.Changes or HeatImport.Incidents)) return Http.Fail(400, "Unbekannte Art. Erlaubt: Changes, Incidents.");
+            if (kind is not (null or "" or HeatImport.Changes or HeatImport.Incidents or HeatImport.Problems)) return Http.Fail(400, "Unbekannte Art. Erlaubt: Changes, Incidents, Problems.");
             if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f) f.MaxRequestBodySize = AdminApi.ImportMaxBytes;
             using var ms = new MemoryStream();
             try { await ctx.Request.Body.CopyToAsync(ms); }
@@ -127,22 +129,11 @@ public static class HeatApi
             if (commit != true)
                 return Results.Ok(new { kind, count = changes.Count, preview = true, info,
                     // Was das Importieren entfernen würde: Tickets aus früheren Dateien, die fehlen und an keinem Eintrag hängen.
-                    removes = HeatStore.RemoveMissing(db, kind == HeatImport.Incidents, changes, dryRun: true).Length,
+                    removes = HeatStore.RemoveMissing(db, HeatImport.Table(kind), changes, dryRun: true).Length,
                     columns = changes.SelectMany(c => c.Extra?.Keys ?? []).Distinct().Take(30),
                     sample = changes.Take(5).Select(c => new { c.Number, c.Status, c.Subject }) });
-            if (kind == HeatImport.Incidents)
-            {
-                var added = HeatStore.SaveIncidents(db, changes);
-                var goneI = HeatStore.RemoveMissing(db, true, changes);
-                db.Write(tx => { tx.Audit(u.Login(), "Heat-Incidents importiert", $"{file} (SHA-256 {sha}): {changes.Count} Incidents, {added} neu"
-                    + (goneI.Length > 0 ? $", {goneI.Length} nicht mehr in der Datei und ohne Eintrag entfernt ({string.Join(", ", goneI.Take(20))})" : "")); return 0; });
-                return Results.Ok(new { kind, count = changes.Count, changed = added, removed = goneI.Length });
-            }
-            var changed = HeatStore.Save(db, changes, "Export", u.Login(), $"{changes.Count} Changes aus {file}");
-            var gone = HeatStore.RemoveMissing(db, false, changes);
-            db.Write(tx => { tx.Audit(u.Login(), "Heat-Export importiert", $"{file} (SHA-256 {sha}): {changes.Count} Changes, {changed} mit neuem Status"
-                + (gone.Length > 0 ? $", {gone.Length} nicht mehr in der Datei und ohne Eintrag entfernt ({string.Join(", ", gone.Take(20))})" : "")); return 0; });
-            return Results.Ok(new { kind, count = changes.Count, changed, removed = gone.Length });
+            var (changed, removed) = HeatImport.Commit(db, kind, changes, file, sha, u.Login());
+            return Results.Ok(new { kind, count = changes.Count, changed, removed });
         }).RequireAuthorization(Roles.Admin);
     }
 }
@@ -158,7 +149,7 @@ public sealed class HeatReadInfo
     public int Rows { get; set; }
     public int NoNumber { get; set; }
     public int NoStatus { get; set; }
-    /// <summary>Woran die Art (Changes oder Incidents) erkannt wurde.</summary>
+    /// <summary>Woran die Art (Changes, Incidents oder Problems) erkannt wurde.</summary>
     public string KindReason { get; set; } = "";
     public int Duplicates { get; set; }
 }
@@ -183,6 +174,7 @@ public static class HeatImport
 
     private static readonly string[] ChangeCols = ["changenumber", "change number", "change-nr", "change nr", "changenr", "change id", "changeid", "change #", "change no", "change"];
     private static readonly string[] IncidentCols = ["incidentnumber", "incident number", "incident-nr", "incident nr", "incidentnr", "incident id", "incidentid", "incident #", "incident no", "incident"];
+    private static readonly string[] ProblemCols = ["problemnumber", "problem number", "problem-nr", "problem nr", "problemnr", "problem id", "problemid", "problem #", "problem no", "problem", "prb"];
     private static readonly string[] SubjectCols = ["subject", "betreff", "summary", "zusammenfassung", "kurzbeschreibung", "short description", "titel", "title"];
 
     /// <summary>Eine Zelle mit genau einer Ticketnummer: «4711», «CHG 4711», «Change #4711», «4711.0». Nicht: Datum, GUID, Text mit mehreren Zahlen.</summary>
@@ -227,7 +219,31 @@ public static class HeatImport
             }
         return best;
     }
-    public const string Changes = "Changes", Incidents = "Incidents";
+    public const string Changes = "Changes", Incidents = "Incidents", Problems = "Problems";
+
+    /// <summary>Speichert gelesene Tickets wie der Import in den Einstellungen: neue und geänderte übernehmen, fehlende ohne
+    /// Eintrag entfernen, alles mit Dateiname und Prüfwert im Audit-Trail. Gibt geänderte (bei Incidents und Problems: neue)
+    /// und entfernte zurück.</summary>
+    public static (int Changed, int Removed) Commit(Db db, string kind, List<HeatChange> changes, string file, string sha, string user)
+    {
+        if (kind is Incidents or Problems)
+        {
+            var isPrb = kind == Problems;
+            var added = isPrb ? HeatStore.SaveProblems(db, changes) : HeatStore.SaveIncidents(db, changes);
+            var goneI = HeatStore.RemoveMissing(db, Table(kind), changes);
+            db.Write(tx => { tx.Audit(user, isPrb ? "Heat-Problems importiert" : "Heat-Incidents importiert", $"{file} (SHA-256 {sha}): {changes.Count} {kind}, {added} neu"
+                + (goneI.Length > 0 ? $", {goneI.Length} nicht mehr in der Datei und ohne Eintrag entfernt ({string.Join(", ", goneI.Take(20))})" : "")); return 0; });
+            return (added, goneI.Length);
+        }
+        var changed = HeatStore.Save(db, changes, "Export", user, $"{changes.Count} Changes aus {file}");
+        var gone = HeatStore.RemoveMissing(db, false, changes);
+        db.Write(tx => { tx.Audit(user, "Heat-Export importiert", $"{file} (SHA-256 {sha}): {changes.Count} Changes, {changed} mit neuem Status"
+            + (gone.Length > 0 ? $", {gone.Length} nicht mehr in der Datei und ohne Eintrag entfernt ({string.Join(", ", gone.Take(20))})" : "")); return 0; });
+        return (changed, gone.Length);
+    }
+
+    /// <summary>Tabellenart der Heat-Tickets: «changes», «incidents» oder «problems».</summary>
+    public static string Table(string? kind) => kind == Incidents ? "incidents" : kind == Problems ? "problems" : "changes";
 
     public static List<HeatChange> Read(List<SourceTable> tables) => ReadAny(tables).List;
 
@@ -238,21 +254,26 @@ public static class HeatImport
     private static string? KindFromName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
-        var inc = name.Contains("incident", StringComparison.OrdinalIgnoreCase);
-        var chg = name.Contains("change", StringComparison.OrdinalIgnoreCase);
-        return inc == chg ? null : inc ? Incidents : Changes;
+        var found = new List<string>();
+        if (name.Contains("incident", StringComparison.OrdinalIgnoreCase)) found.Add(Incidents);
+        if (name.Contains("change", StringComparison.OrdinalIgnoreCase)) found.Add(Changes);
+        if (name.Contains("problem", StringComparison.OrdinalIgnoreCase)) found.Add(Problems);
+        return found.Count == 1 ? found[0] : null;
     }
 
     // Spalten, die es nur in der einen Art gibt (Ivanti-Exporte und übliche Varianten).
     private static readonly string[] IncidentHints = ["incident", "urgency", "impact", "resolution", "resolved", "affected", "dringlichkeit", "störung"];
+    private static readonly string[] ProblemHints = ["problem", "root cause", "ursache", "workaround", "known error", "bekannter fehler"];
     private static readonly string[] ChangeHints = ["change", "cab", "risk level", "implementation", "approval", "voted", "fulfillment", "backout", "rollback"];
 
     /// <summary>Hinweis aus den Spaltenköpfen: welche Art mehr typische Spalten hat.</summary>
     private static string? KindFromHeader(string[] header)
     {
         int Count(string[] hints) => header.Count(x => hints.Any(k => x.Contains(k, StringComparison.OrdinalIgnoreCase)));
-        int inc = Count(IncidentHints), chg = Count(ChangeHints);
-        return inc == chg ? null : inc > chg ? Incidents : Changes;
+        int inc = Count(IncidentHints), chg = Count(ChangeHints), prb = Count(ProblemHints);
+        var max = Math.Max(inc, Math.Max(chg, prb));
+        if (max == 0 || (inc == max ? 1 : 0) + (chg == max ? 1 : 0) + (prb == max ? 1 : 0) > 1) return null;
+        return prb == max ? Problems : inc == max ? Incidents : Changes;
     }
 
     public static (string Kind, List<HeatChange> List) ReadAny(List<SourceTable> tables, string? force = null, HeatReadInfo? info = null, string? fileName = null)
@@ -267,8 +288,9 @@ public static class HeatImport
                 var st = Find(header, StatusCols);
                 if (st < 0) continue;
                 var data = t.Rows.Skip(skip + 1).ToList();
-                (int Index, int Score) change = force == Incidents ? (-1, 0) : NumberColumn(header, data, ChangeCols, st);
-                (int Index, int Score) incident = force == Changes ? (-1, 0) : NumberColumn(header, data, IncidentCols, st);
+                (int Index, int Score) change = force is Incidents or Problems ? (-1, 0) : NumberColumn(header, data, ChangeCols, st);
+                (int Index, int Score) incident = force is Changes or Problems ? (-1, 0) : NumberColumn(header, data, IncidentCols, st);
+                (int Index, int Score) problem = force is Changes or Incidents ? (-1, 0) : NumberColumn(header, data, ProblemCols, st);
                 // Art: 1. gewählt, 2. Datei- oder Blattname («Incident Export …»), 3. klar mehr verschiedene Nummern in der
                 // Spalte der einen Art (die eigene Nummer ist pro Zeile verschieden, ein verknüpfter Change hat weniger),
                 // 4. typische Spalten, 5. Changes.
@@ -276,12 +298,16 @@ public static class HeatImport
                 if (force is not null) (kind, reason) = (force, "gewählt");
                 else if (KindFromName(fileName) is { } byFile) (kind, reason) = (byFile, "am Dateinamen erkannt");
                 else if (KindFromName(t.Name) is { } bySheet) (kind, reason) = (bySheet, "am Blattnamen erkannt");
-                else if (incident.Score > 2 * change.Score) (kind, reason) = (Incidents, "an der Spalte «" + TableReader.OneLine(header[incident.Index]) + "» erkannt");
-                else if (change.Score > 2 * incident.Score) (kind, reason) = (Changes, "an der Spalte «" + TableReader.OneLine(header[change.Index]) + "» erkannt");
+                else if (incident.Score > 2 * Math.Max(change.Score, problem.Score)) (kind, reason) = (Incidents, "an der Spalte «" + TableReader.OneLine(header[incident.Index]) + "» erkannt");
+                else if (change.Score > 2 * Math.Max(incident.Score, problem.Score)) (kind, reason) = (Changes, "an der Spalte «" + TableReader.OneLine(header[change.Index]) + "» erkannt");
+                else if (problem.Score > 2 * Math.Max(change.Score, incident.Score)) (kind, reason) = (Problems, "an der Spalte «" + TableReader.OneLine(header[problem.Index]) + "» erkannt");
                 else if (KindFromHeader(header) is { } byHeader) (kind, reason) = (byHeader, "an typischen Spalten erkannt");
-                else (kind, reason) = (incident.Score > change.Score ? Incidents : Changes, "keine klaren Hinweise, bitte prüfen");
-                var num = kind == Changes ? change.Index : incident.Index;
-                var named = kind == Changes ? change.Score : incident.Score;
+                else
+                {
+                    var top = Math.Max(change.Score, Math.Max(incident.Score, problem.Score));
+                    (kind, reason) = (change.Score == top ? Changes : incident.Score == top ? Incidents : Problems, "keine klaren Hinweise, bitte prüfen");
+                }
+                var (num, named) = kind == Changes ? change : kind == Incidents ? incident : problem;
                 if (num < 0) (num, named) = NumberColumn(header, data, NumberCols, st);
                 // Passt der Name nicht oder hat die gefundene Spalte kaum Nummern, entscheidet der Inhalt: die Spalte, in der
                 // in mindestens einem Viertel der Zeilen eine eigene Nummer steht und die doppelt so viele hat wie die per Name gefundene.
@@ -292,7 +318,7 @@ public static class HeatImport
                 {
                     // Für die Fehlermeldung: was in den Spalten steht, die nach Change-Nummer aussehen.
                     diag ??= string.Join("; ", header.Select((x, i) => (Name: TableReader.OneLine(x), i))
-                        .Where(x => ChangeCols.Concat(IncidentCols).Any(n => x.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
+                        .Where(x => ChangeCols.Concat(IncidentCols).Concat(ProblemCols).Any(n => x.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
                         .Take(4).Select(x => $"«{x.Name}»: " + string.Join(", ", data.Take(3).Select(r => x.i < r.Length ? "«" + (r[x.i].Length > 30 ? r[x.i][..30] : r[x.i]) + "»" : "«»"))));
                     continue;
                 }
@@ -318,6 +344,7 @@ public static class HeatImport
         var subj = Find(header, SubjectCols);
         if (info is not null) info.SubjectColumn = subj >= 0 ? TableReader.OneLine(header[subj]) : "";
         var names = header.Select((x, i) => TableReader.OneLine(x) is { Length: > 0 } n ? n : $"Spalte {i + 1}").ToArray();
+        string Col(int i) => i >= 0 && i < names.Length ? names[i] : $"Spalte {i + 1}";
         // Alle übrigen Spalten kommen als «Weitere Angaben» mit, gleichnamige nur einmal.
         var extraCols = Enumerable.Range(0, names.Length).Where(i => i != num && i != st && i != subj)
             .GroupBy(i => names[i], StringComparer.OrdinalIgnoreCase).Select(g => g.First()).Take(MaxExtraColumns).ToArray();
@@ -346,7 +373,7 @@ public static class HeatImport
             }
             list[numbers[0]] = new HeatChange(numbers[0], C(st).Length > 100 ? C(st)[..100] : C(st), subject, extra);
         }
-        if (list.Count == 0) throw new ImportException($"Die Datei enthält keine Zeile mit Ticketnummer und Status (Nummer gesucht in «{names[num]}», Status in «{names[st]}»).");
+        if (list.Count == 0) throw new ImportException($"Die Datei enthält keine Zeile mit Ticketnummer und Status (Nummer gesucht in «{Col(num)}», Status in «{Col(st)}»).");
         return list.Values.ToList();
     }
 }

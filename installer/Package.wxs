@@ -1,4 +1,4 @@
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <!-- UpgradeCode nie ändern, sonst erkennt Windows Updates nicht mehr als dasselbe Produkt. -->
   <Package Name="Release Master" Manufacturer="$(var.Manufacturer)" Version="$(var.Version)"
            UpgradeCode="7b0f1d54-6a3e-4c1f-9d2a-5e8c4b7a9f10" Scope="perMachine" Language="1031">
@@ -7,6 +7,9 @@
     <!-- Symbol in "Apps und Features" / "Programme und Features"; erzeugt von tools/logo/logo.py. -->
     <Icon Id="AppIcon" SourceFile="$(sys.SOURCEFILEDIR)icons\ReleaseMaster.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <!-- Bilder im Setup-Fenster (statt des WiX-Standardbilds); erzeugt von tools/logo/logo.py. -->
+    <WixVariable Id="WixUIBannerBmp" Value="$(sys.SOURCEFILEDIR)icons\setup-banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(sys.SOURCEFILEDIR)icons\setup-dialog.bmp" />
 
     <!--
       Angaben zur Einrichtung. Leer heisst «nicht angegeben»: Dann bleibt die bestehende config.json unverändert.
@@ -20,8 +23,40 @@
     <Property Id="AUTH" Secure="yes" />
     <Property Id="ADMIN_GROUP" Secure="yes" />
     <Property Id="INITIAL_ADMIN" Secure="yes" />
+    <!-- Datenbank: leer = lokal (SQLite). Das Passwort eines SQL-Logins erscheint nicht im Installationsprotokoll und wird verschlüsselt abgelegt. -->
+    <Property Id="DB" Secure="yes" />
+    <Property Id="DB_SERVER" Secure="yes" />
+    <Property Id="DB_NAME" Secure="yes" />
+    <Property Id="DB_AUTH" Secure="yes" />
+    <Property Id="DB_USER" Secure="yes" />
+    <Property Id="DB_PASSWORD" Secure="yes" Hidden="yes" />
+    <Property Id="DB_ENCRYPT" Secure="yes" />
+    <Property Id="DB_TRUST_CERT" Secure="yes" />
+    <!-- Eigenes Dienstkonto (gMSA, DOMÄNE\name$) statt NT SERVICE\ReleaseMaster; bleibt bei Updates (steht in config.json). -->
+    <Property Id="SERVICE_ACCOUNT" Secure="yes" />
     <!-- Ändern heisst neu installieren mit Angaben; die Schaltfläche «Ändern» wäre irreführend. -->
     <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- Verknüpfung «Release Master» (Startmenü und Desktop): öffnet die Oberfläche im Standardbrowser, wie die Mac-App.
+         Einzelplatz: http://localhost:5080; Server: die eingegebene Adresse. Bei einem Update ohne Angaben bleibt es bei localhost. -->
+    <Property Id="SHORTCUT_URL" Value="http://localhost:5080" />
+    <SetProperty Id="SHORTCUT_URL" Action="SetShortcutUrl1" Value="https://localhost" Before="InstallInitialize" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND NOT HOSTNAME AND NOT PORT" />
+    <SetProperty Id="SHORTCUT_URL" Action="SetShortcutUrl2" Value="https://localhost:[PORT]" After="SetShortcutUrl1" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND NOT HOSTNAME AND PORT" />
+    <SetProperty Id="SHORTCUT_URL" Action="SetShortcutUrl3" Value="https://[HOSTNAME]" After="SetShortcutUrl2" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND HOSTNAME AND NOT PORT" />
+    <SetProperty Id="SHORTCUT_URL" Action="SetShortcutUrl4" Value="https://[HOSTNAME]:[PORT]" After="SetShortcutUrl3" Sequence="execute" Condition="MODE~=&quot;Server&quot; AND HOSTNAME AND PORT" />
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="3c1e9a52-8d47-4b6e-a0f3-6d2b7e91c845">
+        <util:InternetShortcut Id="StartMenuLink" Name="Release Master" Target="[SHORTCUT_URL]" IconFile="[INSTALLFOLDER]ReleaseMaster.ico" IconIndex="0" />
+        <RegistryValue Root="HKLM" Key="Software\Release Master" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="9a4d6f10-2b7c-4e83-8c15-f0e3a7d2b946">
+        <util:InternetShortcut Id="DesktopLink" Name="Release Master" Target="[SHORTCUT_URL]" IconFile="[INSTALLFOLDER]ReleaseMaster.ico" IconIndex="0" />
+        <RegistryValue Root="HKLM" Key="Software\Release Master" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Release Master">
@@ -38,6 +73,9 @@
                           Type="ownProcess" Start="demand" ErrorControl="normal" Arguments="updater" />
           <ServiceControl Id="UpdaterControl" Name="ReleaseMasterUpdate" Stop="both" Remove="uninstall" Wait="yes" />
         </Component>
+        <Component Id="LinkIconComponent">
+          <File Id="LinkIcon" Source="$(sys.SOURCEFILEDIR)icons\ReleaseMaster.ico" KeyPath="yes" />
+        </Component>
       </Directory>
     </StandardDirectory>
 
@@ -52,7 +90,7 @@
 
     <!-- Schreibt config.json und die Firewallregel, bevor der Dienst startet. Fehler brechen die Installation ab; Grund in C:\ProgramData\ReleaseMaster\setup.log. -->
     <CustomAction Id="RunConfigure" FileRef="ServiceExe" Execute="deferred" Impersonate="no" Return="check" 
-                  ExeCommand="configure --mode &quot;[MODE]&quot; --port &quot;[PORT]&quot; --host &quot;[HOSTNAME]&quot; --cert-thumbprint &quot;[CERT_THUMBPRINT]&quot; --auth &quot;[AUTH]&quot; --admin-group &quot;[ADMIN_GROUP]&quot; --initial-admin &quot;[INITIAL_ADMIN]&quot;" />
+                  ExeCommand="configure --mode &quot;[MODE]&quot; --port &quot;[PORT]&quot; --host &quot;[HOSTNAME]&quot; --cert-thumbprint &quot;[CERT_THUMBPRINT]&quot; --auth &quot;[AUTH]&quot; --admin-group &quot;[ADMIN_GROUP]&quot; --initial-admin &quot;[INITIAL_ADMIN]&quot; --db &quot;[DB]&quot; --db-server &quot;[DB_SERVER]&quot; --db-name &quot;[DB_NAME]&quot; --db-auth &quot;[DB_AUTH]&quot; --db-user &quot;[DB_USER]&quot; --db-password &quot;[DB_PASSWORD]&quot; --db-encrypt &quot;[DB_ENCRYPT]&quot; --db-trust-cert &quot;[DB_TRUST_CERT]&quot; --service-account &quot;[SERVICE_ACCOUNT]&quot;" />
 
     <CustomAction Id="GrantServiceAccount" FileRef="ServiceExe" Execute="deferred" Impersonate="no" Return="check" ExeCommand="dienstkonto" />
 
@@ -73,6 +111,9 @@
 
     <Feature Id="Main" Title="Release Master">
       <ComponentRef Id="ServiceComponent" />
+      <ComponentRef Id="LinkIconComponent" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
       <ComponentGroupRef Id="AppFiles" />
     </Feature>
 

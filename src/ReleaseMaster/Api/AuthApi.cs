@@ -7,7 +7,9 @@ using ReleaseMaster.Auth;
 namespace ReleaseMaster.Api;
 
 public sealed record LoginIn(string? Login, string? Password);
-public sealed record SetupIn(string? Login, string? Display, string? Password, string? Code);
+/// <summary>Ersteinrichtung. BaseUrl, Mode und die Angaben zum Firmenkonto nur aus dem geführten Assistenten (Servermodus).</summary>
+public sealed record SetupIn(string? Login, string? Display, string? Password, string? Code,
+    string? BaseUrl = null, string? Mode = null, string? OidcAuthority = null, string? OidcClientId = null);
 public sealed record PasswordIn(string? Current, string? New);
 
 public static class AuthApi
@@ -16,21 +18,52 @@ public static class AuthApi
     {
         var state = app.Services.GetRequiredService<AuthState>();
 
-        app.MapGet("/api/auth/status", (Db db, IConfiguration cfg) =>
+        app.MapGet("/api/auth/status", (Db db, DemoMode demo, IConfiguration cfg) =>
         {
-            var needsSetup = state.Mode == AuthModes.Local && !Users.Any(db);
+            // Ersteinrichtung und Anmeldeart hängen immer an der echten Datenbank, auch im Demo-Modus.
+            var needsSetup = SetupWizard.Open(demo.Real, cfg, state);
             // Der vorgegebene Benutzername wird nur für die Ersteinrichtung gebraucht; danach geht er Unangemeldete nichts an.
-            return new { mode = state.Mode, needsSetup, initialAdmin = needsSetup ? cfg["Auth:InitialAdmin"] ?? "" : "" };
+            return new
+            {
+                mode = state.Mode, needsSetup, initialAdmin = needsSetup ? cfg["Auth:InitialAdmin"] ?? "" : "",
+                // Servermodus: geführter Assistent statt nur «Administrator anlegen».
+                guided = needsSetup && string.Equals(cfg["Server:Mode"], "Server", StringComparison.OrdinalIgnoreCase),
+                // Im Assistenten wurde eine andere Anmeldeart gewählt; sie gilt erst nach dem Neustart.
+                restartPending = AuthSetup.Mode(cfg, demo.Real) != state.Mode,
+                demo = db.IsDemo,
+            };
         }).AllowAnonymous();
 
         // Ersteinrichtung: der erste Administrator. Von einem anderen Rechner aus braucht es den Code aus dem Datenverzeichnis.
-        app.MapPost("/api/setup", async (SetupIn input, HttpContext ctx, Db db, IConfiguration cfg) =>
+        app.MapPost("/api/setup", async (SetupIn input, HttpContext ctx, DemoMode demo, IConfiguration cfg, LoginThrottle throttle, IHostApplicationLifetime life) =>
         {
+            // Immer die echte Datenbank, auch im Demo-Modus (wie /api/auth/status).
+            var db = demo.Real;
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Die Ersteinrichtung gilt nur für eigene Benutzer.");
-            if (Users.Any(db)) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
-            if (!AuthSetup.TrustedLocal(ctx, cfg) && !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
-                    System.Text.Encoding.UTF8.GetBytes(input.Code?.Trim().ToUpperInvariant() ?? ""), System.Text.Encoding.UTF8.GetBytes(AuthSetup.EnsureSetupCode(dataDir))))
-                return Http.Fail(403, "Der Code für die Ersteinrichtung stimmt nicht. Er steht in der Datei ersteinrichtung.txt im Datenverzeichnis.");
+            if (!SetupWizard.Open(db, cfg, state)) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
+            if (SetupWizard.CodeProblem(ctx, cfg, dataDir, input.Code, throttle) is { } codeFail) return codeFail;
+            var server = string.Equals(cfg["Server:Mode"], "Server", StringComparison.OrdinalIgnoreCase);
+            var baseUrl = input.BaseUrl?.Trim() ?? "";
+            if (baseUrl.Length > 0 && SetupWizard.BaseUrlProblem(baseUrl) is { } urlProblem) return Http.Fail(400, urlProblem);
+            var mode = AuthModes.All.FirstOrDefault(m => m.Equals(input.Mode ?? AuthModes.Local, StringComparison.OrdinalIgnoreCase));
+            if (mode is null) return Http.Fail(400, "Unbekannte Anmeldeart");
+            if (mode != AuthModes.Local)
+            {
+                // Eine andere Anmeldeart nur im Servermodus und nur, wenn sie nicht von aussen festgelegt ist.
+                if (!server) return Http.Fail(400, "Die Anmeldeart wählt am Einzelplatz das Setup.");
+                if (!string.IsNullOrEmpty(cfg["Auth:Mode"])) return Http.Fail(409, "Die Anmeldeart ist in der Umgebung bzw. in config.json festgelegt.");
+                var authority = string.IsNullOrEmpty(cfg["Auth:Oidc:Authority"]) ? input.OidcAuthority?.Trim() ?? "" : null;
+                var clientId = string.IsNullOrEmpty(cfg["Auth:Oidc:ClientId"]) ? input.OidcClientId?.Trim() ?? "" : null;
+                if (authority?.Length > Limits.Reference || clientId?.Length > Limits.Reference) return Http.Fail(400, "Angabe zum Firmenkonto ist zu lang");
+                if (SetupWizard.ModeProblem(mode, cfg, mode == AuthModes.Oidc ? authority : null, mode == AuthModes.Oidc ? clientId : null) is { } modeProblem)
+                    return Http.Fail(400, modeProblem);
+                if (!SetupWizard.StoreOtherMode(db, cfg, mode, authority, clientId, server ? baseUrl : null))
+                    return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
+                File.Delete(Path.Combine(dataDir, "ersteinrichtung.txt"));
+                var auto = SetupWizard.AutoRestart(cfg);
+                if (auto) SetupWizard.RestartSoon(life);
+                return Results.Ok(new { restart = auto ? "auto" : "manual" });
+            }
             var login = input.Login?.Trim() ?? "";
             if (cfg["Auth:InitialAdmin"] is { Length: > 0 } initial) login = initial;
             if (login.Length is 0 or > Limits.Name) return Http.Fail(400, "Benutzername fehlt");
@@ -38,26 +71,43 @@ public static class AuthApi
             var display = string.IsNullOrWhiteSpace(input.Display) ? login : input.Display.Trim();
             if (display.Length > Limits.Name) return Http.Fail(400, "Name ist zu lang");
             var roles = Roles.Join([Roles.Admin, Roles.Author, Roles.Reviewer]);
-            db.Write(tx =>
+            var hash = Passwords.Hash(input.Password!);
+            // Prüfung und Anlage in einem Schritt: zwei gleichzeitige Aufrufe ergeben nie zwei erste Administratoren.
+            var created = db.Write(tx =>
             {
-                tx.Exec("INSERT INTO users(login, display, roles, password_hash) VALUES($a,$b,$c,$d)", login, display, roles, Passwords.Hash(input.Password!));
+                if (tx.Scalar("SELECT 1 FROM users LIMIT 1") is not null) return false;
+                // Gleichzeitig wurde eine andere Anmeldeart gespeichert: Dann entsteht kein eigener Benutzer mehr.
+                if (tx.Scalar("SELECT value FROM settings WHERE key='Auth:Mode'") is string stored && stored != AuthModes.Local) return false;
+                tx.Exec("INSERT INTO users(login, display, roles, password_hash) VALUES($a,$b,$c,$d)", login, display, roles, hash);
                 tx.Audit(login, "Ersteinrichtung", $"Erster Administrator {login}, Rollen: {roles}");
-                return 0;
+                if (server) SetupWizard.StoreBaseUrl(tx, cfg, baseUrl);
+                return true;
             });
+            if (!created) return Http.Fail(409, "Die Ersteinrichtung ist bereits abgeschlossen.");
             File.Delete(Path.Combine(dataDir, "ersteinrichtung.txt"));
             await SignIn(ctx, login);
-            return Results.Ok();
+            return Results.Ok(new { restart = "" });
         }).AllowAnonymous();
 
-        app.MapPost("/api/auth/login", async (LoginIn input, HttpContext ctx, Db db, LoginThrottle throttle) =>
+        SetupWizard.Map(app, dataDir);
+
+        app.MapPost("/api/auth/login", async (LoginIn input, HttpContext ctx, Db db, DemoMode demo, LoginThrottle throttle) =>
         {
+            // Im Demo-Modus prüft die Anmeldung Kopien der echten Konten. Darum steht sie auch im echten Audit-Trail:
+            // Die Demo-Kette verschwindet beim Beenden, Rateversuche sollen aber eine Spur hinterlassen.
+            void AlsoReal(string who, string action)
+            {
+                if (db.IsDemo) demo.Real.Write(tx => { tx.Audit(who, action, "Im Demo-Modus"); return 0; });
+            }
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Die Anmeldung läuft über " + (state.Mode == AuthModes.Windows ? "Windows" : "das Firmenkonto") + ".");
             var login = input.Login?.Trim() ?? "";
             // Überlange Namen gibt es nicht; sie sollen weder den Audit-Trail noch die Sperrliste füllen.
             if (login.Length > Limits.Name || (input.Password ?? "").Length > 1000) return Http.Fail(401, "Benutzername oder Passwort stimmt nicht.");
             // Zusätzlich je Absender: Wer viele verschiedene Namen durchprobiert, füllt sonst unbegrenzt den Audit-Trail.
             var sender = "ip:" + ctx.Connection.RemoteIpAddress;
-            if (throttle.Blocked(login) || throttle.Blocked(sender, LoginThrottle.SenderLimit))
+            // Eigener Schlüsselraum für Namen: Ein Anmeldename wie «setup:10.0.0.5» darf nie die Bremse eines Absenders treffen.
+            var name = "user:" + login;
+            if (throttle.Blocked(name) || throttle.Blocked(sender, LoginThrottle.SenderLimit))
                 return Http.Fail(429, "Zu viele Fehlversuche. Bitte in 5 Minuten erneut versuchen.");
             var user = Users.Find(db, login);
             var usable = user is { Active: true, PasswordHash.Length: > 0 };
@@ -65,27 +115,39 @@ public static class AuthApi
             var matches = Passwords.Verify(input.Password ?? "", usable ? user!.PasswordHash : Passwords.Dummy);
             if (user is null || !usable || !matches)
             {
-                throttle.Fail(login);
+                throttle.Fail(name);
                 throttle.Fail(sender);
                 db.Write(tx => { tx.Audit(login.Length > 0 ? login : "unbekannt", "Anmeldung fehlgeschlagen", ""); return 0; });
+                AlsoReal(login.Length > 0 ? login : "unbekannt", "Anmeldung fehlgeschlagen");
                 return Http.Fail(401, "Benutzername oder Passwort stimmt nicht.");
             }
-            throttle.Success(login);
+            throttle.Success(name);
             await SignIn(ctx, user.Login);
             db.Write(tx => { tx.Audit(user.Login, "Angemeldet", ""); return 0; });
+            AlsoReal(user.Login, "Angemeldet");
             return Results.Ok();
         }).AllowAnonymous();
 
         app.MapGet("/api/auth/oidc", () => Results.Challenge(new AuthenticationProperties { RedirectUri = "/" }, [AuthSetup.OidcScheme]))
             .AllowAnonymous();
 
-        app.MapPost("/api/auth/logout", async (HttpContext ctx, Db db) =>
+        app.MapPost("/api/auth/logout", async (HttpContext ctx, Db db, DemoMode demo, IConfiguration cfg) =>
         {
             // Abmelden beendet alle Sitzungen dieser Person, auch auf anderen Geräten und in kopierten Cookies.
             if (ctx.User.HasClaim(c => c.Type == AuthSetup.ActiveClaim) && Users.Find(db, ctx.User.Login()) is { } user)
+            {
                 db.Write(tx => { Users.EndSessions(tx, user.Id); return 0; });
+                // Auch für das echte Konto: Sonst gälte ein kopiertes Cookie nach dem Ende der Demo wieder.
+                if (db.IsDemo && Users.Find(demo.Real, user.Login) is { } real)
+                    demo.Real.Write(tx => { Users.EndSessions(tx, real.Id); return 0; });
+            }
             await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-            return Results.Ok();
+            // Firmenkonto (OIDC): Auch beim Anbieter abmelden, sonst meldet «Anmelden mit SSO» am geteilten Rechner
+            // die vorherige Person ohne Rückfrage wieder an. Die Seite leitet dorthin weiter.
+            if (state.Mode == AuthModes.Oidc)
+                return Results.Ok(new { logoutUrl = await OidcLogoutUrl(ctx, db, cfg) });
+            // Windows-Anmeldung: Der Browser meldet beim nächsten Aufruf automatisch wieder an.
+            return Results.Ok(new { windows = state.Mode == AuthModes.Windows });
         }).AllowAnonymous();
 
         app.MapGet("/api/auth/me", (ClaimsPrincipal u, Db db) =>
@@ -97,6 +159,7 @@ public static class AuthApi
                 pendingRoles = Roles.Parse(user?.PendingRoles ?? ""), mode = state.Mode,
                 canChangePassword = state.Mode == AuthModes.Local,
                 workflow = Domain.Workflow.Current(db),
+                demo = db.IsDemo,
             };
         });
 
@@ -104,6 +167,7 @@ public static class AuthApi
         {
             var user = Users.Find(db, u.Login());
             if (state.Mode != AuthModes.Local || user is null) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
+            if (db.IsDemo) return Http.Fail(409, DemoMode.AccountsBlocked);
             if (!Passwords.Verify(input.Current ?? "", user.PasswordHash)) return Http.Fail(403, "Das bisherige Passwort stimmt nicht.");
             if ((input.New ?? "").Length < Passwords.MinLength) return Http.Fail(400, $"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
             db.Write(tx =>
@@ -127,6 +191,23 @@ public static class AuthApi
 
     private static Task SignIn(HttpContext ctx, string login) => ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
         new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, login)], CookieAuthenticationDefaults.AuthenticationScheme)));
+
+    /// <summary>Abmeldeadresse des OIDC-Anbieters (end_session_endpoint) mit Rücksprung auf die App, oder null.</summary>
+    private static async Task<string?> OidcLogoutUrl(HttpContext ctx, Db db, IConfiguration cfg)
+    {
+        try
+        {
+            var options = ctx.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>>().Get(AuthSetup.OidcScheme);
+            if (options.ConfigurationManager is null) return null;
+            var conf = await options.ConfigurationManager.GetConfigurationAsync(ctx.RequestAborted);
+            if (string.IsNullOrEmpty(conf.EndSessionEndpoint) || !Uri.TryCreate(conf.EndSessionEndpoint, UriKind.Absolute, out var end) || end.Scheme != "https") return null;
+            var back = AdminApi.Setting(db, cfg, "General:BaseUrl").TrimEnd('/');
+            if (back.Length == 0) back = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
+            var sep = end.Query.Length > 0 ? "&" : "?";
+            return $"{end}{sep}client_id={Uri.EscapeDataString(options.ClientId ?? "")}&post_logout_redirect_uri={Uri.EscapeDataString(back + "/")}";
+        }
+        catch (Exception) { return null; }
+    }
 }
 
 public static class Http

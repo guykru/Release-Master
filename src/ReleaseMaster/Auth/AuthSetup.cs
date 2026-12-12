@@ -71,7 +71,9 @@ public static class AuthSetup
             o.Events.OnSigningIn = c =>
             {
                 c.Properties.Items[StartItem] = DateTimeOffset.UtcNow.ToString("o");
-                c.Properties.Items[StampItem] = Users.Find(db, c.Principal?.Identity?.Name ?? "")?.SessionStamp ?? "";
+                // Die Datenbank der Anfrage: im Demo-Modus die Demo-Datenbank (mit denselben Benutzern).
+                var current = c.HttpContext.RequestServices.GetRequiredService<Db>();
+                c.Properties.Items[StampItem] = Users.Find(current, c.Principal?.Identity?.Name ?? "")?.SessionStamp ?? "";
                 return Task.CompletedTask;
             };
             o.Events.OnValidatePrincipal = async c =>
@@ -79,7 +81,7 @@ public static class AuthSetup
                 var started = c.Properties.Items.TryGetValue(StartItem, out var s)
                     && DateTimeOffset.TryParse(s, null, System.Globalization.DateTimeStyles.RoundtripKind, out var t) ? t : (DateTimeOffset?)null;
                 c.Properties.Items.TryGetValue(StampItem, out var stamp);
-                var current = Users.Find(db, c.Principal?.Identity?.Name ?? "")?.SessionStamp ?? "";
+                var current = Users.Find(c.HttpContext.RequestServices.GetRequiredService<Db>(), c.Principal?.Identity?.Name ?? "")?.SessionStamp ?? "";
                 if (started is null || DateTimeOffset.UtcNow - started > MaxSession || (stamp ?? "") != current)
                 {
                     c.RejectPrincipal();
@@ -178,14 +180,16 @@ public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : ICl
         var initial = cfg["Auth:InitialAdmin"];
         var group = state.Mode == AuthModes.Windows ? cfg["Auth:AdminGroup"] ?? "" : "";
         // «Wer zuerst kommt, wird Administrator» gilt nur bei Windows-Anmeldung am Einzelplatz, wenn das Setup weder Person
-        // noch Gruppe festgelegt hat. Bei einem Firmenkonto (OIDC) könnte sonst jede Person des Mandanten die erste sein.
-        var admin = (first && state.Mode == AuthModes.Windows && string.IsNullOrEmpty(initial) && group.Length == 0) || login.Equals(initial, StringComparison.OrdinalIgnoreCase)
+        // noch Gruppe festgelegt hat. Bei einem Firmenkonto (OIDC) könnte sonst jede Person des Mandanten die erste sein,
+        // und auf einem Server (z. B. im Container, ohne Setup) jede Person der Domäne.
+        var desktop = !string.Equals(cfg["Server:Mode"], "Server", StringComparison.OrdinalIgnoreCase);
+        var admin = (first && desktop && state.Mode == AuthModes.Windows && string.IsNullOrEmpty(initial) && group.Length == 0) || login.Equals(initial, StringComparison.OrdinalIgnoreCase)
             || (group.Length > 0 && p.IsInRole(group));
         var roles = admin ? Roles.Join([Roles.Admin, Roles.Author, Roles.Reviewer]) : Roles.Reader;
         var display = p.FindFirst("name")?.Value ?? login;
         db.Write(tx =>
         {
-            tx.Exec("INSERT OR IGNORE INTO users(login, display, roles) VALUES($a,$b,$c)", login, display, roles);
+            tx.InsertIgnore("users", ["login"], ["login", "display", "roles"], login, display, roles);
             tx.Audit(login, "Benutzer angelegt", $"{login} bei der ersten Anmeldung, Rollen: {roles}");
             return 0;
         });

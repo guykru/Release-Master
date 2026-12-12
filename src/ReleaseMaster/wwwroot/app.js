@@ -12,7 +12,14 @@ const ROLES = ['Leser', 'Autor', 'Prüfer', 'Freigeber', 'Administrator'];
 // ---------- Hilfen ----------
 class ApiError extends Error { constructor(status, message, body) { super(message); this.status = status; this.body = body; } }
 
+// Jede Navigation zählt hoch. Eine Antwort, die erst nach einem Seitenwechsel eintrifft, gehört zur alten Seite: ihr Aufrufer
+// wird mit StaleNav abgebrochen, damit er weder die neue Seite überschreibt noch dort Knöpfe der alten zeigt.
+let navSeq = 0;
+class StaleNav extends Error { constructor() { super('Seite gewechselt'); this.stale = true; } }
+const NAV_FREE = /^\/api\/(tips|presence|auth|setup|assistant)(\/|\?|$)|\/unlock$/;
+
 async function api(url, method, body, raw) {
+  const seq = navSeq;
   const opt = { method: method || 'GET', headers: {} };
   if (raw) { opt.body = raw; opt.headers['Content-Type'] = 'application/octet-stream'; }
   else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
@@ -22,6 +29,7 @@ async function api(url, method, body, raw) {
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (r.status === 401 && !url.startsWith('/api/auth') && !url.startsWith('/api/setup')) { me = null; route(); throw new ApiError(401, 'Bitte anmelden.'); }
   if (!r.ok) throw new ApiError(r.status, typeof data === 'string' ? data : (data && (data.message || data.title)) || 'Fehler ' + r.status, data);
+  if (seq !== navSeq && !NAV_FREE.test(url)) throw new StaleNav();
   return data;
 }
 
@@ -63,6 +71,7 @@ const svg = (paths) => { const s = document.createElementNS('http://www.w3.org/2
     s.append(p); }
   return s; };
 const ICON_INFO = ['c:12,12,9.5', 'M12 11v6', 'M12 7.5v.01'];
+const ICON_LOGOUT = ['M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4', 'M16 8l4 4-4 4', 'M20 12H9'];
 const ICON_GEAR = ['c:12,12,3', 'M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z'];
 
 const pill = (text, cls) => h('span', { class: 'pill ' + (cls || ''), text });
@@ -92,11 +101,11 @@ function chipSelect(sel, opts, label) {
   return box;
 }
 const head = (kicker, title, sub, ...actions) => h('div', { class: 'head' },
-  h('div', null, kicker ? h('div', { class: 'kicker', text: kicker }) : null, h('h1', { text: title }), sub ? h('p', { class: 'sub', text: sub }) : null),
+  h('div', null, kicker ? h('div', { class: 'kicker', text: String(kicker).replace(/ · /g, ', ') }) : null, h('h1', { text: title }), sub ? h('p', { class: 'sub', text: sub }) : null),
   h('div', { class: 'row noprint' }, ...actions));
 const link = (href, text, primary) => h('a', { class: 'btn' + (primary ? ' p' : ''), href, text });
 function note(msg, kind) { return h('div', { class: 'msg ' + (kind || 'warn'), role: 'status', text: msg }); }
-function fail(e) { if (e.status !== 401) toast(e.message || String(e), 'bad'); }
+function fail(e) { if (e && e.stale) return; if (!e || e.status !== 401) toast((e && e.message) || String(e), 'bad'); }
 function toast(msg, kind) {
   const m = note(msg, kind || 'ok'); m.classList.add('noprint');
   document.getElementById('main').prepend(m); setTimeout(() => m.remove(), 6000);
@@ -146,13 +155,14 @@ const AREAS = [
     ['#/zeitleiste', 'Zeitleiste', () => '#/zeitleiste']] },
   { key: 'bibliothek', label: 'Bibliothek', icon: 'apps', href: () => '#/applikationen', also: ['#/import'], tabs: [
     ['kunden', 'Kunden', () => '#/kunden'],
+    ['uebersicht', 'Alles pro Kunde', () => '#/uebersicht'],
     ['applikationen', 'Applikationen', () => '#/applikationen'],
     ['listen', 'Listen', () => '#/listen'],
     ['heat', 'Heat', () => '#/heat'],
     ['#/archiv', 'Archiv', () => '#/archiv']],
     action: () => can('Autor') ? link('#/import', 'Importieren') : null },
   { key: 'audit', label: 'Audit-Trail', icon: 'audit', href: () => '#/audit', tabs: [], also: ['#/audit'], show: canAudit },
-  { key: 'einstellungen', label: 'Einstellungen', icon: 'gear', href: () => '#/einstellungen', tabs: [], also: ['#/einstellungen'], show: () => can('Administrator') },
+  { key: 'einstellungen', label: 'Einstellungen', icon: 'gear', href: () => '#/einstellungen', tabs: [], also: ['#/einstellungen', '#/konto'], show: () => !!me },
 ];
 const areaOf = (active) => AREAS.find(a => a.tabs.some(t => t[0] === active) || (a.also || []).includes(active)) || null;
 let navActive = null;
@@ -170,8 +180,19 @@ function areaTabs() {
     a.release ? h('a', { class: 'btn s', href: '#/', text: 'Release wechseln' }) : null, action);
 }
 
+// Demo-Modus: oranges Band über allem, solange Anfragen mit den Beispieldaten arbeiten.
+function demoBar(on) {
+  let bar = document.getElementById('demobar');
+  if (!on) { if (bar) bar.remove(); return; }
+  if (!bar) { bar = h('div', { id: 'demobar', class: 'demobar', role: 'status' }); document.body.insertBefore(bar, document.querySelector('.shell')); }
+  const admin = me && me.roles.includes('Administrator');
+  bar.replaceChildren(h('span', null, h('strong', { text: 'Demo-Modus: ' }), 'Alle Namen, Firmen und Nummern sind erfunden. Ihre echten Daten sind unberührt.'),
+    admin ? h('a', { href: '#/einstellungen', text: 'Demo-Modus beenden', onclick: () => { settingsSection = 'Demo-Modus'; if (location.hash === '#/einstellungen') settingsPage(); } }) : null);
+}
+
 function renderTop(active) {
   navActive = active || null;
+  demoBar(me ? me.demo : !!(authStatus && authStatus.demo));
   const top = document.getElementById('top');
   if (!me) { top.replaceChildren(h('div', { class: 'brand' }, logoImg(), h('span', { text: 'Release Master' }))); return; }
   const cur = areaOf(active);
@@ -183,7 +204,12 @@ function renderTop(active) {
       svg(a.icon === 'gear' ? ICON_GEAR : ICONS[a.icon]),
       sub ? h('span', { class: 'nvt' }, h('span', { text: a.label }), h('span', { class: 'k', text: sub })) : h('span', { text: a.label }));
   };
-  const logout = async () => { await api('/api/auth/logout', 'POST'); me = null; location.hash = '#/'; route(); };
+  const logout = async () => {
+    const r = await api('/api/auth/logout', 'POST'); me = null;
+    // Firmenkonto: auch beim Anbieter abmelden (er leitet danach zur App zurück).
+    if (r && r.logoutUrl && /^https:\/\//.test(r.logoutUrl)) { location.href = r.logoutUrl; return; }
+    if (r && r.windows) toast('Abgemeldet. Mit der Windows-Anmeldung meldet der Browser Sie beim nächsten Aufruf wieder an. Am geteilten Rechner den Browser schliessen.', 'warn');
+    location.hash = '#/'; route(); };
   top.replaceChildren(
     h('a', { class: 'brand', href: '#/' }, logoImg(), h('span', { text: 'Release Master' })),
     h('button', { type: 'button', class: 'searchbtn', onclick: openPalette }, svg(ICONS.search), h('span', { text: 'Suchen' }), h('kbd', { text: 'Strg K' })),
@@ -195,8 +221,8 @@ function renderTop(active) {
         h('span', { class: 'nvt' }, h('strong', { text: me.display }), h('span', { class: 'k', text: me.roles.join(', ') || 'keine Rolle' }))),
       h('div', { class: 'whomenu' },
         h('a', { class: 'nv' + (active === '#/hilfe' ? ' on' : ''), href: '#/hilfe', 'aria-current': active === '#/hilfe' ? 'page' : null }, svg(ICON_INFO), h('span', { text: 'Anleitung' })),
-        h('a', { class: 'nv', href: '#/konto' }, h('span', { text: 'Mein Konto' })),
-        h('button', { type: 'button', class: 'nv', text: 'Abmelden', onclick: logout }))),
+        h('a', { class: 'nv', href: '#/konto' }, h('span', { text: 'Mein Konto' })))),
+    h('button', { type: 'button', class: 'nv logout', title: 'Von Release Master abmelden', onclick: logout }, svg(ICON_LOGOUT), h('span', { text: 'Abmelden' })),
     versionTag());
 }
 // Laufende Version dezent unten in der Seitenleiste (einmal von /api/health geholt).
@@ -226,6 +252,7 @@ const routes = [
   [/^#\/bestaetigen\/(\d+)$/, 'cockpit', confirmPage],
   [/^#\/sollist\/(\d+)$/, 'sollist', verifyPage],
   [/^#\/kunden(?:\/(\d+))?$/, 'kunden', customersPage],
+  [/^#\/uebersicht(?:\/(.+))?$/, 'uebersicht', customerOverviewPage],
   [/^#\/applikationen$/, 'applikationen', () => appsPage()],
   [/^#\/applikationen\/import$/, 'applikationen', appImportPage],
   [/^#\/applikationen\/inventar$/, 'applikationen', inventoryPage],
@@ -234,21 +261,29 @@ const routes = [
   [/^#\/listen(?:\/(\d+))?$/, 'listen', listsPage],
   [/^#\/heat$/, 'heat', () => heatChangesPage('changes')],
   [/^#\/heat\/incidents$/, 'heat', () => heatChangesPage('incidents')],
+  [/^#\/heat\/problems$/, 'heat', () => heatChangesPage('problems')],
   [/^#\/zeitleiste$/, '#/zeitleiste', timelinePage],
   [/^#\/import$/, '#/import', importPage],
   [/^#\/archiv$/, '#/archiv', archivePage],
   [/^#\/audit$/, '#/audit', auditPage],
   [/^#\/einstellungen$/, '#/einstellungen', settingsPage],
   [/^#\/hilfe$/, '#/hilfe', helpPage],
-  [/^#\/konto$/, '', accountPage],
+  [/^#\/konto$/, '#/konto', accountPage],
 ];
 
 async function route() {
+  const seq = ++navSeq;
   cleanup.forEach(f => { try { f(); } catch { /* egal */ } }); cleanup = [];
   closePalette();
   if (!me) {
     try { me = await api('/api/auth/me'); } catch { me = null; }
-    if (!me) { authStatus = await api('/api/auth/status'); renderTop(); return loginPage(); }
+    if (seq !== navSeq) return;
+    if (!me) {
+      try { authStatus = await api('/api/auth/status'); }
+      catch { if (seq === navSeq) setPage(note('Der Server antwortet nicht. Bitte die Seite in einem Moment neu laden.', 'bad')); return; }
+      if (seq !== navSeq) return;
+      renderTop(); return loginPage();
+    }
   }
   const hash = location.hash || '#/';
   for (const [re, active, page] of routes) {
@@ -258,8 +293,10 @@ async function route() {
       const rid = ['cockpit', 'board', 'verteilen', 'golive', 'pruefer', 'sollist'].includes(active) && !/eintrag/.test(hash) ? args[0] : null;
       if (rid && rid !== (currentReleaseInfo && currentReleaseInfo.id)) { try { setCurrentRelease((await api('/api/releases/' + rid)).release); } catch { /* still */ } }
       else if (!currentReleaseInfo && currentRelease) { try { setCurrentRelease((await api('/api/releases/' + currentRelease)).release); } catch { currentRelease = null; localStorage.removeItem('rm-release'); } }
+      if (seq !== navSeq) return;
       renderTop(active);
-      try { await page(...args); } catch (e) { fail(e); }
+      try { await page(...args); } catch (e) { if (!(e instanceof ApiError) && !e.stale) console.error(e); fail(e); }
+      if (seq !== navSeq) return;
       tipsAfterRoute();
       return;
     }
@@ -267,6 +304,8 @@ async function route() {
   renderTop(); setPage(note('Diese Seite gibt es nicht.'));
 }
 window.addEventListener('hashchange', route);
+// Ein Klick, dessen Fehler niemand abfängt, soll nicht wirkungslos bleiben.
+window.addEventListener('unhandledrejection', ev => { if (ev.reason && ev.reason.stale) { ev.preventDefault(); return; } fail(ev.reason || new Error('Unbekannter Fehler')); });
 
 // Anwesenheit: wer gerade wo arbeitet.
 let presence = [];
@@ -278,13 +317,129 @@ async function pollPresence(where, target) {
       h('span', { text: others.length ? 'Gerade aktiv: ' + presence.map(p => p.display + (p.login === me.login ? ' (Sie)' : '')).join(', ') : 'Sonst ist gerade niemand aktiv.' }));
   };
   const tick = async () => { try { presence = await api('/api/presence?where=' + encodeURIComponent(where)); draw(); } catch { /* still */ } };
+  const seq = navSeq;
   await tick();
+  if (seq !== navSeq) return;
   const t = setInterval(tick, 15000); cleanup.push(() => clearInterval(t));
 }
 
 // ---------- Anmeldung ----------
+// Geführte Ersteinrichtung im Servermodus (Mockup 39): Code, Adresse, Anmeldeart, Datenbank, erster Administrator.
+// Was in Umgebung oder config.json steht, zeigt der Server als festgelegt; das lässt sich hier nicht ändern.
+function setupWizard() {
+  const NAMES = ['Code', 'Adresse', 'Anmeldung', 'Datenbank', 'Administrator'];
+  const MODES = [
+    ['Local', 'Eigene Benutzer', 'Benutzername und Passwort, in Release Master verwaltet. Läuft überall, braucht kein AD.'],
+    ['Oidc', 'Firmenkonto (OpenID Connect)', 'Anmeldung über Entra ID, Keycloak oder einen anderen Anbieter.'],
+    ['Windows', 'Windows (Kerberos)', 'Nur mit Keytab und Dienstkonto im AD. Im Container ohne AD-Gruppen.'],
+  ];
+  let step = 1, ctx = null, mode = 'Local';
+  const err = h('div');
+  const code = h('input', { name: 'code', autocomplete: 'off', spellcheck: 'false' });
+  const baseUrl = h('input', { type: 'url', autocomplete: 'off' });
+  const authority = h('input', { autocomplete: 'off', placeholder: 'https://login.microsoftonline.com/<Mandant>/v2.0' });
+  const clientId = h('input', { autocomplete: 'off' });
+  const login = h('input', { autocomplete: 'username' });
+  const display = h('input', { autocomplete: 'name' });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', minlength: '12' });
+  const fixedHint = (on) => on ? h('p', { class: 'muted', text: 'Vorgabe aus der Umgebung des Containers bzw. aus config.json.' }) : null;
+
+  const body = () => {
+    if (step === 1) return [
+      h('h2', { text: '1 · Code eingeben' }),
+      h('p', { class: 'sub', text: 'Die Einrichtung ist von aussen erreichbar. Darum braucht es einen Code, den nur kennt, wer Zugriff auf den Server hat. Er steht in der Datei ersteinrichtung.txt im Datenordner.' }),
+      h('pre', { class: 'mono', text: 'docker compose exec releasemaster cat /data/ersteinrichtung.txt' }),
+      field('Code für die Einrichtung', code),
+      h('p', { class: 'muted', text: 'Nach 5 falschen Eingaben 5 Minuten Pause.' })];
+    if (step === 2) {
+      const b = ctx.baseUrl;
+      return [h('h2', { text: '2 · Adresse' }),
+        field('Öffentliche Adresse (für Links in E-Mails und die Rückkehr von der Firmenanmeldung)', baseUrl), fixedHint(b.locked),
+        ctx.behindProxy ? h('div', { class: 'msg info', text: 'Hinter einem Reverse Proxy (Vorgabe des Containers). ' + (b.https ? 'Der Proxy meldet HTTPS, das passt.' : 'Achtung: Der Proxy meldet kein HTTPS.') }) : null,
+        h('div', { class: 'chips' }, h('span', { class: 'pill', text: b.https ? 'Verschlüsselt erreichbar' : 'Nicht verschlüsselt' }), h('span', { class: 'pill', text: 'Aufgerufen als ' + b.detected }))];
+    }
+    if (step === 3) {
+      const a = ctx.auth;
+      const opts = MODES.map(([id, title, text]) => {
+        const problem = id === 'Local' ? null : a.problems[id];
+        const lockedOther = a.locked && id !== a.mode;
+        return h('label', { class: 'wiz-opt' + (mode === id ? ' on' : '') },
+          h('input', { type: 'radio', name: 'mode', checked: mode === id, disabled: lockedOther || !!problem, onchange: () => { mode = id; draw(); } }),
+          h('span', { class: 'stack', style: 'gap:4px' }, h('strong', { text: title }), h('span', { class: 'muted', text: text }),
+            problem && !lockedOther ? h('span', { class: 'muted', text: 'Noch nicht möglich: ' + problem }) : null));
+      });
+      return [h('h2', { text: '3 · Wie melden sich Benutzer an?' }), ...opts, fixedHint(a.locked),
+        mode === 'Oidc' ? h('div', { class: 'grid2' },
+          h('div', {}, field('Aussteller (Authority)', authority), fixedHint(a.oidcAuthorityLocked)),
+          h('div', {}, field('Client-ID', clientId), fixedHint(a.oidcClientIdLocked))) : null,
+        mode === 'Oidc' ? h('div', { class: 'msg info', text: 'Das Client-Secret kommt als Datei (Docker-Secret), nie über den Browser. Status: ' + (a.oidcSecret ? 'vorhanden.' : 'fehlt.') + ' Erster Administrator: ' + (a.initialAdmin || 'fehlt') + '.' }) : null,
+        mode === 'Windows' ? h('div', { class: 'msg warn', text: 'Im Container liest Release Master keine AD-Gruppen. Erster Administrator ist ' + (a.initialAdmin || '(fehlt)') + ' aus Auth:InitialAdmin.' }) : null,
+        h('p', { class: 'muted', text: 'Eine andere Anmeldeart als eigene Benutzer gilt ab dem nächsten Start. Später ändern: Einstellungen › Anmeldung.' })];
+    }
+    if (step === 4) return [h('h2', { text: '4 · Wo liegen die Daten?' }),
+      h('div', { class: 'msg ok', text: 'Datenbank: ' + ctx.db.text }),
+      ctx.db.kind === 'Sqlite' ? h('details', {}, h('summary', { text: 'Lieber Microsoft SQL Server?' }),
+        h('p', { class: 'muted', text: 'Das Passwort gehört nicht in den Browser. Darum: diese Einrichtung hier verlassen, in der compose-Datei eintragen, Container neu starten. Die Ersteinrichtung beginnt dann auf dem SQL Server. Einrichtung auf dem SQL Server: docs/SQLSERVER.md.' }),
+        h('pre', { class: 'mono', text: 'environment:\n  Database__Provider: SqlServer\n  Database__Server: sqlhost.firma.ch\n  Database__Name: ReleaseMaster\n  Database__Auth: Sql\n  Database__User: relmaster\n  Database__Password_FILE: /run/secrets/db_password\n\n# danach prüfen: docker compose run --rm releasemaster db-test' })) : null];
+    const a = ctx.auth;
+    if (mode !== 'Local') return [h('h2', { text: '5 · Erster Administrator' }),
+      h('div', { class: 'msg info', text: 'Bei dieser Anmeldeart legt Release Master keinen Benutzer mit Passwort an. Erster Administrator ist, wer sich als ' + a.initialAdmin + ' anmeldet (Auth:InitialAdmin).' })];
+    if (a.initialAdmin) { login.value = a.initialAdmin; login.disabled = true; }
+    return [h('h2', { text: '5 · Erster Administrator' }),
+      h('p', { class: 'sub', text: 'Diese Person erhält zusätzlich die Rollen Autor und Prüfer.' }),
+      h('div', { class: 'grid2' }, field('Benutzername', login), field('Name', display)),
+      field('Passwort (mindestens 12 Zeichen)', pw)];
+  };
+
+  const next = async () => {
+    err.replaceChildren();
+    try {
+      if (step === 1) {
+        ctx = await api('/api/setup/check', 'POST', { code: code.value });
+        baseUrl.value = ctx.baseUrl.value || ctx.baseUrl.detected; baseUrl.disabled = ctx.baseUrl.locked;
+        mode = ctx.auth.mode;
+        authority.value = ctx.auth.oidcAuthority; authority.disabled = ctx.auth.oidcAuthorityLocked;
+        clientId.value = ctx.auth.oidcClientId; clientId.disabled = ctx.auth.oidcClientIdLocked;
+      }
+      if (step === 5) return finish();
+      step++; draw();
+    } catch (e) { err.replaceChildren(note(e.message, 'bad')); }
+  };
+
+  const finish = async () => {
+    const r = await api('/api/setup', 'POST', { code: code.value, baseUrl: ctx.baseUrl.locked ? '' : baseUrl.value, mode,
+      oidcAuthority: authority.value, oidcClientId: clientId.value, login: login.value, display: display.value, password: pw.value });
+    if (mode === 'Local') { me = null; location.hash = '#/hilfe'; route(); return; }
+    step = 6; draw(r && r.restart === 'auto');
+  };
+
+  const draw = (auto) => {
+    if (step === 6 && auto) setTimeout(() => location.reload(), 30000);
+    if (step === 6) return setPage(h('div', { class: 'card stack login wide' }, h('h1', { text: 'Eingerichtet' }),
+      h('p', { text: auto ? 'Release Master startet jetzt neu, damit die neue Anmeldeart gilt. Die Seite lädt in einer halben Minute neu. Kommt sie nicht wieder: docker compose up -d.'
+        : 'Die neue Anmeldeart gilt nach dem Neustart des Dienstes. Bitte den Dienst bzw. Container neu starten, dann anmelden.' }),
+      h('div', { class: 'chips' }, h('span', { class: 'pill', text: 'Code gelöscht' }), h('span', { class: 'pill', text: 'Einrichtung gesperrt' }), h('span', { class: 'pill', text: 'Audit-Eintrag geschrieben' }))));
+    const nav = h('nav', { class: 'wiz-steps', 'aria-label': 'Schritte' }, ...NAMES.map((n, i) => h('button', { type: 'button',
+      class: 'chip' + (i + 1 === step ? ' on' : ''), disabled: !ctx || i + 1 > step, 'aria-current': i + 1 === step ? 'step' : null,
+      onclick: () => { step = i + 1; draw(); }, text: (i + 1 < step ? '✓ ' : (i + 1) + ' · ') + n })));
+    setPage(h('form', { class: 'card stack login wide', onsubmit: ev => { ev.preventDefault(); next(); } },
+      h('h1', { text: 'Release Master einrichten' }), nav, ...body(), err,
+      h('div', { class: 'row', style: 'justify-content:flex-end;gap:8px' },
+        step > 1 ? h('button', { type: 'button', class: 'btn', text: 'Zurück', onclick: () => { step--; draw(); } }) : null,
+        h('button', { class: 'btn p', text: step === 5 ? 'Einrichten' : 'Weiter' })),
+      step === 1 ? h('p', { class: 'muted' }, 'Umzug von einem anderen Server? ', h('a', { href: '#', onclick: ev => { ev.preventDefault(); setPage(h('div', { class: 'stack login wide' },
+        h('h1', { text: 'Aus Sicherung übernehmen' }), h('p', { class: 'sub', text: 'Übernimmt alle Daten, Benutzer und Einstellungen aus einer Sicherung.' }),
+        restoreCard(code.value, () => { me = null; authStatus = null; location.hash = '#/'; route(); }))); } }, 'Aus Sicherung übernehmen')) : null));
+    (step === 1 ? code : step === 5 && mode === 'Local' ? (login.disabled ? display : login) : null)?.focus();
+  };
+  draw();
+}
+
 function loginPage() {
   const err = h('div');
+  if (authStatus.restartPending) return setPage(h('div', { class: 'card stack login' }, h('h1', { text: 'Neustart nötig' }),
+    h('p', { text: 'Die Ersteinrichtung ist abgeschlossen. Die gewählte Anmeldeart gilt nach dem Neustart des Dienstes bzw. Containers.' })));
+  if (authStatus.guided) return setupWizard();
   if (authStatus.needsSetup) {
     const login = h('input', { name: 'login', value: authStatus.initialAdmin || '', autocomplete: 'username', required: true, disabled: !!authStatus.initialAdmin });
     const display = h('input', { name: 'display', autocomplete: 'name' });
@@ -307,13 +462,61 @@ function loginPage() {
     h('a', { class: 'btn p', href: '/api/auth/oidc', text: 'Mit Firmenkonto anmelden' })));
   if (authStatus.mode === 'Windows') return setPage(h('div', { class: 'card stack login' }, h('h1', { text: 'Anmeldung' }),
     note('Die Anmeldung mit Ihrem Windows-Konto hat nicht geklappt. Bitte öffnen Sie die App im Firmennetz mit einem angemeldeten Windows-Konto oder wenden Sie sich an die IT.')));
+  // Link aus der Mail «neues Passwort setzen»: Benutzer und Schlüssel stehen hinter dem #, gehen also nie an den Server oder in Protokolle.
+  if (location.hash.startsWith('#/passwort-neu')) {
+    const q = new URLSearchParams(location.hash.split('?')[1] || '');
+    history.replaceState(null, '', location.pathname + '#/passwort-neu');
+    if (q.get('t')) return resetPage(q.get('u') || '', q.get('t'));
+  }
   const login = h('input', { autocomplete: 'username', required: true });
   const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
   setPage(h('form', { class: 'card stack login', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/auth/login', 'POST', { login: login.value, password: pw.value }); me = null; route(); }
     catch (e) { err.replaceChildren(note(e.message, 'bad')); } } },
-    h('h1', { text: 'Anmelden' }), field('Benutzername', login), field('Passwort', pw), err, h('button', { class: 'btn p', text: 'Anmelden' })));
+    h('h1', { text: 'Anmelden' }), field('Benutzername', login), field('Passwort', pw), err, h('button', { class: 'btn p', text: 'Anmelden' }),
+    h('div', { class: 'row', style: 'justify-content:space-between;gap:12px;flex-wrap:wrap' },
+      h('button', { type: 'button', class: 'linkbtn', text: 'Passwort vergessen?', onclick: () => forgotPage(login.value) }),
+      h('button', { type: 'button', class: 'linkbtn', text: 'Ich habe einen Code', onclick: () => resetPage(login.value) }))));
   login.focus();
+}
+
+/** Passwort vergessen: Antrag an die Administratoren (oder Link per Mail, wenn eingeschaltet und eine Adresse hinterlegt ist). */
+function forgotPage(prefill) {
+  const err = h('div');
+  const login = h('input', { autocomplete: 'username', required: true, value: prefill || '' });
+  const back = h('button', { type: 'button', class: 'linkbtn', text: 'Zurück zur Anmeldung', onclick: () => loginPage() });
+  setPage(h('form', { class: 'card stack login', onsubmit: async ev => { ev.preventDefault();
+    try {
+      const r = await api('/api/auth/forgot', 'POST', { login: login.value });
+      setPage(h('div', { class: 'card stack login' }, h('h1', { text: 'Antrag ist unterwegs' }),
+        note(r.message, 'info'),
+        h('p', { text: 'Melden Sie sich bei Ihren Administratoren. Sie prüfen, ob Sie es wirklich sind, und geben Ihnen einen Einmal-Code. Er gilt 30 Minuten und nur einmal. Bis dahin gilt Ihr bisheriges Passwort weiter.' }),
+        h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Ich habe einen Code', onclick: () => resetPage(login.value) })), back));
+    } catch (e) { err.replaceChildren(note(e.message, 'bad')); } } },
+    h('h1', { text: 'Neues Passwort anfordern' }),
+    h('p', { class: 'sub', text: 'Ihr Antrag geht an die Administratoren. Sie prüfen, ob Sie es wirklich sind (z. B. mit einem Rückruf), und geben Ihnen einen Einmal-Code.' }),
+    field('Benutzername', login), err, h('button', { class: 'btn p', text: 'Antrag senden' }), back));
+  login.focus();
+}
+
+/** Einmal-Code (vom Administrator) oder Link aus der Mail einlösen und selbst ein neues Passwort setzen. */
+function resetPage(prefill, token) {
+  const err = h('div');
+  const login = h('input', { autocomplete: 'username', required: true, value: prefill || '', readonly: !!token });
+  const code = h('input', { autocomplete: 'one-time-code', required: !token, placeholder: 'XXXX-XXXX', spellcheck: 'false' });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: '12' });
+  const pw2 = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: '12' });
+  setPage(h('form', { class: 'card stack login', onsubmit: async ev => { ev.preventDefault();
+    if (pw.value !== pw2.value) { err.replaceChildren(note('Die beiden Passwörter sind nicht gleich.', 'bad')); return; }
+    try { await api('/api/auth/reset', 'POST', { login: login.value, code: token || code.value, new: pw.value }); me = null; location.hash = '#/'; await route(); toast('Passwort geändert. Alle anderen Sitzungen dieses Kontos sind beendet.'); }
+    catch (e) { err.replaceChildren(note(e.message, 'bad')); } } },
+    h('h1', { text: 'Neues Passwort setzen' }),
+    h('p', { class: 'sub', text: token ? 'Der Link gilt 30 Minuten und nur einmal.' : 'Den Einmal-Code erhalten Sie von Ihren Administratoren. Er gilt 30 Minuten und nur einmal.' }),
+    field('Benutzername', login), token ? null : field('Einmal-Code', code),
+    field('Neues Passwort (mindestens 12 Zeichen)', pw), field('Neues Passwort wiederholen', pw2), err,
+    h('button', { class: 'btn p', text: 'Passwort setzen und anmelden' }),
+    h('button', { type: 'button', class: 'linkbtn', text: 'Zurück zur Anmeldung', onclick: () => { location.hash = '#/'; loginPage(); } })));
+  (token || prefill ? (token ? pw : code) : login).focus();
 }
 
 const PROVIDER_NAMES = { Lokal: 'Sprachmodell im eigenen Netz', Claude: 'Claude (Anthropic)', AzureOpenAI: 'Azure OpenAI', OpenAI: 'OpenAI' };
@@ -323,13 +526,17 @@ const KEY_HELP = {
   OpenAI: 'Schlüssel aus dem Firmenkonto bei OpenAI (platform.openai.com › API keys), in der Organisation Ihrer Firma.',
 };
 
-async function accountPage() {
+/** «Mein Konto» ist ein Reiter der Einstellungen und für alle da. */
+async function accountPage() { settingsSection = 'Mein Konto'; await settingsPage(); }
+async function accountSection() {
   const cur = h('input', { type: 'password', autocomplete: 'current-password' });
   const nw = h('input', { type: 'password', autocomplete: 'new-password', minlength: '12' });
-  const pw = me.canChangePassword ? h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
+  const pw = me.canChangePassword && me.demo ? h('section', { class: 'card stack' }, h('h2', { text: 'Passwort ändern' }),
+      note('Im Demo-Modus nicht möglich: Ein neues Passwort würde nur in der Demo gelten und beim Beenden verfallen.', 'warn'))
+    : me.canChangePassword ? h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/auth/password', 'POST', { current: cur.value, new: nw.value }); toast('Passwort geändert.'); cur.value = nw.value = ''; } catch (e) { fail(e); } } },
     h('h2', { text: 'Passwort ändern' }), field('Bisheriges Passwort', cur), field('Neues Passwort (mindestens 12 Zeichen)', nw), h('div', null, h('button', { class: 'btn p', text: 'Speichern' }))) : null;
-  setPage(head('', 'Mein Konto', me.display + ' · ' + me.login), h('div', { class: 'stack' }, await tipsCard(), await myKeyCard(), pw));
+  return h('div', { class: 'stack' }, await tipsCard(), await myKeyCard(), pw);
 }
 
 /** Eigener Schlüssel für den Assistenten. Er wird nie angezeigt, auch nicht teilweise. */
@@ -367,7 +574,9 @@ async function overview() {
   if (!filters.includes(overviewFilter)) overviewFilter = 'Alle';
     // Löschen direkt in der Liste: nur nie versiegelte Entwürfe; der Server prüft Rolle und Status erneut.
   const delCell = (r) => {
-    if (r.status === 'Freigegeben' || (r.version && r.version !== 'v0.1')) return [h('span', { class: 'muted', title: 'Freigegeben: bleibt als Nachweis erhalten. Archivieren im Cockpit.', 'aria-label': 'Freigegeben: bleibt als Nachweis erhalten, nur archivieren' }, svg(ICONS.lock)), null];
+    if (!r.deletable && r.status !== 'Freigegeben' && !r.archived && can('Administrator'))
+      return [h('a', { class: 'btn s', href: '#/release/' + r.id, title: 'Hat eine versiegelte Fassung. Löschen geht nur im Vier-Augen-Prinzip im Cockpit («Versiegeltes Release löschen …»).', 'aria-label': 'Versiegeltes Release ' + r.name + ' im Cockpit löschen' }, svg(ICONS.trash)), null];
+    if (!r.deletable) { const why = r.status === 'Freigegeben' ? 'Freigegeben: bleibt als Nachweis erhalten. Archivieren im Cockpit.' : 'Hat eine versiegelte Fassung: bleibt als Nachweis erhalten. Löschen nur durch Administrierende im Cockpit, im Vier-Augen-Prinzip.'; return [h('span', { class: 'muted', title: why, 'aria-label': why }, svg(ICONS.lock)), null]; }
     if (!can('Autor') && !can('Administrator')) return [null, null];
     const name = h('input', { 'aria-label': 'Name des Release zur Bestätigung', placeholder: r.name, autocomplete: 'off' });
     const form = h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
@@ -382,12 +591,20 @@ async function overview() {
     return [btn, row];
   };
   const body = h('tbody');
+  const completeCell = (r) => {
+    if (!r.entries) return h('span', { class: 'muted', text: 'noch leer' });
+    const pct = Math.round((r.entries - r.gaps) / r.entries * 100);
+    return h('div', { class: 'row tight nowrap', title: (r.entries - r.gaps) + ' von ' + r.entries + ' Einträgen vollständig' },
+      h('span', { class: 'bar' }, h('span', { class: 'fill' + (r.gaps ? '' : ' full'), style: 'width:' + pct + '%' })),
+      h('span', { class: 'muted tnum', text: r.gaps ? r.gaps + ' offen' : 'vollständig' }));
+  };
+  const shortPdf = (r) => { const a = pdfLink(r, 'btn s'); a.textContent = '⤓ PDF'; return a; };
   const draw = () => {
     body.replaceChildren(...rels.filter(r => overviewFilter === 'Alle' || relStatus(r.status) === overviewFilter).flatMap(r => { const [dBtn, dRow] = delCell(r); return [h('tr', null,
-      h('td', null, h('a', { href: '#/release/' + r.id, text: r.name })), h('td', { text: r.customer }), h('td', { text: r.version }),
-      h('td', null, pill(relStatus(r.status), 's-' + (r.status || '').split(' ').pop())), h('td', null, r.entries ? riskPill(r.risk) : '–'), h('td', { text: r.entries }),
-      h('td', { text: r.gaps ? r.gaps + ' offen' : (r.entries ? 'vollständig' : '–') }), h('td', { text: dateCh(r.planned) }),
-      h('td', null, pdfLink(r)), h('td', null, dBtn)), dRow].filter(Boolean); }));
+      h('td', null, h('a', { class: 'relname', href: '#/release/' + r.id, text: r.name }), h('div', { class: 'muted', text: 'Version ' + r.version })), h('td', { text: r.customer }),
+      h('td', null, pill(relStatus(r.status), 's-' + (r.status || '').split(' ').pop())), h('td', null, r.entries ? riskPill(r.risk) : '–'),
+      h('td', null, completeCell(r)), h('td', { class: 'tnum nowrap', text: dateCh(r.planned) }),
+      h('td', { class: 'acts' }, h('div', { class: 'row tight nowrap' }, shortPdf(r), dBtn))), dRow].filter(Boolean); }));
     if (!body.children.length) body.append(h('tr', null, h('td', { colspan: '10', class: 'muted', text: rels.length ? 'Keine Releases mit diesem Status.' : 'Noch keine Releases. Legen Sie unten das erste an.' })));
     chips.replaceChildren(...filters.map(f => h('button', { type: 'button', class: 'chip' + (f === overviewFilter ? ' on' : ''), text: f, 'aria-pressed': String(f === overviewFilter), onclick: () => { overviewFilter = f; draw(); } })));
   };
@@ -397,9 +614,13 @@ async function overview() {
   const appBox = h('div', { class: 'stack tight', hidden: true });
   const drawApps = () => {
     appBox.hidden = !custApps.length;
-    appBox.replaceChildren(h('div', { class: 'kicker', text: 'Applikationen dieses Kunden' }),
-      ...custApps.map(a => h('label', { class: 'checkline' }, h('input', { type: 'checkbox', name: 'app', value: String(a.id), checked: a.recurring }),
-        a.name, a.version ? h('span', { class: 'muted', text: ' ' + a.version }) : null, a.recurring ? pill('Immer dabei') : null)));
+    const row = a => h('label', { class: 'checkline' }, h('input', { type: 'checkbox', name: 'app', value: String(a.id), checked: a.recurring }),
+      a.name, a.version ? h('span', { class: 'muted', text: ' ' + a.version }) : null, a.recurring ? pill('Immer dabei') : null);
+    const fixed = custApps.filter(a => a.recurring), other = custApps.filter(a => !a.recurring);
+    appBox.replaceChildren(h('div', { class: 'kicker', text: fixed.length ? 'Kommt automatisch dazu (immer dabei bei diesem Kunden)' : 'Applikationen dieses Kunden' }),
+      ...fixed.map(row),
+      fixed.length && other.length ? h('details', null, h('summary', { text: 'Weitere ' + other.length + ' Applikationen dieses Kunden dazunehmen' }), h('div', { class: 'stack tight' }, ...other.map(row))) : null,
+      !fixed.length ? h('div', { class: 'stack tight' }, ...other.map(row)) : null);
   };
   const loadApps = () => {
     const c = (form.elements.customer.value || '').trim().toLowerCase();
@@ -411,10 +632,10 @@ async function overview() {
   const form = can('Autor') ? h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); const f = new FormData(ev.target);
     try { const body = { name: f.get('name'), customer: f.get('customer'), planned: f.get('planned') };
       if (custApps.length) body.appIds = f.getAll('app').map(Number);
-      const r = await api('/api/releases', 'POST', body); location.hash = (simple() ? '#/board/' : '#/autopilot/') + r.id; } catch (e) { fail(e); } } },
+      const r = await api('/api/releases', 'POST', body); location.hash = (simple() ? '#/board/' : '#/release/') + r.id; } catch (e) { fail(e); } } },
     h('div', { class: 'row end' },
       h('div', { class: 'grow' }, field('Neues Release', h('input', { name: 'name', placeholder: 'z. B. Kernbankenplattform 2027.01', required: true }))),
-      h('div', { class: 'grow' }, field('Kunde', h('input', { name: 'customer', placeholder: 'z. B. Musterbank AG', oninput: loadApps, onchange: loadApps }))),
+      h('div', { class: 'grow' }, field('Kunde', customerPicker({ name: 'customer', oninput: loadApps, onchange: loadApps }))),
       field('Einführung', h('input', { name: 'planned', type: 'date' })), h('button', { class: 'btn p', text: 'Release anlegen' })),
     h('div', { class: 'row wrap' }, h('button', { type: 'button', class: 'btn s', text: 'Name und Datum vorschlagen', onclick: async () => {
       try { const p = await api('/api/releases/prefill?customer=' + encodeURIComponent(form.elements.customer.value || ''));
@@ -424,15 +645,18 @@ async function overview() {
       relWhy),
     appBox) : null;
   if (form) api('/api/apps').then(l => { allApps = l; loadApps(); }).catch(() => {});
-  const tasks = await api('/api/me/tasks').catch(() => []);
-  setPage(head('Mein Tag · ' + new Date().toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'long' }),
+  const newBox = form ? h('section', { class: 'card stack', 'aria-label': 'Neues Release anlegen', hidden: !!rels.length }, h('h2', { class: 'mt0', text: 'Neues Release anlegen' }), form) : null;
+  const newBtn = form ? h('button', { type: 'button', class: 'btn s', text: 'Neues Release', 'aria-expanded': String(!rels.length), onclick: () => {
+    newBox.hidden = !newBox.hidden; newBtn.setAttribute('aria-expanded', String(!newBox.hidden)); if (!newBox.hidden) form.elements.name.focus(); } }) : null;
+  const [tasks, brief] = await Promise.all([api('/api/me/tasks').catch(() => []), canWork() ? api('/api/me/briefing').catch(() => null) : null]);
+  setPage(head(new Date().toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'long' }),
       'Guten Tag, ' + (me.display || '').replace(/\.$/, '') + '. ' + (tasks.length ? (tasks.length === 1 ? '1 Sache wartet' : tasks.length + ' Dinge warten') + ' auf Sie.' : 'Nichts wartet auf Sie.'),
       tasks.length ? 'Ein Klick öffnet die Stelle, an der es weitergeht.' : 'Alles erledigt. Unten finden Sie alle Releases.', can('Autor') ? link('#/import', 'Dateien einspielen') : null),
-    myDay(tasks),
-    h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Releases' }), chips),
-      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Release', 'Kunde', 'Version', 'Status', 'Risiko', 'Einträge', 'Vollständigkeit', 'Einführung', 'Release Notes'].map(t => h('th', { text: t })), h('th', { class: 'sr', text: 'Aktionen' }))), body))),
-    form ? h('section', { class: 'card more' }, h('details', { open: !rels.length },
-      h('summary', null, h('span', { class: 'grow', text: 'Neues Release anlegen' })), form)) : null);
+    briefingCard(brief),
+    myDay(tasks, rels),
+    newBox,
+    h('div', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('h2', { class: 'grow mt0', text: 'Releases' }), chips, newBtn),
+      h('div', { class: 'scroll' }, h('table', { class: 'rellist' }, h('thead', null, h('tr', null, ...['Release', 'Kunde', 'Status', 'Risiko', 'Vollständig', 'Einführung'].map(t => h('th', { text: t })), h('th', { class: 'acts', text: 'PDF' }))), body))));
   draw();
 }
 
@@ -443,20 +667,25 @@ const TASK_KINDS = {
   go: ['Go erteilen', 'Zum Cockpit'], verteilen: ['Verteilen', 'Jetzt verteilen'], nachbetrachtung: ['Nachbetrachtung', 'Ausfüllen'],
   veroeffentlichen: ['Veröffentlichen', 'Zum Release'], sollist: ['Soll/Ist prüfen', 'Vergleichen'],
 };
-function myDay(tasks) {
+function myDay(tasks, rels) {
   if (!tasks.length) return null;
-  const kinds = Object.keys(TASK_KINDS).filter(k => tasks.some(t => t.kind === k));
-  return h('section', { class: 'stack', 'aria-label': 'Meine Aufgaben' },
-    h('div', { class: 'daytiles' }, ...kinds.map(k => { const list = tasks.filter(t => t.kind === k), f = list[0];
-      return h('div', { class: 'card daytile' },
-        h('div', { class: 'row' }, h('span', { class: 'n grow', text: String(list.length) }), h('span', { class: 'muted', text: f.release })),
-        h('strong', { text: TASK_KINDS[k][0] }), h('p', { class: 'help', text: f.title + (f.entryId ? ' · ' + f.what : '') }),
-        h('div', null, h('a', { class: 'btn s', href: f.href, text: TASK_KINDS[k][1] }))); })),
-    tasks.length > kinds.length ? h('section', { class: 'card more' }, h('details', null,
-      h('summary', null, h('span', { class: 'grow', text: 'Alle ' + tasks.length + ' Aufgaben' })),
-      h('ul', { class: 'todos' }, ...tasks.map(t => h('li', null,
-        h('div', { class: 'grow' }, h('strong', { text: t.title }), h('div', { class: 'muted', text: TASK_KINDS[t.kind][0] + ' · ' + t.release + ' · ' + t.what })),
-        h('a', { class: 'btn s', href: t.href, text: 'Öffnen' })))))) : null);
+  const planned = new Map((rels || []).map(r => [r.id, r.planned]));
+  const today = new Date(new Date().toDateString());
+  const daysTo = (rid) => { const p = planned.get(rid); return p ? Math.round((new Date(p + 'T00:00:00') - today) / 86400000) : null; };
+  const WHEN = (d) => d === null ? ['Ohne Datum', ''] : d < 0 ? ['Fällig', 'bad'] : d === 0 ? ['Heute', 'bad'] : d === 1 ? ['Morgen', 'warn'] : d <= 7 ? ['Diese Woche', 's-Freigegeben'] : ['Später', ''];
+  // Eine Zeile pro Release und Aufgabenart, sortiert nach Einführungsdatum; der Knopf öffnet die erste Stelle.
+  const groups = [];
+  for (const t of tasks) { let g = groups.find(x => x.rid === t.releaseId && x.kind === t.kind); if (!g) groups.push(g = { rid: t.releaseId, kind: t.kind, list: [], d: daysTo(t.releaseId) }); g.list.push(t); }
+  groups.sort((a, b) => (a.d === null) - (b.d === null) || (a.d ?? 0) - (b.d ?? 0) || Object.keys(TASK_KINDS).indexOf(a.kind) - Object.keys(TASK_KINDS).indexOf(b.kind));
+  const row = (g) => { const f = g.list[0], [w, cls] = WHEN(g.d), k = TASK_KINDS[g.kind] || [g.kind, 'Öffnen'];
+    return h('li', { class: 'dayrow' }, h('span', { class: 'when' }, pill(w, cls)),
+      h('div', { class: 'grow' }, h('strong', { text: k[0] + (g.list.length > 1 ? ' (' + g.list.length + ')' : '') }),
+        h('div', { class: 'muted', text: f.release + (f.entryId ? ': ' + f.title + (g.list.length > 1 ? ' und weitere' : '') : '') })),
+      h('a', { class: 'btn s', href: f.href, text: k[1] })); };
+  const top = groups.slice(0, 6), rest = groups.slice(6);
+  return h('section', { class: 'card stack', 'aria-label': 'Meine Aufgaben' },
+    h('ul', { class: 'daylist' }, ...top.map(row)),
+    rest.length ? h('details', null, h('summary', { text: 'Weitere ' + rest.length + ' Aufgaben' }), h('ul', { class: 'daylist' }, ...rest.map(row))) : null);
 }
 
 // ---------- Board mit Detail-Panel ----------
@@ -492,16 +721,27 @@ async function board(rid, openId) {
       h('div', { class: 'meta' }, h('span', { class: 'row' }, h('span', { class: 'dot d-' + e.risk, 'aria-hidden': 'true' }), 'Risiko ' + e.risk),
         h('span', { class: 'bar', title: 'Vollständig ' + (4 - e.gaps.length) + ' von 4' }, h('span', { style: null, class: 'fill w' + (4 - e.gaps.length) })),
         h('span', { text: (4 - e.gaps.length) + '/4' }), e.comments ? h('span', { text: e.comments + ' Kommentare' }) : null),
-      e.gaps.length ? h('div', { class: 'gap', text: 'Fehlt: ' + e.gaps.join(', ') + (i === 1 ? ' · so lange kann nicht freigegeben werden.' : i === 0 ? ' · erst vollständig, dann zur Prüfung.' : '') }) : null,
-      i === 1 && !e.gaps.length && !(can('Prüfer') || can('Freigeber')) ? h('div', { class: 'gap', text: 'Freigeben dürfen Personen mit der Rolle Prüfer oder Freigeber.' }) : null,
-      e.lockedBy ? h('div', { class: 'lockinfo', text: e.lockedBy + ' bearbeitet diesen Eintrag gerade.' }) : null,
-      h('div', { class: 'row' },
-        i > 0 ? h('button', { type: 'button', class: 'btn s', text: 'Zurück', onclick: () => move(e, STATUSES[i - 1]) }) : null,
-        i < 2 ? h('button', { type: 'button', class: 'btn s', text: i === 0 ? 'Zur Prüfung' : 'Freigeben', disabled: i === 0 ? e.gaps.length > 0 : (e.gaps.length > 0 || !(can('Prüfer') || can('Freigeber'))),
-          title: i === 1 && e.gaps.length ? 'Erst vollständig, dann freigeben' : '', onclick: () => move(e, STATUSES[i + 1]) }) : null,
-        can('Autor') ? h('a', { class: 'btn s', href: '#/eintrag/' + e.id, text: 'Bearbeiten', 'aria-label': 'Eintrag «' + (e.title || '(ohne Titel)') + '» bearbeiten' }) : null,
-        can('Autor') ? h('span', { class: 'grow' }) : null,
-        can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Entfernen', 'aria-label': 'Eintrag «' + (e.title || '(ohne Titel)') + '» entfernen', onclick: () => remove(e) }) : null));
+      e.gaps.length ? h('div', { class: 'missrow', 'aria-label': 'Fehlt' }, ...e.gaps.map(g => h('span', { class: 'pill miss', text: g }))) : null,
+      e.lockedBy ? h('div', { class: 'busy muted' }, h('span', { class: 'busydot', 'aria-hidden': 'true' }), e.lockedBy + ' bearbeitet gerade') : null,
+      cardActions(e, i));
+  };
+  // Pro Karte ein Knopf für den nächsten Schritt; Bearbeiten, Zurück und Entfernen liegen im Menü ⋯.
+  const cardActions = (e, i) => {
+    const title = e.title || '(ohne Titel)';
+    const reviewer = can('Prüfer') || can('Freigeber');
+    let mainBtn = null, info = null;
+    if (e.gaps.length && i < 2) mainBtn = can('Autor') ? h('a', { class: 'btn s p', href: '#/eintrag/' + e.id, text: 'Ergänzen', 'aria-label': 'Fehlende Angaben bei «' + title + '» ergänzen' })
+      : (info = i === 1 ? 'Erst vollständig, dann freigeben' : 'Noch unvollständig');
+    else if (i === 0) mainBtn = can('Autor') ? h('button', { type: 'button', class: 'btn s p', text: 'Zur Prüfung', onclick: () => move(e, STATUSES[1]) }) : (info = 'Entwurf');
+    else if (i === 1) mainBtn = reviewer ? h('button', { type: 'button', class: 'btn s p', text: 'Freigeben', onclick: () => move(e, STATUSES[2]) }) : (info = 'Wartet auf Prüfung');
+    else info = 'Freigegeben';
+    if (typeof mainBtn === 'string') mainBtn = null;
+    return h('div', { class: 'row cardacts' },
+      mainBtn, info ? h('span', { class: 'muted', text: info }) : null, h('span', { class: 'grow' }),
+      moreMenu('Weitere Aktionen für «' + title + '»',
+        can('Autor') ? h('a', { class: 'btn', href: '#/eintrag/' + e.id, text: 'Bearbeiten' }) : null,
+        i > 0 ? h('button', { type: 'button', class: 'btn', text: i === 2 ? 'Zurück in Prüfung' : 'Zurück in Entwurf', onclick: () => move(e, STATUSES[i - 1]) }) : null,
+        can('Autor') ? h('button', { type: 'button', class: 'btn danger', text: 'Entfernen …', onclick: () => remove(e) }) : null));
   };
   // Entfernen direkt auf der Karte: gleiche Rechte, Rückfrage und Audit wie auf der Eintragsseite.
   const remove = async (e) => {
@@ -536,6 +776,7 @@ async function board(rid, openId) {
 
 // ---------- Einfacher Modus: ein Release auf einer Seite ----------
 /** Einträge erfassen und als PDF veröffentlichen. Ersetzt im einfachen Modus Cockpit und Board. */
+let simpleTab = 'eintraege';
 async function simpleRelease(rid, openId) {
   const data = await api('/api/releases/' + rid);
   const r = data.release, entries = data.entries;
@@ -578,18 +819,25 @@ async function simpleRelease(rid, openId) {
     gapsOf(e).length ? h('div', { class: 'gap', text: 'Fehlt: ' + gapsOf(e).join(', ') }) : null,
     e.lockedBy ? h('div', { class: 'lockinfo', text: e.lockedBy + ' bearbeitet diesen Eintrag gerade.' }) : null);
   const sel = entries.find(e => e.id === openId);
-  setPage(head((r.customer || 'Ohne Kunde') + (r.planned ? ' · Einführung ' + dateCh(r.planned) : ''), r.name, 'Einträge erfassen und als PDF veröffentlichen.',
-      can('Autor') ? link('#/import', 'Importieren') : null, can('Autor') ? h('button', { type: 'button', class: 'btn p', text: 'Eintrag hinzufügen', onclick: add }) : null),
+  if (sel) simpleTab = 'eintraege';
+  const TABS = [['eintraege', 'Einträge (' + entries.length + ')'], ['changes', 'Changes'], ['incidents', 'Incidents und Problems'], ['apps', 'Applikationen']];
+  const tabBar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Inhalt des Release' }, ...TABS.map(([k, t]) =>
+      h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === simpleTab), class: k === simpleTab ? 'on' : '', text: t, onclick: () => { simpleTab = k; simpleRelease(rid); } })),
+    h('a', { class: 'tab', href: '#/notes/' + rid, text: 'Release Notes' }));
+  const entriesView = h('div', { class: 'boardwrap' + (sel ? ' withpanel' : '') },
+    h('section', { class: 'stack', 'aria-label': 'Einträge' },
+      can('Autor') ? h('div', { class: 'row' }, h('span', { class: 'grow' }), link('#/import', 'Importieren'), h('button', { type: 'button', class: 'btn s', text: '+ Eintrag', onclick: add })) : null,
+      ...(entries.length ? entries.map(card) : [h('p', { class: 'muted', text: 'Noch keine Einträge. Fügen Sie den ersten hinzu oder importieren Sie eine Word-, Excel- oder PDF-Datei.' })])),
+    sel ? entryPanel(sel, rid) : null);
+  const view = simpleTab === 'changes' ? heatCard(rid, 'changes', [])
+    : simpleTab === 'incidents' ? h('div', { class: 'stack' }, heatCard(rid, 'incidents', []), heatCard(rid, 'problems', []))
+    : simpleTab === 'apps' ? releaseAppsCard(rid) : entriesView;
+  setPage(head((r.customer || 'Ohne Kunde') + (r.planned ? ' · Einführung ' + dateCh(r.planned) : ''), r.name, 'Einträge, Tickets und Applikationen sammeln und als PDF veröffentlichen.'),
     h('ol', { class: 'phases', 'aria-label': 'Ablauf des Release' }, ...['Entwurf', 'Veröffentlicht'].map((s, i) => {
       const now = published ? 1 : 0;
       return h('li', { class: i < now ? 'done' : i === now ? 'now' : '', 'aria-current': i === now ? 'step' : null }, h('span', { class: 'n', text: String(i + 1).padStart(2, '0') }), s);
     })),
-    pubCard,
-    h('div', { class: 'boardwrap' + (sel ? ' withpanel' : '') },
-      h('section', { class: 'card stack', 'aria-label': 'Einträge' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Einträge (' + entries.length + ')' })),
-        ...(entries.length ? entries.map(card) : [h('p', { class: 'muted', text: 'Noch keine Einträge. Fügen Sie oben den ersten hinzu oder importieren Sie eine Word-, Excel- oder PDF-Datei.' })])),
-      sel ? entryPanel(sel, rid) : null),
-    releaseAppsCard(rid));
+    h('div', { class: 'simplewrap' }, h('section', { class: 'card stack simplemain' }, tabBar, view), h('div', { class: 'simpleside' }, pubCard)));
 }
 
 let panelTab = 'texte', panelAudience = 'fach';
@@ -661,18 +909,22 @@ async function entryPage(eid) {
   await ensureAssistant();
   let lockMsg = h('div');
   if (editable) {
-    const lock = async () => { try { await api('/api/entries/' + eid + '/lock', 'POST'); lockMsg.replaceChildren(); } catch (x) { if (x.status === 423) lockMsg.replaceChildren(note(x.message + ' Sie können lesen und kommentieren.')); } };
-    await lock();
+    const lock = async () => { try { await api('/api/entries/' + eid + '/lock', 'POST'); lockMsg.replaceChildren(); } catch (x) { if (x.stale) throw x; if (x.status === 423) lockMsg.replaceChildren(note(x.message + ' Sie können lesen und kommentieren.')); } };
+    const seq = navSeq;
+    try { await lock(); } catch (x) { if (x.stale) fetch('/api/entries/' + eid + '/unlock', { method: 'POST', keepalive: true }); throw x; }
+    if (seq !== navSeq) { fetch('/api/entries/' + eid + '/unlock', { method: 'POST', keepalive: true }); throw new StaleNav(); }
     const t = setInterval(lock, 60000);
     cleanup.push(() => { clearInterval(t); fetch('/api/entries/' + eid + '/unlock', { method: 'POST', keepalive: true }); });
   }
+  const owners = editable ? await api('/api/releases/' + e.releaseId + '/owner-suggestions').catch(() => []) : [];
+  const ownerList = h('datalist', { id: 'ownerlist' }, ...owners.map(o => h('option', { value: o.name, label: o.detail })));
   const inp = {
     category: select(CATS, e.category), title: h('input', { value: e.title }), description: h('textarea', { rows: '3', value: e.description }),
     textBusiness: h('textarea', { rows: '3', value: e.textBusiness, placeholder: 'Leer lassen: dann gilt die Beschreibung' }),
     textTech: h('textarea', { rows: '2', value: e.textTech, placeholder: 'Komponenten, Konfiguration, Migrationen' }),
     textMgmt: h('textarea', { rows: '2', value: e.textMgmt, placeholder: 'Nutzen und Risiko in ein bis zwei Sätzen' }),
     impact: h('input', { value: e.impact, placeholder: 'z. B. E-Banking, Zahlungsverkehr' }), reference: h('input', { value: e.reference, placeholder: 'Nummer oder Betreff suchen, z. B. 10490', autocomplete: 'off' }),
-    owner: h('input', { value: e.owner }), testEvidence: h('input', { value: e.testEvidence, placeholder: 'z. B. Testprotokoll vom 05.12.2026' }),
+    owner: h('input', { value: e.owner, list: 'ownerlist', autocomplete: 'off', placeholder: 'Name tippen oder aus der Liste wählen' }), testEvidence: h('input', { value: e.testEvidence, placeholder: 'z. B. Testprotokoll vom 05.12.2026' }),
     impactLevel: select(IMPACT, e.impactLevel), downtime: select(DOWNTIME, e.downtime), rollback: select(ROLLBACK, e.rollback),
   };
   Object.values(inp).forEach(i => { i.disabled = !editable; });
@@ -689,9 +941,11 @@ async function entryPage(eid) {
       who.textContent = e.cabExceptionBy && cabOn.checked ? 'Gesetzt von ' + e.cabExceptionBy + ' am ' + dt(e.cabExceptionAt) + '.' : ''; };
     cabOn.addEventListener('change', () => { draw(); if (cabOn.checked) cabWhy.focus(); });
     draw();
-    return h('div', { class: 'cabx' }, h('label', { class: 'row cabx-head' }, cabOn, h('strong', { text: 'Ohne CAB-Freigabe ins Release nehmen' })),
+    const box = h('div', { class: 'cabx' }, h('label', { class: 'row cabx-head' }, cabOn, h('strong', { text: 'Ohne CAB-Freigabe ins Release nehmen' })),
       h('p', { class: 'muted mt0', text: 'Ausnahme: Das Gate «Heat-Changes vom CAB genehmigt» zählt diesen Eintrag als erledigt. Die Begründung ist Pflicht und steht im Audit-Trail, im Cockpit und in der versiegelten Fassung.' }),
       wrap);
+    // Die Ausnahme ist selten: zugeklappt, solange sie nicht gesetzt ist.
+    return e.cabException ? box : h('details', { class: 'cabfold' }, h('summary', { text: 'Ohne CAB-Freigabe aufnehmen …' }), box);
   };
   // Speziell zu testen: Häkchen mit Hinweis, was genau. Steht hervorgehoben im Cockpit und im PDF.
   const testOn = h('input', { type: 'checkbox', checked: !!e.specialTest, disabled: !editable });
@@ -716,7 +970,7 @@ async function entryPage(eid) {
     const lv = LEVEL(inp.impactLevel.value, inp.downtime.value, inp.rollback.value);
     riskBox.className = 'riskbox r-' + lv;
     riskBox.replaceChildren(h('span', { class: 'dot d-' + lv, 'aria-hidden': 'true' }), h('strong', { text: 'Risiko ' + lv }),
-      h('span', { text: lv === 'Offen' ? 'Für die Risikostufe bitte alle drei Angaben machen. Pflicht fürs Go ist nur der Rollback.' : 'Aus Auswirkung, Unterbrechung und Rollback berechnet.' }));
+      h('span', { text: lv === 'Offen' ? 'Bitte alle drei Angaben machen.' : 'Aus Auswirkung, Unterbrechung und Rollback berechnet.' }));
     const items = [['Heat-Ticket', inp.reference.value], ['Testnachweis', inp.testEvidence.value], ['Verantwortliche Person', inp.owner.value], ['Rollback', inp.rollback.value]];
     const open = items.filter(x => !x[1].trim()).length;
     checks.replaceChildren(...items.map(([n, v]) => h('div', { class: 'row checkrow' + (v.trim() ? ' done' : '') }, h('span', { class: 'mark', 'aria-hidden': 'true', text: v.trim() ? '✓' : '○' }),
@@ -724,27 +978,37 @@ async function entryPage(eid) {
     const ct = document.getElementById('checktitle'); if (ct) ct.textContent = open ? 'Noch offen: ' + open : 'Alles vorhanden';
   };
   Object.values(inp).forEach(i => i.addEventListener('input', refresh));
-  const persist = async () => {
+  // Speicherstand für die Aktionsleiste. Entwürfe speichern sich nach kurzer Tipp-Pause selbst (gleiche Prüfung auf parallele Änderungen).
+  let savedAt = null, dirty = false, autoTimer = null, syncing = false;
+  const saveState = h('span', { class: 'savestate', role: 'status' });
+  const drawSaveState = () => { saveState.textContent = dirty ? 'Noch nicht gespeichert' : savedAt ? 'Gespeichert um ' + savedAt.toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' }) : ''; };
+  const markSaved = () => { savedAt = new Date(); dirty = false; drawSaveState(); };
+  const autoSaves = () => editable && e.status === 'Entwurf' && !(e.origin && !e.confirmedAt);
+  const touched = () => { if (syncing) return; dirty = true; drawSaveState(); clearTimeout(autoTimer);
+    if (autoSaves()) { const here = location.hash; autoTimer = setTimeout(() => { if (location.hash === here && dirty) persist(true); }, 4000); } };
+  const persist = async (quiet) => {
+    clearTimeout(autoTimer);
     const body = Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, v.value])); body.rev = e.rev; if (e.origin && !e.confirmedAt) body.confirm = true;
     if (cabShown) {
-      if (cabOn.checked && !cabWhy.value.trim()) { toast('Bitte begründen, warum der Eintrag ohne CAB-Freigabe ins Release darf.', 'bad'); cabWhy.focus(); return false; }
+      if (!simple() && cabOn.checked && !cabWhy.value.trim()) { if (quiet) return false; toast('Bitte begründen, warum der Eintrag ohne CAB-Freigabe ins Release darf.', 'bad'); cabWhy.focus(); return false; }
       body.cabException = cabOn.checked ? cabWhy.value.trim() : '';
     }
     if (testShown) { body.specialTest = testOn.checked; body.testHint = testOn.checked ? testHint.value.trim() : ''; }
     try { const r = await api('/api/entries/' + eid, 'PUT', body); e.rev = r.rev;
       if (cabShown && (e.cabException || '') !== body.cabException) { e.cabException = body.cabException; e.cabExceptionBy = body.cabException ? me.login : ''; e.cabExceptionAt = new Date().toISOString(); }
       if (testShown) { e.specialTest = body.specialTest; e.testHint = body.testHint; }
-      toast(savedText(e, r)); return true; }
+      const txt = savedText(e, r); if (quiet) markSaved(); else toast(txt); return true; }
     catch (x) {
-      if (x.status === 409) { e = x.body.current; toast('Jemand hat den Eintrag inzwischen geändert. Sie sehen jetzt den aktuellen Stand, Ihre Änderung ist nicht gespeichert.', 'warn');
+      if (x.status === 409) { syncing = true; e = x.body.current; toast('Jemand hat den Eintrag inzwischen geändert. Sie sehen jetzt den aktuellen Stand, Ihre Änderung ist nicht gespeichert.', 'warn');
         for (const k of Object.keys(inp)) { inp[k].value = e[k] || ''; inp[k].dispatchEvent(new Event('input')); }
         cabOn.checked = !!e.cabException; cabWhy.value = e.cabException || ''; cabOn.dispatchEvent(new Event('change'));
-        testOn.checked = !!e.specialTest; testHint.value = e.testHint || ''; testOn.dispatchEvent(new Event('change')); refresh(); }
+        testOn.checked = !!e.specialTest; testHint.value = e.testHint || ''; testOn.dispatchEvent(new Event('change')); refresh();
+        syncing = false; dirty = false; drawSaveState(); }
       else fail(x);
       return false;
     }
   };
-  const save = async (ev) => { ev.preventDefault(); await persist(); };
+  const save = async (ev) => { ev.preventDefault(); if (await persist()) location.hash = '#/board/' + e.releaseId; };
   const del = async () => { if (!confirm('Eintrag wirklich entfernen? Das steht danach im Audit-Trail.')) return;
     try { await api('/api/entries/' + eid, 'DELETE'); location.hash = '#/board/' + e.releaseId; } catch (x) { fail(x); } };
 
@@ -760,7 +1024,7 @@ async function entryPage(eid) {
     lockMsg,
     h('div', { class: 'two' },
       h('form', { class: 'stack', onsubmit: save },
-        h('div', { class: 'card stack' }, h('div', { class: 'grid2' }, field('Kategorie', inp.category), field('Ticketnummer (freiwillig)', heatPick(inp.reference))),
+        h('div', { class: 'card stack' }, h('div', { class: 'grid2' }, field('Kategorie', inp.category), field('Ticketnummer (freiwillig)', heatPick(inp.reference, e.releaseId))),
           field('Titel', inp.title), field('Beschreibung', inp.description), testBox()),
         editable ? h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Speichern' }), h('button', { type: 'button', class: 'btn', text: 'Eintrag entfernen', onclick: del })) : null),
       h('aside', { class: 'stack' },
@@ -796,7 +1060,7 @@ async function entryPage(eid) {
       h('div', { class: 'stack' },
         lf('Fachtext für die Bank', inp.textBusiness), editable ? fachHint : null, editable ? textCheck(inp.textBusiness) : null, lf('Technische Details für die IT', inp.textTech),
         h('div', { class: 'grid2' }, lf('Management-Kurzfassung', inp.textMgmt), lf('Betroffene Systeme', inp.impact))));
-    const mainBox = h('div', { class: 'stack tight endcol' });
+    const mainBox = h('div', { class: 'actbar noprint', role: 'region', 'aria-label': 'Speichern und nächster Schritt' });
     const progress = h('div', { class: 'row muted' });
     const drawMain = () => {
       const missing = needs.filter(([, i]) => !i.value.trim()).map(([n]) => n);
@@ -814,11 +1078,15 @@ async function entryPage(eid) {
         else if (missing.length) why = 'Es fehlt noch: ' + missing.join(', ') + '.';
         btn = h('button', { type: 'button', class: 'btn go', text: 'Eintrag freigeben', disabled: !!why, onclick: () => advance('Freigegeben') });
       }
-      mainBox.replaceChildren(h('div', { class: 'row' }, link('#/board/' + e.releaseId + '/' + e.id, 'Zurück zum Board'),
-        editable ? h('button', { type: 'button', class: 'btn', text: 'Speichern', onclick: () => form.requestSubmit() }) : null,
-        btn || pill(e.status, e.status === 'Freigegeben' ? 'ok' : '')),
-        why ? h('div', { class: 'gap', role: 'status', text: why })
-          : h('span', { class: 'help', text: e.status === 'Entwurf' ? 'Alles da. Eine zweite Person prüft und gibt frei.' : e.status === 'In Prüfung' ? 'Alles da. Wer nicht mitgeschrieben hat, prüft und gibt frei.' : 'Freigegeben. Zurück auf Entwurf geht auf dem Board.' }));
+      mainBox.replaceChildren(
+        h('div', { class: 'stack tight grow' }, saveState,
+          h('span', { class: 'barhint', text: why || (e.status === 'Entwurf' ? 'Alles da. Eine zweite Person prüft und gibt frei.' : e.status === 'In Prüfung' ? 'Alles da. Wer nicht mitgeschrieben hat, prüft und gibt frei.' : 'Freigegeben. Zurück auf Entwurf geht auf dem Board.') })),
+        h('div', { class: 'row' },
+          editable ? h('button', { type: 'button', class: 'btn', text: 'Speichern', onclick: () => form.requestSubmit() }) : null,
+          btn || pill(e.status, e.status === 'Freigegeben' ? 'ok' : ''),
+          moreMenu('Weitere Aktionen', h('a', { class: 'btn', href: '#/board/' + e.releaseId + '/' + e.id, text: 'Zurück zum Board' }),
+            editable ? h('button', { type: 'button', class: 'btn danger', text: 'Eintrag entfernen …', onclick: del }) : null)));
+      drawSaveState();
     };
     // Speichern, dann verschieben. Bei «Mit Begründung» fragt die App wie auf dem Board nach dem Grund.
     const advance = async (status) => {
@@ -835,37 +1103,33 @@ async function entryPage(eid) {
     };
     const needs = [['Heat-Ticket', inp.reference], ['Verantwortliche Person', inp.owner], ['Testnachweis', inp.testEvidence], ['Rollback', inp.rollback]];
     const badge = Object.fromEntries(needs.map(([n]) => [n, h('span', { class: 'need' })]));
-    // Auswirkung und Unterbrechung sind keine Pflicht fürs Go, fliessen aber ins Risiko ein: neutrale Marke «offen».
-    const riskBadge = { impactLevel: h('span', { class: 'need' }), downtime: h('span', { class: 'need' }) };
     form.append(
       editable && e.status === 'Entwurf' ? prefillCard(inp, eid) : null,
       step(1, 'Worum geht es?', null,
         lf('Titel', inp.title, 'Kurz und verständlich, so erscheint er in den Release Notes.'),
         h('div', { class: 'f' }, h('span', { class: 'lbl', text: 'Art der Änderung' }), chipSelect(inp.category, CATS, 'Art der Änderung')),
         lf('Beschreibung für den Kunden', inp.description, 'Was ändert sich für den Kunden? Gilt für alle Zielgruppen, solange Sie unten nichts anderes eintragen.'),
-        h('div', { class: 'narrow' }, lf('Heat-Ticket', heatPick(inp.reference), 'Change oder Incident aus Heat: tippen zum Suchen oder aus der Liste wählen. Damit sind CAB-Status und Eintrag verbunden.', badge['Heat-Ticket'])),
+        h('div', { class: 'narrow' }, lf('Heat-Ticket', heatPick(inp.reference, e.releaseId), 'Change oder Incident aus Heat: tippen zum Suchen oder aus der Liste wählen. Damit sind CAB-Status und Eintrag verbunden.', badge['Heat-Ticket'])),
         cabBox()),
       step(2, 'Ist die Änderung sicher?', 'Diese Angaben braucht die zweite Person, um den Eintrag freizugeben.',
         editable && helperOn('fields') ? fieldsAssist(inp, eid) : null,
-        h('div', { class: 'grid2' }, lf('Verantwortliche Person', inp.owner, 'Wer bei Fragen am Go-Live-Tag erreichbar ist.', badge['Verantwortliche Person']),
+        h('div', { class: 'grid2' }, ownerList, lf('Verantwortliche Person', inp.owner, 'Wer bei Fragen am Go-Live-Tag erreichbar ist. Vorschläge: Kontakte des Kunden, Benutzer; eigener Text bleibt möglich.', badge['Verantwortliche Person']),
           lf('Testnachweis', inp.testEvidence, 'Dokument, Ticket oder Datum genügt.', badge['Testnachweis'])),
         testBox(),
         h('div', { class: 'riskarea stack' },
-          h('div', { class: 'riskrow' }, h('span', { class: 'lbl' }, 'Auswirkung auf den Betrieb', riskBadge.impactLevel), chipSelect(inp.impactLevel, IMPACT, 'Auswirkung auf den Betrieb')),
-          h('div', { class: 'riskrow' }, h('span', { class: 'lbl' }, 'Erwartete Unterbrechung', riskBadge.downtime), chipSelect(inp.downtime, DOWNTIME, 'Erwartete Unterbrechung')),
+          h('div', { class: 'riskrow' }, h('span', { class: 'lbl', text: 'Auswirkung auf den Betrieb' }), chipSelect(inp.impactLevel, IMPACT, 'Auswirkung auf den Betrieb')),
+          h('div', { class: 'riskrow' }, h('span', { class: 'lbl', text: 'Erwartete Unterbrechung' }), chipSelect(inp.downtime, DOWNTIME, 'Erwartete Unterbrechung')),
           h('div', { class: 'riskrow' }, h('span', { class: 'lbl' }, 'Rollback', badge['Rollback']), chipSelect(inp.rollback, ROLLBACK, 'Rollback')),
           riskBox)),
-      h('section', { class: 'card more' }, moreBox),
-      editable ? h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Speichern' }), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn s', text: 'Eintrag entfernen', onclick: del })) : null);
+      h('section', { class: 'card more' }, moreBox));
     const drawBadges = () => needs.forEach(([n, i]) => { const ok = !!i.value.trim(); badge[n].className = 'need ' + (ok ? 'ok' : 'bad'); badge[n].textContent = ok ? '✓' : 'fehlt'; });
-    const drawRiskBadges = () => [['impactLevel', inp.impactLevel], ['downtime', inp.downtime]].forEach(([n, i]) => { const ok = !!i.value.trim(); riskBadge[n].className = 'need ' + (ok ? 'ok' : 'open'); riskBadge[n].textContent = ok ? '✓' : 'offen'; });
     const comCount = h('span', { class: 'muted' });
-    setPage(head('Release ' + rel.name + ' · ' + (e.reference ? 'Heat ' + e.reference + ' · ' : '') + e.status, e.title || 'Neuer Eintrag', null, mainBox),
+    setPage(head('Release ' + rel.name + ' · ' + (e.reference ? 'Heat ' + e.reference + ' · ' : '') + e.status, e.title || 'Neuer Eintrag', null, link('#/board/' + e.releaseId + '/' + e.id, 'Zurück zum Board')),
       progress, lockMsg,
       e.origin ? h('div', { class: 'msg ' + (e.confirmedAt ? 'info' : 'warn'), role: 'status' }, h('strong', { text: 'Vom Autopiloten: ' }), e.origin + '. ',
         e.confirmedAt ? 'Bestätigt von ' + e.confirmedBy + ' am ' + dt(e.confirmedAt) + '.' : 'Noch nicht bestätigt. Speichern gilt als Bestätigung.') : null,
       h('div', { class: 'two' }, form,
-        h('aside', { class: 'stack' },
+        h('aside', { class: 'stack entryaside' },
           h('div', { class: 'card stack' }, h('h2', { id: 'checktitle' }), checks, helpP('Speichern geht jederzeit. Weiter geht es, sobald alles da ist.')),
           h('section', { class: 'card more' }, h('details', { open: comments.querySelector('.comment') ? true : null },
             h('summary', null, h('span', { class: 'grow', text: 'Kommentare' }), comCount),
@@ -873,15 +1137,11 @@ async function entryPage(eid) {
               h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); if (!draft.value.trim()) return;
                 try { await api('/api/entries/' + eid + '/comments', 'POST', { text: draft.value }); draft.value = ''; await loadComments(); comCount.textContent = String(comments.querySelectorAll('.comment').length); } catch (x) { fail(x); } } },
                 field('Neuer Kommentar', draft), h('div', null, h('button', { class: 'btn s', text: 'Kommentar speichern' })))))))));
+    main().append(mainBox);
     comCount.textContent = String(comments.querySelectorAll('.comment').length);
-<<<<<<< Updated upstream
-    Object.values(inp).forEach(i => i.addEventListener('input', () => { drawBadges(); drawMain(); }));
-    drawBadges(); drawMain();
-=======
-    Object.values(inp).forEach(i => i.addEventListener('input', () => { drawBadges(); drawRiskBadges(); drawMain(); touched(); }));
+    Object.values(inp).forEach(i => i.addEventListener('input', () => { drawBadges(); drawMain(); touched(); }));
     [cabOn, cabWhy, testOn, testHint].forEach(i => i.addEventListener(i.type === 'checkbox' ? 'change' : 'input', touched));
-    drawBadges(); drawRiskBadges(); drawMain();
->>>>>>> Stashed changes
+    drawBadges(); drawMain();
   }
   refresh();
 }
@@ -1019,6 +1279,52 @@ async function addFlow(rid, detail) {
 }
 
 // ---------- Cockpit ----------
+/** Menü ⋯ für seltene oder gefährliche Aktionen, damit oben nur der nächste Schritt laut ist. */
+function moreMenu(label, ...items) {
+  items = items.filter(Boolean);
+  if (!items.length) return null;
+  const pop = h('div', { class: 'menu-pop', role: 'group', 'aria-label': label }, ...items);
+  const d = h('details', { class: 'more-menu' }, h('summary', { class: 'btn', title: label, 'aria-label': label }, h('span', { 'aria-hidden': 'true', text: '⋯' })), pop);
+  pop.addEventListener('click', ev => { if (ev.target.closest('button, a')) d.open = false; });
+  d.addEventListener('keydown', ev => { if (ev.key === 'Escape' && d.open) { d.open = false; d.querySelector('summary').focus(); } });
+  return d;
+}
+document.addEventListener('click', ev => document.querySelectorAll('details.more-menu[open]').forEach(d => { if (!d.contains(ev.target)) d.open = false; }));
+
+/** Go-Linie: ein Satz zum Stand, die fünf Schritte als Linie bis zum Einführungstag und der eine nächste Schritt als Knopf. */
+function goLine(rid, c, detail, act) {
+  const { steps, cur } = flowSteps(rid, c, detail, act);
+  let sel = cur;
+  if (steps[cur] && steps[cur].why) { const mine = steps.findIndex(x => !x.done && x.main && !x.why && (x.main.href || x.main.onclick)); if (mine >= 0) sel = mine; }
+  const s = steps[sel], r = c.release;
+  const days = r.planned ? Math.round((new Date(r.planned + 'T00:00:00') - new Date(new Date().toDateString())) / 86400000) : null;
+  const date = r.planned ? r.planned.split('-').reverse().join('.') : '';
+  const when = days === null ? 'Einführungsdatum noch offen' : days === 0 ? 'Einführung heute' : days === 1 ? 'Einführung morgen, ' + date
+    : days < 0 ? 'Einführung war am ' + date : 'Einführung in ' + days + ' Tagen, ' + date;
+  const blocking = (c.pilot.goList || []).filter(i => i.blocking).length;
+  const active = c.gates.filter(g => g.active), open = active.filter(g => !g.ok);
+  const lead = c.archived ? 'Abgeschlossen und archiviert.'
+    : r.status === 'Freigegeben' ? (c.sent ? 'Go erteilt, ' + c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Go erteilt, die Fassung ist versiegelt.')
+    : blocking ? 'Noch ' + blocking + (blocking === 1 ? ' Punkt' : ' Punkte') + ' bis Go.'
+    : open.length ? 'Noch ' + open.length + (open.length === 1 ? ' Gate offen.' : ' Gates offen.') : 'Bereit für das Go.';
+  let mainBtn = null;
+  if (s && s.main) {
+    const locked = !!s.why || !s.main.href && !s.main.onclick;
+    const cls = 'btn ' + (s.main.go ? 'go' : 'p');
+    mainBtn = s.main.href && !locked ? h('a', { class: cls, href: s.main.href, text: s.main.text })
+      : h('button', { type: 'button', class: cls, text: s.main.text, disabled: locked, title: s.why || null, onclick: s.main.onclick || null });
+  }
+  const box = h('section', { class: 'goline-wrap', 'aria-label': 'Stand des Release' },
+    h('div', { class: 'row wrap' }, h('p', { class: 'golead grow', text: lead + ' ' + when + '.' }),
+      h('span', { class: 'muted tnum', text: (active.length - open.length) + ' von ' + active.length + ' Gates erfüllt' })),
+    h('ol', { class: 'goline' }, ...steps.map((x, i) => h('li', { class: (x.done ? 'done' : '') + (i === cur ? ' cur' : ''), 'aria-current': i === cur ? 'step' : null },
+      h('span', { class: 'gd', 'aria-hidden': 'true' }),
+      h('span', { class: 'gl' }, h('strong', { text: x.name }), h('span', { text: x.state })),
+      h('span', { class: 'sr', text: x.done ? ' erledigt' : i === cur ? ' aktueller Schritt' : ' später' })))),
+    s && s.why && s.main ? h('p', { class: 'muted gowhy', role: 'status', text: s.why }) : null);
+  return { box, main: mainBtn };
+}
+
 function ring(percent, ok) {
   const NS = 'http://www.w3.org/2000/svg';
   const el = (t, a) => { const x = document.createElementNS(NS, t); for (const [k, v] of Object.entries(a)) x.setAttribute(k, v); return x; };
@@ -1082,37 +1388,41 @@ async function cockpitPage(rid) {
       g.active ? null : pill('nicht aktiv')))),
     h('div', { class: 'row' },
       r.status === 'Freigegeben' && !c.archived && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'Archivieren', onclick: archive, disabled: !c.review.result, title: c.review.result ? '' : 'Erst die Nachbetrachtung ausfüllen' }) : null,
-      link('#/pruefung/' + rid, 'Vollständigkeit im Detail'), deletable ? h('button', { type: 'button', class: 'btn s', text: 'Entwurf löschen …', onclick: () => { delForm.hidden = !delForm.hidden; delName.focus(); } }) : null),
-    delForm);
+      link('#/pruefung/' + rid, 'Vollständigkeit im Detail')));
+  const flowAct = { go, archive, review: () => { const f = main().querySelector('form[aria-label="Nachbetrachtung"]'); if (f) { f.scrollIntoView({ behavior: 'smooth' }); const b = f.querySelector('button'); if (b) b.focus(); } } };
+  const line = goLine(rid, c, detail, flowAct);
+  const openDelete = () => { delForm.hidden = false; delForm.scrollIntoView({ behavior: 'smooth', block: 'center' }); delName.focus(); };
   setPage(
-    head('Release-Cockpit · ' + (r.customer || 'Ohne Kunde') + ' · ' + r.version, r.name, 'Einführung ' + (r.planned ? r.planned.split('-').reverse().join('.') + (days === null ? '' : days < 0 ? ' · vor ' + (-days) + ' Tagen' : ' · in ' + days + ' Tagen') : 'noch offen'),
-      link('#/notes/' + rid, 'Release Notes ansehen'), pdfLink(r, 'btn'),
-      deletable ? h('button', { type: 'button', class: 'btn danger', text: 'Entwurf löschen …', onclick: () => { gateBox.hidden = false; gateBtn.textContent = 'Gates zuklappen'; delForm.hidden = false; delForm.scrollIntoView({ behavior: 'smooth', block: 'center' }); delName.focus(); } }) : null,
-      r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go', onclick: () => { nogoForm.hidden = !nogoForm.hidden; reason.focus(); } }) : null),
-    releaseFlow(rid, c, detail, { go, archive, review: () => { const f = main().querySelector('form[aria-label="Nachbetrachtung"]'); if (f) { f.scrollIntoView({ behavior: 'smooth' }); const b = f.querySelector('button'); if (b) b.focus(); } } }),
+    head((r.customer || 'Ohne Kunde') + ', Version ' + r.version, r.name, null,
+      link('#/notes/' + rid, 'Release Notes ansehen'), line.main,
+      moreMenu('Weitere Aktionen',
+        pdfLink(r, 'btn'),
+        r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go festhalten …', onclick: () => { nogoForm.hidden = false; reason.focus(); } }) : null,
+        deletable ? h('button', { type: 'button', class: 'btn danger', text: 'Entwurf löschen …', onclick: openDelete }) : null)),
+    line.box,
     c.nogo ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'No-Go: ' }), c.nogo) : null,
     r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
       c.sent ? c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Nächster Schritt: verteilen.') : null,
-    msg, nogoForm,
-    autopilotBanner(rid, r, detail),
-    r.status !== 'Freigegeben' ? assistCard(rid) : null,
+    msg, nogoForm, delForm,
+    can('Administrator') && (c.archived || (r.status !== 'Freigegeben' && c.hasSeal)) ? archiveDeleteCard(rid, r, c) : null,
+    c.pilot.hypercare ? hypercareCard(rid, c.pilot.hypercare) : null,
+    pilotCard(rid, c.pilot.inbox),
+    assistCard(rid, c),
     c.live.live === 'Läuft' ? h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Go-Live läuft. ' }), 'Seit ' + dt(c.live.startedAt) + '. ', h('a', { href: '#/golive/' + rid, text: 'Zum Ablauf' })) : null,
     c.live.live === 'Zurückgerollt' ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'Zurückgerollt. ' }), c.live.rollbackReason) : null,
-    c.lessons.length ? h('section', { class: 'card stack', 'aria-label': 'Lehren aus früheren Releases' }, h('h2', { text: 'Aus früheren Releases' }),
-      ...c.lessons.map(l => h('div', { class: 'lesson' }, l.text, h('div', { class: 'muted', text: l.release + ' · ' + l.apps + ' · ' + l.by }))))
-      : null,
+    riskCard(rid, c.pilot.warnings, c.lessons),
     r.status === 'Freigegeben' && (c.stage === 'Nachbetrachtung' || c.review.result || c.archived) ? reviewCard(rid, c) : null,
-    h('section', { class: 'card stack readiness', 'aria-label': 'Bereitschaft und Gates' },
-      h('div', { class: 'row wrap' },
-        h('div', { class: 'row' }, h('span', { class: 'bigpct', text: c.readiness + ' %' }),
-          h('div', { class: 'stack tight' }, h('strong', { text: 'bereit · ' + (activeGates.length - openGates.length) + ' von ' + activeGates.length + ' Gates' }),
-            h('span', { class: 'bar big' }, h('span', { class: 'fill', style: 'width:' + c.readiness + '%' })))),
-        h('div', { class: 'row wrap grow chips' }, ...activeGates.map(g => h('button', { type: 'button', class: 'chip ' + (g.ok ? 'ok' : 'open'), title: g.title, onclick: () => { gateBox.hidden = false; gateBtn.textContent = 'Gates zuklappen'; } }, h('span', { 'aria-hidden': 'true', text: g.ok ? '✓' : '!' }), GATE_SHORT[g.title] || g.title))),
+    h('section', { class: 'card stack readiness', 'aria-label': 'Bis Go und Gates' },
+      goListBox(rid, c.pilot.goList, r),
+      h('div', { class: 'row wrap gatesline' },
+        h('span', { class: 'grow muted', text: (activeGates.length - openGates.length) + ' von ' + activeGates.length + ' Gates erfüllt' + (openGates.length ? ', offen: ' + openGates.map(g => GATE_SHORT[g.title] || g.title).join(', ') : '') }),
         gateBtn),
       gateBox),
     h('div', { class: 'row wrap' }, h('h2', { class: 'grow', text: 'Was zu diesem Release gehört' }), onlyOpenBtn),
-    h('div', { class: 'cockpit three focus' }, releaseAppsCard(rid), heatCard(rid, 'changes', c.todos), heatCard(rid, 'incidents', c.todos)),
+    h('div', { class: 'cockpit three focus' }, releaseAppsCard(rid), heatCard(rid, 'changes', c.todos), heatCard(rid, 'incidents', c.todos), heatCard(rid, 'problems', c.todos)),
     h('section', { class: 'card more' },
+      h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Ablauf im Detail' }), h('span', { class: 'muted', text: 'wer was in welchem Schritt tut' })),
+        releaseFlow(rid, c, detail, flowAct)),
       h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Was jetzt zu tun ist' }), h('span', { class: 'muted', text: c.todos.length + (c.todos.length === 1 ? ' Aufgabe' : ' Aufgaben') })),
         c.todos.length ? h('ul', { class: 'todos' }, ...c.todos.slice(0, 6).map(t => h('li', null, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(t.who) }),
           h('div', { class: 'grow' }, h('strong', { text: t.who }), h('div', { text: t.what })),
@@ -1128,6 +1438,40 @@ async function cockpitPage(rid) {
       h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Gerade aktiv' })), h('div', { id: 'pres', class: 'muted' }),
         h('div', { class: 'stack' }, link('#/kalender', 'Kalender und Freeze-Fenster')))));
   pollPresence('Cockpit ' + r.name, document.getElementById('pres'));
+}
+
+/** Archiviertes Release löschen: Vier-Augen. Eine administrierende Person beantragt mit Name und Grund, eine zweite bestätigt. */
+function archiveDeleteCard(rid, r, c) {
+  const done = (text) => { if (currentRelease === Number(rid)) { currentRelease = null; currentReleaseInfo = null; localStorage.removeItem('rm-release'); }
+    toast(text); location.hash = '#/'; };
+  const name = h('input', { 'aria-label': 'Name des Release zur Bestätigung', placeholder: r.name, autocomplete: 'off' });
+  const p = c.deleteRequest;
+  if (p) {
+    const mine = p.by.toLowerCase() === me.login.toLowerCase();
+    const cancel = h('button', { type: 'button', class: 'btn', text: mine ? 'Antrag zurückziehen' : 'Ablehnen', onclick: async () => {
+      try { await api('/api/releases/' + rid + '/delete-request', 'DELETE'); toast(mine ? 'Antrag zurückgezogen.' : 'Löschung abgelehnt.'); cockpitPage(rid); } catch (e) { fail(e); } } });
+    return h('section', { class: 'card stack', 'aria-label': 'Löschung beantragt' },
+      h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Löschung beantragt. ' }), p.by + ' am ' + dt(p.at) + ': ' + p.reason + ' Bis zur Entscheidung lässt sich das Release nicht ändern.'),
+      mine ? h('p', { class: 'muted', text: 'Eine andere administrierende Person muss die Löschung bestätigen.' })
+        : h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
+            try { await api('/api/releases/' + rid + '/delete-confirm', 'POST', { confirm: name.value }); done('Release «' + r.name + '» gelöscht. Prüfwerte und Audit-Trail bleiben.'); } catch (e) { fail(e); } } },
+            note('Löscht das Release mit allen versiegelten Fassungen, PDFs und Nachweisen. Das lässt sich nicht rückgängig machen. Im Archiv bleibt pro Fassung ein Platzhalter mit Prüfwert, damit die Kette prüfbar bleibt.', 'warn'),
+            field('Zur Bestätigung den Namen eingeben: ' + r.name, name),
+            h('div', { class: 'row' }, h('button', { class: 'btn danger', text: 'Löschung bestätigen' }), cancel)),
+      mine ? h('div', null, cancel) : null);
+  }
+  const reason = h('textarea', { rows: '2', 'aria-label': 'Grund für die Löschung', placeholder: 'Warum wird das Release gelöscht? Mindestens 10 Zeichen, steht im Audit-Trail.' });
+  const form = h('form', { class: 'stack', hidden: true, onsubmit: async ev => { ev.preventDefault();
+    try { const x = await api('/api/releases/' + rid + '/delete-request', 'POST', { confirm: name.value, reason: reason.value });
+      if (x.deleted) done('Release «' + r.name + '» gelöscht (keine zweite administrierende Person vorhanden). Prüfwerte und Audit-Trail bleiben.');
+      else { toast('Löschung beantragt. Eine zweite administrierende Person muss bestätigen.'); cockpitPage(rid); } } catch (e) { fail(e); } } },
+    note((c.archived ? 'Archivierte Releases sind Nachweise.' : 'Versiegelte Fassungen sind Nachweise.') + ' Löschen braucht eine zweite administrierende Person. Bis sie entscheidet, lässt sich das Release nicht ändern. Im Archiv bleibt pro Fassung ein Platzhalter mit Prüfwert; der Audit-Trail behält Antrag und Bestätigung.', 'warn'),
+    field('Grund', reason), field('Zur Bestätigung den Namen eingeben: ' + r.name, name),
+    h('div', null, h('button', { class: 'btn danger', text: 'Löschung beantragen' })));
+  return h('section', { class: 'card stack', 'aria-label': c.archived ? 'Archiviertes Release löschen' : 'Versiegeltes Release löschen' },
+    h('div', { class: 'row' }, h('span', { class: 'muted grow', text: 'Nur für Administrierende, im Vier-Augen-Prinzip.' }),
+      h('button', { type: 'button', class: 'btn s', text: (c.archived ? 'Archiviertes Release löschen …' : 'Versiegeltes Release löschen …'), onclick: () => { form.hidden = !form.hidden; if (!form.hidden) reason.focus(); } })),
+    form);
 }
 
 /** Nachbetrachtung in drei Fragen. Vor dem Archivieren Pflicht; die Lehre erscheint bei späteren Releases derselben Applikation. */
@@ -1371,6 +1715,7 @@ function announceCard(rid) {
     const KIND = (k) => k === 'Korrektur' ? 'Terminänderung' : k.replace('T-', '') + (k === 'T-1' ? ' Tag vorher' : ' Tage vorher');
     box.replaceChildren(
       h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Vorankündigung' }), h('span', { class: 'muted', text: g.when })),
+      g.waiting && g.announce.length ? note('Die Vorankündigung wartet: ' + g.waiting + (g.waiting === 1 ? ' Vorschlag des Autopiloten ist' : ' Vorschläge des Autopiloten sind') + ' noch nicht bestätigt. Unbestätigtes geht nicht an Kunden.') : null,
       h('p', { class: 'muted', text: 'Betroffene erfahren vorher, wann was nicht verfügbar ist. Den Text baut die App aus Datum, Fenster, erwarteter Unterbrechung und den Einträgen. Verschiebt sich der Termin, geht automatisch eine Korrektur an alle, die schon informiert sind.' }),
       h('div', { class: 'two even' },
         h('div', { class: 'stack' },
@@ -1422,7 +1767,7 @@ async function auditorPage(rid) {
   };
   setPage(head('Prüfer-Modus · ' + r.name, 'Alles, was die Revision sehen will', 'Siegel prüfen, Nachweis-Paket herunterladen, frühere Stände ansehen. Externe Prüfer erhalten einen zeitlich begrenzten Lese-Link.',
       h('button', { type: 'button', class: 'btn p', text: 'Siegel und Kette prüfen', onclick: verify }),
-      detail.seals.length ? h('a', { class: 'btn', href: '/api/releases/' + rid + '/evidence', text: 'Nachweis-Paket (ZIP)' }) : h('span', { class: 'btn fake', title: 'Erst nach dem Go', text: 'Nachweis-Paket (nach dem Go)' })),
+      !canAudit() ? null : detail.seals.length ? h('a', { class: 'btn', href: '/api/releases/' + rid + '/evidence', text: 'Nachweis-Paket (ZIP)' }) : h('span', { class: 'btn fake', title: 'Erst nach dem Go', text: 'Nachweis-Paket (nach dem Go)' })),
     res,
     h('div', { class: 'two' },
       timeTravel(h, (ts) => api('/api/releases/' + rid + '/at?ts=' + encodeURIComponent(ts)), dt),
@@ -1449,7 +1794,7 @@ async function openPalette() {
   const list = h('ul', { class: 'pallist', role: 'listbox' });
   const base = [
     ['Seite', 'Alle Releases', '#/'], ['Seite', 'Kalender und Freeze-Fenster', '#/kalender'], ['Seite', 'Applikationen', '#/applikationen'], ['Seite', 'Listen', '#/listen'], ['Seite', 'Heat-Changes', '#/heat'], ['Seite', 'Heat-Incidents', '#/heat/incidents'], ['Seite', 'Excel oder Word importieren', '#/applikationen/import'], ['Seite', 'Import', '#/import'], ['Seite', 'Archiv', '#/archiv'],
-    ['Seite', 'Anleitung', '#/hilfe']].concat(canAudit() ? [['Seite', 'Audit-Trail', '#/audit']] : []).concat(can('Administrator') ? [['Seite', 'Einstellungen', '#/einstellungen']] : []);
+    ['Seite', 'Anleitung', '#/hilfe']].concat(canAudit() ? [['Seite', 'Audit-Trail', '#/audit']] : []).concat([['Seite', 'Einstellungen', '#/einstellungen']]);
   if (currentRelease && simple()) base.unshift(['Aktion', 'Release öffnen', '#/release/' + currentRelease]);
   else if (currentRelease) base.unshift(['Aktion', 'Cockpit öffnen', '#/release/' + currentRelease], ['Aktion', 'Board öffnen', '#/board/' + currentRelease],
     ['Aktion', 'Verteilen und Kenntnisnahme', '#/verteilen/' + currentRelease], ['Aktion', 'Prüfer-Modus und Nachweis-Paket', '#/pruefer/' + currentRelease],
@@ -1704,6 +2049,12 @@ async function importPage() {
     const items = [];
     status.replaceChildren(note('Dateien werden gelesen …'));
     for (const f of file.files) {
+      // Kontaktlisten gehören in die Kundenkartei, nicht als Einträge ins Release.
+      if (/\.(xlsx|csv)$/i.test(f.name)) {
+        try { const r = await api('/api/customers/import/read?name=' + encodeURIComponent(f.name), 'POST', undefined, f);
+          if (r.tables.some(t => t.contacts)) { status.append(h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: f.name + ' sieht nach Kunden und Kontakten aus, nicht nach Release-Einträgen. ' }),
+            h('button', { type: 'button', class: 'btn s', text: 'In der Kundenkartei importieren', onclick: () => { location.hash = '#/kunden'; setTimeout(importCustomersDialog, 300); } }))); continue; } } catch { /* normal weiter */ }
+      }
       try { (await api('/api/import?name=' + encodeURIComponent(f.name), 'POST', undefined, f)).forEach(x => items.push(Object.assign(x, { state: null }))); }
       catch (e) { status.append(note(f.name + ': ' + e.message, 'bad')); }
     }
@@ -1744,6 +2095,40 @@ const critPill = (c) => c ? pill(c, 'crit crit-' + (CRIT.indexOf(c) + 1)) : h('s
 let appsFilter = { q: '', customer: '', retired: false };
 let appEditing = null;
 
+// Gewählte Applikationen einem offenen Release des Kunden hinzufügen.
+async function addToReleaseDialog(apps) {
+  if (!apps.length) return;
+  const customers = [...new Set(apps.map(a => a.customer).filter(Boolean))];
+  let rels = [];
+  try { rels = await api('/api/releases'); } catch (e) { return fail(e); }
+  const open = rels.filter(r => !r.archived && customers.length === 1 && r.customer.trim().toLowerCase() === customers[0].trim().toLowerCase());
+  const body = [];
+  const d = assistDialog('Applikationen zu Release hinzufügen');
+  if (customers.length !== 1) {
+    body.push(h('p', { class: 'msg warn', text: customers.length ? 'Die Auswahl enthält Applikationen von ' + customers.length + ' Kunden (' + customers.join(', ') + '). Ein Release gehört zu einem Kunden: bitte nur Applikationen eines Kunden wählen, zum Beispiel über den Kundenfilter.' : 'Die gewählten Applikationen haben keinen Kunden und lassen sich keinem Release zuordnen.' }));
+  } else if (!open.length) {
+    body.push(h('p', { text: 'Für ' + customers[0] + ' gibt es kein offenes Release. Legen Sie zuerst eines an.' }));
+  } else {
+    const sel = h('select', { 'aria-label': 'Release wählen' }, ...open.map(r => h('option', { value: String(r.id), text: r.name + (r.planned ? ' · ' + dateCh(r.planned) : '') + (r.status === 'Freigegeben' ? ' (freigegeben)' : '') })));
+    const note = h('p', { class: 'muted' });
+    const upd = () => { const r = open.find(x => String(x.id) === sel.value); note.textContent = r && r.status === 'Freigegeben' ? 'Dieses Release ist freigegeben. Mit der Änderung wird es wieder geöffnet und braucht ein neues Go.' : ''; };
+    sel.onchange = upd; upd();
+    const go = h('button', { type: 'button', class: 'btn', text: 'Hinzufügen', onclick: async () => {
+      go.disabled = true;
+      try {
+        const r = await api('/api/releases/' + sel.value + '/apps/add', 'POST', { appIds: apps.map(a => a.id) });
+        d.close();
+        toast(r.added + (r.added === 1 ? ' Applikation' : ' Applikationen') + ' hinzugefügt.' + (r.skipped.length ? ' Nicht übernommen: ' + r.skipped.map(x => x.name + ' (' + x.reason + ')').join(', ') + '.' : ''));
+        location.hash = '#/applikationen'; appsPage();
+      } catch (e) { go.disabled = false; fail(e); }
+    } });
+    body.push(h('p', { text: apps.length + (apps.length === 1 ? ' Applikation' : ' Applikationen') + ' von ' + customers[0] + ':' }),
+      h('ul', null, ...apps.slice(0, 10).map(a => h('li', { text: a.name + (a.version ? ' ' + a.version : '') })), apps.length > 10 ? h('li', { class: 'muted', text: '… und ' + (apps.length - 10) + ' weitere' }) : null),
+      h('label', null, 'Release', sel), note, h('div', { class: 'row' }, go, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => d.close() })));
+  }
+  d.append(...body);
+}
+
 async function appsPage(selId) {
   const all = await api('/api/apps');
   const customers = [...new Set(all.map(a => a.customer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
@@ -1753,7 +2138,7 @@ async function appsPage(selId) {
   const body = h('tbody');
   const count = h('span', { class: 'muted' });
   // Mehrfachauswahl zum Löschen, nur für Administratoren.
-  const multi = can('Administrator'), picked = new Set();
+  const multi = can('Autor'), picked = new Set();
   let shown = [];
   const allBox = h('input', { type: 'checkbox', 'aria-label': 'Alle angezeigten auswählen', onchange: e => { shown.forEach(a => e.target.checked ? picked.add(a.id) : picked.delete(a.id)); draw(); } });
   const delBtn = h('button', { type: 'button', class: 'btn danger', onclick: async () => {
@@ -1763,26 +2148,29 @@ async function appsPage(selId) {
     if (!confirm(ids.length + (ids.length === 1 ? ' Applikation' : ' Applikationen') + ' endgültig löschen?\n\n' + del.slice(0, 8).map(a => '· ' + a.name).join('\n') + (del.length > 8 ? '\n… und ' + (del.length - 8) + ' weitere' : '') + (linked ? '\n\n' + linked + ' davon sind mit Releases verknüpft; diese Verknüpfungen werden entfernt.' : ''))) return;
     try { const r = await api('/api/apps/delete', 'POST', { appIds: ids }); toast(r.deleted + ' gelöscht.'); if (location.hash === '#/applikationen') appsPage(); else location.hash = '#/applikationen'; } catch (e) { fail(e); } } });
   const hiddenNote = h('span', { class: 'muted' });
-  const bulk = h('div', { class: 'row', hidden: true }, delBtn, h('button', { type: 'button', class: 'btn s', text: 'Auswahl aufheben', onclick: () => { picked.clear(); draw(); } }), hiddenNote);
+  const addBtn = h('button', { type: 'button', class: 'btn', onclick: () => addToReleaseDialog(shown.filter(a => picked.has(a.id))) });
+  const bulk = h('div', { class: 'row', hidden: true }, addBtn, can('Administrator') ? delBtn : null, h('button', { type: 'button', class: 'btn s', text: 'Auswahl aufheben', onclick: () => { picked.clear(); draw(); } }), hiddenNote);
   const draw = () => {
     const q = appsFilter.q.trim().toLowerCase();
     const list = all.filter(a => (appsFilter.retired || a.status === 'Aktiv') && (!appsFilter.customer || a.customer === appsFilter.customer)
       && (!q || [a.name, a.owner, a.customer, a.vendor, a.version].concat(a.extra.map(e => e.value)).some(v => (v || '').toLowerCase().includes(q))));
     shown = list;
+    // Sehr lange Listen: nur die ersten Zeilen zeichnen, die Suche grenzt ein. Auswahl und Löschen gelten für alle Treffer.
+    const MAX = 500, view = list.length > MAX ? list.slice(0, MAX) : list;
     const n = shown.filter(a => picked.has(a.id)).length;
     allBox.checked = n > 0 && n === shown.length; allBox.indeterminate = n > 0 && n < shown.length;
-    bulk.hidden = !picked.size; delBtn.textContent = n + ' ausgewählte löschen'; delBtn.disabled = !n;
+    bulk.hidden = !picked.size; addBtn.textContent = 'Zu Release hinzufügen …'; addBtn.disabled = !n; delBtn.textContent = n + ' ausgewählte löschen'; delBtn.disabled = !n;
     hiddenNote.textContent = picked.size > n ? (picked.size - n) + ' weitere ausgewählte sind durch Suche oder Filter ausgeblendet und bleiben erhalten.' : '';
-    body.replaceChildren(...list.map(a => h('tr', { class: 'clickrow' + (sel && sel.id === a.id ? ' on' : '') + (a.status === 'Aktiv' ? '' : ' retired'), onclick: () => { location.hash = '#/applikationen/' + a.id; } },
+    body.replaceChildren(...view.map(a => h('tr', { class: 'clickrow' + (sel && sel.id === a.id ? ' on' : '') + (a.status === 'Aktiv' ? '' : ' retired'), onclick: () => { location.hash = '#/applikationen/' + a.id; } },
       multi ? h('td', { class: 'pick', onclick: e => e.stopPropagation() }, h('input', { type: 'checkbox', checked: picked.has(a.id), 'aria-label': a.name + ' auswählen',
         onchange: e => { e.target.checked ? picked.add(a.id) : picked.delete(a.id); draw(); } })) : null,
       h('td', null, h('a', { href: '#/applikationen/' + a.id, text: a.name }), a.recurring ? h('div', null, pill('Immer dabei')) : null, a.status === 'Aktiv' ? null : h('div', null, pill('Ausser Betrieb'))),
       h('td', { text: a.version || '–' }), h('td', { class: 'opt', text: a.owner || '–' }), h('td', { text: a.customer || '–' }), h('td', null, critPill(a.criticality)),
       h('td', { class: 'opt', text: a.nextRelease ? dateCh(a.nextRelease) : '–' }))));
-    count.textContent = list.length + ' von ' + all.length + ' angezeigt';
+    count.textContent = (view.length < list.length ? 'die ersten ' + view.length + ' von ' + list.length + ' Treffern, bitte Suche eingrenzen · ' : list.length + ' von ') + all.length + (view.length < list.length ? ' insgesamt' : ' angezeigt');
     if (!list.length) body.append(h('tr', null, h('td', { colspan: multi ? '7' : '6', class: 'muted', text: all.length ? 'Keine Applikation passt zur Suche.' : 'Noch keine Applikationen. Importieren Sie eine Liste aus Excel oder Word oder erfassen Sie eine von Hand.' })));
   };
-  const search = h('input', { type: 'search', value: appsFilter.q, placeholder: 'Suchen nach Name, Verantwortliche, Kunde', 'aria-label': 'Applikation suchen', oninput: e => { appsFilter.q = e.target.value; draw(); } });
+  const search = h('input', { type: 'search', value: appsFilter.q, placeholder: 'Suchen nach Name, Verantwortliche, Kunde', 'aria-label': 'Applikation suchen', oninput: debounce(e => { appsFilter.q = e.target.value; draw(); }, 150) });
   const chips = h('div', { class: 'chips' });
   const drawChips = () => chips.replaceChildren(...[['', 'Alle Kunden']].concat(customers.map(c => [c, c])).map(([k, t]) =>
     h('button', { type: 'button', class: 'chip' + (appsFilter.customer === k ? ' on' : ''), text: t, 'aria-pressed': String(appsFilter.customer === k), onclick: () => { appsFilter.customer = k; drawChips(); draw(); } })),
@@ -1836,6 +2224,65 @@ function appDetail(a) {
       can('Administrator') ? h('button', { type: 'button', class: 'btn', text: 'Löschen', onclick: del }) : null));
 }
 
+/** Kundenauswahl: Suchliste der Kundenkartei statt Freitext. Das Feld bleibt ein normales Eingabefeld (Name aus attrs, «input» und «change» feuern bei der Wahl).
+ *  Ein Name, den es nicht gibt, ist ungültig; neue Kunden entstehen nur über «Neuer Kunde …» mit Bestätigung (Autoren). */
+function customerPicker(attrs, value, opts) {
+  opts = opts || {};
+  let list = [], loaded = false, open = false, idx = -1, asking = false;
+  const input = h('input', Object.assign({ role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', autocomplete: 'off', maxlength: '200', placeholder: 'Kunde suchen …', value: value || '' }, attrs || {}));
+  const pop = h('div', { class: 'cpop', hidden: true });
+  const box = h('div', { class: 'cpick' }, input, pop);
+  const find = (v) => list.find(c => c.name.toLowerCase() === v.trim().toLowerCase());
+  const validate = () => {
+    const v = input.value.trim();
+    input.setCustomValidity(loaded && v && !find(v) ? 'Bitte einen Kunden aus der Liste wählen oder «Neuer Kunde …» nutzen.' : '');
+  };
+  const fire = () => { input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); };
+  const pick = (c) => { input.value = c.name; asking = false; open = false; validate(); draw(); fire(); };
+  const shown = () => { const q = input.value.trim().toLowerCase(); return list.filter(c => !q || c.name.toLowerCase().includes(q) || (c.shortName || '').toLowerCase().includes(q)); };
+  function draw() {
+    pop.hidden = !open && !asking;
+    input.setAttribute('aria-expanded', String(open));
+    if (!open && !asking) return;
+    const rows = shown();
+    const kids = [];
+    if (open) {
+      if (!rows.length) kids.push(h('div', { class: 'help cnone', text: loaded ? 'Kein Kunde gefunden.' : 'Kunden werden geladen …' }));
+      rows.forEach((c, i) => kids.push(h('button', { type: 'button', role: 'option', class: 'copt' + (i === idx ? ' on' : ''), 'aria-selected': String(i === idx), onmousedown: e => e.preventDefault(), onclick: () => pick(c) },
+        h('span', { class: 'grow' }, h('strong', { text: c.name }), h('span', { class: 'muted', text: ' · ' + c.apps + (c.apps === 1 ? ' Applikation' : ' Applikationen') })),
+        h('span', { class: 'pill', text: c.recurring ? c.recurring + ' immer dabei' : 'keine fest' }))));
+      if (can('Autor')) kids.push(h('button', { type: 'button', class: 'copt cnew', onmousedown: e => e.preventDefault(), onclick: () => { asking = true; open = false; draw(); } }, '+ Neuer Kunde …'));
+    }
+    if (asking) {
+      const n = input.value.trim();
+      kids.push(h('div', { class: 'cask' },
+        h('strong', { text: n ? 'Neuen Kunden «' + n + '» in der Kundenkartei anlegen?' : 'Zuerst den Namen des neuen Kunden ins Feld tippen.' }),
+        h('span', { class: 'help', text: 'Er erscheint danach in allen Auswahllisten. Gibt es ihn schon, bitte aus der Liste wählen. Steht im Audit-Trail.' }),
+        h('div', { class: 'row tight' }, h('button', { type: 'button', class: 'btn p s', text: 'Ja, anlegen', disabled: !n, onclick: async () => {
+          try { await api('/api/customers', 'POST', { name: n }); await load(); const c = find(n); if (c) pick(c); } catch (e) { fail(e); } } }),
+          h('button', { type: 'button', class: 'btn s', text: 'Abbrechen', onclick: () => { asking = false; draw(); } }))));
+    }
+    pop.replaceChildren(...kids);
+  }
+  async function load() {
+    try { list = await api('/api/customers'); loaded = true; } catch { loaded = false; }
+    validate(); draw();
+  }
+  input.addEventListener('focus', () => { open = true; idx = -1; draw(); });
+  input.addEventListener('input', e => { if (e.isTrusted) { open = true; idx = -1; asking = false; } validate(); draw(); });
+  input.addEventListener('change', () => { const c = find(input.value); if (c && c.name !== input.value) input.value = c.name; validate(); });
+  input.addEventListener('keydown', e => {
+    const rows = shown();
+    if (e.key === 'ArrowDown') { e.preventDefault(); open = true; idx = Math.min(rows.length - 1, idx + 1); draw(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); idx = Math.max(0, idx - 1); draw(); }
+    else if (e.key === 'Enter' && open) { e.preventDefault(); if (rows[idx] || rows.length === 1) pick(rows[idx] || rows[0]); }
+    else if (e.key === 'Escape' && (open || asking)) { open = false; asking = false; draw(); }
+  });
+  box.addEventListener('focusout', e => { if (!box.contains(e.relatedTarget)) { open = false; draw(); } });
+  load();
+  return box;
+}
+
 function appForm(a, customers) {
   const v = a || { name: '', customer: appsFilter.customer, version: '', owner: '', criticality: '', status: 'Aktiv', vendor: '', dataClass: '', operatingHours: '', description: '', extra: [] };
   const inp = (name, value, extra) => h('input', Object.assign({ name, value: value || '' }, extra || {}));
@@ -1843,7 +2290,6 @@ function appForm(a, customers) {
   const extraRow = (k, val) => h('div', { class: 'row tight extra' }, h('input', { value: k, placeholder: 'Bezeichnung', 'aria-label': 'Bezeichnung' }),
     h('input', { value: val, placeholder: 'Wert', 'aria-label': 'Wert' }), h('button', { type: 'button', class: 'btn s', 'aria-label': 'Angabe entfernen', text: '×', onclick: e => e.target.closest('.extra').remove() }));
   v.extra.forEach(e => extraBox.append(extraRow(e.key, e.value)));
-  const list = h('datalist', { id: 'custlist' }, ...customers.map(c => h('option', { value: c })));
   const cancel = () => { appEditing = null; appsPage(a ? a.id : undefined); };
   const save = async (ev) => {
     ev.preventDefault();
@@ -1858,7 +2304,7 @@ function appForm(a, customers) {
   return h('aside', { class: 'panel', 'aria-label': a ? 'Applikation bearbeiten' : 'Neue Applikation' },
     h('h2', { class: 'mt0', text: a ? a.name + ' bearbeiten' : 'Neue Applikation' }),
     h('form', { class: 'stack', onsubmit: save },
-      field('Name', inp('name', v.name, { required: true, maxlength: '200' })), field('Kunde', inp('customer', v.customer, { list: 'custlist', maxlength: '200' })), list,
+      field('Name', inp('name', v.name, { required: true, maxlength: '200' })), field('Kunde', customerPicker({ name: 'customer' }, v.customer)),
       h('div', { class: 'grid2' }, field('Version', inp('version', v.version)), field('Verantwortlich', inp('owner', v.owner)),
         field('Kritikalität', select(CRIT, v.criticality, { name: 'criticality' })), field('Status', h('select', { name: 'status' }, ...APP_STATUS.map(s => h('option', { value: s, text: s, selected: s === v.status })))),
         field('Lieferant', inp('vendor', v.vendor)), field('Datenklasse', inp('dataClass', v.dataClass)), field('Betriebszeit', inp('operatingHours', v.operatingHours))),
@@ -1978,7 +2424,8 @@ function matrixPanel(a, again) {
 let inv = null;
 async function inventoryPage() {
   if (!can('Autor')) return setPage(note('Das Inventar einlesen dürfen Personen mit der Rolle Autor.'));
-  const again = () => inventoryPage();
+  // Neu zeichnen ohne Sprung an den Seitenanfang.
+  const again = () => { const y = window.scrollY; inventoryPage().then(() => window.scrollTo(0, y)); };
   const head0 = head('Stammdaten', 'Server-Inventar einlesen', 'JSON-Datei aus dem Inventar-Skript: Programme werden mit der Applikationsliste abgeglichen, Teilkomponenten bleiben ausgeblendet.',
     link('#/applikationen', 'Zur Applikationsliste'));
   if (!inv) {
@@ -1999,7 +2446,8 @@ async function inventoryPage() {
   }
   const s = inv, r0 = s.read;
   const appById = new Map(s.apps.map(a => [a.id, a]));
-  const myApps = () => s.apps.filter(a => !s.customer || (a.customer || '').toLowerCase() === s.customer.toLowerCase()).sort((a, b) => a.name.localeCompare(b.name));
+  const mine = s.apps.filter(a => !s.customer || (a.customer || '').toLowerCase() === s.customer.toLowerCase()).sort((a, b) => a.name.localeCompare(b.name));
+  const myApps = () => mine;
   const statusOf = (r) => r.target ? ((appById.get(r.target) || {}).version === r.version ? 'same' : 'changed') : 'new';
   const rows = s.rows.map(r => ({ r, st: statusOf(r) }));
   const count = (k) => rows.filter(x => x.st === k).length;
@@ -2441,9 +2889,10 @@ async function listDetail(id) {
 /** Gespeicherte Changes und Incidents aus Heat mit allen Spalten des Exports und dem Release, in dem sie verwendet werden.
  *  Einzeln oder mehrere auf einmal als Einträge an ein Release hängen. */
 // Feld für das Heat-Ticket: freie Eingabe bleibt möglich; beim Tippen erscheinen passende importierte Changes und
-// Incidents (Nummer, Status, Betreff). Wählen setzt «4711» (Change) oder «INC 9001» (Incident).
+// Incidents und Problems (Nummer, Status, Betreff). Wählen setzt «4711» (Change), «INC 9001» (Incident) oder «PRB 2031» (Problem).
 let heatPickCache = null;
-function heatPick(input) {
+const HEAT_PREFIX = { changes: '', incidents: 'INC ', problems: 'PRB ' }, HEAT_LABEL = { changes: 'CHG', incidents: 'INC', problems: 'PRB' };
+function heatPick(input, releaseId) {
   input.setAttribute('autocomplete', 'off');
   input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
   let kind = 'all', items = [], active = -1;
@@ -2452,9 +2901,9 @@ function heatPick(input) {
   const panel = h('div', { class: 'heatpick-panel card', hidden: true }, tabs, list);
   const load = async () => {
     // Kurz zwischengespeichert: ein neuer Import ist nach spätestens 30 Sekunden in der Liste.
-    if (!heatPickCache || Date.now() - heatPickCache.at > 30000) heatPickCache = { at: Date.now(), p: Promise.all(['changes', 'incidents'].map(k => api('/api/heat/' + k).then(x => (x.changes || []).map(c => ({
-      kind: k, ref: (k === 'incidents' ? 'INC ' : '') + c.number, number: c.number, status: c.status || '', subject: c.subject || '' }))).catch(() => [])))
-      .then(([c, i]) => c.concat(i)) };
+    if (!heatPickCache || heatPickCache.rid !== (releaseId || 0) || Date.now() - heatPickCache.at > 30000) heatPickCache = { at: Date.now(), rid: releaseId || 0, p: Promise.all(['changes', 'incidents', 'problems'].map(k => api('/api/heat/' + k + (releaseId ? '?forRelease=' + Number(releaseId) : '')).then(x => (x.changes || []).map(c => ({
+      kind: k, ref: HEAT_PREFIX[k] + c.number, number: c.number, status: c.status || '', subject: c.subject || '' }))).catch(() => [])))
+      .then(([c, i, pr]) => c.concat(i, pr)) };
     return heatPickCache.p;
   };
   const close = () => { panel.hidden = true; input.setAttribute('aria-expanded', 'false'); active = -1; };
@@ -2463,15 +2912,15 @@ function heatPick(input) {
     const all = await load();
     if (input.disabled || document.activeElement !== input && !panel.contains(document.activeElement)) return;
     if (!all.length) { close(); return; }
-    const q = input.value.trim().toLowerCase().replace(/^(inc|chg|change|incident)[\s#:-]*/, '');
-    const n = { changes: all.filter(x => x.kind === 'changes').length, incidents: all.filter(x => x.kind === 'incidents').length };
-    tabs.replaceChildren(...[['all', 'Alle'], ['changes', 'Changes (' + n.changes + ')'], ['incidents', 'Incidents (' + n.incidents + ')']].map(([k, t]) =>
+    const q = input.value.trim().toLowerCase().replace(/^(inc|chg|change|incident|prb|problem)[\s#:-]*/, '');
+    const n = { changes: all.filter(x => x.kind === 'changes').length, incidents: all.filter(x => x.kind === 'incidents').length, problems: all.filter(x => x.kind === 'problems').length };
+    tabs.replaceChildren(...[['all', 'Alle'], ['changes', 'Changes (' + n.changes + ')'], ['incidents', 'Incidents (' + n.incidents + ')'], ['problems', 'Problems (' + n.problems + ')']].map(([k, t]) =>
       h('button', { type: 'button', class: 'chip' + (kind === k ? ' on' : ''), text: t, 'aria-pressed': String(kind === k),
         onmousedown: ev => ev.preventDefault(), onclick: () => { kind = k; active = -1; draw(); } })));
     items = all.filter(x => (kind === 'all' || x.kind === kind) && (!q || (x.number + ' ' + x.subject + ' ' + x.status).toLowerCase().includes(q))).slice(0, 40);
     list.replaceChildren(...(items.length ? items.map((it, i) => h('li', { role: 'option', class: i === active ? 'on' : '', 'aria-selected': String(i === active),
       onmousedown: ev => ev.preventDefault(), onclick: () => choose(it) },
-      h('span', { class: 'heatpick-no', text: (it.kind === 'incidents' ? 'INC ' : 'CHG ') + it.number }),
+      h('span', { class: 'heatpick-no', text: HEAT_LABEL[it.kind] + ' ' + it.number }),
       h('span', { class: 'heatpick-st', text: it.status }),
       h('span', { class: 'heatpick-sub', text: it.subject || '–' }))) : [h('li', { class: 'muted', text: 'Kein passendes Ticket. Die Eingabe wird so übernommen.' })]));
     tabs.hidden = false; list.hidden = false; panel.hidden = false; input.setAttribute('aria-expanded', 'true');
@@ -2493,21 +2942,24 @@ function heatPick(input) {
 const HEAT_KINDS = {
   changes: { label: 'Changes', one: 'Change', cat: 'Neu', ref: 'Heat-Ticket', hash: '#/heat' },
   incidents: { label: 'Incidents', one: 'Incident', cat: 'Fehlerbehebung', ref: 'Heat-Ticket (als «INC …»)', hash: '#/heat/incidents' },
+  problems: { label: 'Problems', one: 'Problem', cat: 'Fehlerbehebung', ref: 'Heat-Ticket (als «PRB …»)', hash: '#/heat/problems' },
 };
+/** Kommt man aus dem Cockpit eines Releases, zeigt die Heat-Liste nur Tickets des Kunden dieses Releases. */
+let heatFor = null, heatUnassigned = false;
 async function heatChangesPage(kindArg) {
-  const kind = kindArg === 'incidents' ? 'incidents' : 'changes';
+  const kind = kindArg === 'incidents' || kindArg === 'problems' ? kindArg : 'changes';
   const K = HEAT_KINDS[kind];
-  const d = await api('/api/heat/' + kind);
+  const d = await api('/api/heat/' + kind + (heatFor ? '?forRelease=' + heatFor + (heatUnassigned ? '&unassigned=true' : '') : ''));
   await ensureAssistant();
   const openImport = () => { settingsSection = 'Heat-Anbindung'; heatTab = 'export'; location.hash = '#/einstellungen'; };
   const actions = can('Administrator') ? [h('button', { type: 'button', class: 'btn' + (d.changes.length ? '' : ' p'), text: 'Heat-Export importieren', onclick: openImport })] : [];
   const tabs = h('nav', { class: 'tabs', 'aria-label': 'Art' }, ...Object.entries(HEAT_KINDS).map(([k, v]) =>
     h('a', { class: 'tab' + (k === kind ? ' on' : ''), href: v.hash, 'aria-current': k === kind ? 'page' : null, text: v.label })));
-  const sub = 'Changes und Incidents aus Heat (Ivanti Service Manager), nur lesend gespeichert, mit allen Spalten des letzten Exports. Einzeln oder mehrere auf einmal einem Release anhängen.';
+  const sub = 'Changes, Incidents und Problems aus Heat (Ivanti Service Manager), nur lesend gespeichert, mit allen Spalten des letzten Exports. Einzeln oder mehrere auf einmal einem Release anhängen.';
   if (!d.changes.length) {
     return setPage(head('Bibliothek', 'Heat', sub, ...actions), tabs,
       h('section', { class: 'card stack' }, h('p', { class: 'muted mt0', text: (can('Administrator')
-        ? 'Noch keine ' + K.label + ' gespeichert. Einen Export aus Heat importieren (Einstellungen › Heat-Anbindung › «Ohne Zugang: Export importieren»). Ob die Datei Changes oder Incidents enthält, erkennt das Tool selbst.'
+        ? 'Noch keine ' + K.label + ' gespeichert. Einen Export aus Heat importieren (Einstellungen › Heat-Anbindung › «Ohne Zugang: Export importieren»). Ob die Datei Changes, Incidents oder Problems enthält, erkennt das Tool selbst.'
         : 'Noch keine ' + K.label + ' gespeichert. Eine Person mit der Rolle Administrator kann einen Export aus Heat importieren.') })));
   }
   const colsKey = 'rm-heat-cols-' + kind;
@@ -2525,7 +2977,9 @@ async function heatChangesPage(kindArg) {
   const author = can('Autor') && d.releases.length > 0;
 
   // Leiste für die Auswahl: Release und Kategorie wählen, dann alle gewählten anhängen.
-  const relSel = h('select', { 'aria-label': 'Release' }, ...d.releases.map(r => h('option', { value: r.id, text: r.name + (r.customer ? ' · ' + r.customer : '') })));
+  const scopeRel = heatFor ? d.releases.find(r => r.id === heatFor) : null;
+  if (heatFor && !scopeRel) heatFor = null;
+  const relSel = h('select', { 'aria-label': 'Release' }, ...d.releases.filter(r => !scopeRel || r.id === scopeRel.id).map(r => h('option', { value: r.id, text: r.name + (r.customer ? ' · ' + r.customer : '') })));
   const catSel = h('select', { 'aria-label': 'Kategorie' }, ...['Neu', 'Fehlerbehebung', 'Sicherheit', 'Breaking Change'].map(k => h('option', { value: k, text: k })));
   catSel.value = K.cat;
   const selInfo = h('strong');
@@ -2541,14 +2995,14 @@ async function heatChangesPage(kindArg) {
     attachBtn.disabled = true;
     try {
       const x = await api('/api/heat/' + kind + '/entries', 'POST', { releaseId: Number(relSel.value), category: catSel.value, numbers,
-        cabException: cabOn.checked ? cabWhy.value.trim() : null, specialTest: testOn.checked, testHint: testOn.checked ? testHint.value.trim() : null });
+        cabException: !simple() && cabOn.checked ? cabWhy.value.trim() : null, specialTest: testOn.checked, testHint: testOn.checked ? testHint.value.trim() : null });
       const rel = d.releases.find(r => r.id === Number(relSel.value));
       toast(x.created.length + ' ' + (x.created.length === 1 ? 'Eintrag' : 'Einträge') + ' in «' + (rel ? rel.name : '') + '» angelegt' + (x.skipped.length ? '. Übersprungen: ' + x.skipped.map(s => s.reason).join(' ') : '.'), x.skipped.length ? 'warn' : 'ok');
       route();
     } catch (e) { attachBtn.disabled = false; fail(e); }
   } });
   const bar = author ? h('div', { class: 'row heat-bar' }, selInfo, h('span', { class: 'grow' }), field('Release', relSel), field('Kategorie', catSel),
-    h('label', { class: 'row cabx-bar', title: 'Das Gate «Heat-Changes vom CAB genehmigt» zählt diese Einträge als erledigt. Steht im Audit-Trail.' }, cabOn, h('span', { text: 'ohne CAB-Freigabe' })), cabWhy,
+    simple() ? null : h('label', { class: 'row cabx-bar', title: 'Das Gate «Heat-Changes vom CAB genehmigt» zählt diese Einträge als erledigt. Steht im Audit-Trail.' }, cabOn, h('span', { text: 'ohne CAB-Freigabe' })), simple() ? null : cabWhy,
     h('label', { class: 'row cabx-bar', title: 'Wird im Cockpit und im PDF hervorgehoben.' }, testOn, h('span', { text: 'speziell zu testen' })), testHint, attachBtn,
     helperOn('names') ? h('button', { type: 'button', class: 'btn', text: 'Kurznamen mit KI', onclick: () => namesDialog(kind, d.changes.filter(c => st.sel.has(c.number))) }) : null,
     h('button', { type: 'button', class: 'btn', text: 'Auswahl aufheben', onclick: () => { st.sel.clear(); draw(); } })) : null;
@@ -2614,7 +3068,11 @@ async function heatChangesPage(kindArg) {
         localStorage.setItem(colsKey, JSON.stringify(cols)); drawHead(); draw(); } }), h('span', { text: k }))))) : null;
   const filter = h('select', { 'aria-label': 'Filter', onchange: (ev) => { st.filter = ev.target.value; draw(); } }, ...Object.keys(FILTERS).map(k => h('option', { value: k, text: k })));
   const stand = d.dataAt ? 'Stand ' + dt(d.dataAt) + ' · ' + (d.source === 'Heat' ? 'Abgleich über API' : 'aus Export') : 'Noch kein erfolgreicher Abgleich';
-  setPage(head('Bibliothek', 'Heat', sub, ...actions), tabs,
+  const scopeNote = scopeRel ? h('div', { class: 'msg info', role: 'status' },
+    h('span', { text: 'Nur Tickets von ' + (scopeRel.customer || 'allen Kunden') + ' für das Release «' + scopeRel.name + '».' + (d.hiddenOther ? ' ' + d.hiddenOther + ' von anderen Kunden ausgeblendet.' : '') + (d.hiddenUnknown && !heatUnassigned ? ' ' + d.hiddenUnknown + ' ohne erkennbaren Kunden ausgeblendet. ' : ' ') }),
+    d.hiddenUnknown && !heatUnassigned ? h('button', { type: 'button', class: 'btn s', text: 'Auch ohne Kunde zeigen', onclick: () => { heatUnassigned = true; route(); } }) : null, ' ',
+    h('button', { type: 'button', class: 'btn s', text: 'Alle Kunden zeigen', onclick: () => { heatFor = null; heatUnassigned = false; route(); } })) : null;
+  setPage(head('Bibliothek', 'Heat', sub, ...actions), tabs, scopeNote,
     h('section', { class: 'card stack' },
       h('div', { class: 'row' }, h('input', { type: 'search', placeholder: 'Nummer, Kurzname, Heat-Titel, Release oder Spalte', 'aria-label': K.label + ' durchsuchen', oninput: debounce((ev) => { st.q = ev.target.value; draw(); }) }),
         filter, chooser, h('span', { class: 'grow' }), h('span', { class: 'muted', text: stand })),
@@ -2632,7 +3090,7 @@ function releaseAppsCard(rid) {
     const ids = new Set(linked.map(a => a.id));
     const save = async (next) => { try { await api('/api/releases/' + rid + '/apps', 'PUT', { appIds: [...next] }); card.replaceWith(releaseAppsCard(rid)); } catch (e) { fail(e); } };
     const rel = currentReleaseInfo;
-    const options = all.filter(a => !ids.has(a.id) && a.status === 'Aktiv').sort((a, b) => (b.customer === (rel && rel.customer)) - (a.customer === (rel && rel.customer)) || a.name.localeCompare(b.name, 'de'));
+    const options = all.filter(a => !ids.has(a.id) && a.status === 'Aktiv' && (!rel || !rel.customer || (a.customer || '').trim().toLowerCase() === rel.customer.trim().toLowerCase())).sort((a, b) => (b.customer === (rel && rel.customer)) - (a.customer === (rel && rel.customer)) || a.name.localeCompare(b.name, 'de'));
     const list = h('datalist', { id: 'relapps-' + rid }, ...options.map(a => h('option', { value: a.name + (a.customer ? ' · ' + a.customer : '') })));
     const add = h('input', { type: 'search', list: 'relapps-' + rid, placeholder: 'Applikation suchen …', 'aria-label': 'Applikation hinzufügen', hidden: true });
     const pick = () => { const o = options.find(a => a.name + (a.customer ? ' · ' + a.customer : '') === add.value); if (o) save(new Set([...ids, o.id])); };
@@ -2645,14 +3103,47 @@ function releaseAppsCard(rid) {
         critPill(a.criticality),
         can('Autor') ? h('button', { type: 'button', class: 'fx', title: 'Aus dem Release entfernen', 'aria-label': a.name + ' entfernen', text: '×', onclick: () => { const n = new Set(ids); n.delete(a.id); save(n); } }) : null)))
         : h('p', { class: 'muted fempty', text: all.length ? 'Noch keine Applikation verknüpft.' : 'Die Applikationsliste ist noch leer. Zuerst Applikationen erfassen oder importieren.' }),
+      can('Autor') ? appSuggestBlock(rid, () => card.replaceWith(releaseAppsCard(rid))) : null,
       h('div', { class: 'ffoot' }, h('a', { href: '#/applikationen', text: 'Zur Applikationsliste' })));
   })().catch(fail);
   return card;
 }
 
+/** Vorschläge aus den angehängten Heat-Tickets: Applikationen, die in Service/CI/Technology genannt sind. Verknüpft wird erst auf Klick. */
+function appSuggestBlock(rid, reload) {
+  const box = h('div', { class: 'fsug' });
+  (async () => {
+    const d = await api('/api/releases/' + rid + '/app-suggestions');
+    if (!d.tickets) { box.hidden = true; return; }
+    const picked = new Set(d.hits.map(x => x.appId));
+    const colsText = d.auto ? 'automatisch erkannt' + (d.columns.length ? ': ' + d.columns.join(', ') : '') : d.columns.join(', ');
+    const setCols = h('button', { type: 'button', class: 'btn s', text: 'Spalten festlegen', hidden: !can('Administrator'), onclick: async () => {
+      const v = prompt('Spalte(n) aus Heat, die die Applikation nennen (Komma getrennt, leer = automatisch erkennen):', d.configured.join(', '));
+      if (v === null) return;
+      try { await api('/api/app-suggestions/columns', 'PUT', { columns: v }); reload(); } catch (e) { fail(e); } } });
+    const apply = h('button', { type: 'button', class: 'btn s primary', text: 'Markierte verknüpfen', onclick: async () => {
+      try { await api('/api/releases/' + rid + '/app-suggestions/apply', 'POST', { appIds: [...picked] }); reload(); } catch (e) { fail(e); } } });
+    const sync = () => { apply.disabled = !picked.size; apply.textContent = picked.size ? picked.size + ' verknüpfen' : 'Markierte verknüpfen'; };
+    box.replaceChildren(
+      h('div', { class: 'fhead2' }, h('strong', { text: 'Vorschläge aus Heat' }), h('span', { class: 'muted', text: ' · ' + d.tickets + ' Ticket' + (d.tickets === 1 ? '' : 's') + ', Spalten ' + colsText }), setCols),
+      d.hits.length ? h('ul', { class: 'frows' }, ...d.hits.map(x => {
+        const cb = h('input', { type: 'checkbox', checked: true, 'aria-label': x.name + ' verknüpfen', onchange: () => { cb.checked ? picked.add(x.appId) : picked.delete(x.appId); sync(); } });
+        return h('li', { class: 'frow app' }, cb, h('div', { class: 'fmain' }, h('a', { class: 'ftitle', href: '#/applikationen/' + x.appId, text: x.name }),
+          h('div', { class: 'muted fmeta', text: '«' + x.matched + '» in ' + x.column + ' (' + x.match + ') · ' + x.tickets.join(', ') })));
+      })) : h('p', { class: 'muted fempty', text: 'Keine neuen Applikationen erkannt.' }),
+      d.hits.length ? h('div', { class: 'fcadd' }, apply) : null,
+      ...d.notes.map(n => h('p', { class: 'muted fmeta', text: n })),
+      d.unclear.length ? h('details', null, h('summary', { class: 'muted', text: d.unclear.length + ' Werte ohne eindeutigen Treffer' }),
+        h('ul', { class: 'frows' }, ...d.unclear.map(u => h('li', { class: 'frow' }, h('div', { class: 'fmain' }, h('div', { class: 'ftitle', text: u.value }),
+          h('div', { class: 'muted fmeta', text: u.reason + (u.candidates.length ? ': ' + u.candidates.join(', ') : '') + ' · ' + u.tickets.join(', ') })))))) : null);
+    sync();
+  })().catch(() => { box.hidden = true; });
+  return box;
+}
+
 /** Spalte im Cockpit: die Heat-Changes oder -Incidents, die in diesem Release stehen, mit Status und was noch fehlt. */
 function heatCard(rid, kind, todos) {
-  const isCh = kind === 'changes', label = isCh ? 'Changes' : 'Incidents';
+  const isCh = kind === 'changes', label = HEAT_KINDS[kind].label, one = HEAT_KINDS[kind].one;
   const card = h('section', { class: 'card stack focuscard' }, h('h2', { class: 'mt0', text: label }), h('p', { class: 'muted', text: 'Wird geladen …' }));
   (async () => {
     const d = await api('/api/heat/' + kind + '?release=' + Number(rid));
@@ -2663,26 +3154,29 @@ function heatCard(rid, kind, todos) {
     const nOk = rows.filter(x => isCh ? x.approved || noCab(x) : /gelöst|geschlossen|resolved|closed/i.test(x.status)).length;
     const pct = rows.length ? Math.round(100 * rows.filter(x => isCh ? x.approved : /gelöst|geschlossen|resolved|closed/i.test(x.status)).length / rows.length) : 0;
     card.replaceChildren(h('div', { class: 'fchead' }, h('h2', { class: 'grow mt0', text: label }), h('span', { class: 'cnt', text: String(rows.length) }),
-        can('Autor') ? h('a', { class: 'btn s', href: isCh ? '#/heat' : '#/heat/incidents', text: '+ Aus Heat' }) : null),
-      rows.length ? h('div', { class: 'fsum' }, h('span', { class: 'fbar' }, h('span', { style: 'width:' + pct + '%' })),
+        can('Autor') ? h('a', { class: 'btn s', href: HEAT_KINDS[kind].hash, text: '+ Aus Heat', onclick: () => { heatFor = Number(rid); heatUnassigned = false; } }) : null),
+      rows.length && !simple() ? h('div', { class: 'fsum' }, h('span', { class: 'fbar' }, h('span', { style: 'width:' + pct + '%' })),
         isCh ? rows.filter(x => x.approved).length + ' von ' + rows.length + ' vom CAB genehmigt'
           + (rows.some(x => !x.approved && noCab(x)) ? ', ' + rows.filter(x => !x.approved && noCab(x)).length + ' als Ausnahme ohne CAB' : '')
           : nOk + ' von ' + rows.length + ' gelöst') : null,
       rows.length ? h('ul', { class: 'frows' }, ...rows.map(x => { const m = missing(x);
-        const title = (x.subject || (isCh ? 'Change ' : 'Incident ') + x.number).replace(/^[\s_\-–·.]+/, '');
+        const title = (x.subject || one + ' ' + x.number).replace(/^[\s_\-–·.]+/, '');
         const t = h('div', { class: 'ftitle', text: title });
         const li = h('li', { class: 'frow', title: x.original && x.original !== title ? title + '\nOriginal aus Heat: ' + x.original : title, onclick: () => t.classList.toggle('open') },
           h('span', { class: 'mono muted fnr', text: x.number }),
           h('div', { class: 'fmain' }, t,
             x.uses.some(u => u.releaseId === Number(rid) && u.specialTest) ? h('div', { class: 'fmiss' }, pill('Speziell testen', 'tst')) : null,
             m.length ? h('div', { class: 'fmiss' }, ...m.map(w => h('span', { class: 'fmc', text: w }))) : null),
-          isCh ? pill(x.approved ? '✓ genehmigt' : noCab(x) ? 'Ausnahme ohne CAB' : 'CAB offen', x.approved ? 'ok' : noCab(x) ? 'ex' : '')
+          simple() ? pill(x.status || '–', '') : isCh ? pill(x.approved ? '✓ genehmigt' : noCab(x) ? 'Ausnahme ohne CAB' : 'CAB offen', x.approved ? 'ok' : noCab(x) ? 'ex' : '')
             : noCab(x) ? pill('Ausnahme ohne CAB', 'ex') : pill(x.status || '–', done(x) ? 'ok' : ''));
         if (done(x)) li.dataset.done = '1';
         return li; }))
-        : h('p', { class: 'muted fempty', text: (d.total ? 'Noch kein ' : 'Noch keine Heat-Daten gespeichert. Noch kein ') + (isCh ? 'Change' : 'Incident') + ' in diesem Release.' }),
-      h('div', { class: 'ffoot' }, h('a', { href: isCh ? '#/heat' : '#/heat/incidents', text: isCh ? 'Alle Heat-Changes' : 'Alle Incidents' })));
+        : h('p', { class: 'muted fempty', text: (d.total ? 'Noch kein ' : 'Noch keine Heat-Daten gespeichert. Noch kein ') + one + ' in diesem Release.' }),
+      h('div', { class: 'ffoot' }, h('a', { href: HEAT_KINDS[kind].hash, text: isCh ? 'Alle Heat-Changes' : 'Alle ' + label })));
+    // Problems sind selten: die Spalte erscheint erst, wenn Problems gespeichert sind oder im Release stehen.
+    if (kind === 'problems' && !d.total && !rows.length) card.style.display = 'none';
   })().catch(fail);
+  if (kind === 'problems') card.classList.add('fullrow');
   return card;
 }
 
@@ -2690,6 +3184,9 @@ function heatCard(rid, kind, todos) {
 async function archivePage() {
   const list = await api('/api/archive');
   const body = h('tbody', null, ...list.map(s => {
+    if (s.deletedAt) return h('tr', { class: 'muted' }, h('td', null, h('s', { text: s.name }), h('div', { class: 'muted', text: s.customer })), h('td', { text: s.version }),
+      h('td', null, dt(s.ts), h('div', { class: 'muted', text: s.approvedBy })), h('td', { class: 'mono', text: s.hash.slice(0, 8) + ' … ' + s.hash.slice(-8), title: s.hash }),
+      h('td', null, pill('Gelöscht', 'bad')), h('td', { text: dt(s.deletedAt) + ' · ' + s.deletedBy + ' · ' + s.deleteReason }));
     const st = h('td', null, pill('Versiegelt', 's-Freigegeben'));
     return h('tr', null, h('td', null, h('strong', { text: s.name }), h('div', { class: 'muted', text: s.customer })), h('td', { text: s.version }),
       h('td', null, dt(s.ts), h('div', { class: 'muted', text: s.approvedBy })), h('td', { class: 'mono', text: s.hash.slice(0, 8) + ' … ' + s.hash.slice(-8), title: s.hash }), st,
@@ -2755,18 +3252,20 @@ function passwordChoice(on, hasStored) {
 
 async function backupSection() {
   const s = await api('/api/backup/settings');
-  const tabs = ['Jetzt sichern', 'Automatisch', 'Wiederherstellen', 'Umzug'];
+  const tabs = ['Jetzt sichern', 'Automatisch', 'Wiederherstellen', 'Umzug', 'Datenbank'];
   const body = h('div', { class: 'stack' });
   const bar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Sicherung' });
   const show = (t) => {
     backupTab = t;
     bar.replaceChildren(...tabs.map(n => h('button', { type: 'button', role: 'tab', class: n === t ? 'on' : '', 'aria-selected': n === t ? 'true' : 'false', text: n, onclick: () => show(n) })));
-    body.replaceChildren(t === 'Jetzt sichern' ? backupNow() : t === 'Automatisch' ? backupAuto(s) : t === 'Wiederherstellen' ? restoreCard(null, () => { me = null; route(); }) : backupMove());
+    body.replaceChildren(t === 'Jetzt sichern' ? backupNow() : t === 'Automatisch' ? backupAuto(s) : t === 'Wiederherstellen' ? restoreCard(null, () => { me = null; route(); }) : t === 'Datenbank' ? backupDatabase(s.database) : backupMove());
   };
   show(tabs.includes(backupTab) ? backupTab : tabs[0]);
   return h('div', { class: 'stack' },
     h('div', { class: 'msg ok' }, h('strong', { text: 'Ihre Daten bleiben erhalten. ' }),
-      'Die Datenbank liegt ausserhalb des Programmordners in ' + s.dataDir + '. Update, Reparatur, Deinstallation und Neuinstallation lassen sie unangetastet.'),
+      s.database.kind === 'SqlServer'
+        ? 'Die Datenbank liegt auf dem SQL Server (' + s.database.describe + '). Update, Reparatur, Deinstallation und Neuinstallation lassen sie unangetastet.'
+        : 'Die Datenbank liegt ausserhalb des Programmordners in ' + s.dataDir + '. Update, Reparatur, Deinstallation und Neuinstallation lassen sie unangetastet.'),
     bar, body);
 }
 
@@ -2875,6 +3374,30 @@ function restoreCard(setupCode, onDone) {
   return card;
 }
 
+function backupDatabase(d) {
+  const sql = d.kind === 'SqlServer';
+  const steps = (items) => h('ol', { class: 'steps' }, ...items.map((x, i) => h('li', null, h('span', { class: 'num', text: String(i + 1) }), h('div', { class: 'stack' }, ...x))));
+  return h('div', { class: 'stack' },
+    h('div', { class: 'card stack' }, h('h2', { text: 'Wo die Daten liegen' }),
+      h('div', { class: 'scroll' }, h('table', null, h('tbody', null,
+        h('tr', null, h('td', { text: 'Datenbank' }), h('td', null, pill(sql ? 'Microsoft SQL Server' : 'Lokal (SQLite)', 'ok'))),
+        h('tr', null, h('td', { text: 'Verbindung' }), h('td', { text: d.describe })),
+        d.warning ? h('tr', null, h('td', { text: 'Hinweis' }), h('td', null, pill(d.warning, 'warn'))) : null))),
+      sql && d.localFileLeft ? h('p', { class: 'muted', text: 'Die frühere lokale Datei liegt noch im Datenordner und wird nicht mehr verwendet. Sie kann nach einer Sicherung gelöscht werden.' }) : null),
+    sql
+      ? h('div', { class: 'card stack' }, h('h2', { text: 'Zurück auf lokal' }),
+          steps([['Unter «Jetzt sichern» eine Sicherung herunterladen.'],
+            ['Dienst anhalten und auf dem Server als Administrator:', h('code', { class: 'cmd', text: 'ReleaseMaster.exe configure --db Sqlite' })],
+            ['Dienst starten, dann unter «Wiederherstellen» die Sicherung einspielen.']]))
+      : h('div', { class: 'card stack' }, h('h2', { text: 'Auf einen SQL Server umziehen' }),
+          h('p', { text: 'Der SQL Server kann auch auf einer anderen Maschine stehen. Der DBA legt vorher eine leere Datenbank und die Anmeldung an (Computerkonto, gMSA oder SQL-Login).' }),
+          steps([['Dienst «Release Master» anhalten.'],
+            ['Auf dem Server als Administrator den SQL Server eintragen; die Verbindung wird dabei geprüft:', h('code', { class: 'cmd', text: 'ReleaseMaster.exe configure --db SqlServer --db-server sqlhost.firma.local --db-name ReleaseMaster --db-auth Windows' })],
+            ['Daten übernehmen. Geprüft wird vorher und nachher: Audit-Trail, Siegel und Anzahl.', h('code', { class: 'cmd', text: 'ReleaseMaster.exe db-umzug' })],
+            ['Dienst starten. Die lokale Datei bleibt als Rückweg liegen.']]),
+          h('p', { class: 'muted', text: 'Anleitung für DBA und AD (Rechte, Firewall, TLS, gMSA): docs/SQLSERVER.md im Paket bzw. im Repository.' })));
+}
+
 function backupMove() {
   return h('div', { class: 'card stack' }, h('h2', { text: 'Auf einen neuen Server umziehen' }),
     h('ol', { class: 'steps' },
@@ -2904,7 +3427,7 @@ async function updateSection() {
     return lines.length ? h('ul', { class: 'notes' }, ...lines.map(l => h('li', { text: l.replace(/^[-*#]+\s*/, '') }))) : null;
   };
   const latest = s.latest;
-  const blocked = !s.supported ? 'Updates aus der App gibt es nur unter Windows und macOS.'
+  const blocked = !s.supported ? (s.message && /Container/.test(s.message) ? s.message : 'Updates aus der App gibt es nur unter Windows und macOS. Im Container: Sicherung machen, dann «docker compose pull» und «docker compose up -d».')
     : !s.keysConfigured ? 'Updates sind noch nicht eingerichtet: Der Herausgeber hat noch keinen Update-Schlüssel im Programm hinterlegt. Ohne Schlüssel installiert Release Master nichts.' : null;
 
   const runSteps = (n, done) => h('ol', { class: 'stepper vertical' }, ...UPDATE_STEPS.map(([t, d], i) =>
@@ -2965,12 +3488,19 @@ async function updateSection() {
   const time = h('input', { type: 'time', value: st.time });
   const repo = h('input', { value: st.repository });
   const proxy = h('input', { value: st.proxy, placeholder: 'z. B. http://proxy.bank.local:8080' });
+  const token = h('input', { type: 'password', autocomplete: 'new-password', spellcheck: false,
+    placeholder: st.hasToken ? 'Gespeichert. Leer lassen, um ihn zu behalten.' : 'github_pat_… (nur bei privatem Repository)' });
   const settingsCard = h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
-      try { await api('/api/update/settings', 'PUT', { check: check.checked, autoInstall: auto.checked, time: time.value, repository: repo.value, proxy: proxy.value }); toast('Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } },
+      try { await api('/api/update/settings', 'PUT', { check: check.checked, autoInstall: auto.checked, time: time.value, repository: repo.value, proxy: proxy.value, token: token.value.trim() }); toast('Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } },
     h('h2', { text: 'Einstellungen' }),
     h('label', { class: 'checkline' }, check, 'Täglich nach Updates suchen'),
     h('div', { class: 'row' }, h('label', { class: 'checkline' }, auto, 'Automatisch installieren, nachts um'), time),
     h('div', { class: 'grid2' }, field('Quelle (GitHub-Repository)', repo), field('Proxy (falls nötig)', proxy)),
+    field('Lese-Token für privates Repository', token),
+    st.tokenUnreadable ? note('Der gespeicherte Token lässt sich auf diesem Server nicht entschlüsseln (z. B. nach einem Umzug). Bitte neu eintragen.', 'bad') : null,
+    h('p', { class: 'muted', text: 'Nur nötig, wenn das Repository privat ist. Auf GitHub einen «Fine-grained token» nur für dieses Repository mit dem einzigen Recht «Contents: Read-only» anlegen. Der Token wird verschlüsselt gespeichert, nie angezeigt und nur an api.github.com gesendet.' }),
+    st.hasToken ? h('div', null, h('button', { type: 'button', class: 'btn s danger', text: 'Gespeicherten Token entfernen', onclick: async () => {
+      try { await api('/api/update/settings', 'PUT', { removeToken: true }); toast('Token entfernt.'); settingsPage(); } catch (e) { fail(e); } } })) : null,
     h('p', { class: 'muted', text: 'Ausgeschaltet nimmt der Dienst keine Verbindung ins Internet auf. Für Server ohne Internetzugang gibt es das Update per Datei.' }),
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
 
@@ -3003,7 +3533,9 @@ async function updateSection() {
 }
 
 // ---------- Einstellungen ----------
-const SECTIONS = ['Allgemein', 'Arbeitsweise', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
+const ADMIN_SECTIONS = ['Allgemein', 'Arbeitsweise', 'Demo-Modus', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Heat-Anbindung', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
+/** Nicht-Administrierende sehen nur, was sie selbst brauchen und ändern dürfen (die API prüft die Rolle ohnehin). */
+const sectionsFor = () => can('Administrator') ? ['Mein Konto', ...ADMIN_SECTIONS] : ['Mein Konto'];
 const SECTION_KEYS = {
   'Allgemein': [['General:Company', 'Firmenname'], ['General:Language', 'Sprache'], ['General:TimeZone', 'Zeitzone'], ['General:BaseUrl', 'Adresse des Tools für Links in E-Mails']],
   'E-Mail': [['Mail:Host', 'SMTP-Server'], ['Mail:Port', 'Port'], ['Mail:Ssl', 'Verschlüsselt (ja/nein)'], ['Mail:From', 'Absender'], ['Mail:PickupDirectory', 'Oder: Ablageordner statt SMTP']],
@@ -3021,12 +3553,16 @@ async function settingsPage() {
   const content = h('section', { class: 'stack' });
   const side = h('nav', { class: 'card side', 'aria-label': 'Bereiche der Einstellungen' });
   const show = async (s) => {
+    if (!sectionsFor().includes(s)) s = 'Mein Konto';
     settingsSection = s;
-    side.replaceChildren(...SECTIONS.filter(n => !(simple() && n === 'Freigabe')).map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
-    try { content.replaceChildren(await (s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Arbeitsweise' ? workflowSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Assistent' ? assistantSection() : s === 'Heat-Anbindung' ? heatSection() : keySection(s))); }
+    side.replaceChildren(...sectionsFor().filter(n => !(simple() && n === 'Freigabe')).map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
+    if (me.demo && (s === 'Datenbank und Sicherung' || s === 'Updates')) { content.replaceChildren(note('Im Demo-Modus gesperrt: ' + s + ' betrifft die echten Daten. Bitte zuerst den Demo-Modus beenden.', 'info')); return; }
+    try { content.replaceChildren(await (s === 'Mein Konto' ? accountSection() : s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Arbeitsweise' ? workflowSection() : s === 'Demo-Modus' ? demoSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Assistent' ? assistantSection() : s === 'Heat-Anbindung' ? heatSection() : keySection(s))); }
     catch (e) { fail(e); }
   };
-  setPage(head('', 'Einstellungen', 'Alles, was ein Administrator einrichtet, an einem Ort. Jede Änderung steht im Audit-Trail.'), h('div', { class: 'settings' }, side, content));
+  const admin = can('Administrator');
+  setPage(head('', admin ? 'Einstellungen' : 'Mein Konto', admin ? 'Alles, was ein Administrator einrichtet, an einem Ort. Jede Änderung steht im Audit-Trail.' : me.display + ' · ' + me.login),
+    admin ? h('div', { class: 'settings' }, side, content) : h('div', { class: 'settings-one' }, content));
   await show(settingsSection);
 }
 
@@ -3257,8 +3793,9 @@ async function heatSection() {
   const exportPart = () => {
     const file = h('input', { type: 'file', accept: '.csv,.xlsx', 'aria-label': 'Export-Datei auswählen' });
     const out = h('div', { class: 'stack' });
-    const KL = { Changes: 'Changes', Incidents: 'Incidents' };
-    // Erst Vorschau: das Tool erkennt, ob die Datei Changes oder Incidents enthält. Die Erkennung lässt sich korrigieren.
+    const KL = { Changes: 'Changes', Incidents: 'Incidents', Problems: 'Problems' };
+    const ONE = { Changes: 'Change', Incidents: 'Incident', Problems: 'Problem' };
+    // Erst Vorschau: das Tool erkennt, ob die Datei Changes, Incidents oder Problems enthält. Die Erkennung lässt sich korrigieren.
     const preview = async (kind) => {
       const f = file.files[0]; if (!f) { toast('Bitte eine Datei wählen.', 'bad'); return; }
       out.replaceChildren(h('p', { class: 'muted', role: 'status', text: 'Datei wird gelesen … Bei grossen Exporten kann das einige Sekunden dauern.' }));
@@ -3274,16 +3811,16 @@ async function heatSection() {
             + (p.info.subjectColumn ? 'Betreff aus «' + p.info.subjectColumn + '».' : 'keine Spalte für den Betreff gefunden.')
             + ' ' + p.info.rows + ' Datenzeilen gelesen, ' + p.count + ' übernommen'
             + (p.info.noNumber ? ', ' + p.info.noNumber + ' ohne gültige Nummer' : '') + (p.info.noStatus ? ', ' + p.info.noStatus + ' ohne Status' : '')
-            + (p.info.duplicates ? ', ' + p.info.duplicates + ' weitere Zeilen zum gleichen ' + (p.kind === 'Incidents' ? 'Incident' : 'Change') + ' zusammengeführt' : '') + '.' }) : null,
+            + (p.info.duplicates ? ', ' + p.info.duplicates + ' weitere Zeilen zum gleichen ' + ONE[p.kind] + ' zusammengeführt' : '') + '.' }) : null,
           p.columns.length ? h('p', { class: 'muted', text: 'Weitere Spalten: ' + p.columns.join(', ') + (p.columns.length >= 30 ? ' …' : '') }) : null,
           p.removes ? note(p.removes + ' bisher gespeicherte ' + KL[p.kind] + ' stehen nicht mehr in dieser Datei und hängen an keinem Eintrag. Sie werden beim Importieren entfernt.', 'warn') : null,
-          p.kind === 'Incidents' ? note('Incidents zählen nicht für das Gate «Heat-Changes vom CAB genehmigt». Sie stehen unter Bibliothek › Heat › Incidents und lassen sich an Releases hängen.', 'ok') : null,
+          p.kind !== 'Changes' ? note(KL[p.kind] + ' zählen nicht für das Gate «Heat-Changes vom CAB genehmigt». Sie stehen unter Bibliothek › Heat › ' + KL[p.kind] + ' und lassen sich an Releases hängen.', 'ok') : null,
           h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => { file.value = ''; out.replaceChildren(); } }),
             h('button', { type: 'button', class: 'btn p', text: p.count + ' ' + KL[p.kind] + ' importieren', onclick: async (ev) => {
               ev.target.disabled = true;
               try { const x = await api('/api/heat/import?commit=true&kind=' + p.kind + '&name=' + encodeURIComponent(f.name), 'POST', undefined, f);
                 const rm = x.removed ? ' ' + x.removed + ' nicht mehr in der Datei, entfernt.' : '';
-                toast(x.kind === 'Incidents' ? x.count + ' Incidents übernommen, ' + x.changed + ' neu.' + rm + ' Zu sehen unter Bibliothek › Heat › Incidents.'
+                toast(x.kind === 'Incidents' || x.kind === 'Problems' ? x.count + ' ' + KL[x.kind] + ' übernommen, ' + x.changed + ' neu.' + rm + ' Zu sehen unter Bibliothek › Heat › ' + KL[x.kind] + '.'
                   : x.count + ' Changes übernommen, ' + x.changed + ' mit neuem Status.' + rm + ' Zu sehen unter Bibliothek › Heat.'); show(); }
               catch (e) { ev.target.disabled = false; fail(e); } } }))));
       } catch (e) { out.replaceChildren(note('Die Datei liess sich nicht lesen: ' + (e && e.message ? e.message : e), 'bad')); }
@@ -3291,19 +3828,19 @@ async function heatSection() {
     file.addEventListener('change', () => { out.replaceChildren(); if (file.files[0]) preview(); });
     const check = h('button', { type: 'button', class: 'btn p', text: 'Datei prüfen und importieren', onclick: () => preview() });
     return h('div', { class: 'card stack' }, h('h2', { text: 'Notlösung: Export aus Heat importieren' }),
-      h('p', { text: 'Ohne Schlüssel und ohne Zugang. Eine berechtigte Person exportiert Changes oder Incidents mit dem eigenen Heat-Konto und lädt die Datei hier hoch.' }),
+      h('p', { text: 'Ohne Schlüssel und ohne Zugang. Eine berechtigte Person exportiert Changes, Incidents oder Problems mit dem eigenen Heat-Konto und lädt die Datei hier hoch.' }),
       h('ol', { class: 'stack plain-ol' },
-        h('li', { text: 'In Heat die Liste der Changes oder Incidents als CSV oder Excel exportieren. Nötig sind die Nummer (z. B. «ChangeNumber» oder «IncidentNumber») und «Status»; alle weiteren Spalten (z. B. «All Columns») werden mitgespeichert.' }),
-        h('li', { text: 'Die Datei hier auswählen. Das Tool erkennt, ob es Changes oder Incidents sind, und zeigt eine Vorschau. Die Erkennung lässt sich dort ändern.' }),
+        h('li', { text: 'In Heat die Liste der Changes, Incidents oder Problems als CSV oder Excel exportieren. Nötig sind die Nummer (z. B. «ChangeNumber», «IncidentNumber» oder «ProblemNumber») und «Status»; alle weiteren Spalten (z. B. «All Columns») werden mitgespeichert.' }),
+        h('li', { text: 'Die Datei hier auswählen. Das Tool erkennt, ob es Changes, Incidents oder Problems sind, und zeigt eine Vorschau. Die Erkennung lässt sich dort ändern.' }),
         h('li', { text: 'Bestehende werden aktualisiert, neue ergänzt. Was aus einer früheren Datei stammt, in der neuen fehlt und an keinem Eintrag hängt, wird entfernt; die Vorschau nennt die Anzahl. Changes aus dem direkten Abgleich mit Heat ändert eine Datei nicht. Das Gate rechnet mit dem Stand der Changes. Datei, Person und jeder geänderte Status stehen im Audit-Trail.' })),
       note('Der Stand der Changes ist nur so aktuell wie der letzte Export. Ist er älter als 24 Stunden, ist das Gate nicht erfüllt, bis ein neuer Export importiert ist.'),
       h('div', { class: 'row' }, file, check), out,
-      (st.exportChanges || st.incidents) ? h('div', { class: 'stack' }, h('h3', { text: 'Importierte Daten löschen' }),
-        h('p', { class: 'muted mt0', text: 'Gespeichert aus Exporten: ' + st.exportChanges + ' Changes und ' + st.incidents + ' Incidents. Löschen entfernt sie aus Release Master. Einträge in Releases bleiben unverändert, auch die Nummer im Feld Heat-Ticket. Ohne importierte Changes ist das Gate «Heat-Changes vom CAB genehmigt» inaktiv, bis wieder importiert wird (ausser der API-Abgleich ist eingerichtet).' }),
+      (st.exportChanges || st.incidents || st.problems) ? h('div', { class: 'stack' }, h('h3', { text: 'Importierte Daten löschen' }),
+        h('p', { class: 'muted mt0', text: 'Gespeichert aus Exporten: ' + st.exportChanges + ' Changes, ' + st.incidents + ' Incidents und ' + (st.problems || 0) + ' Problems. Löschen entfernt sie aus Release Master. Einträge in Releases bleiben unverändert, auch die Nummer im Feld Heat-Ticket. Ohne importierte Changes ist das Gate «Heat-Changes vom CAB genehmigt» inaktiv, bis wieder importiert wird (ausser der API-Abgleich ist eingerichtet).' }),
         h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Alle importierten Heat-Daten löschen', onclick: async (ev) => {
-          if (!confirm('Wirklich ' + st.exportChanges + ' Changes und ' + st.incidents + ' Incidents aus Heat-Exporten löschen? Einträge in Releases bleiben unverändert.')) return;
+          if (!confirm('Wirklich ' + st.exportChanges + ' Changes, ' + st.incidents + ' Incidents und ' + (st.problems || 0) + ' Problems aus Heat-Exporten löschen? Einträge in Releases bleiben unverändert.')) return;
           ev.target.disabled = true;
-          try { const x = await api('/api/heat/imported', 'DELETE'); toast(x.changes + ' Changes und ' + x.incidents + ' Incidents gelöscht.', 'ok'); show(); }
+          try { const x = await api('/api/heat/imported', 'DELETE'); toast(x.changes + ' Changes, ' + x.incidents + ' Incidents und ' + x.problems + ' Problems gelöscht.', 'ok'); show(); }
           catch (e) { ev.target.disabled = false; fail(e); } } }))) : null);
   };
 
@@ -3332,11 +3869,30 @@ async function authSection() {
       ? [field('Aussteller (Authority)', authority), field('Client-ID', client), h('p', { class: 'muted', text: 'Das Client-Secret legt das Setup in der Konfigurationsdatei ab, nicht in der Datenbank.' })] : []));
   };
   draw();
+  const ap = await api('/api/settings/auth-pending');
+  const NAMES = { 'Auth:Mode': 'Anmeldeart', 'Auth:AdminGroup': 'AD-Gruppe', 'Auth:Oidc:Authority': 'Aussteller', 'Auth:Oidc:ClientId': 'Client-ID' };
+  const authPendingBox = ap.values ? h('div', { class: 'card stack' },
+    h('div', { class: 'row' }, pill('Wartet auf Bestätigung', 'warn'), h('span', { text: 'Beantragt von ' + ap.by + ':' })),
+    h('ul', { class: 'mt0' }, ...Object.entries(ap.values).map(([k, v]) => h('li', { text: (NAMES[k] || k) + ': ' + (v || '(leer)') }))),
+    h('div', { class: 'row' },
+      ap.by.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'Bestätigen muss eine andere administrierende Person.' })
+        : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { const r = await api('/api/settings/auth-pending/confirm', 'POST', { values: ap.values });
+          toast(r.restartNeeded ? 'Bestätigt. Die neue Anmeldeart gilt nach einem Neustart des Dienstes.' : 'Bestätigt. Gilt nach einem Neustart des Dienstes.', 'warn'); settingsPage(); } catch (e) { fail(e); } } }),
+      h('button', { type: 'button', class: 'btn s', text: 'Verwerfen', onclick: async () => { try { await api('/api/settings/auth-pending', 'DELETE'); toast('Verworfen.'); settingsPage(); } catch (e) { fail(e); } } }))) : null;
+  const byMail = h('input', { type: 'checkbox', checked: (all['Auth:ResetByMail'] ? all['Auth:ResetByMail'].value : 'aus') === 'an' });
+  const resetBox = me.mode === 'Local' ? h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Passwort vergessen (eigene Benutzer)' }),
+    h('p', { class: 'muted', text: 'Immer möglich: Antrag auf der Anmeldeseite, eine administrierende Person prüft die Identität und gibt einen Einmal-Code mündlich weiter.' }),
+    h('label', { class: 'row' }, byMail, 'Zusätzlich: Link per Mail an die hinterlegte Adresse (30 Minuten gültig)'),
+    h('p', { class: 'muted', text: 'Gilt nur für Konten mit Mailadresse und nie für Administratoren und Freigeber. Braucht den Mailversand (Bereich E-Mail) und die Adresse des Tools (Bereich Allgemein). Fehlt etwas davon, geht der Antrag an die Administratoren.' })) : null;
   return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
-    try { await api('/api/settings', 'PUT', { 'Auth:Mode': mode, 'Auth:AdminGroup': group.value, 'Auth:Oidc:Authority': authority.value, 'Auth:Oidc:ClientId': client.value });
+    try { const x = await api('/api/settings', 'PUT', Object.assign({ 'Auth:Mode': mode, 'Auth:AdminGroup': group.value, 'Auth:Oidc:Authority': authority.value, 'Auth:Oidc:ClientId': client.value },
+      me.mode === 'Local' ? { 'Auth:ResetByMail': byMail.checked ? 'an' : 'aus' } : {}));
+      if (x && x.pending) { toast('Beantragt. Die Änderung an der Anmeldung gilt, sobald eine zweite administrierende Person bestätigt.', 'warn'); settingsPage(); return; }
       toast(mode === me.mode ? 'Gespeichert.' : 'Gespeichert. Die neue Anmeldeart gilt nach einem Neustart des Dienstes. Prüfen Sie vorher, dass Sie sich damit anmelden können.', mode === me.mode ? 'ok' : 'warn'); } catch (e) { fail(e); } } },
     h('h2', { text: 'Anmeldung' }), h('p', { class: 'muted', text: 'Aktiv ist jetzt: ' + M.find(m => m[0] === me.mode)[1] + '.' }),
-    h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Wie melden sich Benutzer an?' }), box), extra,
+    authPendingBox,
+    h('p', { class: 'muted', text: 'Anmeldeart, AD-Gruppe der Administratoren und SSO-Anbieter entscheiden, wer Administrator wird. Eine Änderung gilt erst, wenn eine zweite administrierende Person sie bestätigt (gibt es nur einen Administrator, gilt sie sofort).' }),
+    h('fieldset', { class: 'stack' }, h('legend', { class: 'kicker', text: 'Wie melden sich Benutzer an?' }), box), extra, resetBox,
     h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
 }
 
@@ -3409,6 +3965,77 @@ async function workflowSection() {
 /** Nach dem Umschalten: Rollen und Arbeitsweise neu laden, damit Seitenleiste und Seiten passen. */
 async function reloadMe() { me = await api('/api/auth/me'); renderTop('#/einstellungen'); await settingsPage(); }
 
+async function demoSection() {
+  const d = await api('/api/demo');
+  const word = h('input', { id: 'demo-word', autocomplete: 'off', spellcheck: 'false', style: 'max-width:200px' });
+  const confirmBox = h('div');
+  const TEXT = {
+    start: ['Demo-Modus einschalten?', 'Demo einschalten', [
+      'Eine eigene Demo-Datenbank wird angelegt und mit den sieben Beispieldateien gefüllt. Das dauert einige Sekunden.',
+      'Alle Benutzer arbeiten danach mit den Beispieldaten und melden sich an wie gewohnt. Sie selbst haben in der Demo alle Rollen.',
+      'Ihre echten Daten bleiben unverändert. Aus der Demo gehen keine E-Mails, keine Heat-Abfragen und keine KI-Anfragen hinaus.']],
+    stop: ['Demo-Modus beenden und Demo-Daten löschen?', 'Demo beenden', [
+      'Die Demo-Datenbank wird gelöscht, mit allem, was in der Demo erfasst wurde.',
+      'Alle arbeiten danach wieder mit den echten Daten, genau so, wie sie verlassen wurden.']],
+    reset: ['Demo-Daten zurücksetzen?', 'Zurücksetzen', [
+      'Die Demo-Datenbank wird neu aus den Beispieldaten aufgebaut. Was in der Demo erfasst wurde, geht verloren.', 'Die echten Daten sind nicht betroffen.']],
+  };
+  const run = async (kind) => {
+    try { await api('/api/demo/' + kind, 'POST', { confirm: word.value }); localStorage.removeItem('rm-release'); location.hash = '#/'; location.reload(); }
+    catch (e) { fail(e); }
+  };
+  const ask = (kind) => {
+    const [title, label, lines] = TEXT[kind];
+    word.value = '';
+    confirmBox.replaceChildren(h('div', { class: 'msg warn stack' }, h('strong', { text: title }), h('ul', null, ...lines.map(l => h('li', { text: l }))),
+      h('div', { class: 'row' }, h('label', { for: 'demo-word', text: 'Zur Bestätigung «' + d.word + '» tippen:' }), word,
+        h('button', { type: 'button', class: 'btn p', text: label, onclick: () => run(kind) }),
+        h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => confirmBox.replaceChildren() }))));
+    word.focus();
+  };
+  const second = async () => {
+    try { const x = await api('/api/demo/second-stand', 'POST');
+      toast('Stand 2 eingespielt: ' + x.count + ' Changes in der Datei, ' + x.changed + ' mit neuem Status, ' + x.removed + ' entfernt. Die Heat-Bibliothek zeigt den neuen Stand.');
+      content().replaceChildren(await demoSection()); } catch (e) { fail(e); }
+  };
+  const content = () => document.querySelector('.settings > section');
+  const since = d.since ? new Date(d.since).toLocaleString('de-CH', { dateStyle: 'short', timeStyle: 'short' }) : '';
+  const status = h('div', { class: 'card stack' },
+    h('div', { class: 'row' }, h('div', { class: 'grow stack', style: 'gap:4px' },
+      h('strong', null, 'Demo-Modus: ', pill(d.active ? 'eingeschaltet' : 'ausgeschaltet', d.active ? 'warn' : '')),
+      h('span', { class: 'muted', text: d.active ? 'Eingeschaltet am ' + since + ' von ' + d.by + '. Alle arbeiten gerade mit erfundenen Beispieldaten.' : 'Sie arbeiten mit Ihren echten Daten.' }),
+      d.summary ? h('span', { class: 'muted', text: 'In der Demo: ' + d.summary.apps + ' Applikationen, ' + d.summary.customers + ' Kunden mit ' + d.summary.contacts + ' Kontakten, '
+        + d.summary.changes + ' Changes, ' + d.summary.incidents + ' Incidents, ' + d.summary.problems + ' Problems, ' + d.summary.releases + ' Releases.' }) : null),
+      d.active ? h('button', { type: 'button', class: 'btn', text: 'Demo-Daten zurücksetzen', onclick: () => ask('reset') }) : null,
+      h('button', { type: 'button', class: 'btn p', text: d.active ? 'Demo-Modus beenden' : 'Demo-Modus einschalten', onclick: () => ask(d.active ? 'stop' : 'start') })),
+    confirmBox);
+  const files = h('div', { class: 'card stack' },
+    h('h2', { text: 'Was die Demo mitbringt: ' + d.files.length + ' Beispieldateien' }),
+    h('p', { class: 'muted', text: 'Alle Dateien laufen durch dieselben Importe wie im Alltag (Applikationen, Kunden, Heat-Export). Es sind dieselben Dateien wie in tools/beispiele/ReleaseMaster-Testdaten.zip.' }),
+    h('table', null, h('thead', null, h('tr', null, ...['Datei', 'Inhalt', 'Landet in'].map(t => h('th', { text: t })))),
+      h('tbody', null, ...d.files.map((f, i) => h('tr', null, h('td', { text: (i + 1) + ' · ' + f.name }), h('td', { text: f.content }), h('td', { text: f.target }))))),
+    d.active && !d.secondStand ? h('div', { class: 'row' }, h('span', { class: 'grow muted', text: 'Stand 2 des Change-Exports zeigt den Nachimport: neue Changes, Statuswechsel, fehlende Changes.' }),
+      h('button', { type: 'button', class: 'btn', text: 'Nachimport vorführen', onclick: second })) : null,
+    h('div', null, h('a', { href: '/api/demo/testdaten.zip', download: 'ReleaseMaster-Testdaten.zip', text: 'Beispieldateien herunterladen (ZIP)' }),
+      h('span', { class: 'muted', text: ' · zum Ausprobieren der Importe von Hand' })));
+  const prepared = h('div', { class: 'card stack' }, h('h2', { text: 'Dazu fertig vorbereitet' }),
+    h('ul', null, ...['Drei Releases: eines versiegelt mit PDF, eines in Prüfung (mit Lücken und «speziell testen»), ein Entwurf',
+      'Je Release Applikationen, Changes, Incidents und Problems aus den Beispieldaten, Empfänger aus der Kundenkartei',
+      '«Immer dabei»-Applikationen für zwei Kunden, bestätigte Kurznamen, ein Freeze-Fenster im Kalender',
+      'Erfundene Personen als Autorin, Prüfer und Freigeber (' + d.people.map(p => p.display).join(', ') + '). Sie können sich nicht anmelden.',
+      'Funktioniert im vollen und im einfachen Modus; die Arbeitsweise lässt sich in der Demo getrennt umschalten'].map(t => h('li', { text: t }))));
+  const safe = h('div', { class: 'card stack' }, h('h2', { text: 'So bleiben Ihre echten Daten geschützt' }),
+    h('ul', null, ...['Getrennt: Die Demo arbeitet mit einer eigenen Datenbank im Datenverzeichnis (Ordner demo). Aus der Demo wird die echte Datenbank weder gelesen noch geändert.',
+      'Eigener Audit-Trail und eigene Siegel: Nichts aus der Demo verändert die echte Prüfwert-Kette, Siegel oder Kundenkartei.',
+      'Der Betrieb im Hintergrund läuft auf den echten Daten weiter: Sicherungen, Heat-Abgleich, Vorankündigungen und Updates.',
+      'Nach aussen still: keine E-Mails, keine Heat-Abfrage, keine KI-Anfrage. Sicherung, Wiederherstellen und Updates sind in der Demo gesperrt.',
+      'Deutlich markiert: oranges Band auf jeder Seite, Wasserzeichen «DEMO» in jedem PDF.',
+      'Ein- und Ausschalten steht im Audit-Trail der echten Daten (wer, wann). Nur Administratoren dürfen schalten.'].map(t => h('li', { text: t }))));
+  return h('div', { class: 'stack' }, h('div', { class: 'card stack' }, h('h2', { text: 'Release Master mit Beispieldaten ausprobieren' }),
+    h('p', { text: 'Für Vorführungen, Schulung und Tests. Gilt für die ganze Installation: Solange der Demo-Modus eingeschaltet ist, sehen alle Benutzer die Beispieldaten.' })),
+    status, files, h('div', { class: 'grid2' }, prepared, safe));
+}
+
 async function certSection() {
   const c = await api('/api/settings/certificates');
   return h('div', { class: 'card stack' }, h('h2', { text: 'Zertifikate' }),
@@ -3419,6 +4046,39 @@ async function certSection() {
     h('p', { class: 'muted', text: 'Das HTTPS-Zertifikat wählt das Setup aus dem Windows-Zertifikatsspeicher oder als .pfx-Datei. Zum Ersetzen das Setup erneut ausführen. Das Signaturzertifikat des Installers gehört zum Bauprozess, nicht hierher.' }));
 }
 
+/** Offene Anträge «Passwort vergessen». Der Einmal-Code erscheint nur einmal, direkt hier, und wird mündlich weitergegeben. */
+async function resetRequestsCard() {
+  const list = await api('/api/password-resets');
+  const card = h('div', { class: 'card stack' });
+  const time = iso => iso ? new Date(iso).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' }) : '';
+  const day = iso => iso ? new Date(iso).toLocaleString('de-CH', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const act = (url, msg) => async () => { try { await api(url, 'POST'); toast(msg); settingsPage(); } catch (e) { fail(e); } };
+  const showCode = (r, res) => card.replaceChildren(h('h2', { text: 'Einmal-Code für ' + r.display + ' (' + r.login + ')' }),
+    h('div', { class: 'code-big', text: res.code, 'aria-label': 'Einmal-Code ' + res.code.split('').join(' ') }),
+    note(res.pending ? 'Der Code gilt erst, wenn eine zweite administrierende Person ihn hier bestätigt hat. Ab dann ' + res.minutes + ' Minuten, einmal.'
+      : 'Gilt ' + res.minutes + ' Minuten und nur einmal. Er wird nur jetzt angezeigt.', res.pending ? 'warn' : 'info'),
+    h('p', { text: 'Bitte nur mündlich weitergeben (Telefon, persönlich), nie per Mail oder Chat. Die Person gibt ihn auf der Anmeldeseite unter «Ich habe einen Code» ein und setzt selbst ein neues Passwort.' }),
+    h('div', null, h('button', { type: 'button', class: 'btn', text: 'Fertig', onclick: () => settingsPage() })));
+  const rows = list.map(r => {
+    const mine = (r.codeBy || '').toLowerCase() === me.login.toLowerCase();
+    const status = r.state === 'offen' ? pill('Wartet auf Identitätsprüfung', 'warn')
+      : r.state === 'bestaetigen' ? pill('Code erstellt von ' + r.codeBy + ', wartet auf zweite Person', 'warn')
+      : pill(r.kind === 'mail' ? 'Link per Mail, gültig bis ' + time(r.expiresAt) : 'Code aktiv bis ' + time(r.expiresAt), 'ok');
+    const buttons = [
+      r.state === 'offen' && r.login.toLowerCase() !== me.login.toLowerCase() ? h('button', { type: 'button', class: 'btn s p', text: 'Identität geprüft, Code erstellen', onclick: async () => {
+        try { showCode(r, await api('/api/password-resets/' + r.id + '/code', 'POST')); } catch (e) { fail(e); } } }) : null,
+      r.state === 'bestaetigen' && !mine && r.login.toLowerCase() !== me.login.toLowerCase() ? h('button', { type: 'button', class: 'btn s p', text: 'Bestätigen', onclick: act('/api/password-resets/' + r.id + '/confirm', 'Bestätigt. Der Code gilt jetzt 30 Minuten.') }) : null,
+      h('button', { type: 'button', class: 'btn s', text: r.state === 'offen' ? 'Ablehnen' : 'Zurückziehen', onclick: act('/api/password-resets/' + r.id + '/reject', 'Antrag geschlossen.') })];
+    return h('tr', null, h('td', null, h('strong', { text: r.display }), h('div', { class: 'muted', text: r.login + (r.privileged ? ' · Administrator oder Freigeber' : '') })),
+      h('td', null, day(r.createdAt), h('div', { class: 'muted', text: r.origin ? 'von ' + r.origin : '' })), h('td', null, status), h('td', null, h('div', { class: 'row' }, ...buttons)));
+  });
+  card.replaceChildren(h('h2', { text: 'Passwort vergessen' + (list.length ? ' (' + list.length + ' offen)' : '') }),
+    list.length ? h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Person', 'Antrag', 'Stand', ''].map(t => h('th', { text: t })))), h('tbody', null, ...rows)))
+      : h('p', { class: 'muted', text: 'Keine offenen Anträge. Wer das Passwort vergessen hat, stellt auf der Anmeldeseite einen Antrag; er erscheint dann hier.' }),
+    h('p', { class: 'muted', text: 'Vor dem Code immer prüfen, ob es wirklich die Person ist: Rückruf auf die bekannte Nummer oder persönlich. Bei Administratoren und Freigebern gilt der Code erst nach dem OK einer zweiten administrierenden Person.' }));
+  return card;
+}
+
 async function usersSection() {
   const users = await api('/api/users');
   const roleBoxes = (selected, prefix) => h('div', { class: 'row checks' }, ...ROLES.map(r => h('label', null, h('input', { type: 'checkbox', value: r, checked: selected.includes(r), 'data-g': prefix }), r)));
@@ -3426,7 +4086,8 @@ async function usersSection() {
   const rows = users.map(u => {
     const boxes = roleBoxes(u.roles.concat(u.pendingRoles), 'u' + u.id);
     const active = h('input', { type: 'checkbox', checked: u.active });
-    return h('tr', null, h('td', null, h('strong', { text: u.display }), h('div', { class: 'muted', text: u.login })),
+    const mail = h('input', { type: 'email', value: u.email || '', placeholder: 'Mailadresse (freiwillig)', 'aria-label': 'Mailadresse von ' + u.login, style: 'margin-top:6px;min-width:180px' });
+    return h('tr', null, h('td', null, h('strong', { text: u.display }), h('div', { class: 'muted', text: u.login }), mail),
       h('td', null, boxes, u.pendingRoles.length ? h('div', { class: 'row' }, pill('Wartet auf Bestätigung: ' + u.pendingRoles.join(', '), 'warn'),
         u.pendingBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'von Ihnen beantragt' }) : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/users/' + u.id + '/confirm', 'POST'); toast('Bestätigt.'); settingsPage(); } catch (e) { fail(e); } } })) : null,
         u.pendingChange ? h('div', { class: 'row' }, pill('Wartet auf Bestätigung: ' + u.pendingChange, 'warn'),
@@ -3434,22 +4095,24 @@ async function usersSection() {
           h('button', { type: 'button', class: 'btn s', text: 'Verwerfen', onclick: async () => { try { await api('/api/users/' + u.id + '/reject', 'POST'); toast('Verworfen.'); settingsPage(); } catch (e) { fail(e); } } })) : null),
       h('td', null, h('label', { class: 'row' }, active, 'Aktiv')),
       h('td', null, h('div', { class: 'stack' }, h('button', { type: 'button', class: 'btn s', text: 'Speichern', onclick: async () => {
-        try { const r = await api('/api/users/' + u.id, 'PUT', { roles: pickRoles(boxes), active: active.checked }); const waits = r.pending.concat(r.pendingChange ? [r.pendingChange] : []);
+        try { const r = await api('/api/users/' + u.id, 'PUT', { roles: pickRoles(boxes), active: active.checked, email: mail.value }); const waits = r.pending.concat(r.pendingChange ? [r.pendingChange] : []);
           toast(waits.length ? 'Gespeichert. ' + waits.join(', ') + ' wird wirksam, wenn eine zweite administrierende Person bestätigt.' : 'Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } }),
         me.mode === 'Local' ? h('button', { type: 'button', class: 'btn s', text: 'Passwort setzen', onclick: async () => { const pw = prompt('Neues Passwort für ' + u.login + ' (mindestens 12 Zeichen)');
           if (pw) try { const r = await api('/api/users/' + u.id + '/password', 'POST', { new: pw });
             toast(r && r.pending ? 'Beantragt. Das neue Passwort gilt, wenn eine zweite administrierende Person bestätigt.' : 'Passwort gesetzt. Alle Sitzungen dieser Person sind beendet.'); settingsPage(); } catch (e) { fail(e); } } }) : null)));
   });
   const login = h('input', { required: true }), display = h('input'), pw = h('input', { type: 'password', autocomplete: 'new-password' });
+  const email = h('input', { type: 'email', autocomplete: 'off' });
   const newRoles = roleBoxes(['Leser'], 'neu');
   return h('div', { class: 'stack' },
+    me.mode === 'Local' ? await resetRequestsCard() : null,
     h('div', { class: 'card stack' }, h('h2', { text: 'Benutzer' }),
       h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Name', 'Rollen', 'Status', ''].map(t => h('th', { text: t })))), h('tbody', null, ...rows))),
       h('p', { class: 'muted', text: 'Freigeber und Administrator werden erst wirksam, wenn eine zweite administrierende Person bestätigt. Dasselbe gilt, wenn eine andere administrierende Person gesperrt wird, die Rolle verliert oder ein neues Passwort bekommt. Wer an einem Release mitgeschrieben hat, kann es nicht freigeben, auch nicht als Administrator.' })),
     h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
-      try { await api('/api/users', 'POST', { login: login.value, display: display.value, password: pw.value, roles: pickRoles(newRoles) }); toast('Benutzer angelegt.'); settingsPage(); } catch (e) { fail(e); } } },
+      try { await api('/api/users', 'POST', { login: login.value, display: display.value, password: pw.value, roles: pickRoles(newRoles), email: email.value }); toast('Benutzer angelegt.'); settingsPage(); } catch (e) { fail(e); } } },
       h('h2', { text: 'Benutzer hinzufügen' }), h('div', { class: 'grid2' }, field('Benutzername', login), field('Name', display),
-        me.mode === 'Local' ? field('Startpasswort (mindestens 12 Zeichen)', pw) : null), newRoles,
+        me.mode === 'Local' ? field('Startpasswort (mindestens 12 Zeichen)', pw) : null, field('Mailadresse (freiwillig)', email)), newRoles,
       me.mode !== 'Local' ? h('p', { class: 'muted', text: 'Bei Windows- oder SSO-Anmeldung entspricht der Benutzername dem Konto. Wer sich zum ersten Mal anmeldet, wird automatisch als Leser angelegt.' }) : null,
       h('div', null, h('button', { class: 'btn p', text: 'Anlegen' }))),
     h('div', { class: 'card' }, h('h2', { text: 'Was jede Rolle darf' }), h('div', { class: 'scroll' }, h('table', null,
@@ -3466,7 +4129,8 @@ async function usersSection() {
 // Muss zu AiHelp.All in Domain/AiHelp.cs passen.
 const AI_HELPERS = [['text', 'Fach- und Management-Text formulieren'], ['check', 'Kundentext prüfen (Fachjargon, interne Namen)'],
   ['fields', 'Kategorie und Auswirkung vorschlagen'], ['heat', 'Passende Heat-Changes zu einem Release finden'], ['summary', 'Zusammenfassung für die Geschäftsleitung'],
-  ['names', 'Kurznamen für Heat-Tickets vorschlagen']];
+  ['names', 'Kurznamen für Heat-Tickets vorschlagen'], ['notes', 'Release Notes für drei Leser und fehlende Fachtexte entwerfen'],
+  ['ask', '«Fragen Sie das Release» (Fragen mit Quellen, Aktionen als Vorschlag)']];
 const TIP_LIMIT = 3, TIP_QUIET_MS = 4000, TIP_SNOOZE_MS = 4 * 3600000, TIP_HIDE_MS = 20000, TIP_REFRESH_MS = 60000;
 let tipData = null, tipLoadedAt = 0, tipShowing = null, tipTimer = null, lastTyping = 0;
 document.addEventListener('input', () => { lastTyping = Date.now(); }, true);
@@ -3503,7 +4167,7 @@ function tipsAfterRoute() {
 function maybeShowTip() {
   clearTimeout(tipTimer);
   if (!tipData || tipShowing || document.hidden || tipData.mode === 'aus') return;
-  if (Date.now() - lastTyping < TIP_QUIET_MS) { tipTimer = setTimeout(maybeShowTip, TIP_QUIET_MS); return; }
+  if (Date.now() - lastTyping < TIP_QUIET_MS || document.querySelector('aside.panel, dialog[open]')) { tipTimer = setTimeout(maybeShowTip, TIP_QUIET_MS); return; }
   const snooze = tipStore('rm-tip-snooze', {}), now = Date.now();
   const seen = new Set(JSON.parse(sessionStorage.getItem('rm-tip-seen') || '[]'));
   const times = tipStore('rm-tip-times', []).filter(t => now - t < 3600000);
@@ -3668,7 +4332,7 @@ async function namesDialog(kind, rows) {
         inp: h('input', { value: x.title, maxlength: '120', 'aria-label': 'Kurzname für ' + x.number }) }));
       out.replaceChildren(h('span', { class: 'pill ai', text: 'Vorschlag, bitte prüfen' }),
         ...boxes.map(({ x, cb, inp }) => h('div', { class: 'checkline namehint' }, cb, h('div', { class: 'grow stack tight' },
-          h('span', { class: 'muted mono', text: (kind === 'incidents' ? 'INC ' : 'CHG ') + x.number + ' · ' + ((byNo[x.number] || {}).original || '') }), inp))),
+          h('span', { class: 'muted mono', text: HEAT_LABEL[kind] + ' ' + x.number + ' · ' + ((byNo[x.number] || {}).original || '') }), inp))),
         h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Angehakte übernehmen', onclick: async (ev) => {
           ev.target.disabled = true;
           let n = 0, moved = 0;
@@ -3726,12 +4390,111 @@ function fieldsAssist(inp, eid) {
     h('span', { class: 'help', text: 'Nur Titel, Beschreibung und technische Details gehen an den Assistenten, Personen maskiert.' })), out);
 }
 
-/** Karte im Cockpit: die KI-Hilfen für das ganze Release. */
-function assistCard(rid) {
-  const btns = [helperOn('summary') ? h('button', { type: 'button', class: 'btn s', text: 'Zusammenfassung vorschlagen', onclick: () => summaryDialog(rid) }) : null,
-    helperOn('heat') && can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Passende Heat-Changes finden', onclick: () => heatAssistDialog(rid) }) : null].filter(Boolean);
-  return btns.length ? h('section', { class: 'card row wrap assistcard', 'aria-label': 'Assistent' }, h('span', { class: 'tiptag ai', text: 'Mit KI' }),
-    h('span', { class: 'grow', text: 'Der Assistent hilft auf Klick. Nichts wird ohne Sie gespeichert.' }), ...btns) : null;
+/** Karte im Cockpit: die KI-Hilfen für das ganze Release. Fragen mit Kontext, Release Notes für drei Leser, fehlende Fachtexte. */
+function assistCard(rid, c) {
+  const ask = helperOn('ask') && canWork(), notes = helperOn('notes') && (can('Autor') || can('Freigeber'));
+  if (!ask && !notes) return null;
+  const q = h('input', { type: 'text', placeholder: 'Fragen Sie das Release, z. B. «Was ändert sich für die Filialen?»', 'aria-label': 'Frage an das Release', maxlength: '500' });
+  const missing = c.pilot.goList ? c.pilot.goList.find(i => i.id === 'texte') : null;
+  return h('section', { class: 'card stack assistcard', 'aria-label': 'Assistent' },
+    h('div', { class: 'row wrap' }, h('span', { class: 'tiptag ai', text: 'Mit KI' }),
+      h('span', { class: 'grow muted', text: 'Mit Ihrem Firmenkonto, Personen maskiert. Nichts wird ohne Ihren Klick gespeichert.' }),
+      notes ? h('button', { type: 'button', class: 'btn s', text: 'Release Notes entwerfen', onclick: () => notesDialog(rid, 'kunde') }) : null,
+      notes && missing && can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Fehlende Fachtexte entwerfen', onclick: () => textsDialog(rid) }) : null),
+    ask ? h('form', { class: 'row askrow', onsubmit: ev => { ev.preventDefault(); if (q.value.trim()) { askDialog(rid, q.value.trim()); q.value = ''; } } },
+      h('div', { class: 'grow' }, q), h('button', { class: 'btn ai', text: 'Fragen' })) : null);
+}
+
+/** Release Notes für drei Leser: Kunde und Fachbereich, IT und Betrieb, Geschäftsleitung. Mit Selbstprüfung nach Regeln. */
+function notesDialog(rid, start) {
+  const AUD = [['kunde', 'Kunde und Fachbereich'], ['it', 'IT und Betrieb'], ['gl', 'Geschäftsleitung']];
+  const out = h('div', { class: 'stack' }), req = h('div'), tabs = h('div', { class: 'row wrap', role: 'tablist' });
+  let cur = start || 'kunde';
+  const cache = {};
+  const show = (aud) => {
+    cur = aud;
+    tabs.replaceChildren(...AUD.map(([k, t]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === cur), class: 'btn s' + (k === cur ? ' p' : ''), text: t, onclick: () => show(k) })));
+    req.replaceChildren();
+    const d = cache[aud];
+    if (!d) { out.replaceChildren(h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ai', text: 'Entwurf schreiben', onclick: ev => get(ev.currentTarget) }),
+      h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest('/api/assist/notes', { releaseId: rid, audience: cur }, req); } }, 'Anzeigen, was gesendet wird'))); return; }
+    const text = d.head + '\n\n' + d.points.map(p => '• ' + p).join('\n');
+    out.replaceChildren(h('span', { class: 'pill ai', text: 'Entwurf, bitte prüfen' }),
+      h('div', { class: 'notesdraft' }, h('h3', { text: d.head }), h('ul', null, ...d.points.map(p => h('li', { text: p })))),
+      h('ul', { class: 'checks' }, ...d.checks.map(x => h('li', { class: x.ok ? 'ok' : 'open', text: (x.ok ? '✓ ' : '! ') + x.text }))),
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn p', text: 'Kopieren', onclick: () => navigator.clipboard && navigator.clipboard.writeText(text).then(() => toast('Kopiert, z. B. für die Mail an die Bank oder das Deckblatt.')) }),
+        h('button', { type: 'button', class: 'btn', text: 'Neu formulieren', onclick: ev => { delete cache[cur]; get(ev.currentTarget); } })));
+  };
+  const get = async (btn) => {
+    if (btn) btn.disabled = true;
+    const aud = cur;
+    out.replaceChildren(note('Der Assistent schreibt …', 'info'));
+    try { cache[aud] = await api('/api/assist/notes', 'POST', { releaseId: rid, audience: aud }); if (cur === aud) show(aud); }
+    catch (e) { out.replaceChildren(note(e.message, 'bad')); }
+  };
+  assistDialog('Release Notes entwerfen', sentLine('Titel, Art, Auswirkung und Unterbruch aller Einträge, dazu je nach Leser Fachtext, technische Details oder Management-Text.'), tabs, req, out);
+  show(cur);
+}
+
+/** Fehlende Fach- und Management-Texte aller Einträge auf einmal entwerfen, prüfen, angehakte übernehmen. */
+async function textsDialog(rid) {
+  await ensureAssistant();
+  const out = h('div', { class: 'stack' }), req = h('div');
+  const get = async (btn) => {
+    btn.disabled = true; out.replaceChildren(note('Der Assistent schreibt die Texte …', 'info'));
+    try {
+      const r = await api('/api/assist/texts', 'POST', { releaseId: rid });
+      if (r.nothing) { out.replaceChildren(note('Alle Einträge haben ihre Texte.', 'ok')); return; }
+      if (!r.drafts.length) { out.replaceChildren(note('Der Assistent hat keinen brauchbaren Vorschlag geliefert.', 'info')); btn.disabled = false; return; }
+      const rows = r.drafts.map(d => ({ d, cb: h('input', { type: 'checkbox', checked: !d.issues.length, 'aria-label': 'Texte für ' + d.title + ' übernehmen' }),
+        b: d.business ? h('textarea', { rows: '3', value: d.business, 'aria-label': 'Fachtext für ' + d.title }) : null,
+        m: d.mgmt ? h('textarea', { rows: '2', value: d.mgmt, 'aria-label': 'Management-Text für ' + d.title }) : null }));
+      out.replaceChildren(h('span', { class: 'pill ai', text: 'Vorschlag, bitte prüfen' }),
+        ...rows.map(({ d, cb, b, m }) => h('div', { class: 'checkline textdraft' }, cb, h('div', { class: 'grow stack tight' }, h('strong', { text: d.title }),
+          b ? h('label', { class: 'stack tight' }, h('span', { class: 'muted', text: 'Fachbereich' }), b) : null,
+          m ? h('label', { class: 'stack tight' }, h('span', { class: 'muted', text: 'Management' }), m) : null,
+          d.issues.length ? note('Regel: ' + d.issues.map(i => '«' + i.text + '» ' + i.reason).join(' · '), 'warn') : null))),
+        h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Angehakte übernehmen', onclick: async ev => {
+          const picked = rows.filter(x => x.cb.checked);
+          if (!picked.length) { toast('Nichts angehakt.'); return; }
+          const b = ev.currentTarget; b.disabled = true; let n = 0;
+          try { for (const x of picked) { const res = await api('/api/entries/' + x.d.entryId + '/texts', 'POST', { business: x.b ? x.b.value : '', mgmt: x.m ? x.m.value : '' }); if (res.filled) n++; }
+            dlg.close(); toast(n === 1 ? '1 Eintrag ergänzt.' : n + ' Einträge ergänzt.', 'ok'); }
+          catch (e) { b.disabled = false; fail(n ? new Error(e.message + ' (' + n + ' davor schon ergänzt)') : e); }
+          finally { route(); } } })));
+    } catch (e) { out.replaceChildren(note(e.message, 'bad')); btn.disabled = false; }
+  };
+  const dlg = assistDialog('Fehlende Fachtexte entwerfen', sentLine('Titel, Beschreibung, technische Details, Systeme und Unterbruch der Einträge ohne Fachtext (höchstens 20).'),
+    h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ai', text: 'Vorschläge holen', onclick: ev => get(ev.currentTarget) }),
+      h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest('/api/assist/texts', { releaseId: rid }, req); } }, 'Anzeigen, was gesendet wird')), req, out);
+}
+
+/** «Fragen Sie das Release»: Chat mit dem Kontext des Release. Antworten mit Quellen, höchstens eine Aktion als Vorschlag. */
+function askDialog(rid, first) {
+  const turns = [], log = h('div', { class: 'stack asklog' }), req = h('div');
+  const q = h('input', { type: 'text', 'aria-label': 'Frage an das Release', maxlength: '500', placeholder: 'Weitere Frage …' });
+  const act = (a) => a.client
+    ? h('button', { type: 'button', class: 'btn s p', text: a.label, onclick: () => { dlg.close(); a.client === 'texts' ? textsDialog(rid) : notesDialog(rid, a.client.split(':')[1]); } })
+    : a.href ? h('button', { type: 'button', class: 'btn s p', text: a.label, onclick: () => { dlg.close(); location.hash = a.href; } })
+    : fixBtn(a, true);
+  const ask = async (text) => {
+    log.append(h('div', { class: 'askq', text }));
+    const wait = note('Der Assistent denkt nach …', 'info'); log.append(wait);
+    try {
+      const r = await api('/api/assist/ask', 'POST', { releaseId: rid, question: text, history: turns.slice(-4) });
+      wait.remove();
+      turns.push({ q: text, a: r.answer });
+      log.append(h('div', { class: 'aska stack tight' }, h('div', { text: r.answer }),
+        r.sources.length ? h('div', { class: 'muted', text: 'Quellen: ' + r.sources.join(' · ') }) : null,
+        r.action ? h('div', { class: 'row' }, act(r.action), h('span', { class: 'muted', text: 'Erst Ihr Klick führt das aus.' })) : null));
+    } catch (e) { wait.replaceWith(note(e.message, 'bad')); }
+    log.scrollTop = log.scrollHeight;
+  };
+  const dlg = assistDialog('Fragen Sie das Release', sentLine('Einträge (gekürzt, ohne Testnachweise), was bis Go fehlt, Warnungen, Incidents nach dem Go-Live und die letzten drei Releases des Kunden.'),
+    h('div', null, h('a', { href: '#', onclick: ev => { ev.preventDefault(); showRequest('/api/assist/ask', { releaseId: rid, question: q.value || first }, req); } }, 'Anzeigen, was gesendet wird')), req,
+    log, h('form', { class: 'row askrow', onsubmit: ev => { ev.preventDefault(); const t = q.value.trim(); if (t) { q.value = ''; ask(t); } } },
+      h('div', { class: 'grow' }, q), h('button', { class: 'btn ai', text: 'Fragen' })));
+  ask(first);
 }
 
 /** «Mein Konto»: wie viele Tipps, und ausgeblendete wieder einschalten. */
@@ -3826,11 +4589,11 @@ function helpPage() {
     ['Wie finde ich schnell etwas?', 'Strg K (auf dem Mac Cmd K) öffnet die Suche. Sie findet Releases, Einträge des aktuellen Release und alle Seiten. Pfeiltasten und Enter genügen.'],
     ['Jemand anderes bearbeitet denselben Eintrag.', 'Der Eintrag ist während der Bearbeitung für zwei Minuten gesperrt. Sie sehen, wer daran arbeitet, und können kommentieren. Speichert jemand eine veraltete Fassung, zeigt die App den aktuellen Stand statt ihn zu überschreiben.'],
     ['Wie entferne ich einen Eintrag?', 'Im Board auf der Karte «Entfernen» drücken und bestätigen, als Autor oder Administrator. Das steht im Audit-Trail. Ein Heat-Ticket bleibt dabei im Heat unverändert. War das Release schon freigegeben, braucht es danach eine neue Freigabe.'],
-    ['Wie lösche ich ein Release?', 'In der Release-Liste mit dem Papierkorb oder im Cockpit mit «Entwurf löschen …», als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Das geht nur, solange das Release nie versiegelt wurde. Versiegelte Releases bleiben als Nachweis erhalten und lassen sich archivieren.'],
+    ['Wie lösche ich ein Release?', 'In der Release-Liste mit dem Papierkorb oder im Cockpit mit «Entwurf löschen …», als Autor oder Administrator, mit Eingabe des Namens zur Bestätigung. Das geht nur, solange das Release nie versiegelt wurde. Versiegelte Releases bleiben als Nachweis erhalten und lassen sich archivieren. Archivierte Releases kann eine administrierende Person im Cockpit mit «Archiviertes Release löschen …» zum Löschen beantragen; eine zweite bestätigt. Im Archiv bleibt pro Fassung ein Platzhalter mit Prüfwert.'],
     ['Kann ich eine freigegebene Fassung korrigieren?', 'Die versiegelte Fassung bleibt unverändert im Archiv. Eine Korrektur öffnet das Release wieder und braucht ein neues Go. «Änderungen seit Freigabe» zeigt den Unterschied.'],
     ['Was geht per E-Mail hinaus?', 'Nur der persönliche Link für die Empfänger, wenn ein SMTP-Server eingerichtet ist. Ohne Mailserver zeigt das Tool die Links zum Kopieren.'],
     ['Verlassen Daten unser Netz?', 'Nur wenn Sie es so einrichten. Die App läuft auf Ihrem Server mit eigener Datenbank. Der Import arbeitet nur in Ihrem Netz. Den Assistenten richtet Ihr Administrator ein: entweder im eigenen Netz oder über das Firmenkonto eines KI-Anbieters wie Claude. Dann gehen die Texte des Eintrags, den Sie formulieren lassen, an diesen Anbieter. Beim Import hilft er nur auf Klick: Dann gehen Spaltenköpfe, höchstens fünf Beispielzeilen mit maskierten Personen sowie Applikationsnamen an den Anbieter, nie die ganze Datei.'],
-    ['Wo stelle ich Anmeldung, E-Mail oder den Assistenten ein?', 'Unter «Einstellungen» in der Seitenleiste. Sie sind nur für Administratoren sichtbar. Anleitung, Konto und Abmelden finden Sie im Menü unter Ihrem Namen.']];
+    ['Wo stelle ich Anmeldung, E-Mail oder den Assistenten ein?', 'Unter «Einstellungen» in der Seitenleiste. Sie sind nur für Administratoren sichtbar. Anleitung und Konto finden Sie im Menü unter Ihrem Namen. «Abmelden» steht immer sichtbar unten in der Seitenleiste.']];
   setPage(head('', 'So funktioniert Release Master', 'Vom ersten Eintrag bis zum Nachweis für die Revision in acht Schritten.'),
     h('div', { class: 'two' },
       h('ol', { class: 'steps' }, ...steps.map(([t, d], i) => h('li', { class: 'card' }, h('span', { class: 'num', 'aria-hidden': 'true', text: i + 1 }), h('div', null, h('h2', { text: t }), h('p', { text: d }))))),
@@ -3842,18 +4605,148 @@ function helpPage() {
 
 // ---------- Autopilot, Nur bestätigen, Soll/Ist, Kundenkartei ----------
 
-/** Im Cockpit: wartende Vorschläge des Autopiloten oder der Weg zum Autopiloten. */
-function autopilotBanner(rid, r, detail) {
-  if (!canWork()) return null;
-  const open = detail.entries.filter(e => e.origin && !e.confirmedAt).length;
-  if (open) return h('div', { class: 'msg warn row', role: 'status' },
-    h('span', { class: 'grow' }, h('strong', { text: open === 1 ? '1 Vorschlag des Autopiloten wartet. ' : open + ' Vorschläge des Autopiloten warten. ' }), 'Ein Klick pro Eintrag; vor dem Go nötig.'),
-    link('#/bestaetigen/' + rid, 'Nur bestätigen', true));
-  if (r.status === 'Freigegeben' || !can('Autor')) return null;
-  return h('section', { class: 'card apstrip row' },
-    h('div', { class: 'grow stack tight' }, h('strong', { text: 'Autopilot' }),
-      h('span', { class: 'muted', text: 'Stellt den Entwurf aus genehmigten Heat-Changes, «Immer dabei», Inventar und gelösten Incidents zusammen. Sie bestätigen nur noch.' })),
-    link('#/autopilot/' + rid, 'Autopilot öffnen'));
+// ---------- Autopilot im Cockpit: Neu, Bis Go fehlt noch, Aufpassen, Hypercare, Ihre Woche ----------
+
+/** Lösung eines Punkts: hinführen oder die gewohnten Schnittstellen der Reihe nach aufrufen, danach neu zeichnen. */
+async function runFix(fix) {
+  if (fix.href) { location.hash = fix.href; return; }
+  try {
+    for (const c of fix.calls || []) await api(c.url, c.method, c.body === null ? undefined : c.body);
+    toast(fix.done || 'Erledigt.', 'ok');
+  } catch (e) { fail(e); }
+  route();
+}
+function fixBtn(fix, primary) {
+  if (!fix) return null;
+  if (fix.href) return h('a', { class: 'btn s' + (primary ? ' p' : ''), href: fix.href, text: fix.label });
+  return h('button', { type: 'button', class: 'btn s p', text: fix.label, onclick: async ev => { ev.currentTarget.disabled = true; await runFix(fix); } });
+}
+const PILOT_ICON = { heat: '⇄', rollout: '↑', recurring: '↻', inventory: '▣', incident: '!' };
+
+/** Vorschläge des Autopiloten, oben im Cockpit: was neu ist, mit Begründung, ein Klick pro Zeile. Wer übernimmt, bestätigt. */
+function pilotCard(rid, p) {
+  if (!p) return null;
+  const items = p.items, fresh = items.filter(i => i.new).length;
+  const reload = () => route();
+  const take = async (keys, btn) => {
+    if (btn) btn.disabled = true;
+    try { const res = await api('/api/releases/' + rid + '/pilot/take', 'POST', { keys });
+      const n = res.created.length;
+      doneToast(n ? (keys.length === 1 ? 'Übernommen und bestätigt.' : n + ' Einträge übernommen. Bitte einzeln bestätigen.') : 'Schon im Release.',
+        n ? async () => { for (const id of res.created) await api('/api/entries/' + id, 'DELETE'); route(); } : null);
+      await loadTips(true); reload();
+    } catch (e) { if (btn) btn.disabled = false; fail(e); }
+  };
+  const skip = async (key, never, btn) => {
+    if (btn) btn.disabled = true;
+    try { const res = await api('/api/releases/' + rid + '/pilot/skip', 'POST', { key, never });
+      never = never && res && res.never;
+      doneToast(never ? 'Gemerkt: kommt für diesen Kunden nicht mehr.' : 'Ausgelassen.', never ? null : async () => { await api('/api/releases/' + rid + '/pilot/restore', 'POST', { key }); reload(); });
+      reload(); } catch (e) { if (btn) btn.disabled = false; fail(e); }
+  };
+  const row = (i) => {
+    const btns = h('div', { class: 'row pilotbtns' });
+    const plain = () => btns.replaceChildren(
+      h('button', { type: 'button', class: 'btn s', text: 'Nicht dabei', onclick: ev => i.never ? choose() : skip(i.key, false, ev.currentTarget) }),
+      h('button', { type: 'button', class: 'btn s p', text: 'Übernehmen', onclick: ev => take([i.key], ev.currentTarget) }));
+    const choose = () => btns.replaceChildren(
+      h('button', { type: 'button', class: 'btn s', text: 'Nur diesmal', onclick: ev => skip(i.key, false, ev.currentTarget) }),
+      h('button', { type: 'button', class: 'btn s', text: 'Nie mehr: ' + i.never, title: 'Gilt für alle Releases dieses Kunden', onclick: ev => skip(i.key, true, ev.currentTarget) }),
+      h('button', { type: 'button', class: 'btn s', text: 'Abbrechen', onclick: plain }));
+    plain();
+    return h('li', { class: 'pilotrow' }, h('span', { class: 'pilotico', 'aria-hidden': 'true', text: PILOT_ICON[i.kind] || '•' }),
+      h('div', { class: 'grow stack tight' },
+        h('div', { class: 'row wrap' }, h('strong', { text: i.title }), i.new ? pill('neu', 'ok') : null, h('span', { class: 'muted', text: i.source })),
+        h('div', { class: 'why', text: 'Warum: ' + i.why }),
+        i.open.length ? h('div', { class: 'why', text: 'Danach noch ergänzen: ' + i.open.join(', ') }) : null),
+      can('Autor') ? btns : null);
+  };
+  const learned = async () => {
+    const d = assistDialog('Was der Autopilot gelernt hat');
+    try {
+      const l = await api('/api/releases/' + rid + '/pilot/learned');
+      const draw = (rules) => d.append(rules.length ? h('ul', { class: 'aplist' }, ...rules.map(x => h('li', { class: 'row' },
+        h('div', { class: 'grow' }, h('strong', { text: x.text }), h('div', { class: 'muted', text: x.by + ' · ' + dt(x.at) })),
+        can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Vergessen', onclick: async ev => {
+          const li = ev.currentTarget.closest('li'); ev.currentTarget.disabled = true;
+          try { await api('/api/releases/' + rid + '/pilot/forget', 'POST', { key: x.key }); li.remove(); toast('Vergessen.'); route(); } catch (e) { ev.target.disabled = false; fail(e); } } }) : null)))
+        : h('p', { class: 'muted', text: 'Noch nichts.' }));
+      d.append(h('p', { class: 'muted', text: 'Für den Kunden ' + (l.customer || '(ohne)') + '. Der Autopilot lernt, wenn jemand «Nie mehr für diesen Kunden» wählt oder bei einem seiner Einträge Art, Auswirkung, Unterbrechung oder Verantwortlich ändert. Testnachweis und Rollback lernt er nie.' }));
+      draw(l.rules);
+    } catch (e) { d.append(note(e.message, 'bad')); }
+  };
+  const foot = h('div', { class: 'row wrap muted pilotfoot' },
+    h('span', { class: 'grow', text: 'Der Autopilot prüft Heat, Inventar, «Immer dabei» und gelöste Incidents jede Stunde (Zeitfenster ' + dateCh(p.from) + ' bis ' + dateCh(p.to) + '). Nichts kommt ohne Ihren Klick ins Release.' }),
+    p.learned ? h('button', { type: 'button', class: 'linkbtn', text: p.learned + ' gelernt', onclick: learned }) : null,
+    link('#/autopilot/' + rid, 'Alle Quellen'));
+  const extra = (p.skipped.length || p.notes.length) ? h('details', { class: 'pilotmore' }, h('summary', { text: [p.skipped.length ? p.skipped.length + ' ausgelassen' : '', p.notes.length ? p.notes.length + (p.notes.length === 1 ? ' Hinweis' : ' Hinweise') : ''].filter(Boolean).join(' · ') }),
+    ...p.skipped.map(m => h('div', { class: 'row' }, h('span', { class: 'grow', text: m.title + ' · ausgelassen von ' + m.by }),
+      can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Wieder zeigen', onclick: async () => { try { await api('/api/releases/' + rid + '/pilot/restore', 'POST', { key: m.k }); reload(); } catch (e) { fail(e); } } }) : null)),
+    ...p.notes.map(n => h('p', { class: 'help', text: n }))) : null;
+  if (!items.length) return h('section', { class: 'pilot quiet', 'aria-label': 'Autopilot' },
+    h('div', { class: 'row wrap' }, h('span', { class: 'tiptag rule', text: 'Autopilot' }),
+      h('span', { class: 'grow', text: 'Nichts Neues seit gestern.', title: 'Prüft Heat, Inventar, «Immer dabei» und gelöste Incidents jede Stunde (' + dateCh(p.from) + ' bis ' + dateCh(p.to) + '). Nichts kommt ohne Ihren Klick ins Release.' }),
+      p.learned ? h('button', { type: 'button', class: 'linkbtn', text: p.learned + ' gelernt', onclick: learned }) : null,
+      h('a', { href: '#/autopilot/' + rid, text: 'Alle Quellen' })), extra);
+  return h('section', { class: 'card stack pilot', 'aria-label': 'Vorschläge des Autopiloten' },
+    h('div', { class: 'row wrap' }, h('span', { class: 'tiptag rule', text: 'Autopilot' }),
+      h('h2', { class: 'grow', text: fresh ? 'Neu seit gestern: ' + fresh + (items.length > fresh ? ' (insgesamt ' + items.length + ')' : '') : items.length + (items.length === 1 ? ' Vorschlag' : ' Vorschläge') + ' für dieses Release' }),
+      can('Autor') && items.length > 1 ? h('button', { type: 'button', class: 'btn s p', text: 'Alle übernehmen', onclick: ev => take(items.map(i => i.key), ev.currentTarget) }) : null),
+    h('ul', { class: 'pilotlist' }, ...items.map(row)), extra, foot);
+}
+
+/** «Bis Go fehlt noch»: eine Liste statt Ampeln und Tipps, jede Zeile mit ihrer Lösung. */
+function goListBox(rid, list, r) {
+  if (!list || r.status === 'Freigegeben') return null;
+  if (!list.length) return h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Nichts fehlt. ' }), 'Bereit für das Go.');
+  const blocking = list.filter(i => i.blocking).length;
+  return h('div', { class: 'stack tight golist', 'aria-label': 'Bis Go fehlt noch' },
+    h('div', { class: 'row' }, h('strong', { class: 'grow', text: 'Bis Go fehlt noch' + (blocking ? ': ' + blocking : '') }), list.length > blocking ? h('span', { class: 'muted', text: (list.length - blocking) + ' Hinweis' + (list.length - blocking === 1 ? '' : 'e') }) : null),
+    h('ul', { class: 'pilotlist' }, ...list.map(i => h('li', { class: 'pilotrow' },
+      h('span', { class: 'pilotico ' + (i.blocking ? 'block' : 'hint'), 'aria-hidden': 'true', text: i.blocking ? '!' : 'i' }),
+      h('div', { class: 'grow stack tight' }, h('strong', { text: i.title }), h('div', { class: 'why', text: i.how })),
+      i.id === 'texte' && helperOn('notes') && can('Autor') ? h('button', { type: 'button', class: 'btn s ai', text: 'Mit KI entwerfen', onclick: () => textsDialog(rid) }) : null,
+      fixBtn(i.fix, true)))));
+}
+
+/** Aufpassen: Risiken und Konflikte aus der eigenen Geschichte, dazu Lehren aus früheren Releases. */
+function riskCard(rid, warnings, lessons) {
+  if (!warnings.length && !lessons.length) return null;
+  return h('section', { class: 'card stack risk', 'aria-label': 'Aufpassen, aus der eigenen Geschichte' },
+    h('div', { class: 'row' }, h('span', { class: 'tiptag rule', text: 'Regel' }), h('h2', { class: 'grow', text: 'Aufpassen, aus der eigenen Geschichte' })),
+    warnings.length ? h('ul', { class: 'pilotlist' }, ...warnings.map(w => h('li', { class: 'pilotrow' },
+      h('span', { class: 'lvl ' + w.level, 'aria-label': 'Stufe ' + w.level }),
+      h('div', { class: 'grow stack tight' }, h('strong', { text: w.title }), h('div', { class: 'why', text: w.why })),
+      fixBtn(w.fix)))) : null,
+    ...lessons.map(l => h('div', { class: 'lesson' }, l.text, h('div', { class: 'muted', text: 'Lehre aus ' + l.release + ' · ' + l.apps + ' · ' + l.by }))));
+}
+
+/** Hypercare: Incidents zur gleichen Applikation kurz nach dem Go-Live. */
+function hypercareCard(rid, hc) {
+  if (!hc.active && !hc.incidents.length) return null;
+  return h('section', { class: 'card stack', 'aria-label': 'Hypercare' },
+    h('div', { class: 'row wrap' }, h('span', { class: 'tiptag rule', text: 'Hypercare' }),
+      h('h2', { class: 'grow', text: hc.incidents.length ? hc.incidents.length + (hc.incidents.length === 1 ? ' Incident' : ' Incidents') + ' nach dem Go-Live' : 'Hypercare läuft, bisher ruhig' }),
+      h('span', { class: 'muted', text: (hc.active ? 'bis ' : 'war bis ') + dt(hc.until) })),
+    hc.suggestRollback ? h('div', { class: 'msg bad row', role: 'status' }, h('span', { class: 'grow' }, h('strong', { text: 'Rollback prüfen? ' }), 'Mehrere offene Incidents zu Applikationen dieses Release.'), link('#/golive/' + rid, 'Zum Ablauf', true)) : null,
+    hc.incidents.length ? h('ul', { class: 'pilotlist' }, ...hc.incidents.map(i => h('li', { class: 'pilotrow' },
+      h('span', { class: 'pilotico ' + (i.open ? 'block' : 'hint'), 'aria-hidden': 'true', text: '!' }),
+      h('div', { class: 'grow stack tight' }, h('strong', { text: 'Incident ' + i.number + ' · ' + i.subject }),
+        h('div', { class: 'why', text: i.app + ' · eröffnet ' + dt(i.opened) + ' · ' + (i.status || 'ohne Status') })),
+      can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Gehört nicht dazu', onclick: async () => {
+        try { await api('/api/releases/' + rid + '/hypercare/dismiss', 'POST', { number: i.number }); route(); } catch (e) { fail(e); } } }) : null)))
+      : h('p', { class: 'muted', text: 'Neue Incidents aus Heat zu Applikationen dieses Release erscheinen hier von selbst.' }));
+}
+
+/** «Ihre Woche» auf «Mein Tag»: was blockiert, was bereit ist, was nach dem Go-Live auffällt, welcher Freeze kommt. */
+function briefingCard(b) {
+  if (!b || !b.items.length) return null;
+  return h('section', { class: 'card stack brief', 'aria-label': 'Ihre Woche' },
+    h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Ihre Woche' }), h('span', { class: 'tiptag rule', text: 'Regel, ohne KI' })),
+    h('ul', { class: 'pilotlist' }, ...b.items.map(i => h('li', { class: 'pilotrow' },
+      h('span', { class: 'lvl ' + i.level, 'aria-hidden': 'true' }),
+      h('div', { class: 'grow stack tight' }, h('strong', { text: i.title }), i.detail ? h('div', { class: 'why', text: i.detail }) : null),
+      h('a', { class: 'btn s', href: i.href, text: i.label })))));
 }
 
 const AP_SOURCES = [['Heat-Change', 'CAB genehmigt, geplant im Zeitfenster, Kunde passt.'], ['Neue Version', 'Zielversion einer Applikation, die dieser Kunde noch nicht hat (nicht gesperrt, nicht ausgelassen).'], ['Immer dabei', 'Applikationen «Immer dabei» ohne Eintrag, Text vom letzten Mal.'],
@@ -4002,6 +4895,119 @@ async function verifyPage(rid) {
       h('ul', { class: 'plain' }, ...v.sealedChecks.map(c => h('li', null, h('strong', { text: dt(c.ts) + ' · ' + c.user }), h('div', { class: 'muted', text: c.summary + ' · Prüfwert ' + c.hash.slice(0, 16) + '…' }))))) : null);
 }
 
+// Alles pro Kunde: Applikationen, Changes, Incidents und Problems (A Kundenseite, B Gruppieren, C Kunden-Cockpit)
+const OV_TYPES = ['Alle', 'App', 'Change', 'Incident', 'Problem'];
+const OV_PLURAL = { App: 'Apps', Change: 'Changes', Incident: 'Incidents', Problem: 'Problems' };
+const OV_NONE = 'Ohne Kunde';
+const OV_MAX = 300;
+let ovState = { view: 'A', cust: '', type: 'Alle', onlyOpen: false, group: 'Kunde', closed: {} };
+
+const ovDate = (iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? iso.split('-').reverse().join('.') : '';
+const ovTag = (type) => h('span', { class: 'ovty ' + type.toLowerCase(), text: type });
+const ovRow = (i, showCust) => h('li', { class: 'ovrow' },
+  h('span', { class: 'ovnr', text: i.nr || '' }), ovTag(i.type),
+  i.type === 'App' && i.id ? h('a', { class: 'ovtitle', href: '#/applikationen/' + i.id, text: i.title }) : h('span', { class: 'ovtitle', title: i.original || '', text: i.title || '–' }),
+  h('span', { class: 'muted ovsub', text: showCust ? i.customer : ovDate(i.date) }),
+  pill(i.status || '–', i.open ? 'tgt' : ''));
+const ovList = (list, showCust) => h('ul', { class: 'ovlist' }, ...list.slice(0, OV_MAX).map(i => ovRow(i, showCust)),
+  list.length > OV_MAX ? h('li', { class: 'muted ovmore', text: 'Die ersten ' + OV_MAX + ' von ' + list.length + ' angezeigt. Mit den Filtern eingrenzen.' }) : null);
+
+function ovDownload(list) {
+  // Texte aus Heat (Betreff, Organisation) stammen von Dritten: Ein Wert mit = + - @ oder Tab/CR am Anfang wäre in Excel eine Formel.
+  const q = (v) => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+  const rows = [['Kunde', 'Art', 'Nummer', 'Titel', 'Heat-Titel', 'Status', 'Datum', 'Offen']].concat(list.map(i =>
+    [i.customer, i.type, i.nr, i.title, i.original, i.status, i.date, i.open ? 'ja' : 'nein']));
+  const blob = new Blob(['﻿' + rows.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: 'kunden-uebersicht.csv' });
+  document.body.append(a); a.click(); a.remove();
+}
+
+async function customerOverviewPage(custArg) {
+  const d = await api('/api/customer-view');
+  if (custArg) { ovState.cust = decodeURIComponent(custArg); ovState.view = 'A'; }
+  const items = d.items.map(i => ({ ...i, customer: i.customer || OV_NONE }));
+  const nOpen = (n, type) => items.filter(i => i.customer === n && i.open && (!type || i.type === type)).length;
+  const names = [...new Set([...d.customers, ...items.map(i => i.customer)])];
+  names.sort((a, b) => nOpen(b, '') - nOpen(a, '') || a.localeCompare(b, 'de'));
+  if (!names.includes(ovState.cust)) ovState.cust = names[0] || '';
+  const body = h('div', { class: 'stack' });
+  const again = () => draw();
+  const chips = (list, cur, onPick, label) => h('div', { class: 'chips', role: 'group', 'aria-label': label }, ...list.map(([k, t]) =>
+    h('button', { type: 'button', class: 'chip' + (cur === k ? ' on' : ''), 'aria-pressed': String(cur === k), text: t, onclick: () => { onPick(k); again(); } })));
+  const typeChips = () => chips(OV_TYPES.map(t => [t, t === 'Alle' ? 'Alle' : OV_PLURAL[t]]), ovState.type, k => { ovState.type = k; }, 'Art');
+  const openChip = () => h('button', { type: 'button', class: 'chip' + (ovState.onlyOpen ? ' on' : ''), 'aria-pressed': String(ovState.onlyOpen), text: 'Nur offene',
+    onclick: () => { ovState.onlyOpen = !ovState.onlyOpen; again(); } });
+  const filtered = (list) => list.filter(i => (ovState.type === 'Alle' || i.type === ovState.type) && (!ovState.onlyOpen || i.open));
+
+  const viewA = () => {
+    const mine = items.filter(i => i.customer === ovState.cust);
+    const list = filtered(mine).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const byMonth = new Map();
+    for (const i of list) { const k = i.date ? i.date.slice(0, 7) : ''; if (!byMonth.has(k)) byMonth.set(k, []); byMonth.get(k).push(i); }
+    const monthName = (k) => k ? new Date(k + '-01T00:00:00').toLocaleDateString('de-CH', { month: 'long', year: 'numeric' }) : 'Ohne Datum';
+    const nav = h('ul', { class: 'custlist' }, ...names.map(n => h('li', null, h('button', { type: 'button', class: 'custrow' + (n === ovState.cust ? ' on' : ''), 'aria-current': n === ovState.cust ? 'true' : null,
+      onclick: () => { ovState.cust = n; again(); } }, h('strong', { text: n }), h('span', { class: 'muted', text: nOpen(n, '') + ' offen' })))));
+    const kpis = h('div', { class: 'ovkpis' }, ...['App', 'Change', 'Incident', 'Problem'].map(t => h('div', { class: 'ovkpi' },
+      h('b', { text: String(nOpen(ovState.cust, t)) }), h('span', { text: ({ App: 'Apps mit offenem Update', Change: 'Changes offen', Incident: 'Incidents aktiv', Problem: 'Problems offen' })[t] }))));
+    return h('div', { class: 'ovgrid' }, h('section', { class: 'card' }, h('h2', { class: 'mt0', text: 'Kunden' }), nav),
+      h('div', { class: 'stack' },
+        h('div', { class: 'row' }, h('h2', { class: 'mt0 grow', text: ovState.cust || 'Kein Kunde' }),
+          h('button', { type: 'button', class: 'btn s', text: 'Als CSV (Excel)', onclick: () => ovDownload(list) }),
+          ovState.cust !== OV_NONE ? h('a', { class: 'btn s', href: '#/kunden', text: 'Kundenkarte' }) : null),
+        kpis, h('div', { class: 'row' }, typeChips(), h('span', { class: 'grow' }), openChip()),
+        list.length ? [...byMonth].map(([k, l]) => h('section', { class: 'card ovmonth' }, h('h3', { class: 'mt0' }, monthName(k) + ' ', h('span', { class: 'cnt', text: String(l.length) })), ovList(l, false)))
+          : h('p', { class: 'muted', text: 'Nichts gefunden. Filter lockern oder Heat-Export importieren.' })));
+  };
+
+  const viewB = () => {
+    const list = filtered(items);
+    const key = (i) => ovState.group === 'Kunde' ? i.customer : ovState.group === 'Art' ? OV_PLURAL[i.type] : (i.status || '–');
+    const groups = new Map();
+    for (const i of list) { const k = key(i); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); }
+    const ordered = [...groups].sort((a, b) => a[0].localeCompare(b[0], 'de'));
+    return h('div', { class: 'stack' },
+      h('div', { class: 'row' }, h('span', { class: 'ovlbl', text: 'Zeigen' }), typeChips(), h('span', { class: 'grow' }),
+        h('span', { class: 'ovlbl', text: 'Gruppieren nach' }), chips([['Kunde', 'Kunde'], ['Art', 'Art'], ['Status', 'Status']], ovState.group, k => { ovState.group = k; }, 'Gruppieren'), openChip(),
+        h('button', { type: 'button', class: 'btn s', text: 'Als CSV (Excel)', onclick: () => ovDownload(list) })),
+      ordered.length ? h('section', { class: 'card ovgroups' }, ...ordered.map(([k, l]) => {
+        const closed = !!ovState.closed[k];
+        return h('div', null,
+          h('button', { type: 'button', class: 'ovgh', 'aria-expanded': String(!closed), onclick: () => { ovState.closed[k] = !closed; again(); } },
+            h('span', { text: closed ? '▸' : '▾' }), h('strong', { text: k }), h('span', { class: 'cnt', text: String(l.length) }), h('span', { class: 'grow' }),
+            h('span', { class: 'muted', text: l.filter(i => i.open).length + ' offen' })),
+          closed ? null : ovList(l, ovState.group !== 'Kunde'));
+      })) : h('p', { class: 'muted', text: 'Nichts gefunden.' }));
+  };
+
+  const viewC = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const cards = names.map(n => {
+      const c = (t) => nOpen(n, t);
+      const level = c('Incident') > 0 ? 0 : (c('Change') + c('App') + c('Problem') > 0 ? 1 : 2);
+      const next = d.releases.find(r => r.customer.toLowerCase() === n.toLowerCase() && r.planned >= today);
+      const todo = items.filter(i => i.customer === n && i.open).sort((a, b) => ['Incident', 'Change', 'App', 'Problem'].indexOf(a.type) - ['Incident', 'Change', 'App', 'Problem'].indexOf(b.type)).slice(0, 3);
+      return { n, level, next, todo, c };
+    }).sort((a, b) => a.level - b.level || a.n.localeCompare(b.n, 'de'));
+    return h('div', { class: 'stack' },
+      h('p', { class: 'muted mt0', text: 'Nach Dringlichkeit sortiert: aktive Incidents zuerst, dann offene Changes, Updates und Problems.' }),
+      h('div', { class: 'ovcards' }, ...cards.map(({ n, level, next, todo, c }) => h('section', { class: 'card stack' },
+        h('div', { class: 'row' }, h('h3', { class: 'mt0 grow', text: n }), pill(['Dringend', 'Beobachten', 'Ruhig'][level], ['bad', 'warn', 'ok'][level])),
+        h('div', { class: 'muted', text: next ? 'Nächstes Release: ' + next.name + ' am ' + ovDate(next.planned) : 'Kein Release geplant' }),
+        h('div', { class: 'ovkpis small' }, ...[['App', 'Apps'], ['Change', 'Changes'], ['Incident', 'Incid.'], ['Problem', 'Probl.']].map(([t, l]) =>
+          h('div', { class: 'ovkpi' }, h('b', { text: String(c(t)) }), h('span', { text: l })))),
+        todo.length ? h('ul', { class: 'plain' }, ...todo.map(i => h('li', null, ovTag(i.type), ' ' + (i.nr ? i.nr + ': ' : '') + i.title))) : h('p', { class: 'muted', text: 'Nichts offen.' }),
+        h('div', null, h('button', { type: 'button', class: 'btn s', text: 'Alles zu ' + n + ' öffnen', onclick: () => { ovState.cust = n; ovState.view = 'A'; again(); } }))))));
+  };
+
+  const draw = () => {
+    const tabs = h('nav', { class: 'tabs', 'aria-label': 'Ansicht' }, ...[['A', 'Kundenseite'], ['B', 'Gruppieren'], ['C', 'Kunden-Cockpit']].map(([k, t]) =>
+      h('button', { type: 'button', class: ovState.view === k ? 'on' : '', 'aria-pressed': String(ovState.view === k), text: t, onclick: () => { ovState.view = k; draw(); } })));
+    body.replaceChildren(tabs, ovState.view === 'B' ? viewB() : ovState.view === 'C' ? viewC() : viewA());
+  };
+  setPage(head('Bibliothek', 'Alles pro Kunde', 'Applikationen, Changes, Incidents und Problems nach Kunde sortiert. Der Kunde eines Heat-Tickets kommt aus der Spalte Organization des Exports; ohne diese Angabe landet es unter «' + OV_NONE + '».'), body);
+  draw();
+}
+
 // Kundenkartei
 const WEEKDAYS = ['', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const NTHS = [['', 'kein Rhythmus'], ['1', '1.'], ['2', '2.'], ['3', '3.'], ['4', '4.'], ['5', 'letzten']];
@@ -4015,8 +5021,89 @@ async function customersPage(id) {
     try { const r = await api('/api/customers', 'POST', { name: ev.target.elements.name.value }); location.hash = '#/kunden/' + r.id; } catch (e) { fail(e); } } },
     h('input', { name: 'name', placeholder: 'Neuer Kunde', 'aria-label': 'Name des neuen Kunden', required: true, class: 'grow' }), h('button', { class: 'btn s', text: 'Anlegen' })) : null;
   const detail = sel ? await customerDetail(sel) : h('div', { class: 'card' }, note('Noch keine Kunden. Kunden entstehen auch von selbst, sobald ein Release oder eine Applikation einen Kunden nennt.', 'info'));
-  setPage(head('Bibliothek', 'Kundenkartei', 'Alles zu einem Kunden auf einer Karte: Kontakte, Freeze-Fenster, Rhythmus, feste Applikationen, Heat-Zuordnung, Logo und Prüfer-Zugang.'),
+  setPage(head('Bibliothek', 'Kundenkartei', 'Alles zu einem Kunden auf einer Karte: Kontakte, Freeze-Fenster, Rhythmus, feste Applikationen, Heat-Zuordnung, Logo und Prüfer-Zugang.',
+      h('a', { class: 'btn', href: '#/uebersicht', text: 'Alles pro Kunde' }),
+      can('Autor') ? h('button', { type: 'button', class: 'btn', text: 'Importieren …', onclick: importCustomersDialog }) : null),
     h('div', { class: 'custgrid' }, h('aside', { class: 'card stack' }, nav, add), detail));
+}
+
+/** Kunde löschen: nur ohne Releases, Applikationen, Prüfer-Links und Inventar; sonst steht da, was noch dranhängt. */
+function deleteCustomerDialog(id, s, c) {
+  const u = c.usage, parts = [[u.releases, 'Releases', '#/'], [u.apps, 'Applikationen', '#/applikationen'], [u.links, 'Prüfer-Links'], [u.snapshots, 'Inventare']].filter(x => x[0] > 0);
+  if (parts.length) {
+    const d = assistDialog('«' + s.name + '» lässt sich nicht löschen',
+      h('p', { text: 'Daran hängt noch:' }),
+      h('ul', null, ...parts.map(x => h('li', null, h('strong', { text: x[0] + ' ' + x[1] }), x[2] ? h('span', null, ' · ', h('a', { href: x[2], text: 'ansehen', onclick: () => d.close() })) : null))),
+      h('p', { class: 'muted', text: 'Erst Releases löschen oder archivieren und die Applikationen entfernen oder einem anderen Kunden zuordnen. Dann ist die Karte frei.' }),
+      h('button', { type: 'button', class: 'btn', text: 'Schliessen', onclick: () => d.close() }));
+    return;
+  }
+  const inp = h('input', { id: 'delcust', placeholder: s.name, autocomplete: 'off' });
+  const ok = h('button', { type: 'button', class: 'btn p', text: 'Kunde löschen', disabled: true });
+  inp.addEventListener('input', () => { ok.disabled = inp.value.trim() !== s.name; });
+  const d = assistDialog('«' + s.name + '» endgültig löschen?',
+    h('p', { text: 'Die Karte hat keine Releases, Applikationen, Prüfer-Links und kein Inventar. Gelöscht werden ' + s.contacts + ' Kontakte und ' + s.freezes + ' Freeze-Fenster dieses Kunden. Der Vorgang steht im Audit-Trail.' }),
+    field('Zur Bestätigung den Namen eintippen', inp),
+    h('div', { class: 'row' }, ok, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => d.close() })));
+  ok.addEventListener('click', async () => { try { await api('/api/customers/' + id, 'DELETE'); d.close(); toast('«' + s.name + '» gelöscht.'); location.hash = '#/kunden'; } catch (e) { fail(e); } });
+  inp.focus();
+}
+
+/** Kunden und Kontakte aus Excel/CSV: Datei lesen, Spalten zuordnen, Vorschau, speichern. */
+function importCustomersDialog() {
+  const st = { read: null, tables: [], audience: 'it', pv: null };
+  const body = h('div', { class: 'stack' });
+  const d = assistDialog('Kunden und Kontakte importieren', body);
+  const req = () => ({ file: st.read.file, defaultAudience: st.audience, tables: st.tables.filter(t => t.use).map(t => ({ name: t.name, header: t.header, rows: t.rows, lines: t.lines, mapping: t.mapping })) });
+  const draw = () => {
+    const file = h('input', { type: 'file', accept: '.xlsx,.csv', 'aria-label': 'Datei auswählen' });
+    file.addEventListener('change', async () => {
+      const f = file.files[0]; if (!f) return;
+      body.replaceChildren(note('Datei wird gelesen …', 'info'));
+      try {
+        const r = await api('/api/customers/import/read?name=' + encodeURIComponent(f.name), 'POST', undefined, f);
+        st.read = r; st.pv = null;
+        st.tables = r.tables.map(t => ({ name: t.Name, header: t.Header, rows: t.Rows, lines: t.Lines, mapping: t.mapping.map(m => m.field), use: t.usable }));
+      } catch (e) { st.read = null; draw(); body.prepend(note(f.name + ': ' + e.message, 'bad')); return; }
+      draw();
+    });
+    const parts = [h('p', { class: 'muted', text: 'Erkannt werden die eigene Vorlage (Blätter «Kunden» und «Kontakte») und der Heat-Export «Customer Export». Bestehende Kunden werden ergänzt, nichts wird gelöscht.' }),
+      h('div', { class: 'dropzone' }, field(st.read ? 'Andere Datei wählen' : 'Excel- oder CSV-Datei wählen', file))];
+    if (st.read) {
+      parts.push(h('p', null, h('strong', { text: st.read.file }), ' · ' + st.tables.length + (st.tables.length === 1 ? ' Tabelle' : ' Tabellen')));
+      st.tables.forEach(t => {
+        const use = h('input', { type: 'checkbox', checked: t.use, disabled: !t.mapping.includes('Kunde') && !t.use, onchange: ev => { t.use = ev.target.checked; st.pv = null; draw(); } });
+        parts.push(h('section', { class: 'card stack' },
+          h('label', { class: 'checkline' }, use, h('strong', { text: t.name }), h('span', { class: 'muted', text: ' · ' + t.rows.length + ' Zeilen' + (t.mapping.includes('Kunde') ? '' : ' · keine Spalte «Kunde» erkannt') })),
+          t.use ? h('div', { class: 'stack tight' }, ...t.header.map((hd, i) => {
+            const sel = h('select', { 'aria-label': 'Feld für Spalte ' + hd }, ...st.read.choices.map(c => h('option', { value: c, text: c, selected: c === t.mapping[i] })));
+            sel.addEventListener('change', () => { t.mapping[i] = sel.value; st.pv = null; draw(); });
+            return h('div', { class: 'row' }, h('span', { class: 'grow', text: hd || '(ohne Kopf)' }), h('span', { class: 'muted', text: (t.rows[0] && t.rows[0][i]) || '' }), sel);
+          })) : null));
+      });
+      const aud = h('select', { 'aria-label': 'Zielgruppe für Zeilen ohne Angabe' }, ...st.read.audiences.map(a => h('option', { value: a.key, text: a.label, selected: a.key === st.audience })));
+      aud.addEventListener('change', () => { st.audience = aud.value; st.pv = null; });
+      parts.push(field('Zielgruppe für Kontakte ohne Angabe', aud));
+      parts.push(h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Vorschau', disabled: !st.tables.some(t => t.use), onclick: async () => {
+        try { st.pv = await api('/api/customers/import/preview', 'POST', req()); draw(); } catch (e) { fail(e); } } })));
+    }
+    if (st.pv) {
+      const p = st.pv, TONE = { 'Neu': 'ok', 'Geändert': 'warn', 'Unverändert': '', 'Fehler': 'bad' };
+      parts.push(h('div', { class: 'row wrap' }, pill(p.newCustomers + ' neue Kunden', 'ok'), pill(p.changedCustomers + ' Kunden ergänzt', 'warn'), pill(p.newContacts + ' neue Kontakte', 'ok'),
+        pill(p.changedContacts + ' Kontakte geändert', 'warn'), pill(p.unchanged + ' unverändert', ''), p.errors ? pill(p.errors + ' Fehler (werden übersprungen)', 'bad') : null));
+      parts.push(h('div', { class: 'tablewrap' }, h('table', null,
+        h('thead', null, h('tr', null, ...['Art', 'Status', 'Kunde', 'Kontakt', 'Hinweis'].map(x => h('th', { scope: 'col', text: x })))),
+        h('tbody', null, ...p.rows.slice(0, 200).map(r => h('tr', null, h('td', { text: r.kind + (r.line ? ' (Zeile ' + r.line + ')' : '') }), h('td', null, pill(r.status, TONE[r.status] || '')), h('td', { text: r.customer }),
+          h('td', { text: (r.name ? r.name + ' ' : '') + (r.email ? '<' + r.email + '>' : '') }), h('td', { class: 'muted', text: r.message || r.changes.join('; ') })))))));
+      if (p.rows.length > 200) parts.push(h('p', { class: 'muted', text: 'Gezeigt werden die ersten 200 von ' + p.rows.length + ' Zeilen.' }));
+      const n = p.newCustomers + p.changedCustomers + p.newContacts + p.changedContacts;
+      parts.push(h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn p', text: 'Importieren (' + n + ' Änderungen)', disabled: !n, onclick: async () => {
+        try { await api('/api/customers/import/commit', 'POST', req()); d.close(); toast('Import gespeichert.'); customersPage(); } catch (e) { fail(e); } } }),
+        h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => d.close() })));
+    }
+    body.replaceChildren(...parts);
+  };
+  draw();
 }
 
 async function customerDetail(id) {
@@ -4070,6 +5157,7 @@ async function customerDetail(id) {
         h('div', { class: 'grow' }, h('div', { class: 'kicker', text: 'Kunde' }), h('h2', { class: 'mt0 big', text: s.name }),
           h('div', { class: 'muted', text: s.releases + ' Releases · ' + s.apps + ' Applikationen · ' + s.recurring + ' immer dabei · ' + s.contacts + ' Kontakte' + (c.updatedBy ? ' · zuletzt geändert von ' + c.updatedBy : '') })),
         can('Administrator') ? h('button', { type: 'button', class: 'btn s', text: 'Umbenennen …', onclick: rename }) : null,
+        can('Administrator') ? h('button', { type: 'button', class: 'btn s', text: 'Löschen …', onclick: () => deleteCustomerDialog(id, s, c) }) : null,
         link('#/zeitleiste', 'Zeitleiste')),
       f),
     section('Kontakte und Empfänger', c.contacts.length,

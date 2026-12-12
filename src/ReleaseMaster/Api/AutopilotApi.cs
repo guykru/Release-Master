@@ -118,7 +118,7 @@ public static class AutopilotApi
                 tx.Exec("UPDATE entries SET confirmed_by=$a, confirmed_at=$b, rev=rev+1 WHERE id=$c", user, now, id);
                 // Geänderter Inhalt braucht wieder eine Prüfung durch eine zweite Person.
                 if (e.Status == Statuses.Approved) tx.Exec("UPDATE entries SET status=$a WHERE id=$b", Statuses.Review, id);
-                tx.Exec("INSERT OR IGNORE INTO authors(release_id, entry_id, user) VALUES($a,$b,$c)", e.ReleaseId, id, user);
+                tx.InsertIgnore("authors", ["release_id", "entry_id", "user"], ["release_id", "entry_id", "user"], e.ReleaseId, id, user);
                 EntryApi.Snapshot(tx, id, user);
                 EntryApi.Reopen(tx, e.ReleaseId, user);
                 tx.Audit(user, "Vorschlag des Autopiloten bestätigt", $"Eintrag #{id} «{e.Title}», Quelle: {e.Origin}"

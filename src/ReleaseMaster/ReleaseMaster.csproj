@@ -5,12 +5,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>0.1.0</Version>
     <AssemblyName>ReleaseMaster</AssemblyName>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Der Treiber für SQL Server braucht die Sprachdaten des Systems (ICU bzw. Windows). Formate bleiben trotzdem
+         unabhängig von der Spracheinstellung des Servers: Program.cs setzt die invariante Kultur. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
     <!-- Programmsymbol der ReleaseMaster.exe (Windows); erzeugt von tools/logo/logo.py. -->
     <ApplicationIcon>../../installer/icons/ReleaseMaster.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Anthropic" Version="13.18.0" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.15" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.0.15" />
@@ -24,7 +27,10 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Schrift für PDF/A, wird ins Programm eingebettet. Lizenz: Fonts/LICENSE-DejaVu.txt -->
+    <EmbeddedResource Include="Data\SqlServerSchema.sql" LogicalName="ReleaseMaster.Data.SqlServerSchema.sql" />
     <EmbeddedResource Include="Fonts\*.ttf" LogicalName="ReleaseMaster.Fonts.%(Filename)%(Extension)" />
+    <!-- Erfundene Beispieldaten für den Demo-Modus (Einstellungen › Demo-Modus), dieselbe Datei wie im README. -->
+    <EmbeddedResource Include="..\..\tools\beispiele\ReleaseMaster-Testdaten.zip" LogicalName="ReleaseMaster.Demo.Testdaten.zip" />
   </ItemGroup>
   <ItemGroup>
     <!-- Die Oberfläche liegt neben dem Programm (ContentRootPath), also auch bei "dotnet run" und in den Tests. -->

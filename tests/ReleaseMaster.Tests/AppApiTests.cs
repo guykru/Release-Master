@@ -33,6 +33,35 @@ public sealed class AppApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Mehrere_Applikationen_zu_Release_hinzufuegen_ueberspringt_Unpassende()
+    {
+        var a = _app.Admin();
+        var crm = await Id(await a.PostAsJsonAsync("/api/apps", App("CRM")));
+        var portal = await Id(await a.PostAsJsonAsync("/api/apps", App("Portal")));
+        var fremd = await Id(await a.PostAsJsonAsync("/api/apps", App("SIC", "Andere Bank")));
+        var gesperrt = await Id(await a.PostAsJsonAsync("/api/apps", App("Frozen")));
+        var alt = await Id(await a.PostAsJsonAsync("/api/apps", App("Alt")));
+        await a.PutAsJsonAsync($"/api/apps/{alt}", new { name = "Alt", customer = "Musterbank AG", version = "1", owner = "x", criticality = "hoch", status = "Ausser Betrieb" });
+        (await a.PutAsJsonAsync($"/api/apps/{gesperrt}/hold", new { until = DateTime.Now.AddDays(400).ToString("yyyy-MM-dd"), reason = "Freeze" })).EnsureSuccessStatusCode();
+        var rid = await Id(await a.PostAsJsonAsync("/api/releases", new { name = "R1", customer = "Musterbank AG", planned = DateTime.Now.AddDays(30).ToString("yyyy-MM-dd") }));
+
+        var res = await a.PostAsJsonAsync($"/api/releases/{rid}/apps/add", new { appIds = new[] { crm, portal, fremd, gesperrt, alt } });
+        res.EnsureSuccessStatusCode();
+        var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, body.GetProperty("added").GetInt32());
+        Assert.Equal(3, body.GetProperty("skipped").GetArrayLength());
+        var linked = await a.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/apps");
+        Assert.Equal(new[] { "CRM", "Portal" }, linked.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).OrderBy(x => x).ToArray());
+        // Nochmals: nichts Neues
+        var again = await (await a.PostAsJsonAsync($"/api/releases/{rid}/apps/add", new { appIds = new[] { crm } })).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(0, again.GetProperty("added").GetInt32());
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PostAsJsonAsync($"/api/releases/{rid}/apps/add", new { appIds = Array.Empty<long>() })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _app.As("leser", "Leser").PostAsJsonAsync($"/api/releases/{rid}/apps/add", new { appIds = new[] { crm } })).StatusCode);
+        var audit = await a.GetFromJsonAsync<JsonElement>("/api/audit");
+        Assert.Contains(audit.EnumerateArray(), x => x.GetProperty("action").GetString() == "Applikationen verknüpft" && x.GetProperty("detail").GetString()!.Contains("+ CRM"));
+    }
+
+    [Fact]
     public async Task Immer_dabei_verknuepft_Applikationen_automatisch_mit_neuen_Releases_des_Kunden()
     {
         var a = _app.Admin();

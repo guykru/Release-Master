@@ -257,6 +257,30 @@ public sealed class HeatUnitTests
     }
 
     [Fact]
+    public void Problem_Nummern_zaehlen_weder_als_Change_noch_als_Incident()
+    {
+        Assert.Equal(new[] { "4711" }, HeatSettings.Numbers("CHG 4711, PRB 2031, Problem 2032"));
+        Assert.Empty(HeatSettings.Numbers("PRB-2031"));
+        Assert.Equal(new[] { "2031", "2032" }, HeatSettings.ProblemNumbers("CHG 4711, prb 2031, Problem #2032, INC 12345"));
+        Assert.Equal(new[] { "12345" }, HeatSettings.IncidentNumbers("PRB 2031, INC 12345"));
+        Assert.Equal("CHG 4711, INC 5001, PRB 2031", HeatNames.Label("4711, INC 5001, PRB 2031"));
+    }
+
+    [Fact]
+    public void Problem_Export_wird_erkannt_am_Namen_an_der_Spalte_und_an_typischen_Spalten()
+    {
+        var t = new SourceTable("Problems", ["ProblemNumber", "Status", "Subject", "Root Cause"], [["2031", "Open", "Login bricht ab", "Treiber"]], [2], []);
+        var (kind, list) = HeatImport.ReadAny([t]);
+        Assert.Equal(HeatImport.Problems, kind);
+        Assert.Equal("2031", list.Single().Number);
+        Assert.Equal(HeatImport.Problems, HeatImport.ReadAny([t], HeatImport.Problems).Kind);
+        var d = new SourceTable("Data", ["Number", "Summary", "Status"], [["2031", "Login bricht ab", "Open"], ["2032", "Drucker", "Open"]], [2], []);
+        Assert.Equal(HeatImport.Problems, HeatImport.ReadAny([d], null, null, "Problem Export to Excel.xlsx").Kind);
+        var h = new SourceTable("Data", ["Number", "Summary", "Status", "Root Cause", "Workaround"], [["2031", "Login bricht ab", "Open", "x", "y"]], [2], []);
+        Assert.Equal(HeatImport.Problems, HeatImport.ReadAny([h], null, null, "export.xlsx").Kind);
+    }
+
+    [Fact]
     public void Incident_Export_wird_an_typischen_Spalten_erkannt()
     {
         var t = new SourceTable("Data", ["Number", "Summary", "Status", "Urgency", "Impact"],
@@ -403,13 +427,8 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
         var j = JsonDocument.Parse(text).RootElement;
         Assert.True(j.GetProperty("hasKey").GetBoolean());
         Assert.Equal("firma.ivanticloud.com", j.GetProperty("host").GetString());
-        using var c = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + app.DbPath);
-        c.Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT value FROM settings WHERE key='Heat:ApiKey'";
-        Assert.DoesNotContain("GEHEIM-REF-123", (string)cmd.ExecuteScalar()!);
-        cmd.CommandText = "SELECT detail FROM audit WHERE action='Heat-Anbindung eingerichtet'";
-        Assert.DoesNotContain("GEHEIM", (string)cmd.ExecuteScalar()!);
+        Assert.DoesNotContain("GEHEIM-REF-123", app.Strings("SELECT value FROM settings WHERE key='Heat:ApiKey'").Single());
+        Assert.DoesNotContain("GEHEIM", app.Strings("SELECT detail FROM audit WHERE action='Heat-Anbindung eingerichtet'").Single());
 
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Cloud", host = "https://firma.ivanticloud.com" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/heat", new { variant = "Cloud", host = "heat.firma.ch" })).StatusCode);
@@ -496,7 +515,7 @@ public sealed class HeatApiTests(AppFactory app) : IClassFixture<AppFactory>
     public void Abgleich_ohne_Spalten_behaelt_die_Angaben_aus_dem_Export()
     {
         app.Admin();
-        var db = new Db(app.DbPath, pooling: false);
+        var db = app.OpenDb();
         HeatStore.Save(db, [new HeatChange("58901", "Requested", "A", new Dictionary<string, string> { ["Technology"] = "Citrix" })], "Export", "test", "1 Change");
         HeatStore.Save(db, [new HeatChange("58901", "Approved", "A")], "API", "system", "1 Change");
         var extra = db.Query("SELECT status, extra FROM heat_changes WHERE number='58901'", r => (r.GetString(0), r.GetString(1))).Single();

@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+.git/
+.github/
+docs/
+installer/
+!installer/icons/
+tests/
+tools/
+!tools/beispiele/ReleaseMaster-Testdaten.zip
+**/*.md

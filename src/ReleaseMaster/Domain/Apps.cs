@@ -31,7 +31,7 @@ public static class Apps
     /// <summary>Wiedererkennung über Name und Kunde, ohne Gross- und Kleinschreibung.</summary>
     public static string Key(string name, string customer) => name.Trim().ToLowerInvariant() + "\u0001" + customer.Trim().ToLowerInvariant();
 
-    private static AppRecord Read(SqliteDataReader r)
+    private static AppRecord Read(System.Data.Common.DbDataReader r)
     {
         var f = new Dictionary<string, string>();
         for (var i = 0; i < Fields.Length; i++) f[Fields[i].Column] = r.GetString(i + 1);

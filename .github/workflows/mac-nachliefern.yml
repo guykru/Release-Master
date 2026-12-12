@@ -1,0 +1,61 @@
+name: Mac-Paket nachliefern
+
+# Fehlt im neuesten Release ein Mac-Paket (GitHub hatte keinen Mac-Runner, Entscheid Guy 11.12.2026: «immer
+# nachliefern»), startet dieser Workflow den Bau für dieses Tag noch einmal. Der Bau lädt nur hoch, was fehlt:
+# Windows-Setup und Docker-Image bleiben unverändert, die Mac-Pakete kommen samt .sig dazu (Job release-macos).
+# Nur das neueste Release zählt: Installierte Versionen schauen nur dort nach Updates.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+  issues: write
+
+concurrency:
+  group: mac-nachliefern
+  cancel-in-progress: false
+
+jobs:
+  nachliefern:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fehlende Mac-Pakete suchen und Bau starten
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name' 2>/dev/null || true)
+          [ -n "$tag" ] || { echo "Kein Release gefunden."; exit 0; }
+          version="${tag#v}"
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.assets[].name')
+          missing=()
+          for rid in osx-arm64 osx-x64; do
+            for f in "ReleaseMaster-$version-$rid.pkg" "ReleaseMaster-$version-$rid.pkg.sig"; do
+              grep -qxF "$f" <<< "$assets" || missing+=("$f")
+            done
+          done
+          if [ ${#missing[@]} -eq 0 ]; then echo "Release $tag hat alle Mac-Pakete."; exit 0; fi
+          echo "Release $tag: es fehlen ${missing[*]}"
+          # Läuft für dieses Tag schon ein Bau (oder wartet er auf einen Mac-Runner), nicht noch einen starten.
+          runs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs" -f branch="$tag" -F per_page=50)
+          busy=$(jq '[.workflow_runs[] | select(.status != "completed")] | length' <<< "$runs")
+          if [ "$busy" != 0 ]; then echo "Bau für $tag läuft schon."; exit 0; fi
+          # Scheitert der Mac-Bau selbst (nicht nur der fehlende Runner), nicht endlos neu bauen.
+          tries=$(jq '.workflow_runs | length' <<< "$runs")
+          if [ "$tries" -ge 8 ]; then
+            # Einmal melden (Issue), danach nicht jede Stunde rot werden.
+            title="Mac-Paket für $tag fehlt nach $tries Bau-Läufen"
+            open=$(gh api -X GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -F per_page=100 | jq --arg t "$title" '[.[] | select(.title == $t)] | length')
+            if [ "$open" = 0 ]; then
+              gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" \
+                -f body="Im Release $tag fehlen: ${missing[*]}. Der Workflow «Mac-Paket nachliefern» startet keinen weiteren Bau. Bitte den Mac-Bau im letzten Lauf von build.yml für $tag prüfen." > /dev/null
+            fi
+            echo "::warning::Mac-Paket für $tag fehlt nach $tries Läufen noch. Kein weiterer Bau; siehe Issue «$title»."
+            exit 0
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/dispatches" -f ref="$tag"
+          echo "Bau für $tag gestartet, um ${missing[*]} nachzuliefern." >> "$GITHUB_STEP_SUMMARY"

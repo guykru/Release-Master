@@ -68,15 +68,16 @@ public sealed class HelperLauncher(string dataDir, string helperRoot, Action tri
 public sealed class UnsupportedUpdateLauncher : IUpdateLauncher
 {
     public string LogPath(string version) => "";
-    public void Launch(string setupPath, string sigJson, string user) => throw new UpdateException("Updates aus der App gibt es nur unter Windows und macOS.");
+    public void Launch(string setupPath, string sigJson, string user) => throw new UpdateException(UpdatePlatform.UnsupportedMessage);
 }
 
 public static class UpdateHttp
 {
-    /// <summary>HttpClient für GitHub; mit Proxy aus den Einstellungen, sonst dem des Systems.</summary>
+    /// <summary>HttpClient für GitHub; mit Proxy aus den Einstellungen, sonst dem des Systems.
+    /// Weiterleitungen folgt der UpdateService selbst, damit der Lese-Token nie an ein Weiterleitungsziel geht.</summary>
     public static HttpClient Create(string? proxy)
     {
-        var h = new SocketsHttpHandler { AllowAutoRedirect = true, MaxAutomaticRedirections = 5 };
+        var h = new SocketsHttpHandler { AllowAutoRedirect = false };
         if (!string.IsNullOrWhiteSpace(proxy)) { h.Proxy = new System.Net.WebProxy(proxy); h.UseProxy = true; }
         return new HttpClient(h) { Timeout = TimeSpan.FromMinutes(30) };
     }

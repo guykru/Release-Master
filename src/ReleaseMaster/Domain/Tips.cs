@@ -25,7 +25,7 @@ public static class Tips
         ("immer", "«Immer dabei» ohne Eintrag"), ("freeze", "Einführung im Freeze"), ("incident", "Offener Incident im Release"),
         ("fehlt", "Was vor dem Go noch fehlt"), ("pruefung", "Prüfung wartet"), ("vorankuendigung", "Vorankündigung nicht eingeschaltet"),
         ("doppelt", "Doppelt erfasst"), ("lehre", "Lehre aus einem früheren Release"), ("nachbetrachtung", "Nachbetrachtung fällig"),
-        ("fachtext", "Fachtext fehlt"), ("heat", "Heat-Changes ohne Release"), ("zusammenfassung", "Zusammenfassung für die Geschäftsleitung"),
+        ("fachtext", "Fachtext fehlt"), ("hypercare", "Incidents nach dem Go-Live"), ("heat", "Heat-Changes ohne Release"), ("zusammenfassung", "Zusammenfassung für die Geschäftsleitung"),
     ];
 
     public const int Max = 30;
@@ -197,6 +197,15 @@ public static class Tips
                     $"Nachbetrachtung für «{r.Name}» ist fällig", $"Die Einführung war vor {today.DayNumber - day.DayNumber} Tagen. Drei kurze Fragen, danach lässt es sich archivieren.",
                     "Drei Fragen beantworten", cockpit, r.Id));
 
+            // Hypercare: neue Incidents zur gleichen Applikation kurz nach dem Go-Live. Ab zwei offenen: Rollback prüfen.
+            if (worker && !simple && approved && ReleaseApi.Get(db, r.Id) is { } row
+                && Hypercare.For(db, row, now.ToUniversalTime()) is { Active: true, Incidents.Count: > 0 } hc)
+                list.Add(new($"hypercare:{r.Id}:{hc.Incidents.Count}", "hypercare", hc.SuggestRollback, "Nach Go-Live",
+                    hc.SuggestRollback ? $"{hc.Incidents.Count(i => i.Open)} offene Incidents nach dem Go-Live von «{r.Name}»: Rollback prüfen?"
+                        : $"Incident {hc.Incidents[^1].Number} nach dem Go-Live von «{r.Name}»",
+                    string.Join(" · ", hc.Incidents.TakeLast(3).Select(i => $"{i.Number} ({i.App}): {Cut(i.Subject, 60)}")),
+                    hc.SuggestRollback ? "Zum Go-Live-Ablauf" : "Im Cockpit ansehen", hc.SuggestRollback ? "#/golive/" + r.Id : cockpit, r.Id));
+
             // Fachtext fehlt: Regel erkennt, im Eintrag hilft die KI auf Klick beim Formulieren.
             if (author && !approved)
             {
@@ -287,6 +296,6 @@ public static class TipPrefs
     }
 
     public static void Set(Db.Tx tx, long userId, string key, string value) =>
-        tx.Exec("INSERT INTO assistant_tip_prefs(user_id, key, value) VALUES($a,$b,$c) ON CONFLICT(user_id, key) DO UPDATE SET value=excluded.value",
+        tx.Upsert("assistant_tip_prefs", ["user_id", "key"], ["user_id", "key", "value"],
             userId, key, value);
 }

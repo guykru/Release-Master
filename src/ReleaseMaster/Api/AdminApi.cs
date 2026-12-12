@@ -7,7 +7,28 @@ using ReleaseMaster.Domain;
 namespace ReleaseMaster.Api;
 
 public sealed record RuleIn(string? Value);
-public sealed record UserIn(string? Login, string? Display, string[]? Roles, string? Password, bool? Active);
+/// <summary>Die Werte, die die bestätigende Person gesehen hat. Weicht der Antrag inzwischen ab, gilt die Bestätigung nicht.</summary>
+public sealed record AuthConfirmIn(Dictionary<string, string>? Values);
+public sealed record UserIn(string? Login, string? Display, string[]? Roles, string? Password, bool? Active, string? Email = null);
+
+/// <summary>Beantragte Änderung an den Anmelde-Einstellungen, die eine zweite administrierende Person bestätigt.</summary>
+public static class AuthPending
+{
+    public static readonly HashSet<string> Keys = new(StringComparer.Ordinal) { "Auth:Mode", "Auth:AdminGroup", "Auth:Oidc:Authority", "Auth:Oidc:ClientId" };
+    public const string Key = "Auth:Pending";
+    public const string ByKey = "Auth:PendingBy";
+
+    public static (Dictionary<string, string>? Values, string By) Get(Db db)
+    {
+        var json = AuthorRule.Get(db, Key);
+        if (string.IsNullOrEmpty(json)) return (null, "");
+        Dictionary<string, string>? values;
+        try { values = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(json); }
+        catch (System.Text.Json.JsonException) { values = null; }
+        values = values?.Where(x => Keys.Contains(x.Key)).ToDictionary(x => x.Key, x => x.Value);
+        return (values is { Count: > 0 } ? values : null, AuthorRule.Get(db, ByKey) ?? "");
+    }
+}
 
 public static class AdminApi
 {
@@ -15,7 +36,7 @@ public static class AdminApi
     public static readonly (string Key, string Default)[] Settings =
     [
         ("General:Company", ""), ("General:Language", "Deutsch (Schweiz)"), ("General:TimeZone", "Europe/Zurich"),
-        ("Auth:Mode", AuthModes.Local), ("Auth:AdminGroup", ""), ("Auth:Oidc:Authority", ""), ("Auth:Oidc:ClientId", ""),
+        ("Auth:Mode", AuthModes.Local), ("Auth:AdminGroup", ""), (PasswordResets.MailSetting, "aus"), ("Auth:Oidc:Authority", ""), ("Auth:Oidc:ClientId", ""),
         
         ("Import:Sure", "90"), ("Import:Check", "60"),
         ("Archive:Years", "10"), ("Archive:Format", "PDF/A mit eingebetteter Schrift, zusätzlich JSON und HTML"),
@@ -53,7 +74,7 @@ public static class AdminApi
     }
 
     private static void SetValue(Db.Tx tx, string key, string value) =>
-        tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value);
+        tx.SetSetting(key, value);
 
     public const int ImportMaxBytes = 20 * 1024 * 1024;
 
@@ -100,6 +121,7 @@ public static class AdminApi
                 if (v.Length > Limits.Reference) return Results.BadRequest($"Wert für {k} ist zu lang");
                 if (k == "Auth:Mode" && !AuthModes.All.Contains(v)) return Results.BadRequest("Unbekannte Anmeldeart");
                 if (k == "Assistant:Import" && v is not ("an" or "aus")) return Results.BadRequest("Assistant:Import ist an oder aus");
+                if (k == PasswordResets.MailSetting && v is not ("an" or "aus")) return Results.BadRequest(PasswordResets.MailSetting + " ist an oder aus");
                 if (k == AiHelp.SettingKey && v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(x => !AiHelp.All.Contains(x)))
                     return Results.BadRequest("Unbekannte KI-Hilfe. Erlaubt: " + string.Join(", ", AiHelp.All));
                 if (k is "Import:Sure" or "Import:Check" or "Archive:Years" or "Mail:Port" && !int.TryParse(v, out _))
@@ -112,6 +134,15 @@ public static class AdminApi
             if (values.TryGetValue("Assistant:Model", out var model))
                 values["Assistant:Model"] = AssistantModels.Normalize(
                     values.TryGetValue("Assistant:Provider", out var prov) ? prov : Setting(db, cfg, "Assistant:Provider").Trim(), model);
+            if (values.TryGetValue("Mail:PickupDirectory", out var pickup)
+                && SharePaths.Problem(pickup.Trim(), cfg, Setting(db, cfg, "Mail:PickupDirectory"), cfg["Mail:PickupDirectory"]) is { } shareProblem)
+                return Results.BadRequest(shareProblem);
+            // Anmelde-Einstellungen entscheiden, wer Administrator wird (AD-Gruppe) und wem die App glaubt (OIDC-Aussteller).
+            // Wie bei Rollen und Freigaberegel gilt eine Änderung erst mit einer zweiten administrierenden Person.
+            var me = u.Login();
+            var auth = values.Where(x => AuthPending.Keys.Contains(x.Key) && x.Value != Setting(db, cfg, x.Key)).ToDictionary(x => x.Key, x => x.Value);
+            var authPending = auth.Count > 0 && OtherAdminExists(db, me);
+            if (authPending) foreach (var k in auth.Keys) values.Remove(k);
             if (values.TryGetValue("General:BaseUrl", out var baseUrl) && baseUrl.Length > 0
                 && !(Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https"))
                 return Results.BadRequest("Die Adresse muss mit http:// oder https:// beginnen.");
@@ -119,12 +150,62 @@ public static class AdminApi
             {
                 foreach (var (k, v) in values)
                 {
-                    tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v);
-                    tx.Audit(u.Login(), "Einstellung geändert", $"{k} = {v}");
+                    tx.SetSetting(k, v);
+                    tx.Audit(me, "Einstellung geändert", $"{k} = {v}");
+                }
+                if (authPending)
+                {
+                    tx.SetSetting(AuthPending.Key, System.Text.Json.JsonSerializer.Serialize(auth));
+                    tx.SetSetting(AuthPending.ByKey, me);
+                    tx.Audit(me, "Anmelde-Einstellung beantragt", string.Join(", ", auth.Select(x => $"{x.Key} = {x.Value}")) + ", wartet auf eine zweite administrierende Person");
                 }
                 return 0;
             });
-            return Results.Ok(new { restartNeeded = values.ContainsKey("Auth:Mode") });
+            return Results.Ok(new { restartNeeded = values.ContainsKey("Auth:Mode") && values["Auth:Mode"] != state.Mode, pending = authPending });
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapGet("/api/settings/auth-pending", (Db db) =>
+        {
+            var (values, by) = AuthPending.Get(db);
+            return Results.Ok(new { values, by });
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPost("/api/settings/auth-pending/confirm", (AuthConfirmIn? input, ClaimsPrincipal u, Db db, IConfiguration cfg) =>
+        {
+            var me = u.Login();
+            var json = AuthorRule.Get(db, AuthPending.Key);
+            var (values, by) = AuthPending.Get(db);
+            if (values is null) return Http.Fail(409, "Es wartet keine Änderung auf Bestätigung.");
+            if (by.Equals(me, StringComparison.OrdinalIgnoreCase)) return Http.Fail(403, "Bestätigen muss eine andere administrierende Person.");
+            // Bestätigt wird genau das, was angezeigt wurde: Hat die beantragende Person den Antrag inzwischen geändert, zuerst neu ansehen.
+            if (input?.Values is not { } seen || seen.Count != values.Count || values.Any(x => !seen.TryGetValue(x.Key, out var s) || s != x.Value))
+                return Http.Fail(409, "Der Antrag hat sich geändert. Bitte die Seite neu laden und die aktuellen Werte prüfen.");
+            if (AuthChangeProblem(values, db, cfg) is { } problem) return Http.Fail(409, problem);
+            var changed = db.Write(tx =>
+            {
+                // In derselben Transaktion nochmals: Zwischen Lesen und Schreiben darf der Antrag nicht ausgetauscht werden.
+                if (tx.Scalar("SELECT value FROM settings WHERE key=$a", AuthPending.Key) as string != json) return true;
+                foreach (var (k, v) in values) tx.SetSetting(k, v);
+                tx.Exec("DELETE FROM settings WHERE key IN ($a,$b)", AuthPending.Key, AuthPending.ByKey);
+                tx.Audit(me, "Anmelde-Einstellung geändert", string.Join(", ", values.Select(x => $"{x.Key} = {x.Value}")) + $", beantragt von {by}, bestätigt von {me}");
+                return false;
+            });
+            if (changed) return Http.Fail(409, "Der Antrag hat sich geändert. Bitte die Seite neu laden und die aktuellen Werte prüfen.");
+            return Results.Ok(new { restartNeeded = values.TryGetValue("Auth:Mode", out var m) && m != state.Mode });
+        }).RequireAuthorization(Roles.Admin);
+
+        // Verwerfen darf jede administrierende Person, auch die beantragende.
+        app.MapDelete("/api/settings/auth-pending", (ClaimsPrincipal u, Db db) =>
+        {
+            var (values, by) = AuthPending.Get(db);
+            if (values is null) return Http.Fail(409, "Es wartet keine Änderung auf Bestätigung.");
+            db.Write(tx =>
+            {
+                tx.Exec("DELETE FROM settings WHERE key IN ($a,$b)", AuthPending.Key, AuthPending.ByKey);
+                tx.Audit(u.Login(), "Anmelde-Einstellung verworfen", string.Join(", ", values.Select(x => $"{x.Key} = {x.Value}")) + $", beantragt von {by}");
+                return 0;
+            });
+            return Results.Ok();
         }).RequireAuthorization(Roles.Admin);
 
         // ---------- Freigabe: Regel für Mitautoren ----------
@@ -277,11 +358,11 @@ public static class AdminApi
         }).RequireAuthorization(Roles.Admin);
 
         // ---------- Benutzer ----------
-        app.MapGet("/api/users", (Db db) => db.Query($"SELECT {User.Columns}, last_seen FROM users ORDER BY display", r =>
+        app.MapGet("/api/users", (Db db) => db.Query($"SELECT {User.Columns}, last_seen, email FROM users ORDER BY display", r =>
         {
             var u = User.Read(r);
             return new { u.Id, u.Login, u.Display, roles = Roles.Parse(u.Roles), pendingRoles = Roles.Parse(u.PendingRoles), u.PendingBy, u.Active,
-                hasPassword = u.PasswordHash.Length > 0, u.PendingChange, u.PendingChangeBy };
+                hasPassword = u.PasswordHash.Length > 0, u.PendingChange, u.PendingChangeBy, email = r.GetString(13) };
         })).RequireAuthorization(Roles.Admin);
 
         app.MapPost("/api/users", (UserIn input, ClaimsPrincipal me, Db db) =>
@@ -293,6 +374,8 @@ public static class AdminApi
             var display = string.IsNullOrWhiteSpace(input.Display) ? login : input.Display.Trim();
             if (display.Length > Limits.Name) return Results.BadRequest("Name ist zu lang");
             var wanted = Roles.Parse(string.Join(',', input.Roles ?? [Roles.Reader]));
+            var email = input.Email?.Trim() ?? "";
+            if (email.Length > 0 && !PasswordResets.ValidEmail(email)) return Results.BadRequest("Die Mailadresse ist ungültig.");
             var pw = input.Password ?? "";
             if (state.Mode == AuthModes.Local && pw.Length < Passwords.MinLength)
                 return Results.BadRequest($"Das Startpasswort braucht mindestens {Passwords.MinLength} Zeichen.");
@@ -302,8 +385,8 @@ public static class AdminApi
             var pending = alone ? [] : wanted.Intersect(Roles.Privileged).ToArray();
             var id = db.Write(tx =>
             {
-                var id = tx.Insert("INSERT INTO users(login, display, roles, pending_roles, pending_by, password_hash) VALUES($a,$b,$c,$d,$e,$f)",
-                    login, display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", pw.Length > 0 ? Passwords.Hash(pw) : "");
+                var id = tx.Insert("INSERT INTO users(login, display, roles, pending_roles, pending_by, password_hash, email) VALUES($a,$b,$c,$d,$e,$f,$g)",
+                    login, display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", pw.Length > 0 ? Passwords.Hash(pw) : "", email);
                 tx.Audit(me.Login(), "Benutzer angelegt", $"{login}, Rollen: {Roles.Join(direct)}" + (pending.Length > 0 ? $", wartet auf Bestätigung: {Roles.Join(pending)}" : "")
                     + (alone && wanted.Intersect(Roles.Privileged).Any() ? ", ohne zweite Bestätigung, da kein weiterer Administrator" : ""));
                 return id;
@@ -319,8 +402,12 @@ public static class AdminApi
             var current = Roles.Parse(u.Roles);
             var wanted = input.Roles is null ? current : Roles.Parse(string.Join(',', input.Roles));
             var active = input.Active ?? u.Active;
+            if (db.IsDemo && active != u.Active) return Http.Fail(409, DemoMode.AccountsBlocked);
             var display = string.IsNullOrWhiteSpace(input.Display) ? u.Display : input.Display.Trim();
             if (display.Length > Limits.Name) return Results.BadRequest("Name ist zu lang");
+            var oldEmail = db.Query("SELECT email FROM users WHERE id=$a", r => r.GetString(0), id).Single();
+            var email = input.Email is null ? oldEmail : input.Email.Trim();
+            if (email.Length > 0 && !PasswordResets.ValidEmail(email)) return Results.BadRequest("Die Mailadresse ist ungültig.");
             // Gewährte privilegierte Rollen bleiben, neue warten auf Bestätigung.
             var alone = !OtherAdminExists(db, me.Login());
             var direct = wanted.Where(r => alone || !Roles.Privileged.Contains(r) || current.Contains(r)).ToArray();
@@ -328,7 +415,11 @@ public static class AdminApi
             // Eine andere administrierende Person sperren oder ihr die Rolle nehmen: Das würde das Vier-Augen-Prinzip
             // aushebeln (danach wäre man allein und dürfte alles sofort). Deshalb wartet auch das auf eine zweite Person.
             var change = "";
-            if (IsOtherAdmin(u, me.Login()))
+            // Ein gesperrtes Konto mit Freigeber- oder Administratorrolle wieder einschalten: sonst liesse sich darüber
+            // (mit neuem Passwort) eine zweite Person vortäuschen. Wartet auf eine zweite administrierende Person.
+            if (!u.Active && active && !alone && HasPrivileged(u) && !u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase))
+            { change = PendingChanges.Reactivate; active = false; }
+            else if (IsOtherAdmin(u, me.Login()))
             {
                 if (!active) { change = PendingChanges.Deactivate; active = true; }
                 else if (!direct.Contains(Roles.Admin)) { change = PendingChanges.RemoveAdmin; direct = [.. direct, Roles.Admin]; }
@@ -340,6 +431,11 @@ public static class AdminApi
                 tx.Exec("UPDATE users SET display=$a, roles=$b, pending_roles=$c, pending_by=$d, active=$e WHERE id=$f",
                     display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", active ? 1 : 0, id);
                 if (!active) Users.EndSessions(tx, id);
+                if (email != oldEmail)
+                {
+                    tx.Exec("UPDATE users SET email=$a WHERE id=$b", email, id);
+                    tx.Audit(me.Login(), "Mailadresse geändert", $"{u.Login}: {(email.Length > 0 ? email : "keine")}");
+                }
                 if (change.Length > 0)
                     tx.Exec("UPDATE users SET pending_change=$a, pending_change_by=$b, pending_hash='' WHERE id=$c", change, me.Login(), id);
                 tx.Audit(me.Login(), "Benutzer geändert", $"{u.Login}: Rollen {Roles.Join(direct)}, aktiv {(active ? "ja" : "nein")}"
@@ -355,12 +451,14 @@ public static class AdminApi
             var u = Users.Get(db, id);
             if (u is null) return Results.NotFound();
             if (u.PendingRoles.Length == 0 && u.PendingChange.Length == 0) return Http.Fail(409, "Es wartet nichts auf Bestätigung.");
+            // Aus dem echten Betrieb mitkopierte Anträge (Sperren, Passwort) lassen sich in der Demo nicht bestätigen.
+            if (db.IsDemo && u.PendingChange is PendingChanges.Deactivate or PendingChanges.Reactivate or PendingChanges.Password) return Http.Fail(409, DemoMode.AccountsBlocked);
             bool Same(string a) => a.Equals(me.Login(), StringComparison.OrdinalIgnoreCase);
             // Neue Rechte bestätigt nie die Person selbst. Dem Entzug der eigenen Rechte darf sie dagegen zustimmen.
             var rolesOk = u.PendingRoles.Length > 0 && !Same(u.PendingBy) && !Same(u.Login);
             var changeOk = u.PendingChange.Length > 0 && !Same(u.PendingChangeBy);
             if (!rolesOk && !changeOk) return Http.Fail(403, "Bestätigen muss eine zweite administrierende Person.");
-            if (changeOk && u.PendingChange != PendingChanges.Password && AdminCount(db) <= 1)
+            if (changeOk && u.PendingChange is PendingChanges.Deactivate or PendingChanges.RemoveAdmin && AdminCount(db) <= 1)
                 return Http.Fail(409, "Der letzte Administrator kann nicht entfernt oder gesperrt werden.");
             db.Write(tx =>
             {
@@ -368,10 +466,15 @@ public static class AdminApi
                 {
                     tx.Exec("UPDATE users SET roles=$a, pending_roles='', pending_by='' WHERE id=$b", Roles.Join(Roles.Parse(u.Roles + "," + u.PendingRoles)), id);
                     tx.Audit(me.Login(), "Rolle bestätigt", $"{u.Login}: {u.PendingRoles}, beantragt von {u.PendingBy}");
+                    // Ein offener Antrag «Passwort vergessen» (Link oder Code) stammt aus der Zeit mit weniger Rechten: Er gilt nicht mehr.
+                    if (Roles.Parse(u.PendingRoles).Intersect(Roles.Privileged).Any())
+                        tx.Exec("UPDATE password_resets SET state=$a, closed_at=$b, closed_by='System' WHERE user_id=$c AND state IN ($d,$e,$f)",
+                            PasswordResets.Expired, PasswordResets.Now(), id, PasswordResets.Open, PasswordResets.AwaitingConfirm, PasswordResets.Active);
                 }
                 if (changeOk)
                 {
                     if (u.PendingChange == PendingChanges.Deactivate) tx.Exec("UPDATE users SET active=0 WHERE id=$a", id);
+                    else if (u.PendingChange == PendingChanges.Reactivate) tx.Exec("UPDATE users SET active=1 WHERE id=$a", id);
                     else if (u.PendingChange == PendingChanges.RemoveAdmin)
                         tx.Exec("UPDATE users SET roles=$a WHERE id=$b", Roles.Join(Roles.Parse(u.Roles).Where(r => r != Roles.Admin).DefaultIfEmpty(Roles.Reader)), id);
                     else if (u.PendingChange == PendingChanges.Password && u.PendingHash.Length > 0)
@@ -405,9 +508,12 @@ public static class AdminApi
             var u = Users.Get(db, id);
             if (u is null) return Results.NotFound();
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
+            if (db.IsDemo) return Http.Fail(409, DemoMode.AccountsBlocked);
             if ((input.New ?? "").Length < Passwords.MinLength) return Results.BadRequest($"Das Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
             // Mit dem Passwort einer anderen administrierenden Person könnte man sich als sie anmelden und sich selbst bestätigen.
-            var wait = IsOtherAdmin(u, me.Login());
+            // Dasselbe gilt für Freigeber (eigenes Release freigeben) und für gesperrte Konten mit diesen Rollen.
+            // Die betroffene Person zählt nicht als zweite: Sie kann ihr eigenes neues Passwort nicht bestätigen.
+            var wait = HasPrivileged(u) && !u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) && OtherAdminExists(db, me.Login(), u.Login);
             db.Write(tx =>
             {
                 if (wait)
@@ -419,7 +525,10 @@ public static class AdminApi
                 {
                     tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), id);
                     Users.EndSessions(tx, id);
-                    tx.Audit(me.Login(), "Passwort zurückgesetzt", u.Login + ", alle Sitzungen beendet");
+                    // Ein offener Antrag «Passwort vergessen» ist damit erledigt, ein schon erstellter Code gilt nicht mehr.
+                    var closed = tx.Exec("UPDATE password_resets SET state=$a, closed_at=$b, closed_by=$c WHERE user_id=$d AND state IN ($e,$f,$g)",
+                        PasswordResets.Done, PasswordResets.Now(), me.Login(), id, PasswordResets.Open, PasswordResets.AwaitingConfirm, PasswordResets.Active);
+                    tx.Audit(me.Login(), "Passwort zurückgesetzt", u.Login + ", alle Sitzungen beendet" + (closed > 0 ? ", offener Antrag «Passwort vergessen» erledigt" : ""));
                 }
                 return 0;
             });
@@ -459,8 +568,11 @@ public static class AdminApi
     private static bool IsOtherAdmin(User u, string me) =>
         u.Active && Roles.Parse(u.Roles).Contains(Roles.Admin) && !u.Login.Equals(me, StringComparison.OrdinalIgnoreCase);
 
-    private static bool OtherAdminExists(Db db, string me) => db.Query("SELECT login, roles, active FROM users", r => (r.GetString(0), r.GetString(1), r.GetInt64(2)))
-        .Any(x => x.Item3 == 1 && !x.Item1.Equals(me, StringComparison.OrdinalIgnoreCase) && Roles.Parse(x.Item2).Contains(Roles.Admin));
+    private static bool HasPrivileged(User u) => Roles.Parse(u.Roles).Intersect(Roles.Privileged).Any();
+
+    internal static bool OtherAdminExists(Db db, string me, string? besides = null) => db.Query("SELECT login, roles, active FROM users", r => (r.GetString(0), r.GetString(1), r.GetInt64(2)))
+        .Any(x => x.Item3 == 1 && !x.Item1.Equals(me, StringComparison.OrdinalIgnoreCase) && !(besides is not null && x.Item1.Equals(besides, StringComparison.OrdinalIgnoreCase))
+            && Roles.Parse(x.Item2).Contains(Roles.Admin));
 
     private static int AdminCount(Db db) => db.Query("SELECT roles, active FROM users", r => (r.GetString(0), r.GetInt64(1)))
         .Count(x => x.Item2 == 1 && Roles.Parse(x.Item1).Contains(Roles.Admin));

@@ -60,13 +60,17 @@ public sealed record HeatSettings(string Variant, string Host, string? ApiKey, b
     }
 
     /// <summary>Ticketnummern aus dem Feld «Heat-Ticket», z. B. «CHG 4711» oder «4711, 4712». Nur Zahlen ab drei Stellen.
-    /// Nummern mit «INC» davor sind Incidents und zählen hier nicht.</summary>
+    /// Nummern mit «INC» oder «PRB» davor sind Incidents und Problems und zählen hier nicht.</summary>
     public static string[] Numbers(string reference) =>
-        Regex.Matches(reference ?? "", @"(?<!INC[\s\-#:]*\d*)\d{3,10}", RegexOptions.IgnoreCase).Select(m => m.Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
+        Regex.Matches(reference ?? "", @"(?<!(?:INC|PRB|PROBLEM)[\s\-#:]*\d*)\d{3,10}", RegexOptions.IgnoreCase).Select(m => m.Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
 
     /// <summary>Incident-Nummern aus dem Feld «Heat-Ticket»: Zahlen mit «INC» davor, z. B. «INC 12345».</summary>
     public static string[] IncidentNumbers(string reference) =>
         Regex.Matches(reference ?? "", @"INC[\s\-#:]*(\d{3,10})", RegexOptions.IgnoreCase).Select(m => m.Groups[1].Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
+
+    /// <summary>Problem-Nummern aus dem Feld «Heat-Ticket»: Zahlen mit «PRB» (oder «Problem») davor, z. B. «PRB 2031».</summary>
+    public static string[] ProblemNumbers(string reference) =>
+        Regex.Matches(reference ?? "", @"(?:PRB|PROBLEM)[\s\-#:]*(\d{3,10})", RegexOptions.IgnoreCase).Select(m => m.Groups[1].Value.TrimStart('0')).Where(n => n.Length > 0).Distinct().ToArray();
 }
 
 /// <summary>Ein Schritt des Verbindungstests.</summary>
@@ -237,12 +241,15 @@ public static class HeatStore
                     continue;
                 }
                 var extra = c.Extra is null ? "" : JsonSerializer.Serialize(c.Extra);
-                tx.Exec("""
-                    INSERT INTO heat_changes(number, status, subject, source, fetched_at, extra) VALUES($a,$b,$c,$d,$e,CASE WHEN $f='' THEN '{}' ELSE $f END)
-                    ON CONFLICT(number) DO UPDATE SET status=excluded.status, subject=excluded.subject, fetched_at=excluded.fetched_at,
-                      source=CASE WHEN heat_changes.source='Heat' AND excluded.source='Export' THEN 'Heat' ELSE excluded.source END,
-                      extra=CASE WHEN $f='' THEN heat_changes.extra ELSE excluded.extra END
-                    """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, source, now, extra);
+                // Gibt es den Change schon, bleibt die Quelle «Heat» gegenüber einem Export, und ohne neue Spalten die bisherigen.
+                tx.Exec(old is null
+                    ? "INSERT INTO heat_changes(number, status, subject, source, fetched_at, extra) VALUES($a,$b,$c,$d,$e,CASE WHEN $f='' THEN '{}' ELSE $f END)"
+                    : """
+                      UPDATE heat_changes SET status=$b, subject=$c, fetched_at=$e,
+                        source=CASE WHEN source='Heat' AND $d='Export' THEN 'Heat' ELSE $d END,
+                        extra=CASE WHEN $f='' THEN extra ELSE $f END
+                      WHERE number=$a
+                      """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, source, now, extra);
                 if (old != c.Status)
                 {
                     changed++;
@@ -257,20 +264,30 @@ public static class HeatStore
     /// <summary>Nach einem Export-Import: entfernt aus dem Export stammende Tickets, die nicht mehr in der Datei stehen und
     /// in keinem Eintrag vorkommen. So bleiben keine falsch gelesenen oder veralteten Zeilen liegen. Changes aus dem
     /// API-Abgleich bleiben unberührt. Gibt die entfernten Nummern zurück.</summary>
-    public static string[] RemoveMissing(Db db, bool incidents, IReadOnlyCollection<HeatChange> keep, bool dryRun = false) => db.Write(tx =>
+    public static string[] RemoveMissing(Db db, bool incidents, IReadOnlyCollection<HeatChange> keep, bool dryRun = false) =>
+        RemoveMissing(db, incidents ? "incidents" : "changes", keep, dryRun);
+
+    /// <summary>Wie oben, für eine Art: «changes», «incidents» oder «problems».</summary>
+    public static string[] RemoveMissing(Db db, string kind, IReadOnlyCollection<HeatChange> keep, bool dryRun = false) => db.Write(tx =>
     {
-        var table = incidents ? "heat_incidents" : "heat_changes";
+        var table = HeatNames.Table(kind);
+        Func<string, string[]> numbersOf = kind == "incidents" ? HeatSettings.IncidentNumbers : kind == "problems" ? HeatSettings.ProblemNumbers : HeatSettings.Numbers;
         var refs = tx.Read("SELECT reference FROM entries WHERE reference<>''", r => r.GetString(0))
-            .SelectMany(r => incidents ? HeatSettings.IncidentNumbers(r) : HeatSettings.Numbers(r)).ToHashSet();
+            .SelectMany(numbersOf).ToHashSet();
         var keepSet = keep.Select(c => c.Number).ToHashSet();
-        var gone = tx.Read($"SELECT number FROM {table}" + (incidents ? "" : " WHERE source='Export'"), r => r.GetString(0))
+        var gone = tx.Read($"SELECT number FROM {table}" + (kind == "changes" ? " WHERE source='Export'" : ""), r => r.GetString(0))
             .Where(n => !keepSet.Contains(n) && !refs.Contains(n)).ToArray();
         if (!dryRun) foreach (var n in gone) tx.Exec($"DELETE FROM {table} WHERE number=$a", n);
         return gone;
     });
 
     /// <summary>Speichert Incidents aus einem Export. Sie zählen nicht für das Gate und schreiben darum keinen Abgleich-Lauf.</summary>
-    public static int SaveIncidents(Db db, IReadOnlyCollection<HeatChange> incidents)
+    public static int SaveIncidents(Db db, IReadOnlyCollection<HeatChange> incidents) => SaveTickets(db, "heat_incidents", incidents);
+
+    /// <summary>Speichert Problems aus einem Export. Wie Incidents: zählen nicht für das Gate.</summary>
+    public static int SaveProblems(Db db, IReadOnlyCollection<HeatChange> problems) => SaveTickets(db, "heat_problems", problems);
+
+    private static int SaveTickets(Db db, string table, IReadOnlyCollection<HeatChange> incidents)
     {
         var now = DateTime.UtcNow.ToString("o");
         return db.Write(tx =>
@@ -278,11 +295,8 @@ public static class HeatStore
             var added = 0;
             foreach (var c in incidents)
             {
-                if (tx.Scalar("SELECT 1 FROM heat_incidents WHERE number=$a", c.Number) is null) added++;
-                tx.Exec("""
-                    INSERT INTO heat_incidents(number, status, subject, fetched_at, extra) VALUES($a,$b,$c,$d,$e)
-                    ON CONFLICT(number) DO UPDATE SET status=excluded.status, subject=excluded.subject, fetched_at=excluded.fetched_at, extra=excluded.extra
-                    """, c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, now, JsonSerializer.Serialize(c.Extra ?? new Dictionary<string, string>()));
+                if (tx.Scalar($"SELECT 1 FROM {table} WHERE number=$a", c.Number) is null) added++;
+                tx.Upsert(table, ["number"], ["number", "status", "subject", "fetched_at", "extra"], c.Number, c.Status, c.Subject.Length > 300 ? c.Subject[..300] : c.Subject, now, JsonSerializer.Serialize(c.Extra ?? new Dictionary<string, string>()));
             }
             return added;
         });
@@ -319,6 +333,7 @@ public sealed class HeatScheduler(Db db, IDataProtectionProvider dp, IServicePro
 
     public static async Task<(bool Ok, string Message, int Count)> SyncNow(Db db, HeatClient client, HeatSettings s, string user, CancellationToken ct)
     {
+        if (db.IsDemo) return (false, "Im Demo-Modus fragt die App Heat nicht ab.", 0);
         if (!s.Configured) return (false, "Die Heat-Anbindung ist nicht eingerichtet.", 0);
         var numbers = HeatStore.OpenNumbers(db);
         try

@@ -45,7 +45,7 @@ public static class CockpitApi
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/releases/{id:long}/cockpit", (long id, Db db) =>
+        app.MapGet("/api/releases/{id:long}/cockpit", (long id, Db db, IConfiguration cfg, ClaimsPrincipal u) =>
         {
             var r = ReleaseApi.Get(db, id);
             if (r is null) return Results.NotFound();
@@ -54,7 +54,7 @@ public static class CockpitApi
             var (nogo, archived) = db.Query("SELECT nogo_reason, archived_at FROM releases WHERE id=$a", x => (x.GetString(0), x.GetString(1)), id).Single();
             // Nur Verteilungen der aktuell gültigen Fassung zählen; nach dem Wiederöffnen gilt keine.
             var (sent, acked) = r.Status != Statuses.Approved ? (0, 0) : db.Query(
-                "SELECT COUNT(*) FILTER (WHERE sent_at<>''), COUNT(*) FILTER (WHERE ack_at<>'') FROM recipients WHERE release_id=$a AND seal_id=$b",
+                "SELECT COALESCE(SUM(CASE WHEN sent_at<>'' THEN 1 ELSE 0 END), 0), COALESCE(SUM(CASE WHEN ack_at<>'' THEN 1 ELSE 0 END), 0) FROM recipients WHERE release_id=$a AND seal_id=$b",
                 x => (x.GetInt32(0), x.GetInt32(1)), id, DistributionApi.CurrentSeal(db, id)).Single();
             var live = LiveApi.StateOf(db, id);
             var stage = Lifecycle.Stage(entries.Count,
@@ -64,13 +64,14 @@ public static class CockpitApi
             if (simple) stage = r.Status == Statuses.Approved ? Workflow.Published : Workflow.Draft;
             return Results.Ok(new
             {
-                release = r, nogo, archived, stage, stages = simple ? Workflow.Stages : Lifecycle.Stages, simple,
+                release = r, nogo, archived, hasSeal = db.Query("SELECT COUNT(*) FROM seals WHERE release_id=$a", x => x.GetInt64(0), id).Single() > 0, deleteRequest = ArchiveDeleteApi.Pending(db, id), stage, stages = simple ? Workflow.Stages : Lifecycle.Stages, simple,
                 publishGaps = entries.Where(e => Workflow.Gaps(e).Length > 0)
                     .Select(e => new { id = e.Id, title = e.Title, missing = Workflow.Gaps(e) }),
                 gates, readiness = Gates.Readiness(gates),
                 todos = Todos(entries), systems = Systems(entries),
                 risk = Risk.Max(entries.Select(e => e.Risk)), entries = entries.Count, sent, acked,
                 review = GoLiveApi.ReviewOf(db, id), lessons = GoLiveApi.Lessons(db, id), live,
+                pilot = PilotApi.Cockpit(db, cfg, r, entries, gates, u),
             });
         });
 

@@ -82,7 +82,7 @@ public sealed class AutopilotTests : IDisposable
 
     // ---------- Kundenkartei ----------
 
-    [Fact]
+    [Fact, Trait("Db", "SqliteOnly")] // stellt einen alten SQLite-Stand her (PRAGMA user_version)
     public async Task Kundenkartei_uebernimmt_alte_Kunden_und_benennt_ueberall_um()
     {
         var admin = _app.Admin();
@@ -90,7 +90,7 @@ public sealed class AutopilotTests : IDisposable
         await App(admin, "E-Banking", "Musterbank AG");
         // Stand vor Schema 12: Kundennamen nur als Text.
         _app.Sql("DELETE FROM customers; PRAGMA user_version = 11;");
-        var db = new Db(_app.DbPath, pooling: false);
+        var db = _app.OpenDb();
         db.Init();
         Assert.Equal(["Musterbank AG"], db.Query("SELECT name FROM customers", r => r.GetString(0)));
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();

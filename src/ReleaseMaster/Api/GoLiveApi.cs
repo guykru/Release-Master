@@ -26,7 +26,7 @@ public static class GoLiveApi
     /// <summary>Lehren aus früheren Releases, die eine Applikation mit diesem Release teilen. Die jüngsten zuerst.</summary>
     public static List<Lesson> Lessons(Db db, long id) => db.Query("""
         SELECT r.id, r.name, r.review_lesson, r.review_by, r.review_at,
-               (SELECT group_concat(a.name, ', ') FROM release_apps x JOIN applications a ON a.id = x.app_id
+               (SELECT string_agg(a.name, ', ') FROM release_apps x JOIN applications a ON a.id = x.app_id
                  WHERE x.release_id = r.id AND x.app_id IN (SELECT app_id FROM release_apps WHERE release_id = $a))
         FROM releases r
         WHERE r.id <> $a AND r.review_lesson <> ''
@@ -62,6 +62,9 @@ public static class GoLiveApi
             if (people.Count == 0) continue;
             var (from, to, _) = Window(db, id);
             var entries = ReleaseApi.Entries(db, id);
+            // Vorschläge des Autopiloten, die noch keine Person bestätigt hat, gehen nicht an Kunden. Sobald alle bestätigt
+            // sind, holt der nächste Lauf die Ankündigung nach.
+            if (entries.Any(e => e.Unconfirmed)) { log?.LogInformation("Vorankündigung für Release {Id} wartet: Vorschläge des Autopiloten sind noch nicht bestätigt", id); continue; }
             var ok = 0;
             foreach (var p in people)
             {
@@ -105,7 +108,7 @@ public static class GoLiveApi
             {
                 windowFrom = from, windowTo = to, announce = days, choices = Announce.Choices, mail = mailer.Configured,
                 when = Announce.When(r.Planned, from, to), unavailable = Announce.Unavailable(entries),
-                recipients, sent, preview,
+                recipients, sent, preview, waiting = entries.Count(e => e.Unconfirmed),
             });
         }).RequireAuthorization(AuthSetup.WorkPolicy);
 

@@ -63,6 +63,7 @@ und läuft on-premise.
 | **Go und No-Go** | Das Go versiegelt die Fassung. Ein No-Go braucht eine Begründung, die im Audit-Trail steht. Wird das Einführungsdatum nach dem Go verschoben, ist das Release wieder offen und braucht ein neues Go. |
 | **Vier-Augen-Prinzip** | Wer mitgeschrieben hat, darf nicht freigeben, auch nicht als Administrator. Unter Einstellungen › Freigabe einstellbar: «Streng» (Standard), «Mit Begründung» oder «Aus». Jede Ausnahme steht im Audit-Trail und im Siegel; eine Lockerung bestätigt eine zweite administrierende Person. Für Bankkunden unter FINMA ist «Streng» meist Pflicht. |
 | **Einfacher Modus** | Unter Einstellungen › Arbeitsweise umschaltbar: nur Releases anlegen, Einträge mit Titel und Beschreibung erfassen und mit «Als PDF veröffentlichen» eine versiegelte Fassung ins Archiv legen. Zwei Phasen (Entwurf, Veröffentlicht); Gates, Vier-Augen-Freigabe, Go-Live, Verteilen und Prüfer-Modus sind ausgeblendet, nicht gelöscht. Veröffentlichen darf jeder Autor; PDF und Siegel vermerken «einfacher Modus». Einschalten bestätigt eine zweite administrierende Person, zurück zum vollen Ablauf gilt sofort. Für Bankkunden unter FINMA meist nicht geeignet. |
+| **Demo-Modus** | Unter Einstellungen › Demo-Modus (nur Administratoren, Bestätigung durch Eintippen von «DEMO»): Alle arbeiten mit erfundenen Beispieldaten in einer eigenen Demo-Datenbank (Ordner `demo` im Datenverzeichnis). Die sieben Dateien aus `tools/beispiele/ReleaseMaster-Testdaten.zip` laufen durch die normalen Importe; dazu kommen drei Releases (versiegelt, in Prüfung, Entwurf), «Immer dabei»-Applikationen, Kurznamen und ein Freeze-Fenster. Die echte Datenbank, ihre Audit-Kette, Siegel und Kundenkartei bleiben unberührt; Sicherungen, Heat-Abgleich und Vorankündigungen laufen im Hintergrund auf den echten Daten weiter. Aus der Demo gehen keine E-Mails, Heat- oder KI-Anfragen hinaus, Sicherung und Updates sind gesperrt, jede Seite trägt ein oranges Band und jedes PDF das Wasserzeichen «DEMO». Nur Ein- und Ausschalten steht im echten Audit-Trail. |
 | **Risiko-Ampel** | Aus Auswirkung, Unterbrechung und Rollback: Niedrig, Mittel oder Hoch. |
 | **Vollständigkeits-Check** | Heat-Ticket, Testnachweis, verantwortliche Person und Rollback je Eintrag. |
 | **Speziell zu testen** | Häkchen mit Testhinweis pro Eintrag, auch beim Anhängen aus Heat. Erscheint hervorgehoben im Cockpit, in den Release Notes und im PDF. |
@@ -71,6 +72,13 @@ und läuft on-premise.
 | **Kundenkartei** | Bibliothek › Kunden: pro Kunde Kurzname, Namen in Heat, Kontakte und Empfänger, eigene Freeze-Fenster, Release-Rhythmus, Logo für das PDF, Applikationen, Prüfer-Links und Inventar. Bestehende Kunden aus Releases, Applikationsliste und Prüfer-Links übernimmt die App beim Update selbst; der Kundenname bleibt überall gültig. Ein neues Release bekommt Kontakte und Vorankündigung aus der Kartei. |
 | **Release-Rhythmus** | Pro Kunde z. B. «jeden 3. Donnerstag, Anlage 21 Tage vorher». Die App legt jeden Termin genau einmal selbst an, mit «Immer dabei»-Applikationen, Kontakten und Autopilot-Entwurf. |
 | **Release-Autopilot** | Stellt den Entwurf selbst zusammen: vom CAB genehmigte Heat-Changes im Zeitfenster seit dem letzten Release des Kunden, Applikationen «Immer dabei» ohne Eintrag, neue Updates und Versionen aus dem Server-Inventar, gelöste Incidents. Zeigt auch, was er bewusst weggelassen hat (nicht genehmigt, ohne Datum, anderer Kunde). Testnachweis und Rollback übernimmt er nie aus früheren Releases. |
+| **Autopilot im Cockpit** | Der Autopilot läuft jede Stunde still mit. Oben im Cockpit steht «Neu seit gestern» mit der Begründung je Vorschlag; «Übernehmen» legt den Eintrag an und gilt als Bestätigung, «Nicht dabei» blendet ihn aus (bei Inventar-Vorschlägen auf Wunsch «Nie mehr für diesen Kunden»). Ändert jemand Art, Auswirkung, Unterbrechung oder Verantwortlich eines Autopilot-Eintrags, merkt er sich das pro Kunde und Applikation; was er gelernt hat, lässt sich ansehen und vergessen. |
+| **Bis Go fehlt noch** | Eine Liste statt Ampeln: jede Lücke mit ihrer Lösung, z. B. Verantwortliche Person oder Testnachweis aus dem Heat-Change übernehmen, alle vollständigen Einträge zur Prüfung geben, Einführung auf den nächsten freien Tag nach dem Freeze verschieben. Ein Klick nutzt die gewohnten Schnittstellen mit ihren Rechten und ihrem Audit. |
+| **Aufpassen, aus der Geschichte** | Warnt mit Beleg, wenn dieselbe Applikation beim Kunden nach früheren Updates zurückgerollt wurde, Incidents in der Hypercare oder Abweichungen im Soll/Ist hatte, wenn es bei einem anderen Kunden kürzlich Probleme gab oder ein Windows-Update anderswo Ärger machte. Ein Klick setzt «Speziell testen» mit Hinweis. Dazu Konflikte am Einführungstag. |
+| **Hypercare-Wächter** | Nach dem Go-Live (bis «Hypercare bis», sonst 72 Stunden) erscheinen neue Heat-Incidents zu Applikationen des Release und des Kunden von selbst im Cockpit. Ab zwei offenen kommt ein wichtiger Tipp «Rollback prüfen?». «Gehört nicht dazu» löst die Zuordnung. |
+| **Ihre Woche** | Oben auf «Mein Tag»: welche Releases in den nächsten 14 Tagen blockiert oder bereit sind, neue Vorschläge des Autopiloten, Incidents nach dem Go-Live, Soll/Ist der letzten Woche und kommende Freeze-Fenster. Nur Regeln, keine KI. |
+| **Release Notes für 3 Leser (KI)** | Im Cockpit «Release Notes entwerfen»: ein Klick erstellt mit dem eigenen KI-Schlüssel Entwürfe für Kunde und Fachbereich, IT-Betrieb und Geschäftsleitung. Namen werden vorher maskiert, Prüfungen zeigen fehlende Unterbrüche oder Ticketnummern im Kundentext. «Fehlende Fachtexte entwerfen» füllt nur leere Felder, erst nach Anhaken. |
+| **Fragen Sie das Release (KI)** | Frage in Alltagssprache («Was blockiert das Go?», «Was ging beim letzten Update schief?»). Die Antwort nennt ihre Quellen (Eintrag, Bis Go fehlt noch, frühere Releases) und schlägt höchstens eine Aktion vor, die erst mit Klick ausgeführt wird. Nur Daten dieses Release und der letzten drei Releases des Kunden, maskiert. |
 | **Nur bestätigen** | Vorschläge des Autopiloten kommen als Stapel: Enter bestätigt, E bearbeitet, S überspringt. Ein eigenes Gate hält das Go (und im einfachen Modus das Veröffentlichen) zurück, bis jeder Vorschlag von einer Person bestätigt ist; die bestätigende Person wird Autor und darf ihn nicht selbst freigeben. |
 | **Soll/Ist nach Go-Live** | Vergleicht geplante Versionen und KBs mit dem Inventar nach der Einführung: Abweichung, ungeplante Änderung, fehlt. Prüfer oder Freigeber versiegeln das Ergebnis als Nachweis (verkettet, unveränderlich); es liegt im Nachweis-Paket. |
 
@@ -120,6 +128,15 @@ und läuft on-premise.
 | **Audit-Trail** | Jede Änderung mit Person und Zeit, als Hash-Kette, die sich nur ergänzen lässt. |
 | **Prüfer-Modus** | Siegel und Kette prüfen, Nachweis-Paket als ZIP (versiegelter Stand, Fassungen je Zielgruppe, Audit-Trail, Freigaben, Kenntnisnahmen, Verlauf, `SHA256SUMS.txt`), Zeitreise zu jedem früheren Stand. |
 | **Zugang für externe Prüfer** | Administratoren erstellen einen Lese-Link für einen Kunden, gültig höchstens 90 Tage und jederzeit widerrufbar. Der Prüfer sieht nur die versiegelten Releases dieses Kunden; jeder Aufruf steht im Audit-Trail. |
+| **Schutz der Nachweise** | Das Nachweis-Paket laden nur Prüfer, Freigeber und Administratoren. Ein gesperrtes Konto wieder zu aktivieren oder ein neues Passwort zu vergeben, bestätigt eine zweite administrierende Person. Ein archiviertes Release ist gesperrt. Wird eine Applikation nach dem Go geändert, ist das Release wieder offen und braucht ein neues Go. Die Vorankündigung geht erst, wenn alle Vorschläge des Autopiloten bestätigt sind. |
+| **Archivierte Releases löschen** | Nur Administrierende, im Vier-Augen-Prinzip: Eine Person beantragt die Löschung mit Grund und Namen des Releases, eine zweite administrierende Person bestätigt (oder lehnt ab). Im Archiv bleibt pro Fassung ein Platzhalter mit Prüfwert, damit die Siegel-Kette prüfbar bleibt; der Audit-Trail behält Antrag und Bestätigung. |
+
+**Archivierte Releases löschen**
+
+<table>
+<tr><td><img src="docs/screenshots/archiv-loeschen-antrag.png" alt="Löschung eines archivierten Releases beantragen, mit Grund und Namen"><br><sub>1. Antrag mit Grund</sub></td>
+<td><img src="docs/screenshots/archiv-loeschen-bestaetigen.png" alt="Zweite administrierende Person bestätigt die Löschung"><br><sub>2. Zweite Person bestätigt</sub></td></tr>
+</table>
 
 ### Betreiben
 
@@ -235,6 +252,10 @@ msiexec /i ReleaseMaster.msi /qn MODE=Server PORT=443 HOSTNAME=releases.bank.loc
 | `AUTH` | `Windows`, `Oidc` oder `Local` |
 | `ADMIN_GROUP` | AD-Gruppe der Administratoren (Pflicht bei `Windows` auf einem Server) |
 | `INITIAL_ADMIN` | erster Administrator bei `Local` oder `Oidc` (optional, sonst Ersteinrichtung im Browser) |
+| `DB` | `Sqlite` (Standard, lokal) oder `SqlServer` |
+| `DB_SERVER`, `DB_NAME` | SQL Server (auch auf einer anderen Maschine) und Datenbank, z. B. `sqlhost.bank.local`, `ReleaseMaster` |
+| `DB_AUTH` | `Windows` (Computerkonto oder gMSA) oder `Sql` mit `DB_USER` und `DB_PASSWORD` |
+| `SERVICE_ACCOUNT` | eigenes Dienstkonto (gMSA) als `DOMÄNE\name$`, leer = eingebautes Konto |
 
 Eine PFX-Datei statt eines Zertifikats aus dem Speicher wird nach der Installation mit
 `ReleaseMaster.exe configure --cert-path <Datei> --cert-password <Passwort>` hinterlegt, damit das Passwort
@@ -261,7 +282,37 @@ werden auch die Daten gelöscht). Daten liegen in `/Library/Application Support/
 Solange keine Zertifikate hinterlegt sind, sind die Installer unsigniert und beide Systeme warnen beim
 Öffnen. Was zu hinterlegen ist, steht in [docs/SIGNIERUNG.md](docs/SIGNIERUNG.md).
 
+**Datenbank:** lokal (SQLite) oder Microsoft SQL Server, auch auf einer anderen Maschine. Das Setup fragt im
+Schritt «Datenbank» danach und prüft die Verbindung vor dem Start. Einrichtung auf dem SQL Server mit Computerkonto,
+gMSA oder SQL-Login, Rechte, Firewall und TLS: [docs/SQLSERVER.md](docs/SQLSERVER.md). Bestehende lokale Daten
+übernimmt `ReleaseMaster.exe db-umzug` mit Prüfung von Audit-Trail und Siegeln.
+
+**Als Docker-Container:** siehe [Docker-Variante](#docker-variante) unten und die Einzelheiten in [docs/DOCKER.md](docs/DOCKER.md).
+
 **Betrieb im Unternehmen:** Die vollständige Checkliste für eine sichere Einführung auf einem Server (Netzwerk, Firewall, Proxy, Anmeldung, KI-Anbieter, Heat, Mail, Sicherung, Updates, Härtung, Abnahmetest) steht in [docs/BETRIEB.md](docs/BETRIEB.md).
+
+## Docker-Variante
+
+Für Server mit Docker oder Kubernetes. Das Image enthält dieselbe Anwendung wie MSI und macOS-Paket, läuft aber
+ohne root und ohne Update-Helfer. HTTPS übernimmt ein Reverse Proxy davor.
+
+![Aufbau der Docker-Variante: Browser, Reverse Proxy, Container, Volume](docs/docker-aufbau.svg)
+
+- **Image:** `ghcr.io/guykru/release-master` für `linux/amd64` und `linux/arm64`. Tags: genaue Version (z. B. `0.2.43`), `0.2`, `latest`.
+  Das Image ist privat. Vor dem ersten `docker compose pull` einmal anmelden, mit einem «Personal access token (classic)»
+  nur mit dem Recht **read:packages**: `echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-benutzer> --password-stdin`.
+- **Start in fünf Schritten** (Vorlage in [deploy/docker/](deploy/docker/), Release Master mit Caddy als Proxy):
+  1. `docker-compose.yml` und `Caddyfile` kopieren, `rm.firma.ch` durch den eigenen Namen ersetzen.
+  2. Zertifikat und Schlüssel als `certs/cert.pem` und `certs/key.pem` ablegen.
+  3. `docker compose up -d`
+  4. Code lesen: `docker compose exec releasemaster cat /data/ersteinrichtung.txt`
+  5. `https://rm.firma.ch` öffnen und den ersten Administrator anlegen.
+- **Daten:** alles im Volume `/data` (Datenbank, `config.json`, Schlüssel, Sicherungen). Nur **ein** Container pro Volume, nicht auf NFS oder SMB.
+- **Konfiguration:** Umgebungsvariablen, `:` wird zu `__` (z. B. `Auth__Mode`). Pflicht sind `AllowedHosts` (Name des Dienstes) und `Server__TrustedProxies` (feste Adresse des Proxys). Geheimnisse als Datei über `Auth__Oidc__ClientSecret_FILE` und `Https__CertificatePassword_FILE`.
+- **Anmeldung:** lokal und OIDC (Entra ID) gehen ohne Weiteres. Windows (Kerberos) geht, liest im Container aber keine AD-Gruppen; den ersten Administrator legt `Auth__InitialAdmin` fest. Auf einem Server wird sonst niemand automatisch Administrator.
+- **Sicher:** Port 8080 nicht veröffentlichen. Der Container nimmt nur Anfragen vom eingetragenen Proxy an, und nur mit `X-Forwarded-Proto: https`; alles andere gibt 403.
+- **Updates:** durch ein neues Image, nicht aus der App: `docker compose pull && docker compose up -d`. Vorher eine Sicherung machen.
+- **Herkunft prüfen:** jedes Image ist mit cosign schlüssellos signiert und trägt eine SBOM. Prüfen: `cosign verify --certificate-identity-regexp '^https://github.com/(?i:guykru/release-master)/\.github/workflows/build\.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/guykru/release-master:0.2.43` (siehe docs/DOCKER.md)
 
 ## Erster Start
 
@@ -273,6 +324,16 @@ Danach unter Einstellungen weitere Benutzer anlegen.
 Solange es nur einen Administrator gibt, gelten neue Rollen sofort. Sobald es einen zweiten gibt, wird
 eine neue Freigeber- oder Administratorrolle erst wirksam, wenn eine andere administrierende Person sie
 bestätigt.
+
+**Passwort vergessen (eigene Benutzer):** Auf der Anmeldeseite stellt die Person unter «Passwort vergessen?»
+einen Antrag. Er erscheint unter Einstellungen › Benutzer und Rollen. Eine administrierende Person prüft, ob es
+wirklich die Person ist (Rückruf, persönlich), erstellt einen Einmal-Code und gibt ihn mündlich weiter. Mit dem
+Code setzt die Person unter «Ich habe einen Code» selbst ein neues Passwort; der Admin kennt es nie. Der Code
+gilt 30 Minuten, einmal, höchstens 5 Fehlversuche; gespeichert ist nur sein Prüfwert. Bei Administratoren und
+Freigebern gilt der Code erst nach dem OK einer zweiten administrierenden Person. Die Anmeldeseite verrät nie,
+ob es einen Benutzernamen gibt. Zusätzlich lässt sich unter Einstellungen › Anmeldung ein Link per Mail
+einschalten (Standard aus): nur für Konten mit hinterlegter Mailadresse, nie für Administratoren und Freigeber,
+und nur mit eingestelltem Mailversand und fester Adresse des Tools. Alles steht im Audit-Trail.
 
 **Notfallzugang:** Kann keine zweite administrierende Person mehr bestätigen (Passwort vergessen, Austritt,
 ausgesperrt nach einem Wechsel der Anmeldeart), hilft die Kommandozeile des Servers, als Administrator:
@@ -427,14 +488,20 @@ wer wann von welcher auf welche Version aktualisiert hat.
   der App abgeschaltet. Einrichtung für den Herausgeber: [docs/UPDATES.md](docs/UPDATES.md).
 - **Einstellungen:** täglich suchen (Vorgabe ein), nachts automatisch installieren (Vorgabe aus, Uhrzeit
   wählbar), Quelle (`Besitzer/Repository`) und Proxy. Ohne Suche baut der Dienst keine Verbindung ins Internet auf.
+- **Privates Repository:** Ist das Repository privat, braucht die App einen **Lese-Token**. Auf GitHub unter
+  Settings › Developer settings › Fine-grained tokens einen Token nur für dieses Repository mit dem einzigen Recht
+  **Contents: Read-only** anlegen und unter Einstellungen › Updates eintragen. Er liegt verschlüsselt in der
+  Datenbank (unter Windows mit DPAPI des Servers), wird nie angezeigt, nie protokolliert und nur an
+  `api.github.com` gesendet, nicht an die Download-Weiterleitung. Die Signaturprüfung bleibt unverändert Pflicht.
 - **Ohne Internet:** Setup-Datei und `.sig`-Datei aus dem GitHub-Release herunterladen und unter «Update per
   Datei» hochladen. Gleiche Prüfung wie beim Download.
 
 ## Aufbau
 
-- `src/ReleaseMaster`: Dienst (.NET 8, ASP.NET Core, SQLite).
+- `src/ReleaseMaster`: Dienst (.NET 10, ASP.NET Core, SQLite oder SQL Server).
   - `Auth/`: Anmeldung, Rollen, Passwörter. `Domain/`: Risiko, Vollständigkeit, Gates, Siegel, Diff, Import,
     Nachweis-Paket, Mailversand, Assistent.
+  - `Data/`: Datenbankzugriff mit Dialekt für SQLite und SQL Server, Schema, Verbindungstest.
   - `Backup/`: Sicherungsdatei, Sichern und Wiederherstellen, automatische Sicherung, Kommandozeile.
   - `Api/`: Schnittstellen nach Bereich. `wwwroot/`: Oberfläche (eine Seite, ohne eingebetteten Code) sowie
     die öffentlichen Seiten für Empfänger und Prüfer.
@@ -453,6 +520,15 @@ wer wann von welcher auf welche Version aktualisiert hat.
 dotnet run --project src/ReleaseMaster
 dotnet test tests/ReleaseMaster.Tests
 ```
+
+## Testdaten zum Ausprobieren
+
+`tools/beispiele/ReleaseMaster-Testdaten.zip` enthält frei erfundene Beispieldateien (alle Namen, Firmen, Nummern und
+E-Mail-Adressen sind erfunden), mit denen sich die Importe ohne echte Daten testen lassen: 7 Excel-Dateien mit
+Applikationsliste samt Kunden, Changes (zwei Stände für den Nachimport), Incidents, Problems sowie Kunden und
+Kontakten, dazu eine eigene `README.md` mit der Zuordnung, welche Datei wo importiert wird. Reihenfolge: zuerst die
+Applikationsliste, dann die Kunden- und Kontaktdateien (Kunden › Import), dann die Heat-Dateien. Die Datei ist auch ins Programm
+eingebettet: Der Demo-Modus (Einstellungen › Demo-Modus) lädt alle sieben Dateien auf Knopfdruck in eine eigene Demo-Datenbank.
 
 ## Logo
 

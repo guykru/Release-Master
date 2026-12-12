@@ -25,7 +25,7 @@ public static class InventoryApi
             try
             {
                 var inv = InventoryReader.Parse(ms.ToArray());
-                var found = db.Query("SELECT id, name, customer, status FROM releases WHERE name=$a COLLATE NOCASE ORDER BY id DESC LIMIT 1",
+                var found = db.Query("SELECT id, name, customer, status FROM releases WHERE name=$a COLLATE NOCASE AND archived_at='' AND delete_requested_by='' ORDER BY id DESC LIMIT 1",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), customer = r.GetString(2), status = r.GetString(3) }, inv.Release);
                 var release = found.Count > 0 ? found[0] : null;
                 var cust = !string.IsNullOrWhiteSpace(customer) ? customer.Trim() : release?.customer ?? "";
@@ -84,9 +84,9 @@ public static class InventoryApi
                 var changed = new List<string>();
                 foreach (var up in updates)
                 {
-                    if (!all.TryGetValue(up.AppId, out var rec)) return Results.BadRequest("Unbekannte Applikation");
+                    if (!all.TryGetValue(up.AppId, out var rec)) return tx.Abort(Results.BadRequest("Unbekannte Applikation"));
                     var v = (up.Version ?? "").Trim();
-                    if (v.Length == 0 || v.Length > 200) return Results.BadRequest($"Version von {rec.Name} ist leer oder zu lang.");
+                    if (v.Length == 0 || v.Length > 200) return tx.Abort(Results.BadRequest($"Version von {rec.Name} ist leer oder zu lang."));
                     if (v == rec.F["version"]) continue;
                     var f = new Dictionary<string, string>(rec.F) { ["version"] = v };
                     Apps.Update(tx, rec.Id, f, rec.Extra, origin, user);
@@ -94,13 +94,13 @@ public static class InventoryApi
                     // Neuere Version als bei allen anderen Kunden: wird Zielversion, die übrigen Kunden bekommen sie als Vorschlag.
                     if (customer.Length > 0) Rollouts.NoteVersion(tx, rec.Name, v, $"Inventar {Truncate(input.Computer)}, Kunde {customer}", user);
                     if (!string.IsNullOrWhiteSpace(up.Found) && up.Found.Length <= 300 && !up.Found.Equals(rec.Name, StringComparison.OrdinalIgnoreCase))
-                        tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", InventoryReader.AliasKey(customer, up.Found), rec.Id.ToString());
+                        tx.SetSetting(InventoryReader.AliasKey(customer, up.Found), rec.Id.ToString());
                 }
                 var added = new List<string>();
                 foreach (var n in news)
                 {
                     var f = new Dictionary<string, string> { ["name"] = n.Name!.Trim(), ["customer"] = customer, ["version"] = (n.Version ?? "").Trim(), ["status"] = "Aktiv" };
-                    if (Apps.Check(f, []) is { } bad) return Results.BadRequest(bad + ".");
+                    if (Apps.Check(f, []) is { } bad) return tx.Abort(Results.BadRequest(bad + "."));
                     if (all.Values.Any(x => x.Key == Apps.Key(f["name"], customer))) continue;
                     Apps.Insert(tx, f, [], origin, user);
                     added.Add(f["name"]);
@@ -108,6 +108,10 @@ public static class InventoryApi
                 string kbText = "";
                 if (kbs.Count > 0 && input.ReleaseId is { } rid)
                 {
+                    // Archivierte Releases und solche mit beantragter Löschung bleiben unverändert (wie ArchiveGuard für die übrigen Schreibwege).
+                    var rel = tx.Read("SELECT archived_at, delete_requested_by FROM releases WHERE id=$a", r => (Archived: r.GetString(0), Pending: r.GetString(1)), rid);
+                    if (rel is [var st, ..] && st.Pending.Length > 0) return tx.Abort(Http.Fail(409, ArchiveGuard.DeletePending));
+                    if (rel is [var st2, ..] && st2.Archived.Length > 0) return tx.Abort(Http.Fail(409, ArchiveGuard.Message));
                     var existing = string.Join("\n", tx.Read("SELECT description FROM entries WHERE release_id=$a", r => r.GetString(0), rid));
                     var fresh = kbs.Where(k => !existing.Contains(k.Id!, StringComparison.OrdinalIgnoreCase)).ToList();
                     if (fresh.Count > 0)
@@ -116,8 +120,8 @@ public static class InventoryApi
                         var e = new EntryIn("Sicherheit", ("Windows-Updates " + month).Trim(),
                             "Installierte Windows-Updates: " + string.Join(", ", fresh.Select(k => k.Id + (string.IsNullOrWhiteSpace(k.Kind) ? "" : " (" + k.Kind + ")"))) + ".",
                             "Windows Server", "");
-                        if (Limits.Check(e) is { } err) return Results.BadRequest(err);
-                        if (EntryApi.Create(tx, rid, e, user, $"Release #{rid}, aus Inventar {file}") is null) return Results.NotFound();
+                        if (Limits.Check(e) is { } err) return tx.Abort(Results.BadRequest(err));
+                        if (EntryApi.Create(tx, rid, e, user, $"Release #{rid}, aus Inventar {file}") is null) return tx.Abort(Results.NotFound());
                         kbText = $", {fresh.Count} KBs ins Release #{rid}";
                     }
                 }

@@ -38,6 +38,9 @@ public static class Rollouts
 
     public static bool Same(string a, string b) => a.Trim().Equals(b.Trim(), StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Der Kunde hat das Ziel schon: gleiche Schreibweise, gleichwertig (8.5 und 8.5.0) oder neuer.</summary>
+    public static bool UpToDate(string have, string target) => Same(have, target) || have.Trim().Length > 0 && Compare(have, target) >= 0;
+
     public sealed record Target(string Name, string Version, string Source, string SetAt, string SetBy);
 
     public static Dictionary<string, Target> Targets(Db db) => db.Query("SELECT name, version, source, set_at, set_by FROM app_targets",
@@ -52,8 +55,8 @@ public static class Rollouts
     /// <summary>Entscheide je Zuordnung und Version, mit dem Release, auf das sie sich beziehen (fehlt es, gilt der Entscheid nicht mehr).</summary>
     private static Dictionary<(long, string), Row> Decisions(Db db) => db.Query("""
         SELECT o.app_id, o.version, o.state, o.release_id, o.reason, COALESCE(r.name, ''), COALESCE(r.planned, ''),
-               CASE WHEN r.id IS NOT NULL AND r.archived_at='' AND r.status<>'Freigegeben' THEN 1 ELSE 0 END, r.id IS NOT NULL,
-               EXISTS(SELECT 1 FROM release_apps ra WHERE ra.release_id=o.release_id AND ra.app_id=o.app_id)
+               CASE WHEN r.id IS NOT NULL AND r.archived_at='' AND r.status<>'Freigegeben' THEN 1 ELSE 0 END, CASE WHEN r.id IS NOT NULL THEN 1 ELSE 0 END,
+               CASE WHEN EXISTS(SELECT 1 FROM release_apps ra WHERE ra.release_id=o.release_id AND ra.app_id=o.app_id) THEN 1 ELSE 0 END
         FROM app_rollouts o LEFT JOIN releases r ON r.id=o.release_id
         """, r => (Row: new Row(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt64(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetInt64(7) == 1),
             Exists: r.GetInt64(8) == 1, Linked: r.GetInt64(9) == 1))
@@ -81,7 +84,7 @@ public static class Rollouts
                 if (a.Status == "Ausser Betrieb") return Cell(Retired, "ausser Betrieb", "");
                 if (!targets.TryGetValue(a.Name, out var t)) return Cell(NoTarget, a.Version.Length > 0 ? a.Version : "–", "", null);
                 if (Same(a.Version, t.Version)) return Cell(Current, a.Version, "");
-                if (a.Version.Length > 0 && Compare(a.Version, t.Version) > 0) return Cell(Current, a.Version, "neuer als das Ziel " + t.Version);
+                if (a.Version.Length > 0 && Compare(a.Version, t.Version) >= 0) return Cell(Current, a.Version, Compare(a.Version, t.Version) > 0 ? "neuer als das Ziel " + t.Version : "");
                 if (held) return Cell(Held, a.Version.Length > 0 ? a.Version : "–", $"gesperrt bis {Ch(a.HoldUntil)}" + (a.HoldReason.Length > 0 ? ": " + a.HoldReason : ""));
                 if (dec.TryGetValue((a.Id, t.Version.ToLowerInvariant()), out var d))
                 {
@@ -102,7 +105,7 @@ public static class Rollouts
         var from = string.CompareOrdinal(after, Today) > 0 ? after : Today;
         var strict = after.Length > 0 && string.CompareOrdinal(after, Today) >= 0;
         return tx.Read($"""
-            SELECT id, name, planned FROM releases WHERE lower(trim(customer))=lower(trim($a)) AND archived_at='' AND status<>'Freigegeben'
+            SELECT id, name, planned FROM releases WHERE lower(trim(customer))=lower(trim($a)) AND archived_at='' AND delete_requested_by='' AND status<>'Freigegeben'
               AND planned<>'' AND planned{(strict ? ">" : ">=")}$b ORDER BY planned, id LIMIT 1
             """, r => (r.GetInt64(0), r.GetString(1), r.GetString(2)), customer, from)
             .Select(x => ((long, string, string)?)x).FirstOrDefault();
@@ -125,11 +128,8 @@ public static class Rollouts
     private static string Cut(string s, int max) { s = (s ?? "").Trim(); return s.Length > max ? s[..max] : s; }
 
     /// <summary>Hält einen Entscheid fest (ersetzt einen früheren für dieselbe Zuordnung und Version).</summary>
-    public static void Decide(Db.Tx tx, long appId, string version, string state, long releaseId, string reason, string user) => tx.Exec("""
-        INSERT INTO app_rollouts(app_id, version, state, release_id, reason, decided_by, decided_at) VALUES($a,$b,$c,$d,$e,$f,$g)
-        ON CONFLICT(app_id, version) DO UPDATE SET state=excluded.state, release_id=excluded.release_id, reason=excluded.reason,
-          decided_by=excluded.decided_by, decided_at=excluded.decided_at
-        """, appId, version.Trim(), state, releaseId, reason, user, DateTime.UtcNow.ToString("o"));
+    public static void Decide(Db.Tx tx, long appId, string version, string state, long releaseId, string reason, string user) => tx.Upsert("app_rollouts", ["app_id", "version"],
+        ["app_id", "version", "state", "release_id", "reason", "decided_by", "decided_at"], appId, version.Trim(), state, releaseId, reason, user, DateTime.UtcNow.ToString("o"));
 
     /// <summary>
     /// Vorschläge des Autopiloten für ein Release: Applikationen des Kunden, die die Zielversion noch nicht haben, nicht gesperrt sind,
@@ -149,7 +149,7 @@ public static class Rollouts
         foreach (var a in apps)
         {
             if (!targets.TryGetValue(a.Name, out var t)) continue;
-            if (Same(a.Version, t.Version) || a.Version.Length > 0 && Compare(a.Version, t.Version) > 0) continue;
+            if (UpToDate(a.Version, t.Version)) continue;
             // Gesperrt bis nach dem Einführungstag dieses Release: nicht vorschlagen.
             if (a.Hold.Length > 0 && string.CompareOrdinal(a.Hold, holdDay) >= 0) continue;
             if (dec.TryGetValue((a.Id, t.Version.ToLowerInvariant()), out var d))
@@ -189,10 +189,7 @@ public static class Rollouts
     public static void SetTarget(Db.Tx tx, string name, string version, string source, string user)
     {
         var old = TargetOf(tx, name);
-        tx.Exec("""
-            INSERT INTO app_targets(name, version, source, set_at, set_by) VALUES($a,$b,$c,$d,$e)
-            ON CONFLICT(name) DO UPDATE SET version=excluded.version, source=excluded.source, set_at=excluded.set_at, set_by=excluded.set_by
-            """, name.Trim(), version.Trim(), Cut(source, 300), DateTime.UtcNow.ToString("o"), user);
+        tx.Upsert("app_targets", ["name"], ["name", "version", "source", "set_at", "set_by"], name.Trim(), version.Trim(), Cut(source, 300), DateTime.UtcNow.ToString("o"), user);
         var n = (long)tx.Scalar("""
             SELECT COUNT(*) FROM applications WHERE name=$a AND status='Aktiv' AND lower(trim(version))<>lower(trim($b))
             """, name.Trim(), version.Trim())!;

@@ -124,9 +124,13 @@ public static class TipsApi
             if (ReleaseApi.Get(db, input.ReleaseId) is not { } r) return Results.NotFound();
             var used = db.Query("SELECT reference FROM entries WHERE reference<>''", x => x.GetString(0)).SelectMany(HeatSettings.Numbers).ToHashSet();
             var masker = AiHelp.MaskerFor(db);
+            // Nur Tickets des Release-Kunden (und solche ohne erkennbaren Kunden) kommen in die Anfrage.
+            var cards = Customers.All(db); var card = Customers.Find(db, r.Customer); var allApps = Apps.All(db);
             var changes = db.Query("SELECT number, subject, extra FROM heat_changes ORDER BY fetched_at DESC, number DESC",
                     x => (Number: x.GetString(0), Subject: x.GetString(1), Extra: x.GetString(2)))
-                .Where(c => !used.Contains(c.Number)).Take(AiHelp.MaxChanges)
+                .Where(c => !used.Contains(c.Number))
+                .Where(c => CustomerView.Fit(r.Customer, card, CustomerView.CustomerOf(cards, allApps, ParseExtra(c.Extra), c.Subject)) != CustomerFit.Other)
+                .Take(AiHelp.MaxChanges)
                 .Select(c => (c.Number, masker.Mask(Short(c.Subject, 200)), masker.Mask(Short(HeatChangesApi.Pick(ParseExtra(c.Extra), ["description", "beschreibung", "details"]), 240))))
                 .ToList();
             if (changes.Count == 0) return Results.Ok(new { hints = Array.Empty<HeatHint>(), nothing = true });
@@ -148,7 +152,7 @@ public static class TipsApi
         app.MapPost("/api/assist/heat-names", async (NamesIn input, ClaimsPrincipal u, Db db, Assistant a, CancellationToken ct) =>
         {
             if (!a.Helpers.Contains(AiHelp.Names)) return Http.Fail(403, Off);
-            var kind = input.Kind == "incidents" ? "incidents" : "changes";
+            var kind = input.Kind is "incidents" or "problems" ? input.Kind : "changes";
             var wanted = (input.Numbers ?? []).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().Take(AiHelp.MaxNames).ToHashSet();
             if (wanted.Count == 0) return Http.Fail(400, "Bitte mindestens ein Ticket wählen.");
             var masker = AiHelp.MaskerFor(db);
@@ -162,7 +166,7 @@ public static class TipsApi
             {
                 var hints = AiHelp.ParseNames(await a.Complete(system, user, me.Id, 2000, ct), tickets);
                 db.Write(tx => { tx.Audit(u.Login(), "Assistent genutzt",
-                    $"Kurznamen für {tickets.Count} Heat-{(kind == "incidents" ? "Incidents" : "Changes")}: {hints.Count} Vorschläge, {a.Provider}, {a.Model}"); return 0; });
+                    $"Kurznamen für {tickets.Count} Heat-{(kind == "incidents" ? "Incidents" : kind == "problems" ? "Problems" : "Changes")}: {hints.Count} Vorschläge, {a.Provider}, {a.Model}"); return 0; });
                 return Results.Ok(new { hints });
             }
             catch (AssistantException x) { return Http.Fail(503, x.Message); }

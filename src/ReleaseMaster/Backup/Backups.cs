@@ -170,6 +170,8 @@ public static partial class Backups
         // Zuerst der Eintrag im Audit-Trail: Er darf nicht fehlen, falls danach das Schreiben der Einstellungen scheitert.
         db.Write(tx =>
         {
+            // Eine Sicherung aus der Zeit einer Demo trägt deren Merker: Ohne das hier ginge beim nächsten Neustart die Demo an.
+            tx.Exec("DELETE FROM meta WHERE key IN ($a,$b)", DemoMode.ActiveKey, DemoMode.ByKey);
             tx.Audit(user, "Sicherung wiederhergestellt",
                 $"Stand vom {p.CreatedUtc:yyyy-MM-dd HH:mm} UTC, Server {p.Machine}, Version {p.AppVersion}. Vorheriger Stand: {Path.GetFileName(safety)}. "
                 + "Herkunft: " + (p.OwnServer ? "von diesem Server, unverändert" : p.Encrypted ? "anderer Server, mit Passwort geschützt" : "nicht prüfbar (anderer Server oder verändert, ohne Passwort)")
@@ -284,12 +286,12 @@ public static partial class Backups
     {
         using var c = OpenPlain(dbFile);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, content, hash, prev_hash FROM seals ORDER BY id";
+        cmd.CommandText = Domain.Seal.ChainSql;
         using var r = cmd.ExecuteReader();
         var prev = "";
         while (r.Read())
         {
-            if (r.GetString(3) != prev || Domain.Seal.Hash(prev, r.GetString(1)) != r.GetString(2))
+            if (!Domain.Seal.LinkOk(prev, r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2), r.GetString(3)))
                 throw new BackupException($"Die Kette der versiegelten Fassungen in der Sicherung ist nicht lückenlos (Fassung {r.GetInt64(0)}). Die Sicherung wird nicht verwendet.");
             prev = r.GetString(2);
         }

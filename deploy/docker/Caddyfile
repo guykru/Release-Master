@@ -1,0 +1,6 @@
+# TLS mit dem eigenen Firmenzertifikat. Caddy gibt Host unverändert und X-Forwarded-For/-Proto weiter.
+# Ohne «tls»-Zeile holt Caddy selbst ein Let's-Encrypt-Zertifikat (nur bei öffentlich erreichbarem Namen).
+rm.firma.ch {
+	tls /certs/cert.pem /certs/key.pem
+	reverse_proxy releasemaster:8080
+}

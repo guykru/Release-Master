@@ -24,8 +24,9 @@ Gilt für den Stand von `main`. Wo etwas noch nicht gebaut ist, steht es ausdrü
       dürfen Daten aufbewahrt werden? Beschluss in die Betriebsdokumentation (ISO 27001 A 5.37).
 - [ ] **Datenschutz und Auslagerung:** Wenn der Assistent mit einem KI-Anbieter genutzt werden soll, ist das
       mit Datenschutz und Compliance zu klären (Abschnitt 6). Ohne diesen Entscheid bleibt der Assistent aus.
-- [ ] **Signierung der Installer:** Solange keine Zertifikate hinterlegt sind ([SIGNIERUNG.md](SIGNIERUNG.md)),
-      warnen Windows und macOS. Interne Verteilung nur mit geprüfter Prüfsumme der Datei.
+- [ ] **Signierung der Installer:** Der Bau signiert nur, wenn die Angaben im Repository hinterlegt sind
+      ([SIGNIERUNG.md](SIGNIERUNG.md)). Bei einem unsignierten Installer warnen Windows und macOS, und viele
+      Firmen blockieren ihn (Intune, Jamf, AppLocker); mit der IT klären. Interne Verteilung nur mit geprüfter Prüfsumme der Datei.
 
 ## 2. Server vorbereiten
 
@@ -35,10 +36,11 @@ Gilt für den Stand von `main`. Wo etwas noch nicht gebaut ist, steht es ausdrü
 - [ ] **Zeitzone** des Servers passend; Einstellungen › Allgemein hat zusätzlich eine eigene Zeitzone.
 - [ ] Nur Administratoren dürfen sich am Server anmelden. Keine anderen Dienste auf dem Server.
 - [ ] Datenträger verschlüsselt (BitLocker/FileVault), besonders wenn der Server virtuell läuft und Abbilder entstehen.
-- [ ] **Dienstkonto:** Heute läuft der Dienst auf Windows als `LocalSystem` und auf macOS als `root`. Das ist
-      für die Härtung ein offener Punkt. Ein eingeschränktes Konto (`NT SERVICE\ReleaseMaster`, auf dem Mac
-      `_releasemaster`) ist in Arbeit, aber noch nicht in `main`. Bis dahin: Server dediziert halten, keine
-      anderen Dienste, und die Abweichung im Risikoregister festhalten.
+- [ ] **Dienstkonto:** Der Dienst läuft auf Windows unter dem eingeschränkten Konto `NT SERVICE\ReleaseMaster`, auf
+      macOS unter `_releasemaster` (Datenordner `root:_releasemaster`, Modus 1770). Das Setup richtet es ein
+      (Windows nachträglich: `ReleaseMaster dienstkonto`). Im Netz tritt das Windows-Konto als Computerkonto auf.
+      Noch nicht getestet: Kerberos und Zertifikat aus dem Windows-Speicher auf einem Domänen-Testserver; das vor
+      dem Produktivbetrieb auf einem Testserver prüfen.
 - [ ] Datenordner: `C:\ProgramData\ReleaseMaster` bzw. `/Library/Application Support/ReleaseMaster`. Der Dienst
       schützt ihn selbst (nur Dienst und Administratoren). Nach der Installation prüfen, dass kein
       Gruppenlaufwerk, Backup-Agent oder Benutzer darüber Lesezugriff hat. Er enthält die Datenbank, Schlüssel,
@@ -70,7 +72,7 @@ Gilt für den Stand von `main`. Wo etwas noch nicht gebaut ist, steht es ausdrü
 | Azure-OpenAI-Ressource der Firma | Assistent mit Azure | 443 | nur wenn gewählt |
 | `api.openai.com` | Assistent mit OpenAI | 443 | nur wenn gewählt |
 | Sprachmodell im eigenen Netz (z. B. Ollama, vLLM) | Assistent lokal | je nach Server | nur wenn gewählt |
-| `api.github.com` und GitHub-Download-Adressen | Updates suchen und laden | 443 | nur mit Update-Suche |
+| `api.github.com` und GitHub-Download-Adressen (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`) | Updates suchen und laden; bei privatem Repository mit Lese-Token | 443 | nur mit Update-Suche |
 | Freigabe `\\server\freigabe` | automatische Sicherung | 445 | bei Sicherung auf Freigabe |
 
 - [ ] Alles andere ausgehend sperren (Default Deny). Der Dienst braucht kein offenes Internet.
@@ -120,6 +122,10 @@ Gilt für den Stand von `main`. Wo etwas noch nicht gebaut ist, steht es ausdrü
       Rolle Freigeber nur an Personen, die Releases verantworten.
 - [ ] Sitzungen enden nach 30 Minuten ohne Aktivität und spätestens nach 12 Stunden; Sperren und Passwortwechsel
       beenden alle Sitzungen sofort. Für Austritte einen Ablauf festlegen: Person sperren (oder im Verzeichnis deaktivieren).
+- [ ] **Passwort vergessen:** festlegen, wie Administratoren die Identität prüfen, bevor sie einen Einmal-Code
+      erstellen (Rückruf auf die bekannte Nummer, persönlich), und dass der Code nur mündlich weitergeht.
+      Link per Mail (Einstellungen › Anmeldung) nur einschalten, wenn die Mailadressen der Benutzer gepflegt sind
+      und das zur Sicherheitsvorgabe passt; für Administratoren und Freigeber gilt er nie.
 - [ ] **Notfallzugang testen und beschreiben:** `ReleaseMaster.exe notfall-admin <Anmeldename>` am Server als
       Administrator. Wer darf das, wo steht die Anleitung, wie wird es nachträglich geprüft (Audit-Trail)?
 - [ ] **Freigaberegel** unter Einstellungen › Freigabe gesetzt; Wechsel auf eine lockerere Regel braucht eine zweite
@@ -135,7 +141,7 @@ Unter Einstellungen (Administratoren). Jede Änderung steht im Audit-Trail.
       Links: Ordner nur für Dienst und Mailserver zugänglich). Test: Empfänger verteilen und Mail ankommen sehen.
       Die Vorankündigung und Erinnerungen laufen über denselben Weg.
 - [ ] **Kalender:** Wartungstage und Freeze-Fenster (Banken: Quartalsabschluss, Jahresende, Regulatorik) hinterlegen.
-- [ ] **Heat/Ivanti-Anbindung:** Assistent in Einstellungen › Heat-Anbindung. Beim Ivanti-Admin ein Lese-Konto und einen
+- [ ] **Heat/Ivanti-Anbindung:** Assistent in Einstellungen › Heat-Anbindung (liest Changes, Incidents und Problems). Beim Ivanti-Admin ein Lese-Konto und einen
       API-Schlüssel anfordern (die Checkliste im Assistenten nennt die Rechte). Eigener Server: ab ISM 2017.3.
       Verbindungstest bestehen. CAB-Status-Namen des Kunden prüfen (Vorgabe: Approved, Scheduled, Implemented).
       Ohne API-Zugang: Export aus Heat als CSV oder Excel importieren. Der Schlüssel wird verschlüsselt gespeichert;
@@ -158,8 +164,12 @@ Unter Einstellungen (Administratoren). Jede Änderung steht im Audit-Trail.
 - [ ] **Automatische Sicherung** einschalten: Zielordner auf einem anderen System (`\\server\freigabe`), Uhrzeit,
       Anzahl Stände, **mit Passwort** (mindestens 12 Zeichen, AES-256). Bei der OIDC-Anmeldung steckt das
       Client-Secret in der Sicherung, deshalb immer mit Passwort.
-- [ ] Auf der Freigabe braucht das **Computerkonto** (`DOMÄNE\SERVER$`) Schreibrechte, solange der Dienst als
-      LocalSystem läuft. Freigabe nur für diesen Zweck, nur lesbar für die Sicherungsstelle.
+- [ ] **Freigabe erlauben:** Netzwerkfreigaben gelten in der Weboberfläche nur, wenn sie in `config.json` stehen,
+      z. B. `"Network:AllowedShares": "\\\\server\\freigabe"` (mehrere mit Komma). Gilt auch für den Mail-Ablageordner.
+      So kann kein einzelnes Admin-Konto den Server per UNC-Pfad bei einem fremden Rechner anmelden lassen (NTLM-Relay).
+      Eine schon vor dem Update eingetragene Freigabe bleibt gültig.
+- [ ] Auf der Freigabe braucht das **Computerkonto** (`DOMÄNE\SERVER$`) Schreibrechte, (das Dienstkonto
+      tritt im Netz als Computerkonto auf). Freigabe nur für diesen Zweck, nur lesbar für die Sicherungsstelle.
 - [ ] **Passwort der Sicherung** in den Tresor, getrennt von der Sicherung. Ohne Passwort ist sie unbrauchbar.
 - [ ] Sicherung zusätzlich in die Firmen-Datensicherung (Band/Cloud/Offsite, unveränderbar) aufnehmen.
 - [ ] **Wiederherstellung üben:** auf einem Testserver die Datei einspielen (Vorschau prüfen, Audit-Trail wird nachgerechnet).
@@ -168,6 +178,10 @@ Unter Einstellungen (Administratoren). Jede Änderung steht im Audit-Trail.
       Sicherung. Schlüssel für Heat und Assistent sind an den Server gebunden: nach einem Umzug Heat-Verbindungstest
       machen und Schlüssel prüfen bzw. neu eingeben. Dienst vor `restore` anhalten.
 - [ ] Überwachung: Fehlgeschlagene Sicherungen stehen in der Liste und im Ereignisprotokoll. Alarm dafür einrichten.
+- [ ] **Demo-Modus** (Einstellungen › Demo-Modus): Die Beispieldaten liegen im Ordner `demo` des Datenverzeichnisses und
+      sind nie Teil der Sicherung; die automatische Sicherung sichert auch während der Demo die echten Daten. Sicherung,
+      Wiederherstellen und Updates sind in der Oberfläche gesperrt, solange die Demo läuft. Auf einem produktiven Server
+      nur nach Absprache einschalten: Er gilt für alle Benutzer. Ein- und Ausschalten steht im Audit-Trail.
 
 ## 8. Updates und Versionen
 
@@ -204,7 +218,7 @@ Unter Einstellungen (Administratoren). Jede Änderung steht im Audit-Trail.
 - [ ] Sicherungen verschlüsselt, ausserhalb des Servers, Wiederherstellung geübt.
 - [ ] Updates: Signatur geprüft (`Update:TrustedKeys` nur bei eigenem Bau), Änderungen über Change-Prozess.
 - [ ] Server: Patches, Virenschutz/EDR, Disk-Verschlüsselung, nur Administratoren, Zeit synchron.
-- [ ] Das Dienstkonto `LocalSystem`/`root` ist als Restrisiko erfasst, bis das eingeschränkte Konto verfügbar ist.
+- [ ] Dienstkonto (`NT SERVICE\ReleaseMaster` bzw. `_releasemaster`) geprüft; offenes Restrisiko: Kerberos und Zertifikatsspeicher ohne Domänentest.
 - [ ] Beim Assistenten: nur Firmenkonten, Datenschutz und Auslagerung geklärt, Schlüssel nie weitergeben.
 
 ## 11. Abnahmetest (vor dem Go-Live)

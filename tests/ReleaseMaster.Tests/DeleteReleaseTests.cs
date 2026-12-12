@@ -50,4 +50,16 @@ public sealed class DeleteReleaseTests(AppFactory app) : IClassFixture<AppFactor
         var rid2 = await Flow.Release(app.Admin(), "Rechte Admin");
         (await app.As("del-admin", "Administrator").SendAsync(Del(rid2, "Rechte Admin"))).EnsureSuccessStatusCode();
     }
+
+    [Fact]
+    public async Task Liste_meldet_loeschbar_nach_Serverregel()
+    {
+        var draft = await Flow.Release(app.Admin(), "Liste Entwurf");
+        var (sealedId, _) = await Flow.SealedRelease(app, "Liste Versiegelt");
+        var rows = await app.Admin().GetFromJsonAsync<JsonElement>("/api/releases");
+        JsonElement Row(long id) => rows.EnumerateArray().First(x => x.GetProperty("id").GetInt64() == id);
+        Assert.True(Row(draft).GetProperty("deletable").GetBoolean());
+        Assert.False(Row(sealedId).GetProperty("deletable").GetBoolean());
+        Assert.True(Row(sealedId).GetProperty("hasSeal").GetBoolean());
+    }
 }

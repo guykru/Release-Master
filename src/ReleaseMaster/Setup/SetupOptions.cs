@@ -9,8 +9,15 @@ public sealed class SetupException(string message) : Exception(message);
 public sealed record SetupOptions(
     string? Mode = null, int? Port = null, string? HostName = null,
     string? CertThumbprint = null, string? CertPath = null, string? CertPassword = null,
-    string? AuthMode = null, string? AdminGroup = null, string? InitialAdmin = null)
+    string? AuthMode = null, string? AdminGroup = null, string? InitialAdmin = null,
+    string? Db = null, string? DbServer = null, string? DbName = null, string? DbAuth = null,
+    string? DbUser = null, string? DbPassword = null, string? DbEncrypt = null, bool? DbTrustCert = null,
+    string? ServiceAccount = null)
 {
+    /// <summary>Ob eine Angabe zur Datenbank dabei ist.</summary>
+    public bool HasDb => Db is not null || DbServer is not null || DbName is not null || DbAuth is not null
+        || DbUser is not null || DbPassword is not null || DbEncrypt is not null || DbTrustCert is not null;
+
     public static readonly string[] Modes = ["Desktop", "Server"];
     public static readonly string[] AuthModes = ["Windows", "Oidc", "Local"];
 
@@ -34,10 +41,39 @@ public sealed record SetupOptions(
                 "--auth" => o with { AuthMode = OneOf(value, AuthModes, "Anmeldeart") },
                 "--admin-group" => o with { AdminGroup = value },
                 "--initial-admin" => o with { InitialAdmin = value },
+                "--db" => o with { Db = OneOf(value, Data.DbSettings.Providers, "Datenbank") },
+                "--db-server" => o with { DbServer = Data.DbSettings.ValidServer(value) ? value
+                    : throw new SetupException($"SQL Server «{value}» ist ungültig. Erwartet: DNS-Name, optional mit \\Instanz und ,Port (z. B. sqlhost.bank.local oder sqlhost\\RELEASE,1433).") },
+                "--db-name" => o with { DbName = Data.DbSettings.ValidDatabase(value) ? value
+                    : throw new SetupException($"Datenbankname «{value}» ist ungültig. Erlaubt: Buchstaben, Ziffern, _ und -.") },
+                "--db-auth" => o with { DbAuth = OneOf(value, Data.DbSettings.AuthModes, "Anmeldung an SQL Server") },
+                "--db-user" => o with { DbUser = value },
+                "--db-password" => o with { DbPassword = value },
+                "--db-encrypt" => o with { DbEncrypt = OneOf(value, Data.DbSettings.EncryptModes, "Verschlüsselung") },
+                "--db-trust-cert" => o with { DbTrustCert = bool.TryParse(value, out var trust) ? trust
+                    : throw new SetupException($"--db-trust-cert «{value}»: erwartet true oder false.") },
+                "--service-account" => o with { ServiceAccount = ParseServiceAccount(value) },
                 _ => throw new SetupException($"Unbekannte Angabe: {key}"),
             };
         }
         return o;
+    }
+
+    /// <summary>Konto des Dienstes, wenn nicht das eingebaute NT SERVICE\ReleaseMaster.</summary>
+    public const string DefaultServiceAccount = @"NT SERVICE\ReleaseMaster";
+
+    // Gruppenverwaltetes Dienstkonto (gMSA): DOMÄNE\name$ (sAMAccountName höchstens 15 Zeichen plus $).
+    private static readonly Regex Gmsa = new(@"^[A-Za-z0-9][A-Za-z0-9.-]{0,62}\\[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\$$");
+
+    public static bool IsGmsa(string account) => Gmsa.IsMatch(account);
+
+    /// <summary>gMSA in der Form DOMÄNE\name$, oder «Standard» bzw. NT SERVICE\ReleaseMaster für das eingebaute Konto.</summary>
+    private static string ParseServiceAccount(string value)
+    {
+        if (value.Equals("Standard", StringComparison.OrdinalIgnoreCase) || value.Equals(DefaultServiceAccount, StringComparison.OrdinalIgnoreCase))
+            return DefaultServiceAccount;
+        return IsGmsa(value) ? value
+            : throw new SetupException($"Dienstkonto «{value}» ist ungültig. Erwartet: gruppenverwaltetes Dienstkonto als DOMÄNE\\name$ (z. B. BANK\\svc-relmaster$) oder «Standard».");
     }
 
     private static string OneOf(string value, string[] allowed, string what) =>

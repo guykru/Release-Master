@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using ReleaseMaster.Auth;
 using ReleaseMaster.Backup;
+using ReleaseMaster.Domain;
 
 namespace ReleaseMaster.Api;
 
@@ -58,15 +59,24 @@ public static class BackupApi
                 passwordUnreadable = s.Password is null && stored.Length > 0,
                 dataDir, account = Environment.UserDomainName + "\\" + Environment.UserName,
                 runs, safety,
+                database = new
+                {
+                    kind = db.Kind.ToString(),
+                    describe = db.Settings.Describe(),
+                    warning = db.Warning,
+                    // Nach einem Umzug liegt die alte lokale Datei noch da; sie wird nicht mehr verwendet.
+                    localFileLeft = db.Kind == Data.DbKind.SqlServer && File.Exists(Path.Combine(dataDir, Data.DbSettings.SqliteFileName)),
+                },
             };
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPut("/api/backup/settings", (BackupSettingsIn input, ClaimsPrincipal u, Db db, IDataProtectionProvider dp) =>
+        app.MapPut("/api/backup/settings", (BackupSettingsIn input, ClaimsPrincipal u, Db db, IDataProtectionProvider dp, IConfiguration cfg) =>
         {
             var current = BackupSettings.Load(db, dp);
             var folder = input.Folder?.Trim() ?? current.Folder;
             if (folder.Length > 400) return Http.Fail(400, "Der Ordnerpfad ist zu lang.");
             if (folder.Length > 0 && !Path.IsPathFullyQualified(folder)) return Http.Fail(400, "Bitte einen vollständigen Pfad angeben, z. B. D:\\Sicherung oder \\\\server\\freigabe.");
+            if (SharePaths.Problem(folder, cfg, current.Folder, cfg["Backup:Folder"]) is { } share) return Http.Fail(400, share);
             var time = current.Time;
             if (input.Time is not null && !TimeOnly.TryParseExact(input.Time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out time))
                 return Http.Fail(400, "Die Uhrzeit bitte als HH:mm angeben, z. B. 02:00.");
@@ -89,7 +99,7 @@ public static class BackupApi
             db.Write(tx =>
             {
                 foreach (var (k, v) in values)
-                    tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v);
+                    tx.SetSetting(k, v);
                 tx.Audit(u.Login(), "Sicherung eingerichtet",
                     $"{(enabled ? "ein" : "aus")}, {folder}, {values["Backup:Time"]}, {keep} Stände, {(encrypt ? "verschlüsselt" : "unverschlüsselt")}"
                     + (input.Password is { Length: > 0 } ? ", Passwort geändert" : ""));
@@ -98,10 +108,12 @@ public static class BackupApi
             return Results.Ok();
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPost("/api/backup/test-folder", (FolderIn input) =>
+        app.MapPost("/api/backup/test-folder", (FolderIn input, Db db, IDataProtectionProvider dp, IConfiguration cfg) =>
         {
             var folder = input.Folder?.Trim() ?? "";
             if (folder.Length > 0 && !Path.IsPathFullyQualified(folder)) return Http.Fail(400, "Bitte einen vollständigen Pfad angeben, z. B. D:\\Sicherung oder \\\\server\\freigabe.");
+            // Schon der Test meldet den Dienst bei der Freigabe an: dieselbe Prüfung wie beim Speichern.
+            if (SharePaths.Problem(folder, cfg, BackupSettings.Load(db, dp).Folder, cfg["Backup:Folder"]) is { } share) return Http.Fail(400, share);
             return BackupScheduler.TestFolder(folder) is { } error ? Http.Fail(400, error) : Results.Ok();
         }).RequireAuthorization(Roles.Admin);
 
@@ -188,14 +200,11 @@ public static class BackupApi
     private static IResult? Denied(HttpContext ctx, Db db, AuthState state, string dataDir)
     {
         if (ctx.User.HasClaim(c => c.Type == AuthSetup.ActiveClaim) && ctx.User.IsInRole(Roles.Admin)) return null;
-        var setup = state.Mode == AuthModes.Local && !Users.Any(db);
-        if (!setup) return ctx.User.Identity?.IsAuthenticated == true ? Http.Fail(403, "Nur für Administratoren.") : Results.Unauthorized();
-        if (AuthSetup.TrustedLocal(ctx, ctx.RequestServices.GetRequiredService<IConfiguration>())) return null;
-        var code = ctx.Request.Headers[SetupCodeHeader].ToString().Trim().ToUpperInvariant();
-        var expected = AuthSetup.EnsureSetupCode(dataDir);
-        return code.Length > 0 && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
-            System.Text.Encoding.UTF8.GetBytes(code), System.Text.Encoding.UTF8.GetBytes(expected)) ? null
-            : Http.Fail(403, "Der Code für die Ersteinrichtung stimmt nicht. Er steht in der Datei ersteinrichtung.txt im Datenverzeichnis.");
+        var cfg = ctx.RequestServices.GetRequiredService<IConfiguration>();
+        // Dieselbe Regel wie der Assistent: Nach dem Abschluss mit Firmenkonto oder Windows ist auch dieser Weg zu,
+        // schon vor dem Neustart. Und dieselbe Bremse für Fehlversuche.
+        if (!SetupWizard.Open(db, cfg, state)) return ctx.User.Identity?.IsAuthenticated == true ? Http.Fail(403, "Nur für Administratoren.") : Results.Unauthorized();
+        return SetupWizard.CodeProblem(ctx, cfg, dataDir, ctx.Request.Headers[SetupCodeHeader].ToString(), ctx.RequestServices.GetRequiredService<LoginThrottle>());
     }
 
     private static Dictionary<string, string?> CarriedAuthMode(string settingsJson) =>

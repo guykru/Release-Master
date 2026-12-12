@@ -24,9 +24,9 @@ public static class AdminCommand
             output.WriteLine("  --anmeldung-aus-datei  verwirft in der App geänderte Angaben zur Anmeldung; es gilt wieder config.json.");
             return 2;
         }
-        var file = Path.Combine(dataDir, "releasemaster.db");
-        if (!File.Exists(file)) { output.WriteLine($"Keine Datenbank in {dataDir}."); return 1; }
-        var db = new Db(file, pooling: false);
+        var settings = Data.DbConfig.Load(dataDir);
+        if (settings.Kind == Data.DbKind.Sqlite && !File.Exists(settings.SqliteFile)) { output.WriteLine($"Keine Datenbank in {dataDir}."); return 1; }
+        var db = new Db(settings, pooling: false);
         db.Init();
         if (resetAuth)
             db.Write(tx =>
@@ -35,6 +35,14 @@ public static class AdminCommand
                 tx.Audit(AuditUser, "Notfallzugang", "Angaben zur Anmeldung aus der App verworfen, es gilt config.json");
                 return 0;
             });
+        // Läuft der Demo-Modus, prüft die Anmeldung die Kopie der Konten in der Demo: Der Notfallzugang griffe nicht.
+        // Darum endet die Demo hier mit (wirksam mit dem Neustart des Dienstes).
+        var demoEnded = db.Write(tx =>
+        {
+            if (tx.Exec("DELETE FROM meta WHERE key IN ($a,$b)", DemoMode.ActiveKey, DemoMode.ByKey) == 0) return false;
+            tx.Audit(AuditUser, "Demo-Modus beendet", $"Durch den Notfallzugang. Ausgeführt am Server von {Environment.UserName}");
+            return true;
+        });
         var cfg = new ConfigurationBuilder();
         AppConfig.AddTo(cfg, AppConfig.PathIn(dataDir));
         var local = AuthSetup.Mode(cfg.Build(), db) == AuthModes.Local;
@@ -57,6 +65,7 @@ public static class AdminCommand
             return 0;
         });
         output.WriteLine($"{login} ist jetzt aktiv und Administrator. Der Vorgang steht im Audit-Trail.");
+        if (demoEnded) output.WriteLine("Der Demo-Modus war eingeschaltet und ist beendet. Bitte den Dienst neu starten, damit die Anmeldung wieder mit den echten Konten arbeitet.");
         if (local) output.WriteLine($"Neues Passwort (bitte nach der Anmeldung ändern): {password}");
         if (resetAuth) output.WriteLine("Die Anmeldung richtet sich wieder nach config.json. Bitte den Dienst neu starten.");
         return 0;

@@ -36,6 +36,7 @@ public sealed class UpdateApiTests : IDisposable
     [InlineData("{\"time\":\"25:00\"}", "Uhrzeit")]
     [InlineData("{\"repository\":\"https://evil.example/x\"}", "Quelle")]
     [InlineData("{\"proxy\":\"ftp://proxy\"}", "Proxy")]
+    [InlineData("{\"token\":\"kein token\"}", "GitHub-Token")]
     public async Task Ungueltige_Einstellungen_werden_abgelehnt(string body, string expected)
     {
         var r = await _app.Admin().PutAsync("/api/update/settings", new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
@@ -70,6 +71,21 @@ public sealed class UpdateApiTests : IDisposable
         var r = await _app.Admin().PostAsync("/api/update/upload", new ByteArrayContent([1, 2, 3]));
         Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
         Assert.Contains("Signaturdatei", await r.Content.ReadAsStringAsync());
+    }
+    [Fact]
+    public async Task Lese_Token_wird_gesetzt_nie_angezeigt_und_wieder_entfernt()
+    {
+        const string token = "github_pat_11ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        var admin = _app.Admin();
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/update/settings", new { token })).StatusCode);
+        var raw = await admin.GetStringAsync("/api/update/status");
+        Assert.DoesNotContain(token, raw);
+        Assert.True(JsonDocument.Parse(raw).RootElement.GetProperty("settings").GetProperty("hasToken").GetBoolean());
+        Assert.DoesNotContain(token, await admin.GetStringAsync("/api/audit"));
+
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/update/settings", new { removeToken = true })).StatusCode);
+        var s = (await admin.GetFromJsonAsync<JsonElement>("/api/update/status")).GetProperty("settings");
+        Assert.False(s.GetProperty("hasToken").GetBoolean());
     }
 }
 
@@ -126,4 +142,5 @@ public sealed class SignUpdateCommandTests : IDisposable
         Assert.Equal(1, SignUpdateCommand.Run(["sign-update", file, "1.2.3"], null, new StringWriter()));
         Assert.False(File.Exists(file + ".sig"));
     }
+
 }

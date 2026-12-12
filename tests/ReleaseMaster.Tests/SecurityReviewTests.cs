@@ -56,4 +56,13 @@ public sealed class SecurityReviewTests
         Assert.True(await BecomesAdmin(d, new(), @"BANK\erste"));
         Assert.False(await BecomesAdmin(d, new(), @"BANK\zweite"));
     }
+
+    [Fact]
+    public async Task Auf_einem_Server_wird_der_erste_Besucher_ohne_Vorgabe_nicht_Administrator()
+    {
+        // Im Container gibt es kein Setup, das eine Gruppe verlangt: Sonst wäre die erste Person der Domäne Administrator.
+        using var d = new TempData();
+        Assert.False(await BecomesAdmin(d, new() { ["Server:Mode"] = "Server" }, "erste@BANK.CH"));
+        Assert.True(await BecomesAdmin(d, new() { ["Server:Mode"] = "Server", ["Auth:InitialAdmin"] = "chefin@BANK.CH" }, "chefin@BANK.CH"));
+    }
 }

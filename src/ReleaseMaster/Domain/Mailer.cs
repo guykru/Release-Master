@@ -11,10 +11,12 @@ public sealed class Mailer(Db db, IConfiguration cfg)
 {
     private string S(string key) => AdminApi.Setting(db, cfg, key);
 
-    public bool Configured => S("Mail:From").Length > 0 && (S("Mail:Host").Length > 0 || S("Mail:PickupDirectory").Length > 0);
+    /// <summary>Im Demo-Modus nie: die Adressen der Beispieldaten sind erfunden, und aus der Demo geht nichts nach aussen.</summary>
+    public bool Configured => !db.IsDemo && S("Mail:From").Length > 0 && (S("Mail:Host").Length > 0 || S("Mail:PickupDirectory").Length > 0);
 
     public void Send(string to, string subject, string body)
     {
+        if (db.IsDemo) throw new InvalidOperationException("Im Demo-Modus werden keine E-Mails verschickt.");
         using var msg = new MailMessage(S("Mail:From"), to, subject, body) { BodyEncoding = System.Text.Encoding.UTF8, SubjectEncoding = System.Text.Encoding.UTF8 };
         using var smtp = new SmtpClient();
         if (S("Mail:PickupDirectory") is { Length: > 0 } dir)

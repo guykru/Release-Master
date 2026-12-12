@@ -18,6 +18,31 @@ prüft dort Signatur (eingebaute Schlüssel und `Update:TrustedKeys` aus `config
 einmal und installiert erst dann. Protokolle: `C:\ProgramData\ReleaseMaster-Update\status` bzw.
 `/Library/Application Support/ReleaseMaster-Update/status`.
 
+## Privates Repository
+
+Ist das Repository privat, liefert GitHub Release-Infos und Dateien nur mit Anmeldung. Die App holt sie dann über die
+API (`/repos/…/releases/latest`, Dateien über `/releases/assets/{id}` mit `Accept: application/octet-stream`) und
+sendet dazu einen **Lese-Token**:
+
+1. Auf GitHub: Settings › Developer settings › Personal access tokens › **Fine-grained tokens** › Generate new token.
+   Resource owner: Besitzer des Repositorys. Repository access: **Only select repositories**, nur dieses.
+   Permissions: Repository › **Contents: Read-only** (Metadata: Read-only kommt automatisch). Sonst nichts. Ablaufdatum setzen.
+2. In Release Master unter Einstellungen › Updates in «Lese-Token für privates Repository» einfügen und speichern.
+3. «Jetzt suchen». Meldet die Suche «Lese-Token nötig» oder «kein Zugriff», passt der Token nicht zum Repository.
+
+Schutz des Tokens:
+
+- Gespeichert mit ASP.NET Data Protection in der Tabelle `settings` (unter Windows sind die Schlüssel mit DPAPI des
+  Computers geschützt). Er wird nie an den Browser zurückgegeben; im Audit steht nur «Lese-Token gesetzt/entfernt».
+- Gesendet wird er nur an `https://api.github.com/`. Die Datei selbst liefert GitHub als Weiterleitung auf einen
+  kurzlebigen Speicher-Link; dieser Weiterleitung folgt die App selbst, nur über HTTPS und **ohne** Token.
+- Eine Sicherung enthält nur den verschlüsselten Wert. Auf einem anderen Server ist er nicht lesbar; die Seite meldet
+  das, und der Token muss neu eingetragen werden.
+- Am Update-Helfer ändert sich nichts: Er bekommt die fertig geladene Datei und prüft die Signatur wie bisher.
+  Ein Token öffnet nur den Download, er ersetzt keine Signaturprüfung.
+
+Ohne Internet oder ohne Token geht weiterhin «Update per Datei» (Setup und `.sig` aus dem Release hochladen).
+
 ## Einmalig: Schlüssel erzeugen
 
 Auf dem eigenen Rechner (macOS oder Linux, `openssl` ist dabei):
@@ -50,6 +75,13 @@ Version, prüft sie wie immer, signiert sie mit `UPDATE_SIGNING_KEY` und legt ei
   (Actions › Lauf › «Review deployments»).
 - Beim Push auf `main` selbst laufen Windows- und Mac-Bau nicht mehr; sie laufen im Pull Request und im
   Versions-Lauf. So braucht jede Änderung den knappen Mac-Runner nur einmal nach dem Merge.
+- Ohne Mac weiter (Entscheid Guy, 11.12.2026): Das Release mit Windows-Setup und das Docker-Image warten nicht
+  auf die Mac-Pakete. Bekommt GitHub keinen Mac-Runner oder scheitert der Mac-Bau, erscheint das Release ohne
+  `.pkg`; installierte Macs sehen dann «enthält noch keine Setup-Datei» und bleiben bei ihrer Version.
+  Nachliefern geschieht von selbst (Guy: «immer nachliefern»): Der Workflow «Mac-Paket nachliefern» schaut
+  stündlich, ob dem neuesten Release ein Mac-Paket fehlt, und startet dann den Bau für dessen Tag neu. Der lädt
+  nur Fehlendes hoch (Job `release-macos`); Windows-Setup und ein schon veröffentlichtes Image bleiben unverändert.
+  Von Hand geht es sofort mit Actions › Lauf des Tags › «Re-run failed jobs».
 - Schlägt das Release fehl, bleibt das Tag stehen. Den Lauf unter Actions neu starten, oder mit der nächsten
   Änderung kommt die nächste Nummer.
 
@@ -74,24 +106,28 @@ RM_UPDATE_SIGNING_KEY="$(cat rm-update.pem)" ReleaseMaster sign-update ReleaseMa
 
 Wer mit diesem Schlüssel signieren kann, kann auf allen installierten Servern Software mit vollen Rechten
 ausführen. Deshalb liegt er nur in der Umgebung `release`, und nur der Release-Schritt des Baus bekommt ihn.
-Einmalig in GitHub einzurichten (nur der Besitzer des Repositorys kann das):
+Eingerichtet am 11.12.2026 (Entscheid Guy: ohne Required reviewers):
 
-1. Settings › Environments › `release` öffnen (neu anlegen, falls sie fehlt).
-2. «Required reviewers» einschalten und sich selbst eintragen. Jeder Release-Lauf wartet dann auf eine Freigabe.
-3. «Deployment branches and tags» auf «Selected branches and tags» stellen und eine Regel vom Typ **Tag** mit
-   dem Muster `v*` hinzufügen. Läufe von Branches bekommen den Schlüssel dann nie.
-4. Unter «Environment secrets» das Secret `UPDATE_SIGNING_KEY` mit dem Inhalt von `rm-update.pem` anlegen.
-5. Danach unter Settings › Secrets and variables › Actions das gleichnamige **Repository**-Secret löschen.
-   Solange es dort steht, kann jeder Lauf es lesen, auch von einem Branch.
-6. Settings › Rules › Rulesets › New tag ruleset: Ziel `v*`, «Restrict creations», «Restrict updates» und
-   «Restrict deletions» einschalten, sich selbst als Ausnahme (Bypass) eintragen. So legt niemand sonst ein
-   Versions-Tag an. Weil die Tags nach einem Merge vom Bau selbst kommen, muss auch «GitHub Actions» als
-   Ausnahme eingetragen sein; sonst bricht der Job `version-tag` ab und es entsteht keine Version.
-7. Empfohlen: Settings › Rules › Ruleset für `main` mit «Require a pull request before merging», und unter
-   Settings › Code security «Dependabot security updates» einschalten.
+- **Umgebung `release`:** «Deployment branches and tags» = nur Tags `v*`. Läufe von Branches bekommen die
+  Secrets der Umgebung nie. Keine Required reviewers: Releases laufen nach dem Merge automatisch durch. Wer
+  doch jede Version freigeben will: Settings › Environments › `release` › «Required reviewers».
+- **Ruleset «Main Branch»:** kein Löschen, kein Force-Push, Änderungen nur per Pull Request (0 Freigaben
+  nötig, damit Guy als einziger Autor mergen kann). Der Job `screenshots` schreibt die README-Bilder darum
+  per eigenem, sofort gemergtem PR; dafür muss unter Settings › Actions › General «Allow GitHub Actions to
+  create and approve pull requests» an sein.
+- **Ruleset «Versions-Tags v\*»:** Tags `v*` können nicht verschoben, gelöscht oder per Force überschrieben
+  werden; Ausnahme nur Repository-Admin. «Restrict creations» ist bewusst aus: GitHub bietet «GitHub Actions»
+  in persönlichen Repositorys nicht als Ausnahme an, und der Job `version-tag` muss Tags anlegen können.
+  Neue Tags kann also jeder mit Schreibrecht anlegen; heute ist das nur Guy (und von ihm beauftragte Apps).
 
-Prüfen: Ein Merge auf `main` (oder ein Tag von Hand) startet den Versions-Bau; der Schritt «release» zeigt «Waiting for review» und läuft erst
-nach der Freigabe. Die übrigen Schritte laufen ohne Schlüssel.
+Noch von Hand (nur Guy, Secret-Werte sind nicht lesbar): Unter Settings › Environments › `release` ›
+«Environment secrets» das Secret `UPDATE_SIGNING_KEY` (Inhalt von `rm-update.pem`) anlegen und danach das
+gleichnamige **Repository**-Secret unter Settings › Secrets and variables › Actions löschen. Solange es dort steht, kann jeder Lauf es lesen, auch
+von einem Branch. Achtung: Der Windows- und der Mac-Bau laufen ohne `environment: release`; ihre
+Signier-Secrets müssen bis zu einem Umbau als Repository-Secrets bleiben.
+
+Prüfen: Ein Merge auf `main` startet den Versions-Bau; nur der Schritt «release» läuft in der Umgebung
+`release` (mit Required reviewers zeigt er «Waiting for review»). Die übrigen Schritte laufen ohne Schlüssel.
 
 ## Schlüssel wechseln
 

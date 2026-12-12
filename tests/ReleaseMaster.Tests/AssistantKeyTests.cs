@@ -8,17 +8,24 @@ namespace ReleaseMaster.Tests;
 /// <summary>Ersatz für Anthropic und OpenAI: merkt sich Pfad, Kopfzeilen und Inhalt jeder Anfrage.</summary>
 public sealed class FakeProvider : IDisposable
 {
-    private readonly HttpListener _l = new();
+    private HttpListener _l = new();
     public string Url { get; }
     public List<(string Path, Dictionary<string, string> Headers, string Body)> Requests { get; } = [];
     public string Answer { get; set; } = "Ab Samstag ist alles schneller. Grüße";
 
     public FakeProvider()
     {
-        var port = new Random().Next(40001, 60000);
-        Url = $"http://127.0.0.1:{port}";
-        _l.Prefixes.Add(Url + "/");
-        _l.Start();
+        // Freien Port suchen: Der zufällige liegt im Bereich der kurzlebigen Ports und kann belegt sein (viele
+        // Verbindungen ohne Pool, z. B. bei den Tests gegen SQL Server).
+        for (var attempt = 0; ; attempt++)
+        {
+            var port = Random.Shared.Next(40001, 60000);
+            Url = $"http://127.0.0.1:{port}";
+            _l = new HttpListener();
+            _l.Prefixes.Add(Url + "/");
+            try { _l.Start(); break; }
+            catch (HttpListenerException) when (attempt < 20) { _l.Close(); }
+        }
         _ = Task.Run(async () =>
         {
             while (_l.IsListening)
@@ -182,7 +189,8 @@ public sealed class AssistantKeyTests(ProviderApp p) : IClassFixture<ProviderApp
         var other = App.As("ki-kopie", "Autor");
         (await admin.PutAsJsonAsync("/api/assistant/my-key", new { key = AdminKey })).EnsureSuccessStatusCode();
         // Jemand mit Zugriff auf die Datenbank kopiert den verschlüsselten Wert in die Zeile einer anderen Person.
-        App.Sql("INSERT OR REPLACE INTO assistant_keys(user_id, provider, value, updated_at) " +
+        App.Sql("DELETE FROM assistant_keys WHERE user_id=(SELECT id FROM users WHERE login='ki-kopie')");
+        App.Sql("INSERT INTO assistant_keys(user_id, provider, value, updated_at) " +
                 "SELECT (SELECT id FROM users WHERE login='ki-kopie'), provider, value, updated_at FROM assistant_keys WHERE user_id=(SELECT id FROM users WHERE login='admin')");
         Assert.Equal("unlesbar", (await other.GetFromJsonAsync<JsonElement>("/api/assistant")).GetProperty("key").GetString());
         var eid = await Entry();

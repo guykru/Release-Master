@@ -5,14 +5,15 @@ public sealed record User(long Id, string Login, string Display, string Roles, s
 {
     public const string Columns = "id, login, display, roles, pending_roles, pending_by, password_hash, active, session_stamp, pending_change, pending_change_by, pending_hash";
 
-    public static User Read(Microsoft.Data.Sqlite.SqliteDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetString(2),
+    public static User Read(System.Data.Common.DbDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetString(2),
         r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetInt64(7) == 1, r.GetString(8), r.GetString(9), r.GetString(10), r.GetString(11));
 }
 
 /// <summary>Heikle Änderungen an einer administrierenden Person. Sie gelten erst, wenn eine zweite Person bestätigt.</summary>
 public static class PendingChanges
 {
-    public const string Deactivate = "Sperren", RemoveAdmin = "Administratorrolle entziehen", Password = "Passwort zurücksetzen";
+    public const string Deactivate = "Sperren", RemoveAdmin = "Administratorrolle entziehen", Password = "Passwort zurücksetzen",
+        Reactivate = "Wieder aktivieren";
 }
 
 public static class Users

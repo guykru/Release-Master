@@ -37,7 +37,7 @@ public static class EntryApi
     private static Entry? Get(Db db, long id) => db.Query($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
 
     private static void Author(Db.Tx tx, long releaseId, long entryId, string user) =>
-        tx.Exec("INSERT OR IGNORE INTO authors(release_id, entry_id, user) VALUES($a,$b,$c)", releaseId, entryId, user);
+        tx.InsertIgnore("authors", ["release_id", "entry_id", "user"], ["release_id", "entry_id", "user"], releaseId, entryId, user);
 
     /// <summary>Nach einer Änderung an einem freigegebenen Release braucht es eine neue Freigabe.</summary>
     internal static void Reopen(Db.Tx tx, long releaseId, string user)
@@ -136,6 +136,8 @@ public static class EntryApi
                     e.Owner ?? "", e.TestEvidence ?? "", e.Rollback ?? "", e.ImpactLevel ?? "", e.Downtime ?? "", e.TextBusiness ?? "", e.TextTech ?? "",
                     e.TextMgmt ?? cur.TextMgmt, id, Statuses.Approved, Statuses.Review);
                 Author(tx, cur.ReleaseId, id, user);
+                // Korrekturen an Vorschlägen des Autopiloten merkt er sich für das nächste Mal (pro Kunde und Applikation).
+                PilotLearn.LearnFromEdit(tx, cur, e, user);
                 SetCabException(tx, id, cur.CabException, e.CabException, user);
                 SetSpecialTest(tx, id, cur.SpecialTest, cur.TestHint, e.SpecialTest, e.TestHint);
                 // Wer einen Vorschlag des Autopiloten im Formular speichert, hat ihn angesehen: gilt als bestätigt.

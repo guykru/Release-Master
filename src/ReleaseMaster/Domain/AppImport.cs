@@ -235,7 +235,7 @@ public static class AppImport
                 retired++;
             }
         if (r.SaveTemplate)
-            tx.Exec("INSERT INTO import_templates(signature, name, mapping, updated_at) VALUES($a,$b,$c,$d) ON CONFLICT(signature) DO UPDATE SET name=excluded.name, mapping=excluded.mapping, updated_at=excluded.updated_at",
+            tx.Upsert("import_templates", ["signature"], ["signature", "name", "mapping", "updated_at"],
                 Signature(r.Header), r.File, JsonSerializer.Serialize(r.Mapping), DateTime.UtcNow.ToString("o"));
         tx.Audit(user, "Applikationen importiert",
             $"Datei {r.File}, {r.Table}: {preview.New} neu, {preview.Changed} geändert, {preview.Errors} übersprungen, {retired} ausser Betrieb" +

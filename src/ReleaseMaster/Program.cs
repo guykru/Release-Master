@@ -6,9 +6,23 @@ using ReleaseMaster.Api;
 using ReleaseMaster.Auth;
 using ReleaseMaster.Setup;
 
+// Zahlen, Daten und Sortierung wie bisher unabhängig von der Spracheinstellung des Servers (z. B. de-CH).
+System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
+System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
+
 // Vom Setup aufgerufen: schreibt die Startkonfiguration und beendet sich.
 if (args is ["configure", ..])
     return ConfigureCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default);
+
+// Prüft die Verbindung zum SQL Server Schritt für Schritt (Installer-Knopf «Verbindung testen», Betrieb).
+if (args is ["db-test", ..])
+    return DbTestCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.Out);
+
+// Übernimmt die lokale Datenbank auf den eingetragenen SQL Server (Dienst vorher anhalten).
+if (args is ["db-umzug", ..])
+    return DbMoveCommand.Run(args[1..], Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.In, Console.Out);
 
 // Notfallzugang, wenn keine zweite administrierende Person mehr bestätigen kann.
 // macOS: Befehle, die Daten ändern, laufen unter dem Dienstkonto weiter, auch wenn sie mit sudo gestartet werden.
@@ -30,6 +44,10 @@ if (args is ["dienstkonto"])
 if (args is ["updater"])
     return ReleaseMaster.Update.UpdateHelperCommand.Run(args);
 
+// Zustandsabfrage für den Container (HEALTHCHECK).
+if (args is ["healthcheck"])
+    return HealthCheck.Run(Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.Out);
+
 if (args is ["backup" or "restore", ..])
     return ReleaseMaster.Backup.BackupCommand.Run(args, Environment.GetEnvironmentVariable("DataDir") ?? DataDir.Default, Console.In, Console.Out);
 
@@ -48,6 +66,8 @@ var dataDir = builder.Configuration["DataDir"] ?? DataDir.Default;
 
 // Die vom Setup geschriebene config.json: über appsettings.json, unter Umgebungsvariablen und Befehlszeile.
 AppConfig.AddTo(builder.Configuration, AppConfig.PathIn(dataDir));
+// Geheimnisse aus Dateien (Docker-/Kubernetes-Secrets), z. B. Auth__Oidc__ClientSecret_FILE=/run/secrets/oidc.
+SecretFiles.AddTo(builder.Configuration, builder.Configuration);
 
 // Einzelplatz: nur http://127.0.0.1:5080. Server: HTTPS, im Netz erst, wenn die Anmeldung erzwungen wird.
 var listen = ListenPlan.Resolve(builder.Configuration, AuthSupport.Available,
@@ -70,13 +90,23 @@ builder.WebHost.ConfigureKestrel(o =>
 });
 
 DataDir.EnsureProtected(dataDir);
-var db = new Db(Path.Combine(dataDir, "releasemaster.db"));
+var db = new Db(ReleaseMaster.Data.DbConfig.Load(builder.Configuration, dataDir));
+Console.WriteLine($"Datenbank: {db.Settings.Describe()}");
 db.Init();
 db.UseWal();
-builder.Services.AddSingleton(db);
-builder.Services.AddSingleton<ReleaseMaster.Domain.Mailer>();
+if (db.Warning is not null) Console.WriteLine($"Hinweis zur Datenbank: {db.Warning}");
+// Demo-Modus: Anfragen arbeiten dann mit einer eigenen Datenbank voller erfundener Beispieldaten (siehe DemoMode).
+var demo = new DemoMode(db, dataDir);
+if (demo.Resume() is { } demoNote) Console.WriteLine(demoNote);
+builder.Services.AddSingleton(demo);
+// Wer eine Anfrage bearbeitet, bekommt die Datenbank, die gerade gilt. Der Betrieb im Hintergrund (Sicherung, Heat,
+// Vorankündigung, Rhythmus, Autopilot, Updates) bekommt unten ausdrücklich die echte.
+// Innerhalb einer Anfrage bleibt es dieselbe (DemoMode.For), auch wenn währenddessen umgeschaltet wird.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddTransient(sp => sp.GetRequiredService<IHttpContextAccessor>().HttpContext is { } c ? demo.For(c) : demo.Current);
+builder.Services.AddTransient<ReleaseMaster.Domain.Mailer>();
 // Keine Weiterleitungen: Schlüssel in Kopfzeilen (api-key, x-api-key) gingen sonst an die neue Adresse mit.
-builder.Services.AddHttpClient<ReleaseMaster.Domain.Assistant>(c => c.Timeout = TimeSpan.FromSeconds(90))
+builder.Services.AddHttpClient<ReleaseMaster.Domain.Assistant>(c => { c.Timeout = TimeSpan.FromSeconds(90); c.MaxResponseContentBufferSize = 8 * 1024 * 1024; })
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 // Nur Skripte und Stylesheets komprimieren: sie enthalten nichts Geheimes (kein BREACH-Risiko wie bei API-Antworten).
 builder.Services.AddResponseCompression(o => { o.EnableForHttps = true; o.MimeTypes = ["text/javascript", "application/javascript", "text/css"]; });
@@ -89,12 +119,14 @@ builder.Configuration.AddInMemoryCollection(db.Query(
     "SELECT key, value FROM settings WHERE key IN ('Auth:AdminGroup','Auth:Oidc:Authority','Auth:Oidc:ClientId') AND value <> ''",
     r => new KeyValuePair<string, string?>(r.GetString(0), r.GetString(1))));
 AuthSetup.Add(builder, db);
-builder.Services.AddHostedService<ReleaseMaster.Backup.BackupScheduler>();
-builder.Services.AddHttpClient<ReleaseMaster.Domain.HeatClient>(c => c.Timeout = TimeSpan.FromSeconds(30))
+builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Backup.BackupScheduler>(sp, db));
+builder.Services.AddHttpClient<ReleaseMaster.Domain.HeatClient>(c => { c.Timeout = TimeSpan.FromSeconds(30); c.MaxResponseContentBufferSize = 256 * 1024 * 1024; })
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
-builder.Services.AddHostedService<ReleaseMaster.Domain.HeatScheduler>();
-builder.Services.AddHostedService<ReleaseMaster.Api.AnnounceScheduler>();
-builder.Services.AddHostedService<ReleaseMaster.Domain.RhythmScheduler>();
+builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Domain.HeatScheduler>(sp, db));
+builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Api.AnnounceScheduler>(sp, db,
+    new ReleaseMaster.Domain.Mailer(db, sp.GetRequiredService<IConfiguration>())));
+builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Domain.RhythmScheduler>(sp, db));
+builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Api.PilotScheduler>(sp, db));
 builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, dataDir, ReleaseMaster.Update.UpdateHttp.Create,
     OperatingSystem.IsWindows() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.StartWindowsHelper)
     : OperatingSystem.IsMacOS() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.NoTrigger)
@@ -102,9 +134,11 @@ builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, d
     new ReleaseMaster.Update.UpdateEnvironment(ReleaseMaster.Update.UpdatePlatform.CurrentOs, ReleaseMaster.Update.UpdatePlatform.CurrentArch,
         typeof(Db).Assembly.GetName().Version?.ToString() ?? "0.0.0",
         ReleaseMaster.Update.UpdateKeys.Trusted(builder.Configuration),
-        builder.Configuration["Update:Repository"] is { Length: > 0 } repo ? repo : "guykru/Release-Master")));
+        builder.Configuration["Update:Repository"] is { Length: > 0 } repo ? repo : "guykru/Release-Master"),
+    sp.GetRequiredService<IDataProtectionProvider>()));
 // Die Suche läuft nur dort, wo es Setups gibt (nicht in den Tests unter Linux).
-if (ReleaseMaster.Update.UpdatePlatform.Supported) builder.Services.AddHostedService<ReleaseMaster.Update.UpdateScheduler>();
+if (ReleaseMaster.Update.UpdatePlatform.Supported)
+    builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Update.UpdateScheduler>(sp, db));
 if (AuthSetup.Mode(builder.Configuration, db) == AuthModes.Local && !Users.Any(db))
 {
     // Der Code selbst gehört nicht ins Protokoll: das ist je nach System für mehr Leute lesbar als das Datenverzeichnis.
@@ -129,6 +163,9 @@ if (OperatingSystem.IsWindows() && listen.Warning?.StartsWith(ListenPlan.KeyAcce
 }
 if (listen.UrlsIgnored && !string.IsNullOrEmpty(app.Configuration["Urls"]))
     app.Logger.LogWarning("Die Einstellung Urls wird im Servermodus ohne Anmeldung ignoriert.");
+
+// Hinter dem Proxy: nur Anfragen der eingetragenen Proxys, und nur als HTTPS gemeldete (siehe ProxyPlan).
+if (listen.Proxy is { } trusted) trusted.UseIn(app);
 
 app.Use(async (ctx, next) =>
 {
@@ -162,13 +199,47 @@ app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = c => c.Context.Re
 
 app.UseAuthentication();
 app.UseAuthorization();
+// Archivierte Releases bleiben unverändert, auf jedem Schreibweg (nach der Anmeldung geprüft, damit Unangemeldete nichts erfahren).
+app.Use(async (ctx, next) =>
+{
+    if (ctx.User.Identity?.IsAuthenticated == true && ReleaseMaster.Api.ArchiveGuard.Reason(demo.For(ctx), ctx.Request.Method, ctx.Request.Path.Value ?? "") is { } locked)
+    {
+        await ReleaseMaster.Api.Http.Fail(409, locked).ExecuteAsync(ctx);
+        return;
+    }
+    await next();
+});
+// Im Demo-Modus gesperrt, was echte Dateien oder Systeme beträfe: Sicherung, Updates, Heat einrichten und abfragen.
+app.Use(async (ctx, next) =>
+{
+    if (demo.For(ctx).IsDemo && DemoMode.Blocks(ctx.Request))
+    {
+        await ReleaseMaster.Api.Http.Fail(409, DemoMode.Blocked).ExecuteAsync(ctx);
+        return;
+    }
+    await next();
+});
 
-app.MapGet("/api/health", () => Results.Ok(new { status = "ok", version = typeof(Db).Assembly.GetName().Version?.ToString() })).AllowAnonymous();
+// Ohne Anmeldung, darum ohne Einzelheiten: bei SQL Server nur, ob die Datenbank antwortet.
+app.MapGet("/api/health", (Db d) =>
+{
+    if (d.Kind == ReleaseMaster.Data.DbKind.SqlServer)
+    {
+        try { d.Query("SELECT 1", r => r.GetInt64(0)); }
+        catch (Exception e) when (e is System.Data.Common.DbException or InvalidOperationException)
+        {
+            return Results.Json(new { status = "database" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+    return Results.Ok(new { status = "ok", version = typeof(Db).Assembly.GetName().Version?.ToString() });
+}).AllowAnonymous();
 
 AuthApi.Map(app, dataDir);
+PasswordResetApi.Map(app);
 ReleaseApi.Map(app);
 EntryApi.Map(app);
 CockpitApi.Map(app);
+ArchiveDeleteApi.Map(app);
 MyDayApi.Map(app);
 CalendarApi.Map(app);
 DistributionApi.Map(app);
@@ -180,6 +251,9 @@ RolloutApi.Map(app);
 InventoryApi.Map(app);
 CustomerApi.Map(app);
 AutopilotApi.Map(app);
+PilotApi.Map(app);
+AskApi.Map(app);
+AppSuggestApi.Map(app);
 ListApi.Map(app);
 AssistantApi.Map(app);
 TipsApi.Map(app);
@@ -187,13 +261,18 @@ AdminApi.Map(app, dataDir);
 BackupApi.Map(app, dataDir);
 HeatApi.Map(app);
 HeatChangesApi.Map(app);
+CustomerViewApi.Map(app);
 UpdateApi.Map(app);
+DemoApi.Map(app);
+
+// Zu lange Suchbegriffe kürzen statt die Suche abzuschalten (sonst erschienen die neuesten Einträge als Treffer).
+static string Short(string? q) { var s = (q ?? "").Trim(); return s.Length > 200 ? s[..200] : s; }
 
 // Neueste zuerst, 200 je Abruf. «before» blättert zu älteren, «q» sucht in Benutzer, Ereignis und Detail.
 app.MapGet("/api/audit", (long? before, string? q, Db d) => d.Query(
-    "SELECT id, ts, user, action, detail, hash FROM audit WHERE ($a=0 OR id<$a) AND ($b='' OR instr(lower(user||' '||action||' '||detail), lower($b))>0) ORDER BY id DESC LIMIT 200",
+    "SELECT id, ts, user, action, detail, hash FROM audit WHERE ($a=0 OR id<$a) AND ($b='' OR lower(user||' '||action||' '||detail) LIKE lower($c) ESCAPE '!') ORDER BY id DESC LIMIT 200",
     r => new AuditDto(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)),
-    before ?? 0, (q ?? "").Trim() is { Length: <= 200 } s ? s : ""))
+    before ?? 0, Short(q), "%" + ReleaseMaster.Data.SqlDialect.LikeLiteral(Short(q)) + "%"))
     .RequireAuthorization(AuthSetup.AuditPolicy);
 
 // Rechnet die Kette des Audit-Trails nach und meldet den ersten Eintrag, der nicht mehr stimmt.

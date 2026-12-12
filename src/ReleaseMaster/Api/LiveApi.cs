@@ -82,8 +82,8 @@ public static class LiveApi
             var template = db.Query("""
                 SELECT r.id, r.name FROM releases r
                 WHERE r.id <> $a AND EXISTS (SELECT 1 FROM golive_steps s WHERE s.release_id = r.id)
-                ORDER BY EXISTS (SELECT 1 FROM release_apps x WHERE x.release_id = r.id AND x.app_id IN (SELECT app_id FROM release_apps WHERE release_id = $a)) DESC,
-                         (r.customer = (SELECT customer FROM releases WHERE id = $a)) DESC, r.planned DESC, r.id DESC
+                ORDER BY CASE WHEN EXISTS (SELECT 1 FROM release_apps x WHERE x.release_id = r.id AND x.app_id IN (SELECT app_id FROM release_apps WHERE release_id = $a)) THEN 1 ELSE 0 END DESC,
+                         CASE WHEN r.customer = (SELECT customer FROM releases WHERE id = $a) THEN 1 ELSE 0 END DESC, r.planned DESC, r.id DESC
                 LIMIT 1
                 """, r => new { id = r.GetInt64(0), name = r.GetString(1) }, id).FirstOrDefault();
             return Results.Ok(new { live = StateOf(db, id), steps, pastPonr = PastPonr(steps), template });
@@ -101,6 +101,8 @@ public static class LiveApi
                 var live = tx.Scalar("SELECT live_state FROM releases WHERE id=$a", id) as string;
                 if (live is null) return Results.NotFound();
                 if (live == Running) return Http.Fail(409, "Der Ablauf läuft gerade und lässt sich nicht mehr ändern.");
+                // Nach dem Go-Live ist der Ablauf mit Zeiten und Namen ein Nachweis. Ein neuer Termin setzt ihn zurück.
+                if (live.Length > 0) return Http.Fail(409, "Der Go-Live ist abgeschlossen. Der Ablauf bleibt als Nachweis unverändert.");
                 Insert(tx, id, steps);
                 tx.Audit(u.Login(), "Go-Live-Ablauf geändert", $"Release #{id}, {steps.Count} Schritte");
                 return Results.Ok();
@@ -116,6 +118,8 @@ public static class LiveApi
                 var live = tx.Scalar("SELECT live_state FROM releases WHERE id=$a", id) as string;
                 if (live is null) return Results.NotFound();
                 if (live == Running) return Http.Fail(409, "Der Ablauf läuft gerade und lässt sich nicht mehr ändern.");
+                // Nach dem Go-Live ist der Ablauf mit Zeiten und Namen ein Nachweis. Ein neuer Termin setzt ihn zurück.
+                if (live.Length > 0) return Http.Fail(409, "Der Go-Live ist abgeschlossen. Der Ablauf bleibt als Nachweis unverändert.");
                 Insert(tx, id, from.Select(s => (s.Time, s.Title, s.Who, s.Ponr)));
                 tx.Audit(u.Login(), "Go-Live-Ablauf übernommen", $"Release #{id} aus Release #{input.From}, {from.Count} Schritte");
                 return Results.Ok();

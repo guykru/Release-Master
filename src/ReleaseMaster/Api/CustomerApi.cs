@@ -33,6 +33,23 @@ public static class CustomerApi
         };
     }
 
+    public sealed record CustomerUsage(long Releases, long Apps, long Links, long Snapshots)
+    {
+        public long Total => Releases + Apps + Links + Snapshots;
+        public string Text => string.Join(", ", new[] { Releases > 0 ? Releases + " Releases" : "", Apps > 0 ? Apps + " Applikationen" : "", Links > 0 ? Links + " Prüfer-Links" : "", Snapshots > 0 ? Snapshots + " Inventare" : "" }.Where(x => x.Length > 0));
+    }
+
+    /// <summary>Was an einer Karte hängt und das Löschen verhindert (alle Releases und Applikationen, auch archivierte und ausser Betrieb).</summary>
+    private static CustomerUsage Usage(Db db, string name) => Usage(sql => db.Query(sql, r => r.GetInt64(0), name).First());
+
+    private static CustomerUsage Usage(Db.Tx tx, string name) => Usage(sql => (long)tx.Scalar(sql, name)!);
+
+    private static CustomerUsage Usage(Func<string, long> N)
+    {
+        return new(N("SELECT COUNT(*) FROM releases WHERE trim(customer)=$a COLLATE NOCASE"), N("SELECT COUNT(*) FROM applications WHERE trim(customer)=$a COLLATE NOCASE"),
+            N("SELECT COUNT(*) FROM auditor_links WHERE trim(customer)=$a COLLATE NOCASE"), N("SELECT COUNT(*) FROM inventory_snapshots WHERE trim(customer)=$a COLLATE NOCASE"));
+    }
+
     public static void Map(WebApplication app)
     {
         app.MapGet("/api/customers", (Db db) =>
@@ -55,7 +72,7 @@ public static class CustomerApi
             for (DateOnly? d = Customers.NextDate(c, today); d is { } x && upcoming.Count < 3; d = Customers.NextDate(c, x.AddDays(1))) upcoming.Add(x.ToString("yyyy-MM-dd"));
             return Results.Ok(new
             {
-                summary = Summary(db, c, today), c.HeatNames, c.Notes, c.RhythmNth, c.RhythmWeekday, c.RhythmLead, announce = Announce.ParseDays(c.Announce),
+                summary = Summary(db, c, today), usage = Usage(db, c.Name), c.HeatNames, c.Notes, c.RhythmNth, c.RhythmWeekday, c.RhythmLead, announce = Announce.ParseDays(c.Announce),
                 announceChoices = Announce.Choices, upcoming, c.UpdatedAt, c.UpdatedBy,
                 logo = db.Query("SELECT logo FROM customers WHERE id=$a", r => r.GetString(0), id).First(),
                 contacts = !work ? [] : db.Query("SELECT id, name, email, audience, role FROM customer_contacts WHERE customer_id=$a ORDER BY audience, name",
@@ -145,12 +162,12 @@ public static class CustomerApi
                     n += tx.Exec($"UPDATE {t} SET customer=$a WHERE trim(customer)=$b COLLATE NOCASE", name, c.Name);
                 // Gemerkte Zuordnungen aus dem Inventar hängen am Kundennamen.
                 var prefix = InventoryReader.AliasPrefix + c.Name.Trim().ToLowerInvariant() + "|";
-                var aliases = tx.Read("SELECT key, value FROM settings WHERE key LIKE $a", r => (r.GetString(0), r.GetString(1)), prefix + "%")
+                var aliases = tx.Read("SELECT key, value FROM settings WHERE lower(key) LIKE lower($a) ESCAPE '!'", r => (r.GetString(0), r.GetString(1)), Data.SqlDialect.LikeLiteral(prefix) + "%")
                     .Where(x => x.Item1.StartsWith(prefix, StringComparison.Ordinal)).ToList();
                 foreach (var (k, v) in aliases)
                 {
                     tx.Exec("DELETE FROM settings WHERE key=$a", k);
-                    tx.Exec("INSERT OR REPLACE INTO settings(key, value) VALUES($a,$b)", InventoryReader.AliasPrefix + name.ToLowerInvariant() + "|" + k[prefix.Length..], v);
+                    tx.SetSetting(InventoryReader.AliasPrefix + name.ToLowerInvariant() + "|" + k[prefix.Length..], v);
                 }
                 tx.Exec("UPDATE customers SET name=$a, updated_at=$b, updated_by=$c WHERE id=$d", name, DateTime.UtcNow.ToString("o"), u.Login(), id);
                 tx.Audit(u.Login(), "Kunde umbenannt", $"#{id} «{c.Name}» → «{name}», {n} Datensätze angepasst. Versiegelte Fassungen behalten den alten Namen.");
@@ -162,17 +179,67 @@ public static class CustomerApi
         {
             var c = tx.Read($"SELECT {Customer.Columns} FROM customers WHERE id=$a", Customer.Read, id).FirstOrDefault();
             if (c is null) return Results.NotFound();
-            var used = (long)tx.Scalar("""
-                SELECT (SELECT COUNT(*) FROM releases WHERE trim(customer)=$a COLLATE NOCASE) + (SELECT COUNT(*) FROM applications WHERE trim(customer)=$a COLLATE NOCASE)
-                     + (SELECT COUNT(*) FROM auditor_links WHERE trim(customer)=$a COLLATE NOCASE) + (SELECT COUNT(*) FROM inventory_snapshots WHERE trim(customer)=$a COLLATE NOCASE)
-                """, c.Name)!;
-            if (used > 0) return Http.Fail(409, "Der Kunde hat Releases, Applikationen, Prüfer-Links oder Inventar und bleibt in der Kartei.");
+            var u1 = Usage(tx, c.Name);
+            if (u1.Total > 0) return Http.Fail(409, "Der Kunde hat noch " + u1.Text + " und bleibt in der Kartei.");
             var freezes = tx.Read("SELECT name || ' ' || start_date || '–' || end_date FROM freeze_windows WHERE trim(customer)=$a COLLATE NOCASE", r => r.GetString(0), c.Name);
             tx.Exec("DELETE FROM freeze_windows WHERE trim(customer)=$a COLLATE NOCASE", c.Name);
             tx.Exec("DELETE FROM customers WHERE id=$a", id);
             tx.Audit(u.Login(), "Kunde gelöscht", $"#{id} {c.Name}" + (freezes.Count > 0 ? "; mit Freeze-Fenstern: " + string.Join("; ", freezes) : ""));
             return Results.Ok();
         })).RequireAuthorization(Roles.Admin);
+
+        // Kunden und Kontakte aus Excel/CSV: lesen (Zuordnung vorschlagen), Vorschau, speichern.
+        app.MapPost("/api/customers/import/read", async (string? name, HttpContext ctx) =>
+        {
+            if (string.IsNullOrWhiteSpace(name)) return Results.BadRequest("Dateiname fehlt");
+            if (ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f) f.MaxRequestBodySize = AdminApi.ImportMaxBytes;
+            using var ms = new MemoryStream();
+            try { await ctx.Request.Body.CopyToAsync(ms); }
+            catch (BadHttpRequestException) { return Results.BadRequest("Die Datei ist grösser als 20 MB."); }
+            if (ms.Length == 0) return Results.BadRequest("Die Datei ist leer.");
+            ms.Position = 0;
+            var file = Path.GetFileName(name);
+            try
+            {
+                var tables = TableReader.Read(file, ms);
+                return Results.Ok(new
+                {
+                    file, choices = CustomerImport.Choices, audiences = DistributionApi.Audiences.Select(a => new { key = a.Key, label = a.Value }),
+                    tables = tables.Select(t => new
+                    {
+                        t.Name, t.Header, t.Rows, t.Lines, usable = CustomerImport.IsCustomerTable(t.Header), contacts = CustomerImport.LooksLikeContacts(t.Header),
+                        mapping = CustomerImport.Suggest(t.Header).Select(s => new { field = s.Field, sure = s.Sure }),
+                    }),
+                });
+            }
+            catch (ImportException e) { return Results.BadRequest(e.Message); }
+        }).RequireAuthorization(Roles.Author);
+
+        app.MapPost("/api/customers/import/preview", (CustomerImportRequest r, Db db) =>
+        {
+            try { return Results.Ok(CustomerImport.Preview(db, r)); }
+            catch (ImportException e) { return Results.BadRequest(e.Message); }
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(AdminApi.ImportMaxBytes)).RequireAuthorization(Roles.Author);
+
+        app.MapPost("/api/customers/import/commit", (CustomerImportRequest r, ClaimsPrincipal u, Db db) =>
+        {
+            try { return Results.Ok(CustomerImport.Commit(db, r, u.Login())); }
+            catch (ImportException e) { return Results.BadRequest(e.Message); }
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(AdminApi.ImportMaxBytes)).RequireAuthorization(Roles.Author);
+
+        // Vorschläge für «Verantwortliche Person» im Eintrag: erst die Kontakte des Kunden dieses Release, dann Benutzer, dann Kontakte anderer Kunden.
+        app.MapGet("/api/releases/{id:long}/owner-suggestions", (long id, Db db) =>
+        {
+            var customer = (db.Query("SELECT customer FROM releases WHERE id=$a", r => r.GetString(0), id).FirstOrDefault() ?? "").Trim();
+            var contacts = db.Query("SELECT k.name, k.role, c.name FROM customer_contacts k JOIN customers c ON c.id=k.customer_id ORDER BY k.name", r => (Name: r.GetString(0), Role: r.GetString(1), Customer: r.GetString(2)));
+            var users = db.Query("SELECT display FROM users WHERE display<>'' ORDER BY display", r => r.GetString(0));
+            var own = contacts.Where(k => string.Equals(k.Customer, customer, StringComparison.OrdinalIgnoreCase)).ToList();
+            var list = new List<(string Name, string Detail, string Group)>();
+            list.AddRange(own.Select(k => (k.Name, string.Join(" · ", new[] { k.Role, k.Customer }.Where(x => x.Length > 0)), "Kontakt " + k.Customer)));
+            list.AddRange(users.Select(u => (u, "Benutzer", "Benutzer")));
+            list.AddRange(contacts.Except(own).Select(k => (k.Name, string.Join(" · ", new[] { k.Role, k.Customer }.Where(x => x.Length > 0)), "Kontakt andere Kunden")));
+            return list.GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).Take(300).Select(x => new { name = x.Name, detail = x.Detail, group = x.Group });
+        }).RequireAuthorization(Roles.Author);
 
         app.MapPut("/api/customers/{id:long}/logo", (long id, CustomerLogoIn input, ClaimsPrincipal u, Db db) =>
         {
@@ -245,8 +312,9 @@ public static class CustomerApi
         }).RequireAuthorization(Roles.Author);
 
         // Rhythmus sofort prüfen statt auf den stündlichen Lauf zu warten.
-        app.MapPost("/api/rhythms/run", (Db db) =>
-            Results.Ok(Autopilot.RunRhythms(db, DateOnly.FromDateTime(DateTime.Now))
+        app.MapPost("/api/rhythms/run", (Db db, ILoggerFactory logs) =>
+            // Ein Fehler bei einem Kunden hält die anderen nicht auf (wie beim stündlichen Lauf).
+            Results.Ok(Autopilot.RunRhythms(db, DateOnly.FromDateTime(DateTime.Now), (customer, e) => logs.CreateLogger("Rhythmus").LogError(e, "Rhythmus für {Customer} fehlgeschlagen", customer))
                 .Select(x => new { customer = x.Customer, releaseId = x.ReleaseId, planned = x.Planned, entries = x.Entries })))
             .RequireAuthorization(Roles.Admin);
     }

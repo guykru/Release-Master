@@ -16,7 +16,7 @@ public sealed class ReviewPackage3Tests(AppFactory app) : IClassFixture<AppFacto
     public async Task Heat_Vorschau_nennt_was_entfernt_wird_und_Datei_aendert_keinen_Stand_aus_dem_Abgleich()
     {
         var admin = app.Admin();
-        var db = new Db(app.DbPath, pooling: false);
+        var db = app.OpenDb();
         HeatStore.Save(db, [new HeatChange("5001", "Requested", "Aus dem Abgleich")], "Heat", "System", "Abgleich");
         const string first = "ChangeNumber;Status;Subject\n5001;Approved;Aus dem Abgleich\n5002;Approved;B\n5003;Approved;C\n";
         (await admin.PostAsync("/api/heat/import?name=a.csv&commit=true", Csv(first))).EnsureSuccessStatusCode();
@@ -42,7 +42,7 @@ public sealed class ReviewPackage3Tests(AppFactory app) : IClassFixture<AppFacto
     {
         var admin = app.Admin();
         // Über den Abgleich gespeichert: ein Export in einem anderen Test entfernt sie nicht.
-        HeatStore.Save(new Db(app.DbPath, pooling: false), [new HeatChange("6001", "Approved", "Eins", new Dictionary<string, string> { ["Team"] = "A" }), new HeatChange("6002", "Approved", "Zwei")], "Heat", "System", "Abgleich");
+        HeatStore.Save(app.OpenDb(), [new HeatChange("6001", "Approved", "Eins", new Dictionary<string, string> { ["Team"] = "A" }), new HeatChange("6002", "Approved", "Zwei")], "Heat", "System", "Abgleich");
         var rid = await Flow.Release(admin, "Nur meine Changes");
         (await admin.PostAsJsonAsync("/api/heat/changes/entries", new { releaseId = rid, numbers = new[] { "6001" } })).EnsureSuccessStatusCode();
         var d = await admin.GetFromJsonAsync<JsonElement>($"/api/heat/changes?release={rid}");
@@ -56,7 +56,7 @@ public sealed class ReviewPackage3Tests(AppFactory app) : IClassFixture<AppFacto
     public async Task Audit_Trail_laesst_sich_blaettern_und_durchsuchen()
     {
         var admin = app.Admin();
-        var db = new Db(app.DbPath, pooling: false);
+        var db = app.OpenDb();
         db.Write(tx => { for (var i = 0; i < 450; i++) tx.Audit("blaetter-test", "Probe", "Zeile " + i); return 0; });
         var first = (await admin.GetFromJsonAsync<JsonElement>("/api/audit?q=blaetter-test")).EnumerateArray().ToList();
         Assert.Equal(200, first.Count);
