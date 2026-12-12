@@ -924,7 +924,7 @@ async function entryPage(eid) {
     textTech: h('textarea', { rows: '2', value: e.textTech, placeholder: 'Komponenten, Konfiguration, Migrationen' }),
     textMgmt: h('textarea', { rows: '2', value: e.textMgmt, placeholder: 'Nutzen und Risiko in ein bis zwei Sätzen' }),
     impact: h('input', { value: e.impact, placeholder: 'z. B. E-Banking, Zahlungsverkehr' }), reference: h('input', { value: e.reference, placeholder: 'Nummer oder Betreff suchen, z. B. 10490', autocomplete: 'off' }),
-    owner: h('input', { value: e.owner, list: 'ownerlist', autocomplete: 'off', placeholder: 'Name tippen oder aus der Liste wählen' }), testEvidence: h('input', { value: e.testEvidence, placeholder: 'z. B. Testprotokoll vom 05.12.2026' }),
+    owner: h('input', { value: e.owner, list: 'ownerlist', autocomplete: 'off', placeholder: 'Name tippen oder aus der Liste wählen' }), testEvidence: h('input', { value: e.testEvidence, placeholder: 'z. B. Testprotokoll vom 05.12.2026', 'aria-label': 'Testnachweis' }),
     impactLevel: select(IMPACT, e.impactLevel), downtime: select(DOWNTIME, e.downtime), rollback: select(ROLLBACK, e.rollback),
   };
   Object.values(inp).forEach(i => { i.disabled = !editable; });
@@ -1103,6 +1103,8 @@ async function entryPage(eid) {
     };
     const needs = [['Heat-Ticket', inp.reference], ['Verantwortliche Person', inp.owner], ['Testnachweis', inp.testEvidence], ['Rollback', inp.rollback]];
     const badge = Object.fromEntries(needs.map(([n]) => [n, h('span', { class: 'need' })]));
+    // Hochladen und Entfernen ändern den Eintrag auf dem Server (neue Revision, eine Freigabe wird aufgehoben).
+    const evidence = await evidenceField(inp.testEvidence, e, eid, editable, inp.reference, (r) => { e.rev = r.rev; if (r.status && r.status !== e.status) { e.status = r.status; drawMain(); } });
     // Auswirkung und Unterbrechung sind keine Pflicht fürs Go, fliessen aber ins Risiko ein: neutrale Marke «offen».
     const riskBadge = { impactLevel: h('span', { class: 'need' }), downtime: h('span', { class: 'need' }) };
     form.append(
@@ -1116,7 +1118,8 @@ async function entryPage(eid) {
       step(2, 'Ist die Änderung sicher?', 'Diese Angaben braucht die zweite Person, um den Eintrag freizugeben.',
         editable && helperOn('fields') ? fieldsAssist(inp, eid) : null,
         h('div', { class: 'grid2' }, ownerList, lf('Verantwortliche Person', inp.owner, 'Wer bei Fragen am Go-Live-Tag erreichbar ist. Vorschläge: Kontakte des Kunden, Benutzer; eigener Text bleibt möglich.', badge['Verantwortliche Person']),
-          lf('Testnachweis', inp.testEvidence, 'Dokument, Ticket oder Datum genügt.', badge['Testnachweis'])),
+          h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Testnachweis', badge['Testnachweis']), evidence,
+            helpP('Dokument, Heat-Ticket oder Datum genügt: über «Einfügen» oder selbst tippen.'))),
         testBox(),
         h('div', { class: 'riskarea stack' },
           h('div', { class: 'riskrow' }, h('span', { class: 'lbl' }, 'Auswirkung auf den Betrieb', riskBadge.impactLevel), chipSelect(inp.impactLevel, IMPACT, 'Auswirkung auf den Betrieb')),
@@ -2940,6 +2943,87 @@ function heatPick(input, releaseId) {
     else if (ev.key === 'Enter' && active >= 0 && items[active]) { ev.preventDefault(); choose(items[active]); }
   });
   return h('div', { class: 'heatpick' }, input, panel);
+}
+
+// ---------- Testnachweis ----------
+/** Feld «Testnachweis» mit Menü «Einfügen»: Heat-Ticket des Eintrags (Standard), heutiges Datum (Standard ohne Ticket),
+ *  anderes Heat-Ticket, Dokument hochladen. Alle Wege schreiben Text ins Feld; gespeichert wird wie immer mit dem Eintrag.
+ *  Dokumente gehen sofort an den Server (Rohdaten, Name im Kopf X-File-Name) und zählen dort als Änderung am Eintrag. */
+const EVIDENCE_ACCEPT = '.pdf,.png,.jpg,.jpeg,.docx,.xlsx,.txt,.csv,.log,.eml', EVIDENCE_MAX = 20 * 1024 * 1024, EVIDENCE_COUNT = 5;
+const fileSize = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.ceil(b / 1024)) + ' KB';
+async function evidenceField(input, e, eid, editable, reference, onEntryChanged) {
+  let files = await api('/api/entries/' + eid + '/files').catch(() => []);
+  const today = () => 'Test vom ' + new Date().toLocaleDateString('de-CH', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const ticket = () => reference.value.trim() ? 'Heat-Ticket ' + reference.value.trim() : '';
+  const standard = () => ticket() || today();
+  // Einsetzen ergänzt, statt zu überschreiben: «Testprotokoll.pdf, Heat-Ticket 4711, Test vom 12.12.2026».
+  const add = (text) => {
+    const v = input.value.trim();
+    if (!text || v.split(/,\s*/).includes(text)) return;
+    input.value = v ? v + ', ' + text : text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const pick = h('input', { type: 'file', accept: EVIDENCE_ACCEPT, hidden: true, 'aria-label': 'Dokument als Testnachweis wählen' });
+  const list = h('ul', { class: 'evfiles' });
+  const hint = h('div', { class: 'evhint' });
+  const btn = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'true', 'aria-expanded': 'false', disabled: !editable }, 'Einfügen ', h('span', { 'aria-hidden': 'true', text: '▾' }));
+  const search = h('input', { placeholder: 'Nummer oder Betreff suchen', 'aria-label': 'Anderes Heat-Ticket suchen' });
+  const searchBox = h('div', { class: 'evsearch', hidden: true }, heatPick(search, e.releaseId),
+    h('button', { type: 'button', class: 'btn s', text: 'Einsetzen', onclick: () => { if (search.value.trim()) { add('Heat-Ticket ' + search.value.trim()); close(); } } }));
+  search.addEventListener('change', () => { if (search.value.trim()) { add('Heat-Ticket ' + search.value.trim()); close(); } });
+  const menu = h('div', { class: 'menu-pop evmenu', role: 'group', 'aria-label': 'Testnachweis einfügen', hidden: true });
+  const item = (title, sub, onclick, disabled, std) => h('button', { type: 'button', class: 'btn evitem', disabled, onclick },
+    h('span', { class: 'stack tight' }, h('strong', null, title, std ? h('span', { class: 'need ok evstd', text: 'Standard' }) : null), h('span', { class: 'help', text: sub })));
+  const drawMenu = () => {
+    const t = ticket();
+    menu.replaceChildren(
+      item('Heat-Ticket des Eintrags', t || 'Noch kein Heat-Ticket eingetragen', () => { add(t); close(); }, !t, !!t),
+      item('Heutiges Datum', '«' + today() + '» einsetzen', () => { add(today()); close(); }, false, !t),
+      item('Anderes Heat-Ticket suchen …', 'Changes, Incidents und Problems aus Heat', () => { searchBox.hidden = false; search.focus(); }),
+      item('Dokument hochladen …', files.length >= EVIDENCE_COUNT ? 'Höchstens ' + EVIDENCE_COUNT + ' Dokumente je Eintrag' : 'PDF, Bild, Word, Excel, Text oder Mail, bis 20 MB',
+        () => { close(); pick.click(); }, files.length >= EVIDENCE_COUNT),
+      searchBox);
+  };
+  const open = () => { drawMenu(); searchBox.hidden = true; search.value = ''; menu.hidden = false; btn.setAttribute('aria-expanded', 'true'); menu.querySelector('button:not([disabled])')?.focus(); };
+  function close() { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
+  btn.addEventListener('click', () => menu.hidden ? open() : close());
+  const wrap = h('div', { class: 'evfield' });
+  wrap.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !menu.hidden) { close(); btn.focus(); } });
+  const outside = ev => { if (!menu.hidden && !wrap.contains(ev.target)) close(); };
+  document.addEventListener('click', outside);
+  cleanup.push(() => document.removeEventListener('click', outside));
+  // Vorschlag bei leerem Feld: ein Klick setzt den Standard ein. Bewusst nicht von selbst, sonst wäre der Nachweis «erfüllt», nur weil jemand den Eintrag geöffnet hat.
+  const drawHint = () => hint.replaceChildren(editable && !input.value.trim()
+    ? h('div', { class: 'row evsuggest' }, h('span', { class: 'help', text: 'Vorschlag:' }),
+      h('button', { type: 'button', class: 'btn s', onclick: () => add(standard()) }, '«' + standard() + '» einsetzen')) : null);
+  input.addEventListener('input', drawHint);
+  reference.addEventListener('input', drawHint);
+  const drawFiles = () => list.replaceChildren(...files.map(f => h('li', null,
+    h('span', { class: 'grow stack tight' }, h('a', { href: '/api/entries/' + eid + '/files/' + f.id, download: f.name, text: f.name }),
+      h('span', { class: 'help', text: fileSize(f.size) + ' · hochgeladen von ' + f.uploadedBy + ' am ' + dt(f.uploadedAt) + ' · Prüfsumme ' + f.sha256.slice(0, 8) + '…' })),
+    editable ? h('button', { type: 'button', class: 'btn s', text: 'Entfernen', 'aria-label': 'Dokument ' + f.name + ' entfernen', onclick: async () => {
+      if (!confirm('Dokument «' + f.name + '» entfernen? Das steht danach im Audit-Trail.')) return;
+      try { const r = await api('/api/entries/' + eid + '/files/' + f.id, 'DELETE'); files = files.filter(x => x.id !== f.id); drawFiles(); onEntryChanged(r);
+        const parts = input.value.split(/,\s*/).filter(x => x.trim() && x.trim() !== f.name);
+        if (parts.join(', ') !== input.value.trim()) { input.value = parts.join(', '); input.dispatchEvent(new Event('input', { bubbles: true })); }
+        toast('Dokument entfernt.'); } catch (x) { fail(x); } } }) : null)));
+  pick.addEventListener('change', async () => {
+    const file = pick.files[0]; pick.value = '';
+    if (!file) return;
+    if (file.size > EVIDENCE_MAX) { toast('Die Datei ist grösser als 20 MB.', 'bad'); return; }
+    btn.disabled = true;
+    try {
+      const r = await fetch('/api/entries/' + eid + '/files', { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) } });
+      const text = await r.text(); let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+      if (!r.ok) throw new ApiError(r.status, typeof data === 'string' ? data : (data && data.message) || 'Fehler ' + r.status, data);
+      files.push(data.file); drawFiles(); onEntryChanged(data); add(data.file.name);
+      toast('Dokument hochgeladen. Es steht jetzt im Feld; bitte den Eintrag speichern.');
+    } catch (x) { fail(x); }
+    finally { btn.disabled = !editable; }
+  });
+  drawFiles(); drawHint();
+  wrap.append(h('div', { class: 'evrow' }, input, editable ? h('div', { class: 'evbtn' }, btn, menu) : null), hint, list, pick);
+  return wrap;
 }
 
 const HEAT_KINDS = {

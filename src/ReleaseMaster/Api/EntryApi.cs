@@ -162,10 +162,11 @@ public static class EntryApi
                 if (cur is null) return Results.NotFound();
                 if (cur.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
                 Snapshot(tx, id, user, deleted: true);
+                var files = tx.Exec("DELETE FROM entry_files WHERE entry_id=$a", id);
                 tx.Exec("DELETE FROM entries WHERE id=$a", id);
                 Author(tx, cur.ReleaseId, id, user);
                 Reopen(tx, cur.ReleaseId, user);
-                tx.Audit(user, "Eintrag entfernt", $"Eintrag #{id} {cur.Title}");
+                tx.Audit(user, "Eintrag entfernt", $"Eintrag #{id} {cur.Title}" + (files > 0 ? $", mit {files} Dokument(en) als Testnachweis" : ""));
                 return Results.Ok();
             });
         }).RequireAuthorization(Roles.Author);

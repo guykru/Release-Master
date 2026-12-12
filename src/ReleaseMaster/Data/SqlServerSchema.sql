@@ -1,4 +1,4 @@
--- Release Master: Schema für Microsoft SQL Server (entspricht SQLite-Schema 15).
+-- Release Master: Schema für Microsoft SQL Server (entspricht SQLite-Schema 16).
 -- Erzeugt aus dem SQLite-Schema mit tools/sqlserver/gen_schema.py, danach von Hand geprüft. Blöcke durch GO getrennt.
 
 CREATE TABLE [releases](
@@ -251,6 +251,24 @@ CREATE TABLE [comments](
   CONSTRAINT [fk_comments_entry_id] FOREIGN KEY ([entry_id]) REFERENCES [entries]([id]) ON DELETE CASCADE
 );
 CREATE INDEX [comments_entry] ON [comments]([entry_id]);
+GO
+
+CREATE TABLE [entry_files](
+  [id] BIGINT IDENTITY(1,1) NOT NULL,
+  [entry_id] BIGINT NOT NULL,
+  [release_id] BIGINT NOT NULL,
+  [name] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [kind] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [content_type] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [size] BIGINT NOT NULL,
+  [sha256] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [uploaded_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [uploaded_at] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL,
+  [content] VARBINARY(MAX) NOT NULL,
+  CONSTRAINT [pk_entry_files] PRIMARY KEY ([id]),
+  CONSTRAINT [fk_entry_files_entry_id] FOREIGN KEY ([entry_id]) REFERENCES [entries]([id]) ON DELETE CASCADE
+);
+CREATE INDEX [entry_files_entry] ON [entry_files]([entry_id]);
 GO
 
 CREATE TABLE [customers](
