@@ -4800,7 +4800,8 @@ const ovList = (list, showCust) => h('ul', { class: 'ovlist' }, ...list.slice(0,
   list.length > OV_MAX ? h('li', { class: 'muted ovmore', text: 'Die ersten ' + OV_MAX + ' von ' + list.length + ' angezeigt. Mit den Filtern eingrenzen.' }) : null);
 
 function ovDownload(list) {
-  const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  // Texte aus Heat (Betreff, Organisation) stammen von Dritten: Ein Wert mit = + - @ oder Tab/CR am Anfang wäre in Excel eine Formel.
+  const q = (v) => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
   const rows = [['Kunde', 'Art', 'Nummer', 'Titel', 'Heat-Titel', 'Status', 'Datum', 'Offen']].concat(list.map(i =>
     [i.customer, i.type, i.nr, i.title, i.original, i.status, i.date, i.open ? 'ja' : 'nein']));
   const blob = new Blob(['﻿' + rows.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });

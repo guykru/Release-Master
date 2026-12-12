@@ -113,9 +113,11 @@ public static class HeatChangesApi
             var cards = Customers.All(db); var apps = Apps.All(db);
         return db.Write(tx =>
         {
-            var rel = tx.Read("SELECT archived_at FROM releases WHERE id=$a", r => r.GetString(0).Length > 0, rid);
+            var rel = tx.Read("SELECT archived_at, delete_requested_by FROM releases WHERE id=$a", r => (Archived: r.GetString(0).Length > 0, Pending: r.GetString(1).Length > 0), rid);
             if (rel.Count == 0) return Failed(404, "Das Release gibt es nicht.");
-            if (rel[0]) return Failed(400, "Das Release ist archiviert.");
+            if (rel[0].Archived) return Failed(400, "Das Release ist archiviert.");
+            // Wie ArchiveGuard: Mit offenem Löschantrag bleibt der Stand eingefroren (die Release-ID steht hier im Body, nicht in der URL).
+            if (rel[0].Pending) return Failed(409, ArchiveGuard.DeletePending);
             var existing = tx.Read("SELECT title, reference FROM entries WHERE release_id=$a AND reference<>''", r => (Title: r.GetString(0), Ref: r.GetString(1)), rid)
                 .SelectMany(e => k.NumbersOf(e.Ref).Select(n => (n, e.Title))).GroupBy(x => x.n).ToDictionary(g => g.Key, g => g.First().Title);
             var created = new List<long>();
@@ -234,6 +236,8 @@ public static class HeatChangesApi
                     if (e is null || !old.Contains(e.Title.Trim()) || e.Title == Cut(after, Limits.Title)) continue;
                     // Ein freigegebenes Release bleibt zu: dort ändert der Titel erst mit einer bewussten Änderung am Eintrag.
                     if (tx.Scalar("SELECT status FROM releases WHERE id=$a", e.ReleaseId) as string == Statuses.Approved) { skipped++; continue; }
+                    // Mit offenem Löschantrag bleibt das Release eingefroren (ArchiveGuard).
+                    if ((tx.Scalar("SELECT delete_requested_by FROM releases WHERE id=$a", e.ReleaseId) as string ?? "").Length > 0) { skipped++; continue; }
                     if (EntryApi.Retitle(tx, e, Cut(after, Limits.Title), user, $"Kurzname aus {k.Label} {number}")) updated++; else skipped++;
                 }
                 return Results.Ok(new { subject = after, shortTitle = title, updated, skipped });
