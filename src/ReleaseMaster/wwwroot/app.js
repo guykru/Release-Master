@@ -101,7 +101,7 @@ function chipSelect(sel, opts, label) {
   return box;
 }
 const head = (kicker, title, sub, ...actions) => h('div', { class: 'head' },
-  h('div', null, kicker ? h('div', { class: 'kicker', text: kicker }) : null, h('h1', { text: title }), sub ? h('p', { class: 'sub', text: sub }) : null),
+  h('div', null, kicker ? h('div', { class: 'kicker', text: String(kicker).replace(/ · /g, ', ') }) : null, h('h1', { text: title }), sub ? h('p', { class: 'sub', text: sub }) : null),
   h('div', { class: 'row noprint' }, ...actions));
 const link = (href, text, primary) => h('a', { class: 'btn' + (primary ? ' p' : ''), href, text });
 function note(msg, kind) { return h('div', { class: 'msg ' + (kind || 'warn'), role: 'status', text: msg }); }
@@ -586,12 +586,20 @@ async function overview() {
     return [btn, row];
   };
   const body = h('tbody');
+  const completeCell = (r) => {
+    if (!r.entries) return h('span', { class: 'muted', text: 'noch leer' });
+    const pct = Math.round((r.entries - r.gaps) / r.entries * 100);
+    return h('div', { class: 'row tight nowrap', title: (r.entries - r.gaps) + ' von ' + r.entries + ' Einträgen vollständig' },
+      h('span', { class: 'bar' }, h('span', { class: 'fill' + (r.gaps ? '' : ' full'), style: 'width:' + pct + '%' })),
+      h('span', { class: 'muted tnum', text: r.gaps ? r.gaps + ' offen' : 'vollständig' }));
+  };
+  const shortPdf = (r) => { const a = pdfLink(r, 'btn s'); a.textContent = '⤓ PDF'; return a; };
   const draw = () => {
     body.replaceChildren(...rels.filter(r => overviewFilter === 'Alle' || relStatus(r.status) === overviewFilter).flatMap(r => { const [dBtn, dRow] = delCell(r); return [h('tr', null,
-      h('td', null, h('a', { href: '#/release/' + r.id, text: r.name })), h('td', { text: r.customer }), h('td', { text: r.version }),
-      h('td', null, pill(relStatus(r.status), 's-' + (r.status || '').split(' ').pop())), h('td', null, r.entries ? riskPill(r.risk) : '–'), h('td', { text: r.entries }),
-      h('td', { text: r.gaps ? r.gaps + ' offen' : (r.entries ? 'vollständig' : '–') }), h('td', { text: dateCh(r.planned) }),
-      h('td', null, pdfLink(r)), h('td', null, dBtn)), dRow].filter(Boolean); }));
+      h('td', null, h('a', { class: 'relname', href: '#/release/' + r.id, text: r.name }), h('div', { class: 'muted', text: 'Version ' + r.version })), h('td', { text: r.customer }),
+      h('td', null, pill(relStatus(r.status), 's-' + (r.status || '').split(' ').pop())), h('td', null, r.entries ? riskPill(r.risk) : '–'),
+      h('td', null, completeCell(r)), h('td', { class: 'tnum nowrap', text: dateCh(r.planned) }),
+      h('td', { class: 'acts' }, h('div', { class: 'row tight nowrap' }, shortPdf(r), dBtn))), dRow].filter(Boolean); }));
     if (!body.children.length) body.append(h('tr', null, h('td', { colspan: '10', class: 'muted', text: rels.length ? 'Keine Releases mit diesem Status.' : 'Noch keine Releases. Legen Sie unten das erste an.' })));
     chips.replaceChildren(...filters.map(f => h('button', { type: 'button', class: 'chip' + (f === overviewFilter ? ' on' : ''), text: f, 'aria-pressed': String(f === overviewFilter), onclick: () => { overviewFilter = f; draw(); } })));
   };
@@ -632,16 +640,18 @@ async function overview() {
       relWhy),
     appBox) : null;
   if (form) api('/api/apps').then(l => { allApps = l; loadApps(); }).catch(() => {});
+  const newBox = form ? h('section', { class: 'card stack', 'aria-label': 'Neues Release anlegen', hidden: !!rels.length }, h('h2', { class: 'mt0', text: 'Neues Release anlegen' }), form) : null;
+  const newBtn = form ? h('button', { type: 'button', class: 'btn s', text: 'Neues Release', 'aria-expanded': String(!rels.length), onclick: () => {
+    newBox.hidden = !newBox.hidden; newBtn.setAttribute('aria-expanded', String(!newBox.hidden)); if (!newBox.hidden) form.elements.name.focus(); } }) : null;
   const [tasks, brief] = await Promise.all([api('/api/me/tasks').catch(() => []), canWork() ? api('/api/me/briefing').catch(() => null) : null]);
-  setPage(head('Mein Tag · ' + new Date().toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'long' }),
+  setPage(head(new Date().toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'long' }),
       'Guten Tag, ' + (me.display || '').replace(/\.$/, '') + '. ' + (tasks.length ? (tasks.length === 1 ? '1 Sache wartet' : tasks.length + ' Dinge warten') + ' auf Sie.' : 'Nichts wartet auf Sie.'),
       tasks.length ? 'Ein Klick öffnet die Stelle, an der es weitergeht.' : 'Alles erledigt. Unten finden Sie alle Releases.', can('Autor') ? link('#/import', 'Dateien einspielen') : null),
     briefingCard(brief),
-    myDay(tasks),
-    h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Releases' }), chips),
-      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Release', 'Kunde', 'Version', 'Status', 'Risiko', 'Einträge', 'Vollständigkeit', 'Einführung', 'Release Notes'].map(t => h('th', { text: t })), h('th', { class: 'sr', text: 'Aktionen' }))), body))),
-    form ? h('section', { class: 'card more' }, h('details', { open: !rels.length },
-      h('summary', null, h('span', { class: 'grow', text: 'Neues Release anlegen' })), form)) : null);
+    myDay(tasks, rels),
+    newBox,
+    h('div', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('h2', { class: 'grow mt0', text: 'Releases' }), chips, newBtn),
+      h('div', { class: 'scroll' }, h('table', { class: 'rellist' }, h('thead', null, h('tr', null, ...['Release', 'Kunde', 'Status', 'Risiko', 'Vollständig', 'Einführung'].map(t => h('th', { text: t })), h('th', { class: 'acts', text: 'PDF' }))), body))));
   draw();
 }
 
@@ -652,20 +662,25 @@ const TASK_KINDS = {
   go: ['Go erteilen', 'Zum Cockpit'], verteilen: ['Verteilen', 'Jetzt verteilen'], nachbetrachtung: ['Nachbetrachtung', 'Ausfüllen'],
   veroeffentlichen: ['Veröffentlichen', 'Zum Release'], sollist: ['Soll/Ist prüfen', 'Vergleichen'],
 };
-function myDay(tasks) {
+function myDay(tasks, rels) {
   if (!tasks.length) return null;
-  const kinds = Object.keys(TASK_KINDS).filter(k => tasks.some(t => t.kind === k));
-  return h('section', { class: 'stack', 'aria-label': 'Meine Aufgaben' },
-    h('div', { class: 'daytiles' }, ...kinds.map(k => { const list = tasks.filter(t => t.kind === k), f = list[0];
-      return h('div', { class: 'card daytile' },
-        h('div', { class: 'row' }, h('span', { class: 'n grow', text: String(list.length) }), h('span', { class: 'muted', text: f.release })),
-        h('strong', { text: TASK_KINDS[k][0] }), h('p', { class: 'help', text: f.title + (f.entryId ? ' · ' + f.what : '') }),
-        h('div', null, h('a', { class: 'btn s', href: f.href, text: TASK_KINDS[k][1] }))); })),
-    tasks.length > kinds.length ? h('section', { class: 'card more' }, h('details', null,
-      h('summary', null, h('span', { class: 'grow', text: 'Alle ' + tasks.length + ' Aufgaben' })),
-      h('ul', { class: 'todos' }, ...tasks.map(t => h('li', null,
-        h('div', { class: 'grow' }, h('strong', { text: t.title }), h('div', { class: 'muted', text: TASK_KINDS[t.kind][0] + ' · ' + t.release + ' · ' + t.what })),
-        h('a', { class: 'btn s', href: t.href, text: 'Öffnen' })))))) : null);
+  const planned = new Map((rels || []).map(r => [r.id, r.planned]));
+  const today = new Date(new Date().toDateString());
+  const daysTo = (rid) => { const p = planned.get(rid); return p ? Math.round((new Date(p + 'T00:00:00') - today) / 86400000) : null; };
+  const WHEN = (d) => d === null ? ['Ohne Datum', ''] : d < 0 ? ['Fällig', 'bad'] : d === 0 ? ['Heute', 'bad'] : d === 1 ? ['Morgen', 'warn'] : d <= 7 ? ['Diese Woche', 's-Freigegeben'] : ['Später', ''];
+  // Eine Zeile pro Release und Aufgabenart, sortiert nach Einführungsdatum; der Knopf öffnet die erste Stelle.
+  const groups = [];
+  for (const t of tasks) { let g = groups.find(x => x.rid === t.releaseId && x.kind === t.kind); if (!g) groups.push(g = { rid: t.releaseId, kind: t.kind, list: [], d: daysTo(t.releaseId) }); g.list.push(t); }
+  groups.sort((a, b) => (a.d === null) - (b.d === null) || (a.d ?? 0) - (b.d ?? 0) || Object.keys(TASK_KINDS).indexOf(a.kind) - Object.keys(TASK_KINDS).indexOf(b.kind));
+  const row = (g) => { const f = g.list[0], [w, cls] = WHEN(g.d), k = TASK_KINDS[g.kind] || [g.kind, 'Öffnen'];
+    return h('li', { class: 'dayrow' }, h('span', { class: 'when' }, pill(w, cls)),
+      h('div', { class: 'grow' }, h('strong', { text: k[0] + (g.list.length > 1 ? ' (' + g.list.length + ')' : '') }),
+        h('div', { class: 'muted', text: f.release + (f.entryId ? ': ' + f.title + (g.list.length > 1 ? ' und weitere' : '') : '') })),
+      h('a', { class: 'btn s', href: f.href, text: k[1] })); };
+  const top = groups.slice(0, 6), rest = groups.slice(6);
+  return h('section', { class: 'card stack', 'aria-label': 'Meine Aufgaben' },
+    h('ul', { class: 'daylist' }, ...top.map(row)),
+    rest.length ? h('details', null, h('summary', { text: 'Weitere ' + rest.length + ' Aufgaben' }), h('ul', { class: 'daylist' }, ...rest.map(row))) : null);
 }
 
 // ---------- Board mit Detail-Panel ----------
@@ -701,16 +716,27 @@ async function board(rid, openId) {
       h('div', { class: 'meta' }, h('span', { class: 'row' }, h('span', { class: 'dot d-' + e.risk, 'aria-hidden': 'true' }), 'Risiko ' + e.risk),
         h('span', { class: 'bar', title: 'Vollständig ' + (4 - e.gaps.length) + ' von 4' }, h('span', { style: null, class: 'fill w' + (4 - e.gaps.length) })),
         h('span', { text: (4 - e.gaps.length) + '/4' }), e.comments ? h('span', { text: e.comments + ' Kommentare' }) : null),
-      e.gaps.length ? h('div', { class: 'gap', text: 'Fehlt: ' + e.gaps.join(', ') + (i === 1 ? ' · so lange kann nicht freigegeben werden.' : i === 0 ? ' · erst vollständig, dann zur Prüfung.' : '') }) : null,
-      i === 1 && !e.gaps.length && !(can('Prüfer') || can('Freigeber')) ? h('div', { class: 'gap', text: 'Freigeben dürfen Personen mit der Rolle Prüfer oder Freigeber.' }) : null,
-      e.lockedBy ? h('div', { class: 'lockinfo', text: e.lockedBy + ' bearbeitet diesen Eintrag gerade.' }) : null,
-      h('div', { class: 'row' },
-        i > 0 ? h('button', { type: 'button', class: 'btn s', text: 'Zurück', onclick: () => move(e, STATUSES[i - 1]) }) : null,
-        i < 2 ? h('button', { type: 'button', class: 'btn s', text: i === 0 ? 'Zur Prüfung' : 'Freigeben', disabled: i === 0 ? e.gaps.length > 0 : (e.gaps.length > 0 || !(can('Prüfer') || can('Freigeber'))),
-          title: i === 1 && e.gaps.length ? 'Erst vollständig, dann freigeben' : '', onclick: () => move(e, STATUSES[i + 1]) }) : null,
-        can('Autor') ? h('a', { class: 'btn s', href: '#/eintrag/' + e.id, text: 'Bearbeiten', 'aria-label': 'Eintrag «' + (e.title || '(ohne Titel)') + '» bearbeiten' }) : null,
-        can('Autor') ? h('span', { class: 'grow' }) : null,
-        can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Entfernen', 'aria-label': 'Eintrag «' + (e.title || '(ohne Titel)') + '» entfernen', onclick: () => remove(e) }) : null));
+      e.gaps.length ? h('div', { class: 'missrow', 'aria-label': 'Fehlt' }, ...e.gaps.map(g => h('span', { class: 'pill miss', text: g }))) : null,
+      e.lockedBy ? h('div', { class: 'busy muted' }, h('span', { class: 'busydot', 'aria-hidden': 'true' }), e.lockedBy + ' bearbeitet gerade') : null,
+      cardActions(e, i));
+  };
+  // Pro Karte ein Knopf für den nächsten Schritt; Bearbeiten, Zurück und Entfernen liegen im Menü ⋯.
+  const cardActions = (e, i) => {
+    const title = e.title || '(ohne Titel)';
+    const reviewer = can('Prüfer') || can('Freigeber');
+    let mainBtn = null, info = null;
+    if (e.gaps.length && i < 2) mainBtn = can('Autor') ? h('a', { class: 'btn s p', href: '#/eintrag/' + e.id, text: 'Ergänzen', 'aria-label': 'Fehlende Angaben bei «' + title + '» ergänzen' })
+      : (info = i === 1 ? 'Erst vollständig, dann freigeben' : 'Noch unvollständig');
+    else if (i === 0) mainBtn = can('Autor') ? h('button', { type: 'button', class: 'btn s p', text: 'Zur Prüfung', onclick: () => move(e, STATUSES[1]) }) : (info = 'Entwurf');
+    else if (i === 1) mainBtn = reviewer ? h('button', { type: 'button', class: 'btn s p', text: 'Freigeben', onclick: () => move(e, STATUSES[2]) }) : (info = 'Wartet auf Prüfung');
+    else info = 'Freigegeben';
+    if (typeof mainBtn === 'string') mainBtn = null;
+    return h('div', { class: 'row cardacts' },
+      mainBtn, info ? h('span', { class: 'muted', text: info }) : null, h('span', { class: 'grow' }),
+      moreMenu('Weitere Aktionen für «' + title + '»',
+        can('Autor') ? h('a', { class: 'btn', href: '#/eintrag/' + e.id, text: 'Bearbeiten' }) : null,
+        i > 0 ? h('button', { type: 'button', class: 'btn', text: i === 2 ? 'Zurück in Prüfung' : 'Zurück in Entwurf', onclick: () => move(e, STATUSES[i - 1]) }) : null,
+        can('Autor') ? h('button', { type: 'button', class: 'btn danger', text: 'Entfernen …', onclick: () => remove(e) }) : null));
   };
   // Entfernen direkt auf der Karte: gleiche Rechte, Rückfrage und Audit wie auf der Eintragsseite.
   const remove = async (e) => {
@@ -910,9 +936,11 @@ async function entryPage(eid) {
       who.textContent = e.cabExceptionBy && cabOn.checked ? 'Gesetzt von ' + e.cabExceptionBy + ' am ' + dt(e.cabExceptionAt) + '.' : ''; };
     cabOn.addEventListener('change', () => { draw(); if (cabOn.checked) cabWhy.focus(); });
     draw();
-    return h('div', { class: 'cabx' }, h('label', { class: 'row cabx-head' }, cabOn, h('strong', { text: 'Ohne CAB-Freigabe ins Release nehmen' })),
+    const box = h('div', { class: 'cabx' }, h('label', { class: 'row cabx-head' }, cabOn, h('strong', { text: 'Ohne CAB-Freigabe ins Release nehmen' })),
       h('p', { class: 'muted mt0', text: 'Ausnahme: Das Gate «Heat-Changes vom CAB genehmigt» zählt diesen Eintrag als erledigt. Die Begründung ist Pflicht und steht im Audit-Trail, im Cockpit und in der versiegelten Fassung.' }),
       wrap);
+    // Die Ausnahme ist selten: zugeklappt, solange sie nicht gesetzt ist.
+    return e.cabException ? box : h('details', { class: 'cabfold' }, h('summary', { text: 'Ohne CAB-Freigabe aufnehmen …' }), box);
   };
   // Speziell zu testen: Häkchen mit Hinweis, was genau. Steht hervorgehoben im Cockpit und im PDF.
   const testOn = h('input', { type: 'checkbox', checked: !!e.specialTest, disabled: !editable });
@@ -945,22 +973,32 @@ async function entryPage(eid) {
     const ct = document.getElementById('checktitle'); if (ct) ct.textContent = open ? 'Noch offen: ' + open : 'Alles vorhanden';
   };
   Object.values(inp).forEach(i => i.addEventListener('input', refresh));
-  const persist = async () => {
+  // Speicherstand für die Aktionsleiste. Entwürfe speichern sich nach kurzer Tipp-Pause selbst (gleiche Prüfung auf parallele Änderungen).
+  let savedAt = null, dirty = false, autoTimer = null, syncing = false;
+  const saveState = h('span', { class: 'savestate', role: 'status' });
+  const drawSaveState = () => { saveState.textContent = dirty ? 'Noch nicht gespeichert' : savedAt ? 'Gespeichert um ' + savedAt.toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' }) : ''; };
+  const markSaved = () => { savedAt = new Date(); dirty = false; drawSaveState(); };
+  const autoSaves = () => editable && e.status === 'Entwurf' && !(e.origin && !e.confirmedAt);
+  const touched = () => { if (syncing) return; dirty = true; drawSaveState(); clearTimeout(autoTimer);
+    if (autoSaves()) { const here = location.hash; autoTimer = setTimeout(() => { if (location.hash === here && dirty) persist(true); }, 4000); } };
+  const persist = async (quiet) => {
+    clearTimeout(autoTimer);
     const body = Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, v.value])); body.rev = e.rev; if (e.origin && !e.confirmedAt) body.confirm = true;
     if (cabShown) {
-      if (!simple() && cabOn.checked && !cabWhy.value.trim()) { toast('Bitte begründen, warum der Eintrag ohne CAB-Freigabe ins Release darf.', 'bad'); cabWhy.focus(); return false; }
+      if (!simple() && cabOn.checked && !cabWhy.value.trim()) { if (quiet) return false; toast('Bitte begründen, warum der Eintrag ohne CAB-Freigabe ins Release darf.', 'bad'); cabWhy.focus(); return false; }
       body.cabException = cabOn.checked ? cabWhy.value.trim() : '';
     }
     if (testShown) { body.specialTest = testOn.checked; body.testHint = testOn.checked ? testHint.value.trim() : ''; }
     try { const r = await api('/api/entries/' + eid, 'PUT', body); e.rev = r.rev;
       if (cabShown && (e.cabException || '') !== body.cabException) { e.cabException = body.cabException; e.cabExceptionBy = body.cabException ? me.login : ''; e.cabExceptionAt = new Date().toISOString(); }
       if (testShown) { e.specialTest = body.specialTest; e.testHint = body.testHint; }
-      toast(savedText(e, r)); return true; }
+      const txt = savedText(e, r); if (quiet) markSaved(); else toast(txt); return true; }
     catch (x) {
-      if (x.status === 409) { e = x.body.current; toast('Jemand hat den Eintrag inzwischen geändert. Sie sehen jetzt den aktuellen Stand, Ihre Änderung ist nicht gespeichert.', 'warn');
+      if (x.status === 409) { syncing = true; e = x.body.current; toast('Jemand hat den Eintrag inzwischen geändert. Sie sehen jetzt den aktuellen Stand, Ihre Änderung ist nicht gespeichert.', 'warn');
         for (const k of Object.keys(inp)) { inp[k].value = e[k] || ''; inp[k].dispatchEvent(new Event('input')); }
         cabOn.checked = !!e.cabException; cabWhy.value = e.cabException || ''; cabOn.dispatchEvent(new Event('change'));
-        testOn.checked = !!e.specialTest; testHint.value = e.testHint || ''; testOn.dispatchEvent(new Event('change')); refresh(); }
+        testOn.checked = !!e.specialTest; testHint.value = e.testHint || ''; testOn.dispatchEvent(new Event('change')); refresh();
+        syncing = false; dirty = false; drawSaveState(); }
       else fail(x);
       return false;
     }
@@ -1017,7 +1055,7 @@ async function entryPage(eid) {
       h('div', { class: 'stack' },
         lf('Fachtext für die Bank', inp.textBusiness), editable ? fachHint : null, editable ? textCheck(inp.textBusiness) : null, lf('Technische Details für die IT', inp.textTech),
         h('div', { class: 'grid2' }, lf('Management-Kurzfassung', inp.textMgmt), lf('Betroffene Systeme', inp.impact))));
-    const mainBox = h('div', { class: 'stack tight endcol' });
+    const mainBox = h('div', { class: 'actbar noprint', role: 'region', 'aria-label': 'Speichern und nächster Schritt' });
     const progress = h('div', { class: 'row muted' });
     const drawMain = () => {
       const missing = needs.filter(([, i]) => !i.value.trim()).map(([n]) => n);
@@ -1035,11 +1073,15 @@ async function entryPage(eid) {
         else if (missing.length) why = 'Es fehlt noch: ' + missing.join(', ') + '.';
         btn = h('button', { type: 'button', class: 'btn go', text: 'Eintrag freigeben', disabled: !!why, onclick: () => advance('Freigegeben') });
       }
-      mainBox.replaceChildren(h('div', { class: 'row' }, link('#/board/' + e.releaseId + '/' + e.id, 'Zurück zum Board'),
-        editable ? h('button', { type: 'button', class: 'btn', text: 'Speichern', onclick: () => form.requestSubmit() }) : null,
-        btn || pill(e.status, e.status === 'Freigegeben' ? 'ok' : '')),
-        why ? h('div', { class: 'gap', role: 'status', text: why })
-          : h('span', { class: 'help', text: e.status === 'Entwurf' ? 'Alles da. Eine zweite Person prüft und gibt frei.' : e.status === 'In Prüfung' ? 'Alles da. Wer nicht mitgeschrieben hat, prüft und gibt frei.' : 'Freigegeben. Zurück auf Entwurf geht auf dem Board.' }));
+      mainBox.replaceChildren(
+        h('div', { class: 'stack tight grow' }, saveState,
+          h('span', { class: 'barhint', text: why || (e.status === 'Entwurf' ? 'Alles da. Eine zweite Person prüft und gibt frei.' : e.status === 'In Prüfung' ? 'Alles da. Wer nicht mitgeschrieben hat, prüft und gibt frei.' : 'Freigegeben. Zurück auf Entwurf geht auf dem Board.') })),
+        h('div', { class: 'row' },
+          editable ? h('button', { type: 'button', class: 'btn', text: 'Speichern', onclick: () => form.requestSubmit() }) : null,
+          btn || pill(e.status, e.status === 'Freigegeben' ? 'ok' : ''),
+          moreMenu('Weitere Aktionen', h('a', { class: 'btn', href: '#/board/' + e.releaseId + '/' + e.id, text: 'Zurück zum Board' }),
+            editable ? h('button', { type: 'button', class: 'btn danger', text: 'Eintrag entfernen …', onclick: del }) : null)));
+      drawSaveState();
     };
     // Speichern, dann verschieben. Bei «Mit Begründung» fragt die App wie auf dem Board nach dem Grund.
     const advance = async (status) => {
@@ -1074,16 +1116,15 @@ async function entryPage(eid) {
           h('div', { class: 'riskrow' }, h('span', { class: 'lbl', text: 'Erwartete Unterbrechung' }), chipSelect(inp.downtime, DOWNTIME, 'Erwartete Unterbrechung')),
           h('div', { class: 'riskrow' }, h('span', { class: 'lbl' }, 'Rollback', badge['Rollback']), chipSelect(inp.rollback, ROLLBACK, 'Rollback')),
           riskBox)),
-      h('section', { class: 'card more' }, moreBox),
-      editable ? h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Speichern' }), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn s', text: 'Eintrag entfernen', onclick: del })) : null);
+      h('section', { class: 'card more' }, moreBox));
     const drawBadges = () => needs.forEach(([n, i]) => { const ok = !!i.value.trim(); badge[n].className = 'need ' + (ok ? 'ok' : 'bad'); badge[n].textContent = ok ? '✓' : 'fehlt'; });
     const comCount = h('span', { class: 'muted' });
-    setPage(head('Release ' + rel.name + ' · ' + (e.reference ? 'Heat ' + e.reference + ' · ' : '') + e.status, e.title || 'Neuer Eintrag', null, mainBox),
+    setPage(head('Release ' + rel.name + ' · ' + (e.reference ? 'Heat ' + e.reference + ' · ' : '') + e.status, e.title || 'Neuer Eintrag', null, link('#/board/' + e.releaseId + '/' + e.id, 'Zurück zum Board')),
       progress, lockMsg,
       e.origin ? h('div', { class: 'msg ' + (e.confirmedAt ? 'info' : 'warn'), role: 'status' }, h('strong', { text: 'Vom Autopiloten: ' }), e.origin + '. ',
         e.confirmedAt ? 'Bestätigt von ' + e.confirmedBy + ' am ' + dt(e.confirmedAt) + '.' : 'Noch nicht bestätigt. Speichern gilt als Bestätigung.') : null,
       h('div', { class: 'two' }, form,
-        h('aside', { class: 'stack' },
+        h('aside', { class: 'stack entryaside' },
           h('div', { class: 'card stack' }, h('h2', { id: 'checktitle' }), checks, helpP('Speichern geht jederzeit. Weiter geht es, sobald alles da ist.')),
           h('section', { class: 'card more' }, h('details', { open: comments.querySelector('.comment') ? true : null },
             h('summary', null, h('span', { class: 'grow', text: 'Kommentare' }), comCount),
@@ -1091,8 +1132,10 @@ async function entryPage(eid) {
               h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); if (!draft.value.trim()) return;
                 try { await api('/api/entries/' + eid + '/comments', 'POST', { text: draft.value }); draft.value = ''; await loadComments(); comCount.textContent = String(comments.querySelectorAll('.comment').length); } catch (x) { fail(x); } } },
                 field('Neuer Kommentar', draft), h('div', null, h('button', { class: 'btn s', text: 'Kommentar speichern' })))))))));
+    main().append(mainBox);
     comCount.textContent = String(comments.querySelectorAll('.comment').length);
-    Object.values(inp).forEach(i => i.addEventListener('input', () => { drawBadges(); drawMain(); }));
+    Object.values(inp).forEach(i => i.addEventListener('input', () => { drawBadges(); drawMain(); touched(); }));
+    [cabOn, cabWhy, testOn, testHint].forEach(i => i.addEventListener(i.type === 'checkbox' ? 'change' : 'input', touched));
     drawBadges(); drawMain();
   }
   refresh();
@@ -1231,6 +1274,52 @@ async function addFlow(rid, detail) {
 }
 
 // ---------- Cockpit ----------
+/** Menü ⋯ für seltene oder gefährliche Aktionen, damit oben nur der nächste Schritt laut ist. */
+function moreMenu(label, ...items) {
+  items = items.filter(Boolean);
+  if (!items.length) return null;
+  const pop = h('div', { class: 'menu-pop', role: 'group', 'aria-label': label }, ...items);
+  const d = h('details', { class: 'more-menu' }, h('summary', { class: 'btn', title: label, 'aria-label': label }, h('span', { 'aria-hidden': 'true', text: '⋯' })), pop);
+  pop.addEventListener('click', ev => { if (ev.target.closest('button, a')) d.open = false; });
+  d.addEventListener('keydown', ev => { if (ev.key === 'Escape' && d.open) { d.open = false; d.querySelector('summary').focus(); } });
+  return d;
+}
+document.addEventListener('click', ev => document.querySelectorAll('details.more-menu[open]').forEach(d => { if (!d.contains(ev.target)) d.open = false; }));
+
+/** Go-Linie: ein Satz zum Stand, die fünf Schritte als Linie bis zum Einführungstag und der eine nächste Schritt als Knopf. */
+function goLine(rid, c, detail, act) {
+  const { steps, cur } = flowSteps(rid, c, detail, act);
+  let sel = cur;
+  if (steps[cur] && steps[cur].why) { const mine = steps.findIndex(x => !x.done && x.main && !x.why && (x.main.href || x.main.onclick)); if (mine >= 0) sel = mine; }
+  const s = steps[sel], r = c.release;
+  const days = r.planned ? Math.round((new Date(r.planned + 'T00:00:00') - new Date(new Date().toDateString())) / 86400000) : null;
+  const date = r.planned ? r.planned.split('-').reverse().join('.') : '';
+  const when = days === null ? 'Einführungsdatum noch offen' : days === 0 ? 'Einführung heute' : days === 1 ? 'Einführung morgen, ' + date
+    : days < 0 ? 'Einführung war am ' + date : 'Einführung in ' + days + ' Tagen, ' + date;
+  const blocking = (c.pilot.goList || []).filter(i => i.blocking).length;
+  const active = c.gates.filter(g => g.active), open = active.filter(g => !g.ok);
+  const lead = c.archived ? 'Abgeschlossen und archiviert.'
+    : r.status === 'Freigegeben' ? (c.sent ? 'Go erteilt, ' + c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Go erteilt, die Fassung ist versiegelt.')
+    : blocking ? 'Noch ' + blocking + (blocking === 1 ? ' Punkt' : ' Punkte') + ' bis Go.'
+    : open.length ? 'Noch ' + open.length + (open.length === 1 ? ' Gate offen.' : ' Gates offen.') : 'Bereit für das Go.';
+  let mainBtn = null;
+  if (s && s.main) {
+    const locked = !!s.why || !s.main.href && !s.main.onclick;
+    const cls = 'btn ' + (s.main.go ? 'go' : 'p');
+    mainBtn = s.main.href && !locked ? h('a', { class: cls, href: s.main.href, text: s.main.text })
+      : h('button', { type: 'button', class: cls, text: s.main.text, disabled: locked, title: s.why || null, onclick: s.main.onclick || null });
+  }
+  const box = h('section', { class: 'goline-wrap', 'aria-label': 'Stand des Release' },
+    h('div', { class: 'row wrap' }, h('p', { class: 'golead grow', text: lead + ' ' + when + '.' }),
+      h('span', { class: 'muted tnum', text: (active.length - open.length) + ' von ' + active.length + ' Gates erfüllt' })),
+    h('ol', { class: 'goline' }, ...steps.map((x, i) => h('li', { class: (x.done ? 'done' : '') + (i === cur ? ' cur' : ''), 'aria-current': i === cur ? 'step' : null },
+      h('span', { class: 'gd', 'aria-hidden': 'true' }),
+      h('span', { class: 'gl' }, h('strong', { text: x.name }), h('span', { text: x.state })),
+      h('span', { class: 'sr', text: x.done ? ' erledigt' : i === cur ? ' aktueller Schritt' : ' später' })))),
+    s && s.why && s.main ? h('p', { class: 'muted gowhy', role: 'status', text: s.why }) : null);
+  return { box, main: mainBtn };
+}
+
 function ring(percent, ok) {
   const NS = 'http://www.w3.org/2000/svg';
   const el = (t, a) => { const x = document.createElementNS(NS, t); for (const [k, v] of Object.entries(a)) x.setAttribute(k, v); return x; };
@@ -1294,18 +1383,22 @@ async function cockpitPage(rid) {
       g.active ? null : pill('nicht aktiv')))),
     h('div', { class: 'row' },
       r.status === 'Freigegeben' && !c.archived && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'Archivieren', onclick: archive, disabled: !c.review.result, title: c.review.result ? '' : 'Erst die Nachbetrachtung ausfüllen' }) : null,
-      link('#/pruefung/' + rid, 'Vollständigkeit im Detail'), deletable ? h('button', { type: 'button', class: 'btn s', text: 'Entwurf löschen …', onclick: () => { delForm.hidden = !delForm.hidden; delName.focus(); } }) : null),
-    delForm);
+      link('#/pruefung/' + rid, 'Vollständigkeit im Detail')));
+  const flowAct = { go, archive, review: () => { const f = main().querySelector('form[aria-label="Nachbetrachtung"]'); if (f) { f.scrollIntoView({ behavior: 'smooth' }); const b = f.querySelector('button'); if (b) b.focus(); } } };
+  const line = goLine(rid, c, detail, flowAct);
+  const openDelete = () => { delForm.hidden = false; delForm.scrollIntoView({ behavior: 'smooth', block: 'center' }); delName.focus(); };
   setPage(
-    head('Release-Cockpit · ' + (r.customer || 'Ohne Kunde') + ' · ' + r.version, r.name, 'Einführung ' + (r.planned ? r.planned.split('-').reverse().join('.') + (days === null ? '' : days < 0 ? ' · vor ' + (-days) + ' Tagen' : ' · in ' + days + ' Tagen') : 'noch offen'),
-      link('#/notes/' + rid, 'Release Notes ansehen'), pdfLink(r, 'btn'),
-      deletable ? h('button', { type: 'button', class: 'btn danger', text: 'Entwurf löschen …', onclick: () => { gateBox.hidden = false; gateBtn.textContent = 'Gates zuklappen'; delForm.hidden = false; delForm.scrollIntoView({ behavior: 'smooth', block: 'center' }); delName.focus(); } }) : null,
-      r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go', onclick: () => { nogoForm.hidden = !nogoForm.hidden; reason.focus(); } }) : null),
-    releaseFlow(rid, c, detail, { go, archive, review: () => { const f = main().querySelector('form[aria-label="Nachbetrachtung"]'); if (f) { f.scrollIntoView({ behavior: 'smooth' }); const b = f.querySelector('button'); if (b) b.focus(); } } }),
+    head((r.customer || 'Ohne Kunde') + ', Version ' + r.version, r.name, null,
+      link('#/notes/' + rid, 'Release Notes ansehen'), line.main,
+      moreMenu('Weitere Aktionen',
+        pdfLink(r, 'btn'),
+        r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go festhalten …', onclick: () => { nogoForm.hidden = false; reason.focus(); } }) : null,
+        deletable ? h('button', { type: 'button', class: 'btn danger', text: 'Entwurf löschen …', onclick: openDelete }) : null)),
+    line.box,
     c.nogo ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'No-Go: ' }), c.nogo) : null,
     r.status === 'Freigegeben' ? h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Go erteilt. ' }), 'Fassung ' + r.version + ' ist versiegelt. ',
       c.sent ? c.acked + ' von ' + c.sent + ' Empfängern haben bestätigt.' : 'Nächster Schritt: verteilen.') : null,
-    msg, nogoForm,
+    msg, nogoForm, delForm,
     can('Administrator') && (c.archived || (r.status !== 'Freigegeben' && c.hasSeal)) ? archiveDeleteCard(rid, r, c) : null,
     c.pilot.hypercare ? hypercareCard(rid, c.pilot.hypercare) : null,
     pilotCard(rid, c.pilot.inbox),
@@ -1314,18 +1407,17 @@ async function cockpitPage(rid) {
     c.live.live === 'Zurückgerollt' ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'Zurückgerollt. ' }), c.live.rollbackReason) : null,
     riskCard(rid, c.pilot.warnings, c.lessons),
     r.status === 'Freigegeben' && (c.stage === 'Nachbetrachtung' || c.review.result || c.archived) ? reviewCard(rid, c) : null,
-    h('section', { class: 'card stack readiness', 'aria-label': 'Bereitschaft und Gates' },
-      h('div', { class: 'row wrap' },
-        h('div', { class: 'row' }, h('span', { class: 'bigpct', text: c.readiness + ' %' }),
-          h('div', { class: 'stack tight' }, h('strong', { text: 'bereit · ' + (activeGates.length - openGates.length) + ' von ' + activeGates.length + ' Gates' }),
-            h('span', { class: 'bar big' }, h('span', { class: 'fill', style: 'width:' + c.readiness + '%' })))),
-        h('div', { class: 'row wrap grow chips' }, ...activeGates.map(g => h('button', { type: 'button', class: 'chip ' + (g.ok ? 'ok' : 'open'), title: g.title, onclick: () => { gateBox.hidden = false; gateBtn.textContent = 'Gates zuklappen'; } }, h('span', { 'aria-hidden': 'true', text: g.ok ? '✓' : '!' }), GATE_SHORT[g.title] || g.title))),
-        gateBtn),
+    h('section', { class: 'card stack readiness', 'aria-label': 'Bis Go und Gates' },
       goListBox(rid, c.pilot.goList, r),
+      h('div', { class: 'row wrap gatesline' },
+        h('span', { class: 'grow muted', text: (activeGates.length - openGates.length) + ' von ' + activeGates.length + ' Gates erfüllt' + (openGates.length ? ', offen: ' + openGates.map(g => GATE_SHORT[g.title] || g.title).join(', ') : '') }),
+        gateBtn),
       gateBox),
     h('div', { class: 'row wrap' }, h('h2', { class: 'grow', text: 'Was zu diesem Release gehört' }), onlyOpenBtn),
     h('div', { class: 'cockpit three focus' }, releaseAppsCard(rid), heatCard(rid, 'changes', c.todos), heatCard(rid, 'incidents', c.todos), heatCard(rid, 'problems', c.todos)),
     h('section', { class: 'card more' },
+      h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Ablauf im Detail' }), h('span', { class: 'muted', text: 'wer was in welchem Schritt tut' })),
+        releaseFlow(rid, c, detail, flowAct)),
       h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Was jetzt zu tun ist' }), h('span', { class: 'muted', text: c.todos.length + (c.todos.length === 1 ? ' Aufgabe' : ' Aufgaben') })),
         c.todos.length ? h('ul', { class: 'todos' }, ...c.todos.slice(0, 6).map(t => h('li', null, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(t.who) }),
           h('div', { class: 'grow' }, h('strong', { text: t.who }), h('div', { text: t.what })),
@@ -4573,8 +4665,11 @@ function pilotCard(rid, p) {
     ...p.skipped.map(m => h('div', { class: 'row' }, h('span', { class: 'grow', text: m.title + ' · ausgelassen von ' + m.by }),
       can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Wieder zeigen', onclick: async () => { try { await api('/api/releases/' + rid + '/pilot/restore', 'POST', { key: m.k }); reload(); } catch (e) { fail(e); } } }) : null)),
     ...p.notes.map(n => h('p', { class: 'help', text: n }))) : null;
-  if (!items.length) return h('section', { class: 'card stack pilot', 'aria-label': 'Autopilot' },
-    h('div', { class: 'row wrap' }, h('span', { class: 'tiptag rule', text: 'Autopilot' }), h('strong', { class: 'grow', text: 'Nichts Neues. Alles, was er gefunden hat, ist entschieden.' })), extra, foot);
+  if (!items.length) return h('section', { class: 'pilot quiet', 'aria-label': 'Autopilot' },
+    h('div', { class: 'row wrap' }, h('span', { class: 'tiptag rule', text: 'Autopilot' }),
+      h('span', { class: 'grow', text: 'Nichts Neues seit gestern.', title: 'Prüft Heat, Inventar, «Immer dabei» und gelöste Incidents jede Stunde (' + dateCh(p.from) + ' bis ' + dateCh(p.to) + '). Nichts kommt ohne Ihren Klick ins Release.' }),
+      p.learned ? h('button', { type: 'button', class: 'linkbtn', text: p.learned + ' gelernt', onclick: learned }) : null,
+      h('a', { href: '#/autopilot/' + rid, text: 'Alle Quellen' })), extra);
   return h('section', { class: 'card stack pilot', 'aria-label': 'Vorschläge des Autopiloten' },
     h('div', { class: 'row wrap' }, h('span', { class: 'tiptag rule', text: 'Autopilot' }),
       h('h2', { class: 'grow', text: fresh ? 'Neu seit gestern: ' + fresh + (items.length > fresh ? ' (insgesamt ' + items.length + ')' : '') : items.length + (items.length === 1 ? ' Vorschlag' : ' Vorschläge') + ' für dieses Release' }),

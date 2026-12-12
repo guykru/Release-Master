@@ -128,6 +128,19 @@ public sealed class ApiTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.Equal(HttpStatusCode.OK, (await _http.GetAsync("/app.css")).StatusCode);
     }
 
+    [Theory]
+    [InlineData("/fonts/plex-sans-400.woff2")]
+    [InlineData("/fonts/plex-sans-500.woff2")]
+    [InlineData("/fonts/plex-sans-600.woff2")]
+    public async Task Schrift_wird_mitgeliefert(string path)
+    {
+        // Ohne Internet beim Kunden: die Schrift kommt aus der App selbst (CSP erlaubt nur 'self').
+        var r = await _http.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        Assert.Equal("font/woff2", r.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("fonts/plex-sans-400.woff2", await _http.GetStringAsync("/app.css"));
+    }
+
     [Fact]
     public async Task Api_Antworten_werden_nicht_zwischengespeichert()
     {
