@@ -6,6 +6,21 @@ namespace ReleaseMaster.Tests;
 /// <summary>Kurze Wege für Tests, die einen ganzen Ablauf brauchen.</summary>
 public static class Flow
 {
+    /// <summary>Bestätigt einen wartenden Antrag an einem Benutzer mit den Werten, die die Benutzerliste anzeigt (wie die Oberfläche).</summary>
+    public static async Task<HttpResponseMessage> ConfirmUser(HttpClient c, long uid)
+    {
+        var users = await c.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/users");
+        var u = users.EnumerateArray().Single(x => x.GetProperty("id").GetInt64() == uid);
+        return await c.PostAsJsonAsync($"/api/users/{uid}/confirm", new { roles = u.GetProperty("pendingRoles").EnumerateArray().Select(x => x.GetString()).ToArray(), change = u.GetProperty("pendingChange").GetString() });
+    }
+
+    /// <summary>Bestätigt die wartende Freigaberegel mit dem angezeigten Wert.</summary>
+    public static async Task<HttpResponseMessage> ConfirmAuthorRule(HttpClient c)
+    {
+        var r = await c.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/settings/author-rule");
+        return await c.PostAsJsonAsync("/api/settings/author-rule/confirm", new { value = r.GetProperty("pending").GetString() });
+    }
+
     public static async Task<long> Id(HttpResponseMessage r)
     {
         if (!r.IsSuccessStatusCode) throw new Exception($"{(int)r.StatusCode}: {await r.Content.ReadAsStringAsync()}");

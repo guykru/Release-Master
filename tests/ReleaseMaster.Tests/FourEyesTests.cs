@@ -30,7 +30,7 @@ public sealed class FourEyesTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.Equal(1, (await neu.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("pending").GetArrayLength());
         // Eine dritte administrierende Person bestätigt: jetzt ist b gesperrt und seine Sitzung beendet.
         var c = app.As("c-admin", "Administrator");
-        Assert.Equal(HttpStatusCode.OK, (await c.PostAsync($"/api/users/{uid}/confirm", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Flow.ConfirmUser(c, uid)).StatusCode);
         Assert.False((await UserRow(admin, "b-admin")).GetProperty("active").GetBoolean());
         Assert.NotEqual(HttpStatusCode.OK, (await b.GetAsync("/api/users")).StatusCode);
     }
@@ -62,8 +62,9 @@ public sealed class FourEyesTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.Equal(HttpStatusCode.Unauthorized, (await app.CreateClient().PostAsJsonAsync("/api/auth/login", new { login = "e-admin", password = "ganz-neues-passwort-1" })).StatusCode);
         var e = app.CreateClient();
         Assert.Equal(HttpStatusCode.OK, (await e.PostAsJsonAsync("/api/auth/login", new { login = "e-admin", password = AppFactory.Password })).StatusCode);
-        // Die betroffene Person stimmt zu: jetzt gilt das neue.
-        Assert.Equal(HttpStatusCode.OK, (await e.PostAsync($"/api/users/{uid}/confirm", null)).StatusCode);
+        // Die betroffene Person bestätigt nicht selbst (die beantragende kennt das Passwort), eine dritte schon: jetzt gilt das neue.
+        Assert.Equal(HttpStatusCode.Forbidden, (await Flow.ConfirmUser(e, uid)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Flow.ConfirmUser(app.As("e-dritte", "Administrator"), uid)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await app.CreateClient().PostAsJsonAsync("/api/auth/login", new { login = "e-admin", password = "ganz-neues-passwort-1" })).StatusCode);
     }
 

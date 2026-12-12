@@ -66,15 +66,17 @@ public sealed class LogicReviewTests
     }
 
     [Fact]
-    public async Task Zwei_Administratoren_Passwort_setzen_wartet_auf_die_betroffene_Person()
+    public async Task Zwei_Administratoren_Passwort_des_anderen_nur_per_Notfallbefehl()
     {
         using var app = new AppFactory();
         var admin = app.Admin();
         app.As("b-admin", "Administrator");
         var bid = app.ScalarLong("SELECT id FROM users WHERE login='b-admin'");
-        (await admin.PostAsJsonAsync($"/api/users/{bid}/password", new { @new = "ganz-neues-passwort-42" })).EnsureSuccessStatusCode();
-        // Entscheid Guy 12.12.2026: Das neue Passwort gilt erst, wenn b-admin selbst zustimmt.
-        Assert.NotEqual("", app.Strings($"SELECT pending_change FROM users WHERE id={bid}").Single());
+        // Entscheid Guy 12.12.2026: Weder sofort noch mit Zustimmung von b-admin (der Admin kennte das Passwort).
+        var r = await admin.PostAsJsonAsync($"/api/users/{bid}/password", new { @new = "ganz-neues-passwort-42" });
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Contains("notfall-admin", await r.Content.ReadAsStringAsync());
+        Assert.Equal("", app.Strings($"SELECT pending_change FROM users WHERE id={bid}").Single());
         Assert.NotEqual(HttpStatusCode.OK, (await app.CreateClient().PostAsJsonAsync("/api/auth/login", new { login = "b-admin", password = "ganz-neues-passwort-42" })).StatusCode);
     }
 
@@ -88,6 +90,9 @@ public sealed class LogicReviewTests
         var bid = app.ScalarLong("SELECT id FROM users WHERE login='b-admin'");
         (await admin.PostAsJsonAsync($"/api/users/{bid}/password", new { @new = "ganz-neues-passwort-42" })).EnsureSuccessStatusCode();
         Assert.NotEqual("", app.Strings($"SELECT pending_change FROM users WHERE id={bid}").Single());
+        // Die betroffene Person bestätigt ihr neues Passwort nicht selbst: Die beantragende Person kennt es.
+        Assert.Equal(HttpStatusCode.Forbidden, (await Flow.ConfirmUser(app.As("b-admin", "Administrator"), bid)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Flow.ConfirmUser(app.As("c-admin", "Administrator"), bid)).StatusCode);
     }
 
     [Fact]

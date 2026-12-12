@@ -4,6 +4,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Security.Claims;
+using Microsoft.Extensions.Configuration;
+using ReleaseMaster.Auth;
 using ReleaseMaster.Domain;
 
 namespace ReleaseMaster.Tests;
@@ -80,5 +83,57 @@ public sealed class SecurityReview8Tests(AppFactory app) : IClassFixture<AppFact
         var same = new HttpRequestMessage(HttpMethod.Get, $"/api/entries/{eid}/files/{fid}");
         same.Headers.Add("Sec-Fetch-Site", "same-origin");
         Assert.Equal(HttpStatusCode.OK, (await admin.SendAsync(same)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Bestaetigt_wird_nur_der_angezeigte_Antrag()
+    {
+        using var f = new AppFactory();
+        var admin = f.Admin();
+        var zweiter = f.As("zweit-b", "Administrator");
+        // Rollen: angezeigt war «Freigeber», inzwischen beantragt ist «Administrator».
+        var uid = await Flow.Id(await admin.PostAsJsonAsync("/api/users", new { login = "neu-b", roles = new[] { "Autor", "Administrator" }, password = AppFactory.Password }));
+        Assert.Equal(HttpStatusCode.Conflict, (await zweiter.PostAsJsonAsync($"/api/users/{uid}/confirm", new { roles = new[] { "Freigeber" }, change = "" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await zweiter.PostAsync($"/api/users/{uid}/confirm", null)).StatusCode);
+        Assert.DoesNotContain("Administrator", f.Strings($"SELECT roles FROM users WHERE id={uid}").Single());
+        Assert.Equal(HttpStatusCode.OK, (await Flow.ConfirmUser(zweiter, uid)).StatusCode);
+
+        // Freigaberegel: angezeigt war ein anderer Wert.
+        (await admin.PutAsJsonAsync("/api/settings/author-rule", new { value = "Aus" })).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await zweiter.PostAsJsonAsync("/api/settings/author-rule/confirm", new { value = "Begruendung" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Flow.ConfirmAuthorRule(zweiter)).StatusCode);
+    }
+
+    [Fact]
+    public void Ueberlange_Endung_im_Dateinamen_ergibt_keinen_Fehler()
+    {
+        var name = EvidenceFiles.CleanName("a." + new string('x', 300));
+        Assert.True(name.Length <= EvidenceFiles.MaxName);
+    }
+
+    [Fact]
+    public async Task Passwort_aendern_ist_gebremst()
+    {
+        using var f = new AppFactory();
+        var c = f.As("bremse", "Leser");
+        for (var i = 0; i < 5; i++)
+            Assert.Equal(HttpStatusCode.Forbidden, (await c.PostAsJsonAsync("/api/auth/password", new { current = "falsch-" + i, @new = "ganz-neues-passwort-42" })).StatusCode);
+        Assert.Equal((HttpStatusCode)429, (await c.PostAsJsonAsync("/api/auth/password", new { current = AppFactory.Password, @new = "ganz-neues-passwort-42" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await f.As("lang", "Leser").PostAsJsonAsync("/api/auth/password", new { current = new string('x', 1001), @new = "ganz-neues-passwort-42" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Eigene_Claims_von_aussen_ueberspringen_die_Pruefung_nicht()
+    {
+        using var d = new TempData();
+        var loader = new RoleLoader(d.Db, new ConfigurationBuilder().Build(), new AuthState(AuthModes.Oidc));
+        // Ein OIDC-Token (MapInboundClaims=false) mit gleichnamigen Claims und einer Rolle.
+        var token = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "fremd@firma.example"), new Claim(AuthSetup.ActiveClaim, "1"),
+            new Claim("rm_checked", "1"), new Claim(ClaimTypes.Role, Roles.Admin)], "oidc"));
+        var p = await loader.TransformAsync(token);
+        Assert.False(p.IsInRole(Roles.Admin));
+        Assert.DoesNotContain(p.Identities.Where(i => i.AuthenticationType == "oidc").SelectMany(i => i.Claims), c => c.Type.StartsWith("rm_"));
+        // Ein zweiter Durchgang ändert nichts mehr.
+        Assert.Same(p, await loader.TransformAsync(p));
     }
 }

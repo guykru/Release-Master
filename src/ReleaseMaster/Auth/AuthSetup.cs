@@ -148,13 +148,23 @@ public sealed record AuthState(string Mode);
 /// <summary>Lädt bei jeder Anfrage die Rollen aus der Datenbank, damit Änderungen sofort gelten.</summary>
 public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : IClaimsTransformation
 {
+    private const string Mine = "rm";
+
+    private static bool Foreign(Claim c) => c.Type.StartsWith("rm_", StringComparison.Ordinal) || c.Type == ClaimTypes.Role;
+
+    /// <summary>Entfernt eigene Claim-Typen und Rollen aus einer Identität von aussen; unverändert, wenn sie keine hat.</summary>
+    private static ClaimsIdentity Clean(ClaimsIdentity i) => !i.Claims.Any(Foreign) ? i
+        : new ClaimsIdentity(i.Claims.Where(c => !Foreign(c)), i.AuthenticationType, i.NameClaimType, i.RoleClaimType);
+
     public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal p)
     {
-        if (p.Identity?.IsAuthenticated != true || p.HasClaim(c => c.Type == AuthSetup.ActiveClaim || c.Type == "rm_checked"))
+        // Nur die eigene, hier angehängte Identität zählt als geprüft. Gleichnamige Claims von aussen (z. B. im OIDC-Token mit
+        // MapInboundClaims=false) dürfen die Prüfung gegen die Datenbank nicht überspringen und keine Rollen mitbringen.
+        if (p.Identity?.IsAuthenticated != true || p.Identities.Any(i => i.AuthenticationType == Mine))
             return Task.FromResult(p);
         var login = p.Login();
         var user = Users.Find(db, login) ?? AutoCreate(p, login);
-        var id = new ClaimsIdentity("rm");
+        var id = new ClaimsIdentity(Mine);
         id.AddClaim(new Claim("rm_checked", "1"));
         if (user is { Active: true })
         {
@@ -167,7 +177,7 @@ public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : ICl
             foreach (var r in roles) id.AddClaim(new Claim(ClaimTypes.Role, r));
             Presence.Touch(login, user.Display);
         }
-        var result = new ClaimsPrincipal(p.Identities);
+        var result = new ClaimsPrincipal(p.Identities.Select(Clean));
         result.AddIdentity(id);
         return Task.FromResult(result);
     }

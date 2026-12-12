@@ -45,7 +45,9 @@ public static class EvidenceFiles
         name = sb.ToString().Trim().TrimStart('.').Trim();
         if (name.Length > MaxName)
         {
+            // Eine überlange «Endung» (Punkt weit vorne) würde sonst den Ausschnitt negativ machen.
             var ext = Path.GetExtension(name);
+            if (ext.Length > 20) ext = "";
             name = name[..(MaxName - ext.Length)] + ext;
         }
         return name;
