@@ -528,12 +528,18 @@ public static class HeatImport
         var extraCols = Enumerable.Range(0, names.Length).Where(i => (i != num || keepNumber) && i != st && i != subj)
             .GroupBy(i => names[i], StringComparer.OrdinalIgnoreCase).Select(g => g.First()).Take(MaxExtraColumns).ToArray();
         var list = new Dictionary<string, HeatChange>();
+        // Jira: «ITSM-12» und «OPS-12» ergäben beide die Nummer 12. Ein Export darf deshalb nur ein Projekt enthalten.
+        var projects = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in rows)
         {
             string C(int i) => i >= 0 && i < row.Length ? row[i].Trim() : "";
             var number = NumberOf(C(num), tool, loose);
             if (info is not null) info.Rows++;
             if (number is null) { if (info is not null) info.NoNumber++; continue; }
+            if (tool?.Id == ItsmTools.Jira && tool.AnyKey!.IsMatch(C(num)) && C(num).LastIndexOf('-') is > 0 and var dash) projects.Add(C(num)[..dash]);
+            if (projects.Count > 1)
+                throw new ImportException($"Die Datei enthält Vorgänge aus mehreren Jira-Projekten ({string.Join(", ", projects)}). " +
+                    "Gleiche Nummern würden sonst vermischt. Bitte in Jira nach einem Projekt filtern und neu exportieren.");
             if (C(st).Length == 0) { if (info is not null) info.NoStatus++; continue; }
             if (info is not null && list.ContainsKey(number)) info.Duplicates++;
             var extra = new Dictionary<string, string>();

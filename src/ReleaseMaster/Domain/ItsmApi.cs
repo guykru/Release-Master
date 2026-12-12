@@ -51,6 +51,10 @@ public sealed class ServiceNowClient(HttpClient http)
     /// <summary>ServiceNow-Nummer zu einer Release-Master-Nummer: «CHG» und mindestens sieben Stellen.</summary>
     public static string Key(string number) => "CHG" + number.PadLeft(7, '0');
 
+    /// <summary>Alle Schreibweisen, unter denen ServiceNow die Nummer führen kann: Instanzen nummerieren mit sieben oder mehr
+    /// Stellen (z. B. «CHG00030001»). Die Antwort wird wieder normalisiert, darum schaden zusätzliche Varianten nicht.</summary>
+    public static IEnumerable<string> Keys(string number) => Enumerable.Range(7, 4).Select(w => "CHG" + number.PadLeft(w, '0')).Distinct();
+
     private static HttpRequestMessage Get(HeatSettings s, string secret, string query)
     {
         var req = new HttpRequestMessage(HttpMethod.Get, $"https://{s.Host}/api/now/table/change_request?{query}");
@@ -106,10 +110,10 @@ public sealed class ServiceNowClient(HttpClient http)
         var all = new List<HeatChange>();
         foreach (var chunk in numbers.Where(n => n.Length is > 0 and <= 20 && n.All(char.IsAsciiDigit)).Chunk(20))
         {
-            var query = "numberIN" + string.Join(",", chunk.Select(Key));
+            var query = "numberIN" + string.Join(",", chunk.SelectMany(Keys));
             HttpResponseMessage res;
             try { res = await http.SendAsync(Get(s, secret, "sysparm_display_value=true&sysparm_exclude_reference_link=true&sysparm_fields=" + Fields
-                + "&sysparm_limit=" + chunk.Length + "&sysparm_query=" + Uri.EscapeDataString(query)), ct); }
+                + "&sysparm_limit=" + chunk.Length * 4 + "&sysparm_query=" + Uri.EscapeDataString(query)), ct); }
             catch (Exception x) when (ItsmHttp.IsNetError(x)) { throw new HeatException("ServiceNow ist nicht erreichbar: " + x.Message); }
             using (res)
             {

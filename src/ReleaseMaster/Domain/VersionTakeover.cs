@@ -64,6 +64,15 @@ public static class VersionTakeover
         return (changed, null);
     }
 
+    /// <summary>Ob die Einführung über «Zurückgerollt» abgebrochen wurde (dann gilt keine neue Version).</summary>
+    public static bool LiveRolledBack(Db.Tx tx, long releaseId) =>
+        (tx.Scalar("SELECT live_state FROM releases WHERE id=$a", releaseId) as string) == LiveApi.RolledBack;
+
+    /// <summary>Applikationen, deren Version noch aus diesem Release stammt (Name und Kunde).</summary>
+    public static List<string> StillFromRelease(Db.Tx tx, long releaseId) =>
+        tx.Read("SELECT name, customer FROM applications WHERE version_release_id=$a ORDER BY name, customer",
+            r => r.GetString(0) + (r.GetString(1).Trim().Length > 0 ? " (" + r.GetString(1).Trim() + ")" : ""), releaseId);
+
     /// <summary>Alle bekannten, noch nicht geltenden Versionen (für die automatische Übernahme).</summary>
     public static List<(long AppId, string Version)> KnownOpen(Db.Tx tx, long releaseId) =>
         Proposals(tx, releaseId).Where(p => p.Known && !p.Current).Select(p => (p.AppId, p.To)).ToList();
