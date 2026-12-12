@@ -386,6 +386,10 @@ public static class AdminApi
                 {
                     tx.Exec("UPDATE users SET roles=$a, pending_roles='', pending_by='' WHERE id=$b", Roles.Join(Roles.Parse(u.Roles + "," + u.PendingRoles)), id);
                     tx.Audit(me.Login(), "Rolle bestätigt", $"{u.Login}: {u.PendingRoles}, beantragt von {u.PendingBy}");
+                    // Ein offener Antrag «Passwort vergessen» (Link oder Code) stammt aus der Zeit mit weniger Rechten: Er gilt nicht mehr.
+                    if (Roles.Parse(u.PendingRoles).Intersect(Roles.Privileged).Any())
+                        tx.Exec("UPDATE password_resets SET state=$a, closed_at=$b, closed_by='System' WHERE user_id=$c AND state IN ($d,$e,$f)",
+                            PasswordResets.Expired, PasswordResets.Now(), id, PasswordResets.Open, PasswordResets.AwaitingConfirm, PasswordResets.Active);
                 }
                 if (changeOk)
                 {

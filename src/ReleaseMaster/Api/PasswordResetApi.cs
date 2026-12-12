@@ -24,6 +24,8 @@ public static class PasswordResetApi
         app.MapPost("/api/auth/forgot", (ForgotIn input, HttpContext ctx, Db db, IConfiguration cfg, Mailer mailer, LoginThrottle throttle, ILoggerFactory logs) =>
         {
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
+            // Wie «Passwort setzen»: Im Demo-Modus gälte ein neues Passwort nur in der Demo (DemoMode.AccountsBlocked).
+            if (db.IsDemo) return Http.Fail(409, DemoMode.AccountsBlocked);
             var login = input.Login?.Trim() ?? "";
             if (login.Length is 0 or > Limits.Name) return Http.Fail(400, "Bitte den Benutzernamen angeben.");
             var sender = "forgot-ip:" + ctx.Connection.RemoteIpAddress;
@@ -83,6 +85,8 @@ public static class PasswordResetApi
         app.MapPost("/api/auth/reset", async (ResetIn input, HttpContext ctx, Db db, LoginThrottle throttle) =>
         {
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
+            // Wie «Passwort setzen»: Im Demo-Modus gälte ein neues Passwort nur in der Demo (DemoMode.AccountsBlocked).
+            if (db.IsDemo) return Http.Fail(409, DemoMode.AccountsBlocked);
             var login = input.Login?.Trim() ?? "";
             var code = input.Code?.Trim() ?? "";
             if (login.Length is 0 or > Limits.Name || code.Length is 0 or > 200) return Http.Fail(400, WrongCode);
@@ -93,6 +97,9 @@ public static class PasswordResetApi
             if (throttle.Blocked(name) || throttle.Blocked(sender, LoginThrottle.SenderLimit))
                 return Http.Fail(429, "Zu viele Fehlversuche. Bitte in 5 Minuten erneut versuchen.");
 
+            // Vor der Prüfung zählen: Gleichzeitige Rateversuche sehen so schon die Versuche der anderen.
+            throttle.Fail(name);
+            throttle.Fail(sender);
             var user = Users.Find(db, login);
             var reset = db.Write(tx => { ExpireOld(tx); return user is null ? null : PendingFor(tx, user.Id); });
             var usable = user is { Active: true } && reset is { State: Active };
@@ -101,14 +108,13 @@ public static class PasswordResetApi
             var matches = Passwords.Verify(given, usable ? reset!.CodeHash : Passwords.Dummy);
             if (!usable || !matches)
             {
-                throttle.Fail(name);
-                throttle.Fail(sender);
                 db.Write(tx =>
                 {
                     if (usable)
                     {
-                        var tries = reset!.Tries + 1;
-                        tx.Exec("UPDATE password_resets SET tries=$a WHERE id=$b", tries, reset.Id);
+                        // Zähler in der Datenbank erhöhen und von dort lesen: Gleichzeitige Fehlversuche gehen nicht verloren.
+                        tx.Exec("UPDATE password_resets SET tries=tries+1 WHERE id=$a", reset!.Id);
+                        var tries = Convert.ToInt32(tx.Scalar("SELECT tries FROM password_resets WHERE id=$a", reset.Id));
                         if (tries >= MaxTries)
                         {
                             tx.Exec("UPDATE password_resets SET state=$a, closed_at=$b, closed_by='System' WHERE id=$c", Expired, Now(), reset.Id);
@@ -125,6 +131,18 @@ public static class PasswordResetApi
             var ok = db.Write(tx =>
             {
                 // Erst jetzt verbrauchen, in derselben Transaktion: Zwei gleichzeitige Einlösungen ergeben nie zwei Passwörter.
+                // Rolle beim Einlösen neu prüfen: Wer seit dem Antrag Administrator oder Freigeber wurde, braucht einen von zwei Personen
+                // bestätigten Code (oder es gibt keine zweite administrierende Person). Ein Link per Mail gilt dann nicht mehr.
+                var now = tx.Read($"SELECT {User.Columns} FROM users WHERE id=$a", User.Read, user!.Id).SingleOrDefault();
+                if (now is not { Active: true }) return false;
+                if (Privileged(now) && (reset!.Kind == KindMail || (reset.ConfirmedBy.Length == 0
+                    && tx.Read("SELECT login, roles FROM users WHERE active=1", x => (x.GetString(0), x.GetString(1)))
+                        .Any(x => !x.Item1.Equals(reset.CodeBy, StringComparison.OrdinalIgnoreCase) && !x.Item1.Equals(now.Login, StringComparison.OrdinalIgnoreCase) && Roles.Parse(x.Item2).Contains(Roles.Admin)))))
+                {
+                    tx.Exec("UPDATE password_resets SET state=$a, closed_at=$b, closed_by='System' WHERE id=$c", Expired, Now(), reset.Id);
+                    tx.Audit(now.Login, "Passwort vergessen: Code ungültig", "Konto ist inzwischen Administrator oder Freigeber, der Code war nicht von einer zweiten Person bestätigt");
+                    return false;
+                }
                 if (tx.Exec("UPDATE password_resets SET state=$a, closed_at=$b, closed_by=$c WHERE id=$d AND state=$e", Done, Now(), user!.Login, reset!.Id, Active) != 1)
                     return false;
                 tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", hash, user.Id);
@@ -165,6 +183,8 @@ public static class PasswordResetApi
         app.MapPost("/api/password-resets/{id:long}/code", (long id, ClaimsPrincipal me, Db db) =>
         {
             if (state.Mode != AuthModes.Local) return Http.Fail(409, "Passwörter gibt es nur bei eigenen Benutzern.");
+            // Wie «Passwort setzen»: Im Demo-Modus gälte ein neues Passwort nur in der Demo (DemoMode.AccountsBlocked).
+            if (db.IsDemo) return Http.Fail(409, DemoMode.AccountsBlocked);
             var code = NewCode();
             var hash = Passwords.Hash(NormalizeCode(code));
             var wait = false;
