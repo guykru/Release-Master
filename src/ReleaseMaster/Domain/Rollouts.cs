@@ -105,7 +105,7 @@ public static class Rollouts
         var from = string.CompareOrdinal(after, Today) > 0 ? after : Today;
         var strict = after.Length > 0 && string.CompareOrdinal(after, Today) >= 0;
         return tx.Read($"""
-            SELECT id, name, planned FROM releases WHERE lower(trim(customer))=lower(trim($a)) AND archived_at='' AND status<>'Freigegeben'
+            SELECT id, name, planned FROM releases WHERE lower(trim(customer))=lower(trim($a)) AND archived_at='' AND delete_requested_by='' AND status<>'Freigegeben'
               AND planned<>'' AND planned{(strict ? ">" : ">=")}$b ORDER BY planned, id LIMIT 1
             """, r => (r.GetInt64(0), r.GetString(1), r.GetString(2)), customer, from)
             .Select(x => ((long, string, string)?)x).FirstOrDefault();

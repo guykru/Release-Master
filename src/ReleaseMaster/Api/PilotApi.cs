@@ -98,8 +98,10 @@ public static class PilotApi
                 var check = Limits.Check(new EntryIn(field == "category" ? p.Value : null, null, null, null, null,
                     ImpactLevel: field == "impactLevel" ? p.Value : null, Downtime: field == "downtime" ? p.Value : null, Rollback: field == "rollback" ? p.Value : null));
                 if (check is not null) return Http.Fail(400, check);
-                tx.Exec($"UPDATE entries SET {column}=$a, rev=rev+1, status=CASE WHEN status=$b THEN $c ELSE status END WHERE id=$d AND {column}=''",
-                    p.Value, Statuses.Approved, Statuses.Review, id);
+                // Nur Leeres füllen; Leerzeichen gelten als leer (wie oben). Ohne Änderung kein Audit und keine Wiedereröffnung.
+                if (tx.Exec($"UPDATE entries SET {column}=$a, rev=rev+1, status=CASE WHEN status=$b THEN $c ELSE status END WHERE id=$d AND rev=$e AND trim({column})=''",
+                    p.Value, Statuses.Approved, Statuses.Review, id, e.Rev) == 0)
+                    return Results.Ok(new { rev = e.Rev, filled = false });
                 tx.InsertIgnore("authors", ["release_id", "entry_id", "user"], ["release_id", "entry_id", "user"], e.ReleaseId, id, user);
                 EntryApi.Snapshot(tx, id, user);
                 EntryApi.Reopen(tx, e.ReleaseId, user);
