@@ -9,6 +9,25 @@ namespace ReleaseMaster.Api;
 public sealed record RuleIn(string? Value);
 public sealed record UserIn(string? Login, string? Display, string[]? Roles, string? Password, bool? Active, string? Email = null);
 
+/// <summary>Beantragte Änderung an den Anmelde-Einstellungen, die eine zweite administrierende Person bestätigt.</summary>
+public static class AuthPending
+{
+    public static readonly HashSet<string> Keys = new(StringComparer.Ordinal) { "Auth:Mode", "Auth:AdminGroup", "Auth:Oidc:Authority", "Auth:Oidc:ClientId" };
+    public const string Key = "Auth:Pending";
+    public const string ByKey = "Auth:PendingBy";
+
+    public static (Dictionary<string, string>? Values, string By) Get(Db db)
+    {
+        var json = AuthorRule.Get(db, Key);
+        if (string.IsNullOrEmpty(json)) return (null, "");
+        Dictionary<string, string>? values;
+        try { values = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(json); }
+        catch (System.Text.Json.JsonException) { values = null; }
+        values = values?.Where(x => Keys.Contains(x.Key)).ToDictionary(x => x.Key, x => x.Value);
+        return (values is { Count: > 0 } ? values : null, AuthorRule.Get(db, ByKey) ?? "");
+    }
+}
+
 public static class AdminApi
 {
     /// <summary>Einstellungen mit Vorgabewert. Werte aus config.json sind Startwerte, Änderungen liegen in der Datenbank.</summary>
@@ -113,6 +132,15 @@ public static class AdminApi
             if (values.TryGetValue("Assistant:Model", out var model))
                 values["Assistant:Model"] = AssistantModels.Normalize(
                     values.TryGetValue("Assistant:Provider", out var prov) ? prov : Setting(db, cfg, "Assistant:Provider").Trim(), model);
+            if (values.TryGetValue("Mail:PickupDirectory", out var pickup)
+                && SharePaths.Problem(pickup.Trim(), cfg, Setting(db, cfg, "Mail:PickupDirectory"), cfg["Mail:PickupDirectory"]) is { } shareProblem)
+                return Results.BadRequest(shareProblem);
+            // Anmelde-Einstellungen entscheiden, wer Administrator wird (AD-Gruppe) und wem die App glaubt (OIDC-Aussteller).
+            // Wie bei Rollen und Freigaberegel gilt eine Änderung erst mit einer zweiten administrierenden Person.
+            var me = u.Login();
+            var auth = values.Where(x => AuthPending.Keys.Contains(x.Key) && x.Value != Setting(db, cfg, x.Key)).ToDictionary(x => x.Key, x => x.Value);
+            var authPending = auth.Count > 0 && OtherAdminExists(db, me);
+            if (authPending) foreach (var k in auth.Keys) values.Remove(k);
             if (values.TryGetValue("General:BaseUrl", out var baseUrl) && baseUrl.Length > 0
                 && !(Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https"))
                 return Results.BadRequest("Die Adresse muss mit http:// oder https:// beginnen.");
@@ -121,11 +149,54 @@ public static class AdminApi
                 foreach (var (k, v) in values)
                 {
                     tx.SetSetting(k, v);
-                    tx.Audit(u.Login(), "Einstellung geändert", $"{k} = {v}");
+                    tx.Audit(me, "Einstellung geändert", $"{k} = {v}");
+                }
+                if (authPending)
+                {
+                    tx.SetSetting(AuthPending.Key, System.Text.Json.JsonSerializer.Serialize(auth));
+                    tx.SetSetting(AuthPending.ByKey, me);
+                    tx.Audit(me, "Anmelde-Einstellung beantragt", string.Join(", ", auth.Select(x => $"{x.Key} = {x.Value}")) + ", wartet auf eine zweite administrierende Person");
                 }
                 return 0;
             });
-            return Results.Ok(new { restartNeeded = values.ContainsKey("Auth:Mode") });
+            return Results.Ok(new { restartNeeded = values.ContainsKey("Auth:Mode") && values["Auth:Mode"] != state.Mode, pending = authPending });
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapGet("/api/settings/auth-pending", (Db db) =>
+        {
+            var (values, by) = AuthPending.Get(db);
+            return Results.Ok(new { values, by });
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPost("/api/settings/auth-pending/confirm", (ClaimsPrincipal u, Db db, IConfiguration cfg) =>
+        {
+            var me = u.Login();
+            var (values, by) = AuthPending.Get(db);
+            if (values is null) return Http.Fail(409, "Es wartet keine Änderung auf Bestätigung.");
+            if (by.Equals(me, StringComparison.OrdinalIgnoreCase)) return Http.Fail(403, "Bestätigen muss eine andere administrierende Person.");
+            if (AuthChangeProblem(values, db, cfg) is { } problem) return Http.Fail(409, problem);
+            db.Write(tx =>
+            {
+                foreach (var (k, v) in values) tx.SetSetting(k, v);
+                tx.Exec("DELETE FROM settings WHERE key IN ($a,$b)", AuthPending.Key, AuthPending.ByKey);
+                tx.Audit(me, "Anmelde-Einstellung geändert", string.Join(", ", values.Select(x => $"{x.Key} = {x.Value}")) + $", beantragt von {by}, bestätigt von {me}");
+                return 0;
+            });
+            return Results.Ok(new { restartNeeded = values.TryGetValue("Auth:Mode", out var m) && m != state.Mode });
+        }).RequireAuthorization(Roles.Admin);
+
+        // Verwerfen darf jede administrierende Person, auch die beantragende.
+        app.MapDelete("/api/settings/auth-pending", (ClaimsPrincipal u, Db db) =>
+        {
+            var (values, by) = AuthPending.Get(db);
+            if (values is null) return Http.Fail(409, "Es wartet keine Änderung auf Bestätigung.");
+            db.Write(tx =>
+            {
+                tx.Exec("DELETE FROM settings WHERE key IN ($a,$b)", AuthPending.Key, AuthPending.ByKey);
+                tx.Audit(u.Login(), "Anmelde-Einstellung verworfen", string.Join(", ", values.Select(x => $"{x.Key} = {x.Value}")) + $", beantragt von {by}");
+                return 0;
+            });
+            return Results.Ok();
         }).RequireAuthorization(Roles.Admin);
 
         // ---------- Freigabe: Regel für Mitautoren ----------
