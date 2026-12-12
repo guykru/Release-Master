@@ -33,6 +33,7 @@ internal static class SqlServerSchema
             if (version < 14)
                 throw new InvalidOperationException($"Die Datenbank hat Schema {version}; für SQL Server gibt es keinen Schritt von dort zu {Db.SchemaVersion}.");
             if (version < 15) MigrateV15(c, t);
+            if (version < 16) MigrateV16(c, t);
             if (version < Db.SchemaVersion)
                 Exec(c, t, "UPDATE meta SET value = N'" + Db.SchemaVersion + "' WHERE [key] = N'" + Db.SchemaVersionKey + "'");
         }
@@ -47,6 +48,13 @@ internal static class SqlServerSchema
         if (Scalar(c, t, "SELECT OBJECT_ID(N'dbo.password_resets', N'U')") is not (null or DBNull)) return;
         // Derselbe Block wie im Skript für neue Datenbanken, damit beide Wege dasselbe Schema ergeben.
         foreach (var batch in Batches().Where(b => b.Contains("[password_resets]", StringComparison.Ordinal))) Exec(c, t, batch);
+    }
+
+    /// <summary>Schema 16 (wie SQLite): Dokumente als Testnachweis je Eintrag.</summary>
+    private static void MigrateV16(DbConnection c, DbTransaction t)
+    {
+        if (Scalar(c, t, "SELECT OBJECT_ID(N'dbo.entry_files', N'U')") is not (null or DBNull)) return;
+        foreach (var batch in Batches().Where(b => b.Contains("[entry_files]", StringComparison.Ordinal))) Exec(c, t, batch);
     }
 
     /// <summary>Die Blöcke des Skripts (durch Zeilen mit GO getrennt).</summary>

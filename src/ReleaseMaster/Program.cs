@@ -238,6 +238,7 @@ AuthApi.Map(app, dataDir);
 PasswordResetApi.Map(app);
 ReleaseApi.Map(app);
 EntryApi.Map(app);
+EntryFileApi.Map(app);
 CockpitApi.Map(app);
 ArchiveDeleteApi.Map(app);
 MyDayApi.Map(app);
