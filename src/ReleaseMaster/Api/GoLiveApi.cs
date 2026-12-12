@@ -148,11 +148,19 @@ public static class GoLiveApi
                 if (r is null) return Results.NotFound();
                 if (r.Status != Statuses.Approved) return Http.Fail(409, "Die Nachbetrachtung gibt es erst nach dem Go.");
                 if ((string)tx.Scalar("SELECT archived_at FROM releases WHERE id=$a", id)! is { Length: > 0 }) return Http.Fail(409, "Das Release ist archiviert.");
+                // Wurden die Versionen schon übernommen, darf «Zurückgerollt» sie nicht stehen lassen: zuerst in der Applikationsliste korrigieren.
+                if (!VersionTakeover.ResultAllows(result))
+                {
+                    var still = VersionTakeover.StillFromRelease(tx, id);
+                    if (still.Count > 0)
+                        return Http.Fail(409, "Die Versionen dieses Release sind schon in der Applikationsliste übernommen. Bitte dort zuerst die Version zurücksetzen: " +
+                            string.Join(", ", still) + ".");
+                }
                 tx.Exec("UPDATE releases SET review_result=$a, review_issues=$b, review_lesson=$c, review_by=$d, review_at=$e WHERE id=$f",
                     result, issues, lesson, u.Login(), DateTime.UtcNow.ToString("o"), id);
                 tx.Audit(u.Login(), "Nachbetrachtung", $"Release #{id}: {result}" + (lesson.Length > 0 ? ", Lehre festgehalten" : ""));
                 // Auf Wunsch (Einstellung) die bekannten neuen Versionen gleich in die Applikationsliste übernehmen.
-                if (auto && VersionTakeover.ResultAllows(result) && (string)tx.Scalar("SELECT versions_at FROM releases WHERE id=$a", id)! is { Length: 0 })
+                if (auto && VersionTakeover.ResultAllows(result) && !VersionTakeover.LiveRolledBack(tx, id) && (string)tx.Scalar("SELECT versions_at FROM releases WHERE id=$a", id)! is { Length: 0 })
                 {
                     var open = VersionTakeover.KnownOpen(tx, id);
                     if (open.Count > 0) VersionTakeover.Apply(tx, id, r.Name, open, u.Login(), auto: true);
@@ -171,7 +179,7 @@ public static class GoLiveApi
             var rows = db.Write(tx => VersionTakeover.Proposals(tx, id));
             return Results.Ok(new
             {
-                ready = r.Status == Statuses.Approved && VersionTakeover.ResultAllows(result), result, doneAt = at, doneBy = by,
+                ready = r.Status == Statuses.Approved && VersionTakeover.ResultAllows(result) && !db.Write(tx => VersionTakeover.LiveRolledBack(tx, id)), result, doneAt = at, doneBy = by,
                 auto = AdminApi.Setting(db, cfg, VersionTakeover.AutoSetting) == "an",
                 rows = rows.Select(p => new { p.AppId, p.Name, p.Customer, from = p.From, to = p.To, p.Known, p.Current }),
             });
@@ -189,6 +197,7 @@ public static class GoLiveApi
                 var (result, at) = tx.Read("SELECT review_result, versions_at FROM releases WHERE id=$a", x => (x.GetString(0), x.GetString(1)), id).Single();
                 if (!VersionTakeover.ResultAllows(result))
                     return Http.Fail(409, result.Length == 0 ? "Bitte zuerst die Nachbetrachtung ausfüllen." : "Das Release wurde zurückgerollt; die Versionen bleiben unverändert.");
+                if (VersionTakeover.LiveRolledBack(tx, id)) return Http.Fail(409, "Das Release wurde zurückgerollt; die Versionen bleiben unverändert.");
                 if (at.Length > 0) return Http.Fail(409, "Die Versionen dieses Release wurden schon übernommen.");
                 var (changed, error) = VersionTakeover.Apply(tx, id, r.Name, items, u.Login(), auto: false);
                 if (error is not null) return tx.Abort(Results.BadRequest(error));

@@ -178,7 +178,8 @@ public sealed class ItsmUnitTests
         Assert.Equal(["30001", "30002"], list.Select(c => c.Number));
         Assert.Equal("Scheduled", list[0].Status);
         var q = Uri.UnescapeDataString(fake.Seen.Single().RequestUri!.Query);
-        Assert.Contains("numberINCHG0030001,CHG0030002", q);
+        Assert.Contains("numberINCHG0030001,CHG00030001,", q);
+        Assert.Contains(",CHG0030002,", q);
     }
 
     [Fact]

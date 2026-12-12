@@ -25,6 +25,8 @@ public static class ReleaseApi
             tx.Exec($"DELETE FROM {table} WHERE release_id=$a", id);
         // Verteilungen, die auf dieses Release zeigten, werden wieder offen (Auslassen gilt weiter).
         tx.Exec("DELETE FROM app_rollouts WHERE release_id=$a AND state<>$b", id, Rollouts.Skipped);
+        // «Zuletzt aktualisiert in» darf nicht auf ein gelöschtes Release verweisen; der Name bleibt als Text stehen.
+        tx.Exec("UPDATE applications SET version_release_id=0 WHERE version_release_id=$a", id);
         tx.Exec("DELETE FROM releases WHERE id=$a", id);
         return entries;
     }
@@ -222,9 +224,12 @@ public static class ReleaseApi
             if (r is null) return Results.NotFound();
             var current = Sealed(db, Entries(db, id)).ToList();
             string sql = @base == "previous"
-                ? "SELECT s.content, s.version, rl.name FROM seals s JOIN releases rl ON rl.id=s.release_id WHERE rl.customer=$a AND s.release_id<>$b ORDER BY s.id DESC LIMIT 1"
-                : "SELECT s.content, s.version, rl.name FROM seals s JOIN releases rl ON rl.id=s.release_id WHERE s.release_id=$b AND $a=$a ORDER BY s.id DESC LIMIT 1";
-            var b = db.Query(sql, x => (Content: x.GetString(0), Version: x.GetString(1), Name: x.GetString(2)), r.Customer, id).FirstOrDefault();
+                ? "SELECT s.content, s.version, rl.name FROM seals s JOIN releases rl ON rl.id=s.release_id " +
+                  // Nur Releases desselben Kunden, die vor diesem geplant sind (bei gleichem Datum das früher angelegte).
+                  "WHERE rl.customer=$a AND s.release_id<>$b AND (rl.planned<$c OR (rl.planned=$c AND rl.id<$b)) " +
+                  "ORDER BY rl.planned DESC, rl.id DESC, s.id DESC LIMIT 1"
+                : "SELECT s.content, s.version, rl.name FROM seals s JOIN releases rl ON rl.id=s.release_id WHERE s.release_id=$b AND $a=$a AND $c=$c ORDER BY s.id DESC LIMIT 1";
+            var b = db.Query(sql, x => (Content: x.GetString(0), Version: x.GetString(1), Name: x.GetString(2)), r.Customer, id, r.Planned).FirstOrDefault();
             if (b.Content is null)
                 return Results.Ok(new { baseLabel = "", rows = ReleaseDiff.Compare([], current) });
             return Results.Ok(new { baseLabel = $"{b.Name} {b.Version}", rows = ReleaseDiff.Compare(Seal.Parse(b.Content).Entries, current) });

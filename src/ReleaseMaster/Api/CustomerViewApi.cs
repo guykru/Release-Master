@@ -14,6 +14,11 @@ public static class CustomerViewApi
         Rollouts.Held => "Gesperrt", Rollouts.Retired => "Ausser Betrieb", Rollouts.Current => "Aktuell", _ => "Aktiv",
     };
 
+    /// <summary>Tag eines ISO-Zeitstempels in Ortszeit (wie auf der Applikationsseite), sonst leer.</summary>
+    public static string LocalDay(string iso) =>
+        DateTime.TryParse(iso, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var d)
+            ? (d.Kind == DateTimeKind.Utc ? d.ToLocalTime() : d).ToString("yyyy-MM-dd") : "";
+
     public static void Map(WebApplication app)
     {
         app.MapGet("/api/customer-view", (Db db) =>
@@ -30,7 +35,7 @@ public static class CustomerViewApi
                 items.Add(new
                 {
                     type = "App", nr = "", title = a.Name + (version.Length > 0 ? " " + version : ""), original = a.Name,
-                    status = AppState(state), date = cell?.ReleasePlanned is { Length: > 0 } planned ? planned : a.VersionAt.Length >= 10 ? a.VersionAt[..10] : "", customer = a.Customer.Trim(),
+                    status = AppState(state), date = cell?.ReleasePlanned is { Length: > 0 } planned ? planned : LocalDay(a.VersionAt), customer = a.Customer.Trim(),
                     open = state is Rollouts.Open or Rollouts.Later, id = a.Id,
                 });
             }
