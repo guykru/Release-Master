@@ -101,10 +101,12 @@ public static class RolloutApi
                 switch (action)
                 {
                     case "reset":
+                        VersionTakeover.UnplanNewVersion(tx, id, t.Version, who);
                         tx.Exec("DELETE FROM app_rollouts WHERE app_id=$a AND version=$b", id, t.Version);
                         tx.Audit(who, "Verteilung zurückgesetzt", $"#{id} {a.Name} {t.Version}, Kunde {a.Customer}: wieder offen");
                         return Results.Ok(new { });
                     case "skip":
+                        VersionTakeover.UnplanNewVersion(tx, id, t.Version, who);
                         Rollouts.Decide(tx, id, t.Version, Rollouts.Skipped, 0, reason, who);
                         tx.Audit(who, "Verteilung ausgelassen", $"#{id} {a.Name} {t.Version}, Kunde {a.Customer}: {reason}");
                         return Results.Ok(new { });
@@ -119,6 +121,7 @@ public static class RolloutApi
                     return Http.Fail(409, $"{a.Name} ist bei {a.Customer} bis {a.Hold} gesperrt" + (a.HoldReason.Length > 0 ? $": {a.HoldReason}" : "") + ". Sperre zuerst aufheben.");
                 if (action == "later")
                 {
+                    VersionTakeover.UnplanNewVersion(tx, id, t.Version, who);
                     Rollouts.Decide(tx, id, t.Version, Rollouts.Later, rel.Id, reason, who);
                     tx.Audit(who, "Verteilung verschoben", $"#{id} {a.Name} {t.Version}, Kunde {a.Customer}: nicht in {rel.Name}, erst im Release danach"
                         + (reason.Length > 0 ? $" ({reason})" : ""));
@@ -136,7 +139,7 @@ public static class RolloutApi
                 }
                 tx.InsertIgnore("release_apps", ["release_id", "app_id"], ["release_id", "app_id"], rel.Id, id);
                 // Die Zielversion ist die neue Version dieser Applikation im Release (wird nach der Nachbetrachtung zurückgeschrieben).
-                tx.Exec("UPDATE release_apps SET new_version=$a WHERE release_id=$b AND app_id=$c AND new_version=''", t.Version.Trim(), rel.Id, id);
+                VersionTakeover.PlanNewVersion(tx, rel.Id, id, t.Version);
                 Rollouts.Decide(tx, id, t.Version, Rollouts.Planned, rel.Id, "", who);
                 tx.Audit(who, "Verteilung eingeplant", $"#{id} {a.Name} {t.Version}, Kunde {a.Customer}: Release #{rel.Id} {rel.Name} ({rel.Planned})");
                 return Results.Ok(new { release = rel.Name, releaseId = rel.Id });

@@ -196,8 +196,9 @@ public static class LiveApi
                 tx.Exec("UPDATE releases SET live_state=$a, live_ended_at=$b, rollback_reason=$c WHERE id=$d", RolledBack, Now, reason, id);
                 tx.Audit(u.Login(), "Rollback ausgelöst", $"Release #{id}{(past ? " nach dem Point of no Return" : "")}: {reason}");
                 // Schon übernommene Versionen gelten nach dem Rollback nicht mehr: zurück auf den Stand davor.
-                VersionTakeover.Reset(tx, id, tx.Scalar("SELECT name FROM releases WHERE id=$a", id) as string ?? "", "zurückgerollt (Go-Live)", u.Login());
-                return Results.Ok();
+                var (_, unknown) = VersionTakeover.Reset(tx, id, tx.Scalar("SELECT name FROM releases WHERE id=$a", id) as string ?? "", "zurückgerollt (Go-Live)", u.Login());
+                // Ohne passenden Versionsverlauf (z. B. vor Schema 18 übernommen) bleibt die Version stehen: sagen, welche.
+                return Results.Ok(new { unknown });
             });
         });
     }

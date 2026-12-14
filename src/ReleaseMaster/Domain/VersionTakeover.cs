@@ -24,11 +24,11 @@ public static class VersionTakeover
 
     public static List<VersionProposal> Proposals(Db.Tx tx, long releaseId)
     {
-        var planned = tx.Read("SELECT app_id, version FROM app_rollouts WHERE release_id=$a AND state=$b",
-            r => (AppId: r.GetInt64(0), Version: r.GetString(1)), releaseId, Rollouts.Planned)
-            .GroupBy(x => x.AppId)
+        var plannedAll = tx.Read("SELECT app_id, version FROM app_rollouts WHERE release_id=$a AND state=$b",
+            r => (AppId: r.GetInt64(0), Version: r.GetString(1).Trim()), releaseId, Rollouts.Planned);
+        var planned = plannedAll.GroupBy(x => x.AppId)
             // Mehrere eingeplante Versionen für dieselbe Applikation: die höchste gilt.
-            .ToDictionary(g => g.Key, g => g.Select(x => x.Version.Trim()).Aggregate((a, b) => Rollouts.Compare(a, b) >= 0 ? a : b));
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Version).Aggregate((a, b) => Rollouts.Compare(a, b) >= 0 ? a : b));
         return tx.Read("""
             SELECT a.id, a.name, a.customer, a.version, ra.new_version FROM release_apps ra JOIN applications a ON a.id=ra.app_id
             WHERE ra.release_id=$a ORDER BY a.name, a.customer
@@ -36,10 +36,43 @@ public static class VersionTakeover
             .Select(a =>
             {
                 var to = a.New.Length > 0 ? a.New : planned.GetValueOrDefault(a.Id, "");
+                // Von Rollout oder Autopilot eingetragen (gleich einer eingeplanten Zielversion): bleibt eine Zielversion, die nur mit
+                // der Einstellung «automatisch» ohne Rückfrage zurückgeschrieben wird. Sonst von einer Person festgehalten.
+                var isExplicit = a.New.Length > 0 && !plannedAll.Any(x => x.AppId == a.Id && Rollouts.Same(x.Version, a.New));
                 // Festgehaltene Version: gilt erst, wenn sie genau so in der Liste steht (eine Rückstufung ist auch eine Änderung).
-                var current = to.Length > 0 && (a.New.Length > 0 ? Rollouts.Same(a.Version, to) : Rollouts.UpToDate(a.Version, to));
-                return new VersionProposal(a.Id, a.Name, a.Customer, a.Version, to, to.Length > 0, current, a.New.Length > 0);
+                var current = to.Length > 0 && (isExplicit ? Rollouts.Same(a.Version, to) : Rollouts.UpToDate(a.Version, to));
+                return new VersionProposal(a.Id, a.Name, a.Customer, a.Version, to, to.Length > 0, current, isExplicit);
             }).ToList();
+    }
+
+    /// <summary>
+    /// Rollout oder Autopilot plant <paramref name="version"/> in ein Release ein: sie wird die neue Version der Applikation, wenn noch
+    /// keine festgehalten ist oder die festgehaltene selbst eine (tiefere) eingeplante Zielversion ist. Von Hand festgehaltene bleiben.
+    /// </summary>
+    public static void PlanNewVersion(Db.Tx tx, long releaseId, long appId, string version)
+    {
+        var v = version.Trim();
+        if (tx.Scalar("SELECT new_version FROM release_apps WHERE release_id=$a AND app_id=$b", releaseId, appId) is not string nv) return;
+        nv = nv.Trim();
+        var fromPlan = nv.Length > 0 && tx.Read("SELECT version FROM app_rollouts WHERE release_id=$a AND app_id=$b AND state=$c",
+            r => r.GetString(0), releaseId, appId, Rollouts.Planned).Any(x => Rollouts.Same(x, nv));
+        if (nv.Length == 0 || fromPlan && Rollouts.Compare(v, nv) > 0)
+            tx.Exec("UPDATE release_apps SET new_version=$a WHERE release_id=$b AND app_id=$c", v, releaseId, appId);
+    }
+
+    /// <summary>
+    /// Eine eingeplante Zielversion wird zurückgesetzt, ausgelassen oder verschoben: stammt die neue Version im Release aus dieser
+    /// Einplanung, wird sie wieder leer (sonst schriebe die Nachbetrachtung sie trotzdem zurück). Ändert das eine freigegebene
+    /// Fassung, öffnet es das Release wieder. Archivierte Releases bleiben unverändert.
+    /// </summary>
+    public static void UnplanNewVersion(Db.Tx tx, long appId, string version, string user)
+    {
+        var rel = tx.Read("SELECT release_id FROM app_rollouts WHERE app_id=$a AND version=$b AND state=$c",
+            r => r.GetInt64(0), appId, version.Trim(), Rollouts.Planned).FirstOrDefault();
+        if (rel == 0 || tx.Scalar("SELECT archived_at FROM releases WHERE id=$a", rel) is not "") return;
+        if (tx.Scalar("SELECT new_version FROM release_apps WHERE release_id=$a AND app_id=$b", rel, appId) is not string nv || !Rollouts.Same(nv, version)) return;
+        tx.Exec("UPDATE release_apps SET new_version='' WHERE release_id=$a AND app_id=$b", rel, appId);
+        EntryApi.Reopen(tx, rel, user);
     }
 
     /// <summary>
@@ -90,11 +123,28 @@ public static class VersionTakeover
     public static void AfterReview(Db.Tx tx, long releaseId, string releaseName, string user, bool auto)
     {
         var props = Proposals(tx, releaseId);
-        var items = props.Where(p => p.Known && !p.Current && (p.Explicit || auto)).Select(p => (p.AppId, p.To)).ToList();
-        if (items.Count == 0) return;
+        var items = props.Where(p => p.Known && !p.Current && (p.Explicit || auto)
+                // Ohne Rückfrage nie zurückstufen: ist die Liste inzwischen neuer (z. B. Inventar), entscheidet eine Person im Cockpit.
+                && !(p.From.Trim().Length > 0 && Rollouts.Compare(p.From, p.To) > 0)
+                // Schon einmal aus diesem Release zurückgeschrieben und seither von Hand geändert: die Korrektur bleibt
+                // (erneutes Speichern der Nachbetrachtung überschreibt sie nicht).
+                && !WrittenBack(tx, p.AppId, releaseId, p.To))
+            .Select(p => (p.AppId, p.To)).ToList();
+        if (items.Count == 0)
+        {
+            // Alles gilt schon: die Übernahme ist erledigt, das Cockpit fragt nicht weiter.
+            if (props.Count > 0 && props.All(p => p.Current))
+                tx.Exec("UPDATE releases SET versions_at=$a, versions_by=$b WHERE id=$c", DateTime.UtcNow.ToString("o"), user, releaseId);
+            return;
+        }
         var close = props.All(p => p.Current || items.Any(i => i.AppId == p.AppId));
         Apply(tx, releaseId, releaseName, items, user, auto: true, close);
     }
+
+    /// <summary>Ob der letzte Verlaufseintrag dieses Release für die Applikation genau diese Version geschrieben hat.</summary>
+    private static bool WrittenBack(Db.Tx tx, long appId, long releaseId, string version) =>
+        tx.Read("SELECT to_version FROM app_versions WHERE app_id=$a AND release_id=$b ORDER BY id DESC LIMIT 1",
+            r => r.GetString(0), appId, releaseId).FirstOrDefault() is { } last && Rollouts.Same(last, version);
 
     /// <summary>
     /// Rollback: setzt jede Version, die noch aus diesem Release stammt, auf den Stand davor zurück (aus dem Versionsverlauf,
@@ -104,25 +154,45 @@ public static class VersionTakeover
     public static (List<string> Reset, List<string> Unknown) Reset(Db.Tx tx, long releaseId, string releaseName, string why, string user)
     {
         var apps = tx.Read("SELECT id, name, customer, version FROM applications WHERE version_release_id=$a ORDER BY name, customer",
-            r => (Id: r.GetInt64(0), Label: r.GetString(1) + (r.GetString(2).Trim().Length > 0 ? " (" + r.GetString(2).Trim() + ")" : ""), Version: r.GetString(3)), releaseId);
+            r => (Id: r.GetInt64(0), Name: r.GetString(1), Label: r.GetString(1) + (r.GetString(2).Trim().Length > 0 ? " (" + r.GetString(2).Trim() + ")" : ""), Version: r.GetString(3)), releaseId);
         var reset = new List<string>(); var unknown = new List<string>();
         foreach (var a in apps)
         {
-            var h = tx.Read("""
+            var rows = tx.Read("""
                 SELECT from_version, to_version, prev_from, prev_at, prev_release_id FROM app_versions
-                WHERE app_id=$a AND release_id=$b ORDER BY id DESC LIMIT 1
-                """, r => (From: r.GetString(0), To: r.GetString(1), Prev: new Apps.Origin(r.GetString(2), r.GetString(3), r.GetInt64(4))), a.Id, releaseId).FirstOrDefault();
-            if (h.To is null || !Rollouts.Same(h.To, a.Version)) { unknown.Add(a.Label); continue; }
+                WHERE app_id=$a AND release_id=$b ORDER BY id DESC
+                """, r => (From: r.GetString(0), To: r.GetString(1), Prev: new Apps.Origin(r.GetString(2), r.GetString(3), r.GetInt64(4))), a.Id, releaseId);
+            if (rows.Count == 0 || !Rollouts.Same(rows[0].To, a.Version)) { unknown.Add(a.Label); continue; }
+            // Hat dasselbe Release die Version mehrmals geschrieben (z. B. 1 → 2, später 2 → 3), zurück bis vor seine erste Änderung.
+            var h = rows[0];
+            for (var i = 1; i < rows.Count && h.Prev.ReleaseId == releaseId; i++)
+                if (Rollouts.Same(rows[i].To, h.From)) h = rows[i];
             var cur = Apps.Current(tx, a.Id)!.Value;
             tx.Exec("UPDATE applications SET version=$a, version_from=$b, version_at=$c, version_release_id=$d, updated_at=$e, updated_by=$f WHERE id=$g",
                 h.From, h.Prev.From, h.Prev.At, h.Prev.ReleaseId, DateTime.UtcNow.ToString("o"), user, a.Id);
             Apps.LogVersion(tx, a.Id, releaseId, a.Version, h.From, $"Zurückgesetzt: {Apps.FromRelease(releaseName)} {why}", user, cur.Origin);
             reset.Add($"{a.Label}: {a.Version} → {(h.From.Length > 0 ? h.From : "leer")}");
+            DropTargetFrom(tx, a.Name, a.Version, releaseName, user);
         }
         // Nach einem Rollback ist nichts mehr übernommen: kommt das Release später doch, fragt das Cockpit erneut.
         if (reset.Count > 0) tx.Exec("UPDATE releases SET versions_at='', versions_by='' WHERE id=$a", releaseId);
         if (reset.Count > 0)
             tx.Audit(user, "Versionen zurückgesetzt", $"Release #{releaseId} {releaseName} {why}: " + string.Join("; ", reset));
+        if (unknown.Count > 0)
+            tx.Audit(user, "Versionen nicht zurückgesetzt", $"Release #{releaseId} {releaseName} {why}: kein passender Versionsverlauf, bitte in der Applikationsliste prüfen: " + string.Join(", ", unknown));
         return (reset, unknown);
+    }
+
+    /// <summary>
+    /// Hat die zurückgesetzte Version beim Übernehmen die Zielversion gesetzt (Quelle dieses Release) und hat sie kein aktiver Kunde
+    /// mehr, gilt sie nicht mehr als Ziel: sonst schlügen Autopilot und Rollout allen Kunden die zurückgerollte Version vor.
+    /// </summary>
+    private static void DropTargetFrom(Db.Tx tx, string name, string version, string releaseName, string user)
+    {
+        var t = Rollouts.TargetOf(tx, name);
+        if (t is null || !Rollouts.Same(t.Version, version) || !t.Source.StartsWith(Apps.FromRelease(releaseName), StringComparison.Ordinal)) return;
+        if (tx.Read("SELECT version FROM applications WHERE name=$a AND status='Aktiv'", r => r.GetString(0), name.Trim()).Any(v => Rollouts.Same(v, version))) return;
+        tx.Exec("DELETE FROM app_targets WHERE name=$a", t.Name);
+        tx.Audit(user, "Zielversion entfernt", $"{t.Name}: {t.Version} stammte aus {Apps.FromRelease(releaseName)}, das zurückgerollt wurde. Zielversion bitte neu setzen.");
     }
 }
