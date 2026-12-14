@@ -128,7 +128,7 @@ public sealed class CockpitTests(AppFactory app) : IClassFixture<AppFactory>
     [Fact]
     public async Task Go_mit_allen_Gates_versiegelt()
     {
-        var (rid, approver) = await Flow.ReadyRelease(app, "Go ok", "2026-12-12");
+        var (rid, approver) = await Flow.ReadyRelease(app, "Go ok", DateTime.Now.AddDays(3).ToString("yyyy-MM-dd"));
         var r = await approver.PostAsync($"/api/releases/{rid}/approve", null);
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         var c = await approver.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/cockpit");
@@ -138,7 +138,7 @@ public sealed class CockpitTests(AppFactory app) : IClassFixture<AppFactory>
     [Fact]
     public async Task NoGo_braucht_Begruendung_und_steht_im_Audit()
     {
-        var (rid, approver) = await Flow.ReadyRelease(app, "NoGo", "2026-12-12");
+        var (rid, approver) = await Flow.ReadyRelease(app, "NoGo", DateTime.Now.AddDays(3).ToString("yyyy-MM-dd"));
         Assert.Equal(HttpStatusCode.BadRequest, (await approver.PostAsJsonAsync($"/api/releases/{rid}/nogo", new { reason = " " })).StatusCode);
         (await approver.PostAsJsonAsync($"/api/releases/{rid}/nogo", new { reason = "Testprotokoll unvollständig" })).EnsureSuccessStatusCode();
         var c = await approver.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/cockpit");
