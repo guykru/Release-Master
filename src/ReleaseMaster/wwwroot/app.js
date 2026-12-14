@@ -1711,7 +1711,7 @@ async function goLivePage(rid) {
       g.pastPonr ? note('Der Point of no Return ist überschritten. Ein Rollback ist jetzt riskant; prüfen Sie den Fix-Forward-Plan.', 'warn')
         : h('p', { class: 'muted', text: 'Geht etwas schief, löst die Leitung den Rollback aus. Empfänger sehen den Status sofort.' }),
       field('Grund', reason),
-      h('div', null, h('button', { type: 'button', class: 'btn danger', text: 'Rollback auslösen', onclick: () => call('/api/releases/' + rid + '/live/rollback', 'POST', { reason: reason.value }, 'Rollback festgehalten.') })))
+      h('div', null, h('button', { type: 'button', class: 'btn danger', text: 'Rollback auslösen', onclick: async () => { try { const r = await api('/api/releases/' + rid + '/live/rollback', 'POST', { reason: reason.value }); toast(r && r.unknown && r.unknown.length ? 'Rollback festgehalten. Version nicht zurückgesetzt, bitte in der Applikationsliste prüfen: ' + r.unknown.join(', ') : 'Rollback festgehalten.'); reload(); } catch (e) { fail(e); } } })))
     : state === 'Zurückgerollt' ? h('section', { class: 'card stack' }, h('h2', { text: 'Entscheid' }), note('Rollback ' + dt(L.endedAt) + ': ' + L.rollbackReason, 'bad'),
       h('p', { class: 'muted', text: 'Für einen neuen Versuch im Kalender einen neuen Termin wählen. Danach braucht es ein neues Go.' }))
     : null;

@@ -307,6 +307,8 @@ public static class AppApi
             if (old.Trim() == v) return Results.Ok();
             tx.Exec("UPDATE release_apps SET new_version=$a WHERE release_id=$b AND app_id=$c", v, id, appId);
             EntryApi.Reopen(tx, id, u.Login());
+            // Schon übernommen: die korrigierte Version muss nach dem neuen Go wieder übernommen werden können.
+            tx.Exec("UPDATE releases SET versions_at='', versions_by='' WHERE id=$a AND versions_at<>''", id);
             var name = tx.Scalar("SELECT name FROM applications WHERE id=$a", appId) as string ?? "#" + appId;
             tx.Audit(u.Login(), "Neue Version festgehalten", $"Release #{id} {release}: {name} {(old.Length > 0 ? old : "keine")} → {(v.Length > 0 ? v : "keine")}");
             return Results.Ok();
