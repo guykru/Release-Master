@@ -13,13 +13,15 @@ public sealed record RolloutCell(long AppId, string Customer, string Version, st
 /// Zielversion; jeder Kunde, der sie noch nicht hat, bekommt sie als Vorschlag für sein nächstes Release und wird einzeln
 /// entschieden: übernehmen, aufs nächste Release verschieben oder mit Grund auslassen. Gesperrte Zuordnungen bleiben stehen.
 /// </summary>
-public static class Rollouts
+public static partial class Rollouts
 {
     public const string Current = "aktuell", Open = "offen", Planned = "eingeplant", Later = "verschoben", Skipped = "ausgelassen",
         Held = "gesperrt", Retired = "ausser Betrieb", NoTarget = "ohne Ziel";
     public const int MaxReason = 300;
 
-    /// <summary>Vergleicht Versionen Teil für Teil (8.10 nach 8.9). Teile mit Ziffern zählen als Zahl, sonst als Text.</summary>
+    /// <summary>Vergleicht Versionen Teil für Teil (8.10 nach 8.9). Teile mit Ziffern zählen als Zahl, sonst als Text.
+    /// Ein Teil mit Zahl und Buchstaben (9a) zählt zuerst nach der Zahl, dann nach dem Zusatz (9 vor 9a vor 9b, alle vor 10).
+    /// Ein Vorab-Zusatz (beta, rc …) ist älter als die Version ohne ihn (8.5.0-beta vor 8.5.0).</summary>
     public static int Compare(string a, string b)
     {
         var x = Regex.Split(a.Trim(), @"[.\-_ +]+").Where(s => s.Length > 0).ToArray();
@@ -29,12 +31,27 @@ public static class Rollouts
             var p = i < x.Length ? x[i] : "0";
             var q = i < y.Length ? y[i] : "0";
             int c;
-            if (long.TryParse(p, out var m) && long.TryParse(q, out var n)) c = m.CompareTo(n);
+            var (pn, ps) = Part(p);
+            var (qn, qs) = Part(q);
+            if (pn is { } m && qn is { } n) c = m != n ? m.CompareTo(n) : string.Compare(ps, qs, StringComparison.OrdinalIgnoreCase);
+            else if (pn is null && qn is not null && Pre().IsMatch(p)) c = -1;
+            else if (qn is null && pn is not null && Pre().IsMatch(q)) c = 1;
             else c = string.Compare(p, q, StringComparison.OrdinalIgnoreCase);
             if (c != 0) return Math.Sign(c);
         }
         return 0;
     }
+
+    /// <summary>Führende Zahl eines Teils und der Rest («9a» → 9, «a»); ohne führende Zahl null.</summary>
+    private static (long? Number, string Suffix) Part(string s)
+    {
+        var i = 0;
+        while (i < s.Length && char.IsAsciiDigit(s[i])) i++;
+        return i > 0 && long.TryParse(s[..i], out var n) ? (n, s[i..]) : (null, s);
+    }
+
+    [GeneratedRegex(@"^(alpha|beta|rc|pre|preview|dev|snapshot)\d*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Pre();
 
     public static bool Same(string a, string b) => a.Trim().Equals(b.Trim(), StringComparison.OrdinalIgnoreCase);
 

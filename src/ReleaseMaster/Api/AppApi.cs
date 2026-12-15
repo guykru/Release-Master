@@ -79,6 +79,21 @@ public static class AppApi
     private static bool Exists(Db.Tx tx, string name, string customer, long exceptId) => Apps.All(tx)
         .Any(x => x.Id != exceptId && x.Key == Apps.Key(name, customer));
 
+    /// <summary>
+    /// Mit einer Applikation verschwinden auch ihre Verknüpfungen und Versionen in den Releases. Freigegebene und archivierte
+    /// Releases (und solche mit beantragter Löschung) bleiben, wie sie freigegeben wurden: Dann wird nicht gelöscht.
+    /// Gibt den Grund zurück oder null.
+    /// </summary>
+    internal static string? DeleteBlocked(Db.Tx tx, long appId)
+    {
+        var rels = tx.Read(
+            "SELECT r.name FROM release_apps ra JOIN releases r ON r.id=ra.release_id WHERE ra.app_id=$a AND (r.status=$b OR r.archived_at<>'' OR r.delete_requested_by<>'') ORDER BY r.id",
+            r => r.GetString(0), appId, Statuses.Approved);
+        if (rels.Count == 0) return null;
+        var list = string.Join(", ", rels.Take(5).Select(n => "«" + n + "»")) + (rels.Count > 5 ? " und weitere" : "");
+        return $"Die Applikation gehört zu freigegebenen oder archivierten Releases ({list}) und lässt sich deshalb nicht löschen. Stattdessen den Status auf «Ausser Betrieb» setzen oder sie zuerst aus dem Release entfernen.";
+    }
+
     public static void Map(WebApplication app)
     {
         app.MapGet("/api/apps", (Db db) =>
@@ -157,6 +172,7 @@ public static class AppApi
         {
             var name = tx.Scalar("SELECT name FROM applications WHERE id=$a", id) as string;
             if (name is null) return Results.NotFound();
+            if (DeleteBlocked(tx, id) is { } why) return Http.Fail(409, why);
             tx.Exec("DELETE FROM applications WHERE id=$a", id);
             tx.Audit(u.Login(), "Applikation gelöscht", $"#{id} {name}");
             return Results.Ok();
@@ -168,15 +184,17 @@ public static class AppApi
             var ids = (body.AppIds ?? []).Distinct().ToList();
             if (ids.Count == 0) return Results.BadRequest(new { error = "Keine Applikation ausgewählt." });
             var names = new List<string>();
+            var blocked = new List<string>();
             foreach (var id in ids)
             {
                 if (tx.Scalar("SELECT name FROM applications WHERE id=$a", id) is not string name) continue;
+                if (DeleteBlocked(tx, id) is not null) { blocked.Add(name); continue; }
                 tx.Exec("DELETE FROM applications WHERE id=$a", id);
                 names.Add($"#{id} {name}");
             }
             if (names.Count > 0)
                 tx.Audit(u.Login(), "Applikationen gelöscht", $"{names.Count}: " + string.Join(", ", names));
-            return Results.Ok(new { deleted = names.Count });
+            return Results.Ok(new { deleted = names.Count, blocked });
         })).RequireAuthorization(Roles.Admin);
 
         // Liest alle Tabellen einer Datei und schlägt je Tabelle eine Zuordnung vor (gemerkte Vorlage zuerst).

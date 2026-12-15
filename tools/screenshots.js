@@ -180,7 +180,7 @@ const PW = 'beispiel-passwort-1234';
 
   // Einfacher Modus: R. Meier beantragt, S. Brunner bestätigt (zweite administrierende Person). Danach zurück auf den vollen Ablauf.
   await call(admin, 'PUT', '/api/settings/workflow', { value: 'Einfach' });
-  await call(brunner, 'POST', '/api/settings/workflow/confirm');
+  await call(brunner, 'POST', '/api/settings/workflow/confirm', { value: 'Einfach' });
   await admin.goto(BASE + '/#/'); await admin.reload(); await admin.getByRole('heading', { name: /Guten Tag/ }).waitFor(); await admin.waitForTimeout(300);
   const simpleRel = await rel('E-Banking 4.2', 'Regionalbank Seeland', '2026-12-19');
   for (const [title, description] of [['Zahlungen per QR-Rechnung scannen', 'QR-Rechnungen lassen sich direkt in der App scannen. Betrag und Empfänger werden übernommen.'],

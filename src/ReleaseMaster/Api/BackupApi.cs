@@ -36,7 +36,7 @@ public static class BackupApi
             if (pw is not null && pw.Length < BackupFile.MinPasswordLength)
                 return Http.Fail(400, $"Das Passwort braucht mindestens {BackupFile.MinPasswordLength} Zeichen.");
             var tmp = Path.Combine(dataDir, "download-" + Guid.NewGuid().ToString("N") + ".rmbackup");
-            try { using var f = File.Create(tmp); Backups.Create(db, dataDir, f, pw); }
+            try { using var f = Backups.CreatePrivate(tmp); Backups.Create(db, dataDir, f, pw); }
             catch { Backups.TryDelete(tmp); throw; }
             db.Write(tx => { tx.Audit(u.Login(), "Sicherung heruntergeladen", pw is null ? "unverschlüsselt" : "verschlüsselt"); return 0; });
             var stream = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Delete, 81920, FileOptions.DeleteOnClose);

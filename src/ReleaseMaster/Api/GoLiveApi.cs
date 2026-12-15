@@ -70,7 +70,7 @@ public static class GoLiveApi
             var ok = 0;
             foreach (var p in people)
             {
-                var m = Announce.Text(due.Value.Kind, r, from, to, p.Audience, p.Name, entries);
+                var m = Announce.Text(due.Value.Kind, r, from, to, p.Audience, p.Name, entries, due.Value.Lead);
                 try { mailer.Send(p.Email, m.Subject, m.Body); ok++; }
                 catch (Exception e) when (e is SmtpException or FormatException or InvalidOperationException or IOException)
                 {
@@ -104,8 +104,9 @@ public static class GoLiveApi
             var sent = Sent(db, id);
             var recipients = db.Query("SELECT audience, COUNT(*) FROM recipients WHERE release_id=$a GROUP BY audience", x => (x.GetString(0), x.GetInt32(1)), id)
                 .ToDictionary(x => x.Item1, x => x.Item2);
-            var kind = Announce.Due(DateOnly.FromDateTime(DateTime.Now), r.Planned, days, sent)?.Kind ?? (days.Length > 0 ? "T-" + days.Min() : "T-7");
-            var preview = DistributionApi.Audiences.Keys.ToDictionary(a => a, a => Announce.Text(kind, r, from, to, a, "[Name]", entries));
+            var due = Announce.Due(DateOnly.FromDateTime(DateTime.Now), r.Planned, days, sent);
+            var kind = due?.Kind ?? (days.Length > 0 ? "T-" + days.Min() : "T-7");
+            var preview = DistributionApi.Audiences.Keys.ToDictionary(a => a, a => Announce.Text(kind, r, from, to, a, "[Name]", entries, due?.Lead));
             return Results.Ok(new
             {
                 windowFrom = from, windowTo = to, announce = days, choices = Announce.Choices, mail = mailer.Configured,

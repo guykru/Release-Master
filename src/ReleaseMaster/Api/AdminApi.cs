@@ -318,21 +318,27 @@ public static class AdminApi
             return Results.Ok(new { pending, value = pending ? cur : value });
         }).RequireAuthorization(Roles.Admin);
 
-        app.MapPost("/api/settings/workflow/confirm", (ClaimsPrincipal u, Db db) =>
+        app.MapPost("/api/settings/workflow/confirm", (RuleIn? input, ClaimsPrincipal u, Db db) =>
         {
             var me = u.Login();
             var value = AuthorRule.Get(db, Workflow.PendingKey);
             var by = AuthorRule.Get(db, Workflow.PendingByKey) ?? "";
             if (string.IsNullOrEmpty(value)) return Http.Fail(409, "Es wartet keine Änderung auf Bestätigung.");
             if (by.Equals(me, StringComparison.OrdinalIgnoreCase)) return Http.Fail(403, "Bestätigen muss eine andere administrierende Person.");
+            // Bestätigt wird genau der angezeigte Wert.
+            if (input?.Value != value) return Http.Fail(409, Changed);
             var cur = Workflow.Current(db);
-            db.Write(tx =>
+            var swapped = db.Write(tx =>
             {
+                // In derselben Transaktion nochmals: Ein inzwischen zurückgezogener oder ersetzter Antrag gilt nicht.
+                if (tx.Scalar("SELECT value FROM settings WHERE key=$a", Workflow.PendingKey) as string != value
+                    || tx.Scalar("SELECT value FROM settings WHERE key=$a", Workflow.PendingByKey) as string != by) return true;
                 SetValue(tx, Workflow.Key, value);
                 tx.Exec("DELETE FROM settings WHERE key IN ($a,$b)", Workflow.PendingKey, Workflow.PendingByKey);
                 tx.Audit(me, "Arbeitsweise geändert", $"{cur} → {value}, beantragt von {by}, bestätigt von {me}");
-                return 0;
+                return false;
             });
+            if (swapped) return Http.Fail(409, Changed);
             return Results.Ok(new { value });
         }).RequireAuthorization(Roles.Admin);
 
@@ -420,6 +426,12 @@ public static class AdminApi
             var alone = !OtherAdminExists(db, me.Login());
             var direct = wanted.Where(r => alone || !Roles.Privileged.Contains(r) || current.Contains(r)).ToArray();
             var pending = wanted.Where(r => !alone && Roles.Privileged.Contains(r) && !current.Contains(r)).ToArray();
+            // Ein wartender Rollenantrag bleibt mit seiner beantragenden Person stehen, wenn diese Änderung die Rollen
+            // nicht anfasst (nur Name, Mail, aktiv) oder denselben Antrag nochmals mitschickt.
+            var stored = Roles.Parse(u.PendingRoles);
+            var pendingBy = pending.Length > 0 ? me.Login() : "";
+            if (stored.Length > 0 && !alone && (input.Roles is null || Roles.Join(pending) == Roles.Join(stored)))
+            { pending = stored; pendingBy = u.PendingBy; }
             // Eine andere administrierende Person sperren oder ihr die Rolle nehmen: Das würde das Vier-Augen-Prinzip
             // aushebeln (danach wäre man allein und dürfte alles sofort). Deshalb wartet auch das auf eine zweite Person.
             var change = "";
@@ -437,7 +449,7 @@ public static class AdminApi
             db.Write(tx =>
             {
                 tx.Exec("UPDATE users SET display=$a, roles=$b, pending_roles=$c, pending_by=$d, active=$e WHERE id=$f",
-                    display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", active ? 1 : 0, id);
+                    display, Roles.Join(direct), Roles.Join(pending), pendingBy, active ? 1 : 0, id);
                 if (!active) Users.EndSessions(tx, id);
                 if (email != oldEmail)
                 {
@@ -478,9 +490,12 @@ public static class AdminApi
                 var now = tx.Read("SELECT pending_roles, pending_by, pending_change, pending_change_by, pending_hash FROM users WHERE id=$a",
                     r => (r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4)), id).SingleOrDefault();
                 if (now != (u.PendingRoles, u.PendingBy, u.PendingChange, u.PendingChangeBy, u.PendingHash)) return true;
+                // Stand der Rollen in dieser Transaktion: Der Entzug der Administratorrolle weiter unten baut auf der eben bestätigten Rolle auf.
+                var roles = Roles.Parse(u.Roles);
                 if (rolesOk)
                 {
-                    tx.Exec("UPDATE users SET roles=$a, pending_roles='', pending_by='' WHERE id=$b", Roles.Join(Roles.Parse(u.Roles + "," + u.PendingRoles)), id);
+                    roles = Roles.Parse(u.Roles + "," + u.PendingRoles);
+                    tx.Exec("UPDATE users SET roles=$a, pending_roles='', pending_by='' WHERE id=$b", Roles.Join(roles), id);
                     tx.Audit(me.Login(), "Rolle bestätigt", $"{u.Login}: {u.PendingRoles}, beantragt von {u.PendingBy}");
                     // Ein offener Antrag «Passwort vergessen» (Link oder Code) stammt aus der Zeit mit weniger Rechten: Er gilt nicht mehr.
                     if (Roles.Parse(u.PendingRoles).Intersect(Roles.Privileged).Any())
@@ -492,7 +507,7 @@ public static class AdminApi
                     if (u.PendingChange == PendingChanges.Deactivate) tx.Exec("UPDATE users SET active=0 WHERE id=$a", id);
                     else if (u.PendingChange == PendingChanges.Reactivate) tx.Exec("UPDATE users SET active=1 WHERE id=$a", id);
                     else if (u.PendingChange == PendingChanges.RemoveAdmin)
-                        tx.Exec("UPDATE users SET roles=$a WHERE id=$b", Roles.Join(Roles.Parse(u.Roles).Where(r => r != Roles.Admin).DefaultIfEmpty(Roles.Reader)), id);
+                        tx.Exec("UPDATE users SET roles=$a WHERE id=$b", Roles.Join(roles.Where(r => r != Roles.Admin).DefaultIfEmpty(Roles.Reader)), id);
                     else if (u.PendingChange == PendingChanges.Password && u.PendingHash.Length > 0)
                         tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", u.PendingHash, id);
                     tx.Exec("UPDATE users SET pending_change='', pending_change_by='', pending_hash='' WHERE id=$a", id);
