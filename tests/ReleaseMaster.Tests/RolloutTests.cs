@@ -34,6 +34,11 @@ public sealed class RolloutTests : IDisposable
     [InlineData("2411", "2409", 1)]
     [InlineData("1.2.3-beta", "1.2.3-rc", -1)]
     [InlineData("6.3.1", "6.3.2", -1)]
+    [InlineData("8.10", "8.9a", 1)]
+    [InlineData("8.9a", "8.9", 1)]
+    [InlineData("8.9b", "8.9a", 1)]
+    [InlineData("8.5.0-beta", "8.5.0", -1)]
+    [InlineData("8.5.0", "8.5.0-rc1", 1)]
     public void Versionen_vergleichen(string a, string b, int expected) => Assert.Equal(expected, Rollouts.Compare(a, b));
 
     [Fact]

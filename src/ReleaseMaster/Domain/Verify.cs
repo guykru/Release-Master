@@ -46,7 +46,10 @@ public static partial class Verify
         var since = Autopilot.ParseDate(started) ?? (DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var p) ? p : DateOnly.FromDateTime(DateTime.Now));
         var entries = ReleaseApi.Entries(db, releaseId);
         var apps = Apps.All(db).Where(a => a.Customer.Equals(r.Customer, StringComparison.OrdinalIgnoreCase)).ToList();
-        var linked = db.Query("SELECT app_id FROM release_apps WHERE release_id=$a", x => x.GetInt64(0), releaseId).ToHashSet();
+        // Die beim Verknüpfen festgehaltene neue Version ist das Soll; ohne sie gilt die Version aus dem Text der Einträge.
+        var planned = db.Query("SELECT app_id, new_version FROM release_apps WHERE release_id=$a", x => (Id: x.GetInt64(0), Version: x.GetString(1).Trim()), releaseId)
+            .ToDictionary(x => x.Id, x => x.Version);
+        var linked = planned.Keys.ToHashSet();
 
         // Soll: verknüpfte Applikationen und Applikationen, die ein Eintrag unter «Betroffene Systeme» oder im Titel nennt.
         var soll = new Dictionary<long, (AppRecord App, string Version, string Why)>();
@@ -54,7 +57,8 @@ public static partial class Verify
         {
             var hits = entries.Where(e => Mentions(e.Impact + " " + e.Title, a.Name)).ToList();
             if (hits.Count == 0 && !linked.Contains(a.Id)) continue;
-            var target = hits.Select(e => TargetVersion(e.Title + " " + e.Description + " " + e.TextTech)).LastOrDefault(v => v.Length > 0) ?? "";
+            var target = planned.GetValueOrDefault(a.Id, "") is { Length: > 0 } nv ? nv
+                : hits.Select(e => TargetVersion(e.Title + " " + e.Description + " " + e.TextTech)).LastOrDefault(v => v.Length > 0) ?? "";
             soll[a.Id] = (a, target, hits.Count > 0 ? $"Eintrag «{hits[0].Title}»" : "im Release verknüpft");
         }
         var kbs = entries.SelectMany(e => Kb().Matches(e.Title + " " + e.Description + " " + e.TextTech).Select(m => m.Value.ToUpperInvariant())).Distinct().OrderBy(x => x).ToList();
@@ -90,7 +94,8 @@ public static partial class Verify
             var ist = Count(found.Select(f => f.Ver));
             if (s.Version.Length > 0)
             {
-                var off = found.Where(f => f.Ver != s.Version).ToList();
+                // Gleichwertige Schreibweisen (8.5 und 8.5.0) sind keine Abweichung.
+                var off = found.Where(f => !Rollouts.Same(f.Ver, s.Version) && Rollouts.Compare(f.Ver, s.Version) != 0).ToList();
                 rows.Add(off.Count == 0
                     ? new("app", s.App.Name, sollText, ist, "ok", "wie geplant")
                     : new("app", s.App.Name, sollText, ist, "deviation", $"Abweichung auf {string.Join(", ", off.Select(f => f.Computer).Take(6))}"));

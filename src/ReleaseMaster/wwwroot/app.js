@@ -2243,7 +2243,7 @@ async function appsPage(selId) {
     const del = shown.filter(a => picked.has(a.id)), ids = del.map(a => a.id), linked = del.filter(a => a.releases.length).length;
     if (!ids.length) return;
     if (!confirm(ids.length + (ids.length === 1 ? ' Applikation' : ' Applikationen') + ' endgültig löschen?\n\n' + del.slice(0, 8).map(a => '· ' + a.name).join('\n') + (del.length > 8 ? '\n… und ' + (del.length - 8) + ' weitere' : '') + (linked ? '\n\n' + linked + ' davon sind mit Releases verknüpft; diese Verknüpfungen werden entfernt.' : ''))) return;
-    try { const r = await api('/api/apps/delete', 'POST', { appIds: ids }); toast(r.deleted + ' gelöscht.'); if (location.hash === '#/applikationen') appsPage(); else location.hash = '#/applikationen'; } catch (e) { fail(e); } } });
+    try { const r = await api('/api/apps/delete', 'POST', { appIds: ids }); toast(r.deleted + ' gelöscht.' + (r.blocked && r.blocked.length ? ' ' + r.blocked.length + ' nicht gelöscht, weil sie zu freigegebenen oder archivierten Releases gehören: ' + r.blocked.slice(0, 5).join(', ') + (r.blocked.length > 5 ? ' und weitere' : '') + '.' : '')); if (location.hash === '#/applikationen') appsPage(); else location.hash = '#/applikationen'; } catch (e) { fail(e); } } });
   const hiddenNote = h('span', { class: 'muted' });
   const addBtn = h('button', { type: 'button', class: 'btn', onclick: () => addToReleaseDialog(shown.filter(a => picked.has(a.id))) });
   const bulk = h('div', { class: 'row', hidden: true }, addBtn, can('Administrator') ? delBtn : null, h('button', { type: 'button', class: 'btn s', text: 'Auswahl aufheben', onclick: () => { picked.clear(); draw(); } }), hiddenNote);
@@ -4221,7 +4221,7 @@ async function workflowSection() {
   const pending = w.pending ? h('div', { class: 'card row' }, pill('Wartet auf Bestätigung', 'warn'),
     h('span', { text: 'Umschalten auf «' + (w.pending === 'Einfach' ? 'Einfacher Modus' : 'Voller Ablauf') + '», beantragt von ' + w.pendingBy + '.' }),
     w.pendingBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'Bestätigen muss eine andere administrierende Person.' })
-      : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/settings/workflow/confirm', 'POST'); await reloadMe(); toast('Bestätigt. Die Arbeitsweise gilt ab sofort.'); } catch (e) { fail(e); } } })) : null;
+      : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: async () => { try { await api('/api/settings/workflow/confirm', 'POST', { value: w.pending }); await reloadMe(); toast('Bestätigt. Die Arbeitsweise gilt ab sofort.'); } catch (e) { fail(e); } } })) : null;
   return h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     try { const x = await api('/api/settings/workflow', 'PUT', { value: pick });
       await reloadMe();

@@ -100,7 +100,7 @@ public sealed class SimpleModeTwoAdminTests(AppFactory app) : IClassFixture<AppF
         Assert.Equal("Einfach", state.GetProperty("pending").GetString());
 
         Assert.Equal(HttpStatusCode.Forbidden, (await admin.PostAsync("/api/settings/workflow/confirm", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await zweiter.PostAsync("/api/settings/workflow/confirm", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await zweiter.PostAsJsonAsync("/api/settings/workflow/confirm", new { value = "Einfach" })).StatusCode);
         Assert.Equal("Einfach", (await admin.GetFromJsonAsync<JsonElement>("/api/settings/workflow")).GetProperty("value").GetString());
         Assert.Contains("bestätigt von admin2", await admin.GetStringAsync("/api/audit"));
 

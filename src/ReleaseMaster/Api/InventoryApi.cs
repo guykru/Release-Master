@@ -97,11 +97,13 @@ public static class InventoryApi
                         tx.SetSetting(InventoryReader.AliasKey(customer, up.Found), rec.Id.ToString());
                 }
                 var added = new List<string>();
+                // Dieselbe neue Applikation zweimal in einer Datei (auch nur in Gross-/Kleinschreibung verschieden) wird einmal angelegt.
+                var keys = all.Values.Select(x => x.Key).ToHashSet();
                 foreach (var n in news)
                 {
                     var f = new Dictionary<string, string> { ["name"] = n.Name!.Trim(), ["customer"] = customer, ["version"] = (n.Version ?? "").Trim(), ["status"] = "Aktiv" };
                     if (Apps.Check(f, []) is { } bad) return tx.Abort(Results.BadRequest(bad + "."));
-                    if (all.Values.Any(x => x.Key == Apps.Key(f["name"], customer))) continue;
+                    if (!keys.Add(Apps.Key(f["name"], customer))) continue;
                     Apps.Insert(tx, f, [], origin, user, Apps.FromInventory);
                     added.Add(f["name"]);
                 }

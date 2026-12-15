@@ -33,7 +33,9 @@ public static class Announce
         var lead = day.DayNumber - today.DayNumber;
         var forThis = sent.Where(s => s.Planned == planned).ToList();
         // Termin geändert, nachdem schon angekündigt war: Korrektur, auch wenn die Vorankündigung inzwischen ausgeschaltet ist.
-        if (sent.Any(s => s.Planned != planned) && forThis.Count == 0) return (Correction, lead);
+        // Massgebend ist die zuletzt verschickte Ankündigung (Reihenfolge wie verschickt): Wurde der Termin verschoben und
+        // wieder zurückgesetzt, haben die Empfänger zuletzt das andere Datum gelesen.
+        if (sent.Count > 0 && sent.Last().Planned != planned) return (Correction, lead);
         var due = days.Where(d => lead <= d).ToArray();
         if (due.Length == 0) return null;
         var closest = due.Min();
@@ -61,7 +63,8 @@ public static class Announce
         return from.Length > 0 && to.Length > 0 ? $"{d}, {from} bis {to}" : from.Length > 0 ? $"{d}, ab {from}" : d;
     }
 
-    public static Mail Text(string kind, ReleaseRow r, string from, string to, string audience, string person, IReadOnlyList<Entry> entries)
+    /// <param name="lead">Tage bis zur Einführung am Versandtag. Eine nachgeholte Wochenankündigung nennt damit den echten Abstand.</param>
+    public static Mail Text(string kind, ReleaseRow r, string from, string to, string audience, string person, IReadOnlyList<Entry> entries, int? lead = null)
     {
         var day = DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var d) ? d.ToString("dd.MM.", CultureInfo.InvariantCulture) : "";
         var subject = kind == Correction ? $"Neuer Termin: {r.Name} am {day}"
@@ -69,6 +72,8 @@ public static class Announce
         var intro = kind switch
         {
             Correction => $"der Termin für «{r.Name}» hat sich geändert. Bitte beachten Sie den neuen Termin.",
+            _ when lead == 1 => $"morgen führen wir «{r.Name}» ein.",
+            _ when lead is > 1 and not 7 => $"in {lead} Tagen führen wir «{r.Name}» ein.",
             "T-1" => $"morgen führen wir «{r.Name}» ein.",
             "T-7" => $"in einer Woche führen wir «{r.Name}» ein.",
             _ => $"wir führen bald «{r.Name}» ein.",
