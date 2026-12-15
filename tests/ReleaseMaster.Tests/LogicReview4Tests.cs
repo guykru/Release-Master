@@ -18,7 +18,7 @@ public sealed class LogicReview4Tests : IDisposable
         return await r.Content.ReadFromJsonAsync<JsonElement>();
     }
 
-    private long UserId(string login) => long.Parse(_app.Strings($"SELECT CAST(id AS TEXT) FROM users WHERE login='{login}'").Single());
+    private long UserId(string login) => _app.OpenDb().Query("SELECT id FROM users WHERE login=$a", r => r.GetInt64(0), login).Single();
     private string Col(string col, string login) => _app.Strings($"SELECT {col} FROM users WHERE login='{login}'").Single();
 
     [Fact]
