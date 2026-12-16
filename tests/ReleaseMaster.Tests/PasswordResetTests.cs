@@ -251,7 +251,7 @@ public sealed class PasswordResetTests
     }
 
     /// <summary>Kopf bleibt, der Inhalt wird aus Base64 oder Quoted-Printable zurückgeholt.</summary>
-    private static string Decode(string eml)
+    internal static string Decode(string eml)
     {
         var split = eml.IndexOf("\r\n\r\n", StringComparison.Ordinal);
         if (split < 0) return eml;

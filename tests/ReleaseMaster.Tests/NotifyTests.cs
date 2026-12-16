@@ -67,7 +67,8 @@ public sealed class NotifyTests(AppFactory app) : IClassFixture<AppFactory>
             string[] files = [];
             for (var i = 0; i < 50 && files.Length == 0; i++) { await Task.Delay(100); files = Directory.GetFiles(dir, "*.eml"); }
             var mail = Assert.Single(files);
-            var eml = File.ReadAllText(mail);
+            var raw = File.ReadAllText(mail);
+            var eml = raw + PasswordResetTests.Decode(raw);
             Assert.Contains("pruefer@bank.example", eml);
             Assert.Contains($"/#/eintrag/{eid}", eml);
             // Weder Leser noch wer selbst verschoben und geschrieben hat.
@@ -116,7 +117,7 @@ public sealed class NotifyTests(AppFactory app) : IClassFixture<AppFactory>
             Assert.Equal(0, await n.DigestIfDue(new DateTime(2026, 12, 21, 7, 0, 0)));   // Montag, zu früh
             Assert.True(await n.DigestIfDue(new DateTime(2026, 12, 21, 7, 45, 0)) >= 1); // Montag, fällig
             Assert.Equal(0, await n.DigestIfDue(new DateTime(2026, 12, 21, 12, 0, 0)));  // am selben Tag nicht nochmals
-            var eml = string.Join("\n", Directory.GetFiles(dir, "*.eml").Select(File.ReadAllText));
+            var eml = string.Join("\n", Directory.GetFiles(dir, "*.eml").Select(File.ReadAllText).Select(t => t + PasswordResetTests.Decode(t)));
             Assert.Contains("admin@bank.example", eml);
             Assert.Contains("Offener Eintrag", eml);
         }
