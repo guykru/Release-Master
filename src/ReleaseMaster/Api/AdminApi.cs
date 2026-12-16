@@ -275,6 +275,13 @@ public static class AdminApi
         }).RequireAuthorization(Roles.Admin);
 
         // ---------- Arbeitsweise: voller Ablauf oder einfacher Modus ----------
+        // Welche Funktionen genutzt werden, aus dem Audit-Trail (Einstellungen › Nutzung).
+        app.MapGet("/api/admin/usage", (int? days, Db db) =>
+        {
+            var d = Math.Clamp(days ?? 90, 7, 3650);
+            return Results.Ok(new { days = d, features = Usage.For(db, d) });
+        }).RequireAuthorization(Roles.Admin);
+
         app.MapGet("/api/settings/workflow", (Db db) => new
         {
             value = Workflow.Current(db),

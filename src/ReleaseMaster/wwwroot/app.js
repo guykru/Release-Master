@@ -3704,7 +3704,7 @@ async function updateSection() {
 }
 
 // ---------- Einstellungen ----------
-const ADMIN_SECTIONS = ['Allgemein', 'Arbeitsweise', 'Demo-Modus', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Ticket-System', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
+const ADMIN_SECTIONS = ['Allgemein', 'Arbeitsweise', 'Nutzung', 'Demo-Modus', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Ticket-System', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
 /** Nicht-Administrierende sehen nur, was sie selbst brauchen und ändern dürfen (die API prüft die Rolle ohnehin). */
 const sectionsFor = () => can('Administrator') ? ['Mein Konto', ...ADMIN_SECTIONS] : ['Mein Konto'];
 const SECTION_KEYS = {
@@ -3728,7 +3728,7 @@ async function settingsPage() {
     settingsSection = s;
     side.replaceChildren(...sectionsFor().filter(n => !(simple() && n === 'Freigabe')).map(n => h('button', { type: 'button', class: n === s ? 'on' : '', 'aria-current': n === s ? 'page' : 'false', text: n, onclick: () => show(n) })));
     if (me.demo && (s === 'Datenbank und Sicherung' || s === 'Updates')) { content.replaceChildren(note('Im Demo-Modus gesperrt: ' + s + ' betrifft die echten Daten. Bitte zuerst den Demo-Modus beenden.', 'info')); return; }
-    try { content.replaceChildren(await (s === 'Mein Konto' ? accountSection() : s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Arbeitsweise' ? workflowSection() : s === 'Demo-Modus' ? demoSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Assistent' ? assistantSection() : s === 'Ticket-System' || s === 'Heat-Anbindung' ? heatSection() : keySection(s))); }
+    try { content.replaceChildren(await (s === 'Mein Konto' ? accountSection() : s === 'Nutzung' ? usageSection() : s === 'Benutzer und Rollen' ? usersSection() : s === 'Anmeldung' ? authSection() : s === 'Freigabe' ? ruleSection() : s === 'Arbeitsweise' ? workflowSection() : s === 'Demo-Modus' ? demoSection() : s === 'Zertifikate' ? certSection() : s === 'Datenbank und Sicherung' ? backupSection() : s === 'Updates' ? updateSection() : s === 'Assistent' ? assistantSection() : s === 'Ticket-System' || s === 'Heat-Anbindung' ? heatSection() : keySection(s))); }
     catch (e) { fail(e); }
   };
   const admin = can('Administrator');
@@ -4183,6 +4183,25 @@ async function ruleSection() {
 
 
 /** Arbeitsweise: voller Ablauf oder einfacher Modus. Einschalten des einfachen Modus braucht wie jede Lockerung eine zweite administrierende Person. */
+/** Welche Funktionen genutzt werden (aus dem Audit-Trail): Grundlage, um Unbenutztes auszublenden. */
+async function usageSection(days) {
+  const d = await api('/api/admin/usage?days=' + (days || 90));
+  const box = h('div', { class: 'card stack' });
+  const pick = h('select', { 'aria-label': 'Zeitraum', onchange: async () => box.replaceWith(await usageSection(Number(pick.value))) },
+    ...[[30, 'letzte 30 Tage'], [90, 'letzte 90 Tage'], [365, 'letztes Jahr']].map(([v, t]) => h('option', { value: String(v), text: t, selected: v === d.days })));
+  const unused = d.features.filter(f => !f.count);
+  box.append(
+    h('div', { class: 'row' }, h('h2', { class: 'grow mt0', text: 'Nutzung' }), pick),
+    h('p', { class: 'muted mt0', text: 'Gezählt aus dem Audit-Trail: wie oft jede Funktion benutzt wurde und von wie vielen Personen. Was lange niemand braucht, lässt sich ausblenden oder mit dem einfachen Modus (Arbeitsweise) weglassen.' }),
+    unused.length ? note(unused.length + (unused.length === 1 ? ' Funktion wurde' : ' Funktionen wurden') + ' im Zeitraum nie genutzt: ' + unused.map(f => f.name).join(', ') + '.', 'info') : null,
+    h('div', { class: 'scroll' }, h('table', null,
+      h('thead', null, h('tr', null, ...['Funktion', 'Wo', 'Aktionen', 'Personen', 'Zuletzt'].map(t => h('th', { text: t })))),
+      h('tbody', null, ...d.features.map(f => h('tr', { class: f.count ? '' : 'muted' },
+        h('td', { text: f.name }), h('td', { text: f.where }), h('td', { class: 'tnum', text: String(f.count) }),
+        h('td', { class: 'tnum', text: String(f.people) }), h('td', { text: f.lastUsed ? dt(f.lastUsed) : 'nie' })))))));
+  return box;
+}
+
 async function workflowSection() {
   const w = await api('/api/settings/workflow');
   let pick = w.value;
