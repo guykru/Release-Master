@@ -655,3 +655,6 @@ details.more-menu,.more details.more-menu{border:0;padding:0}.more-menu>summary{
 .todogrp+.todogrp{border-top:1px solid var(--line);padding-top:10px}
 .todo .av{margin:0;flex:none;width:28px;height:28px;font-size:11px}
 .todomore{border-top:1px solid var(--soft);padding-top:10px}
+/* Zwei-Faktor-Anmeldung: QR-Code und Wiederherstellungscodes */
+.totpqr{width:200px;height:200px;image-rendering:pixelated;border:1px solid var(--line);border-radius:8px;background:#fff}
+pre.codes{margin:0;padding:12px 16px;background:var(--soft);border-radius:8px;font:600 15px/1.7 ui-monospace,Consolas,monospace;letter-spacing:.04em;columns:2}

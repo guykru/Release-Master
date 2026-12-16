@@ -14,7 +14,7 @@ namespace ReleaseMaster;
 /// </summary>
 public sealed class Db
 {
-    public const int SchemaVersion = 18;
+    public const int SchemaVersion = 19;
     private const string LegacyAuditKey = "audit_legacy_max_id";
     /// <summary>Schemaversion bei SQL Server (dort gibt es kein PRAGMA user_version).</summary>
     internal const string SchemaVersionKey = "schema_version";
@@ -139,6 +139,7 @@ public sealed class Db
             if (version < 16) MigrateV16(tx);
             if (version < 17) MigrateV17(tx);
             if (version < 18) MigrateV18(tx);
+            if (version < 19) MigrateV19(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
@@ -564,6 +565,18 @@ public sealed class Db
     /// Schema 18: Neue Version je verknüpfter Applikation, schon beim Hinzufügen zum Release festgehalten (mitversiegelt),
     /// und ein Versionsverlauf je Applikation. Der Verlauf merkt sich die vorherige Herkunft, damit ein Rollback sie zurückholt.
     /// </summary>
+    /// <summary>
+    /// Schema 19: Zwei-Faktor-Anmeldung für eigene Benutzer. Schlüssel verschlüsselt (Data Protection), ein Schlüssel in
+    /// Einrichtung, der zuletzt verwendete Zeitschritt und die Prüfwerte der Wiederherstellungscodes (kommagetrennt).
+    /// </summary>
+    private static void MigrateV19(Tx tx)
+    {
+        foreach (var (col, type) in new[] { ("totp_secret", "TEXT NOT NULL DEFAULT ''"), ("totp_pending", "TEXT NOT NULL DEFAULT ''"),
+                     ("totp_last", "INTEGER NOT NULL DEFAULT 0"), ("totp_recovery", "TEXT NOT NULL DEFAULT ''") })
+            if (Convert.ToInt64(tx.Scalar($"SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='{col}'")) == 0)
+                tx.Exec($"ALTER TABLE users ADD COLUMN {col} {type}");
+    }
+
     private static void MigrateV18(Tx tx)
     {
         if (Convert.ToInt64(tx.Scalar("SELECT COUNT(*) FROM pragma_table_info('release_apps') WHERE name='new_version'")) == 0)

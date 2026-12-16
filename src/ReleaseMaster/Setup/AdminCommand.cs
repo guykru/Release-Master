@@ -58,9 +58,10 @@ public static class AdminCommand
                 id = existing.Id;
                 tx.Exec("UPDATE users SET roles=$a, active=1, pending_change='', pending_change_by='', pending_hash='' WHERE id=$b", roles, id);
             }
-            if (local) tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(password), id);
+            // Mit neuem Passwort auch ohne Zwei-Faktor: Wer den Notfallzugang braucht, hat das Telefon oft nicht mehr.
+            if (local) { tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(password), id); Totp.Clear(tx, id); }
             Users.EndSessions(tx, id);
-            tx.Audit(AuditUser, "Notfallzugang", $"{login} ist aktiv und Administrator" + (local ? ", neues Passwort gesetzt" : "")
+            tx.Audit(AuditUser, "Notfallzugang", $"{login} ist aktiv und Administrator" + (local ? ", neues Passwort gesetzt, Zwei-Faktor aus" : "")
                 + $". Ausgeführt am Server von {Environment.UserName}");
             return 0;
         });

@@ -129,6 +129,9 @@ Gilt für den Stand von `main`. Wo etwas noch nicht gebaut ist, steht es ausdrü
       erstellen (Rückruf auf die bekannte Nummer, persönlich), und dass der Code nur mündlich weitergeht.
       Link per Mail (Einstellungen › Anmeldung) nur einschalten, wenn die Mailadressen der Benutzer gepflegt sind
       und das zur Sicherheitsvorgabe passt; für Administratoren und Freigeber gilt er nie.
+- [ ] **Zwei-Faktor-Anmeldung:** Administratoren und Freigeber bitten, sie unter «Mein Konto» einzuschalten und
+      die Wiederherstellungscodes sicher abzulegen. Festlegen, wie die Identität geprüft wird, bevor jemand sie
+      für eine andere Person zurücksetzt (wie beim Passwort).
 - [ ] **Notfallzugang testen und beschreiben:** `ReleaseMaster.exe notfall-admin <Anmeldename>` am Server als
       Administrator. Wer darf das, wo steht die Anleitung, wie wird es nachträglich geprüft (Audit-Trail)?
 - [ ] **Freigaberegel** unter Einstellungen › Freigabe gesetzt; Wechsel auf eine lockerere Regel braucht eine zweite

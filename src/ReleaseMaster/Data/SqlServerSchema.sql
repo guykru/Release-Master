@@ -114,6 +114,10 @@ CREATE TABLE [users](
   [pending_change_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_pending_change_by] DEFAULT (N''),
   [pending_hash] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_pending_hash] DEFAULT (N''),
   [email] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_email] DEFAULT (N''),
+  [totp_secret] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_totp_secret] DEFAULT (N''),
+  [totp_pending] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_totp_pending] DEFAULT (N''),
+  [totp_last] BIGINT NOT NULL CONSTRAINT [df_users_totp_last] DEFAULT (0),
+  [totp_recovery] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_totp_recovery] DEFAULT (N''),
   CONSTRAINT [pk_users] PRIMARY KEY ([id]),
   CONSTRAINT [uq_users_login] UNIQUE ([login])
 );

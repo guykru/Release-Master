@@ -157,6 +157,8 @@ public static class PasswordResetApi
             });
             if (!ok) return Http.Fail(400, WrongCode);
             throttle.Success(name);
+            // Mit Zwei-Faktor meldet das neue Passwort allein nicht an: Anmelden wie gewohnt, mit dem Code aus der App.
+            if (Totp.Enabled(db, user!.Login)) return Results.Ok(new { login = true });
             await ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
                 new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, user!.Login)], CookieAuthenticationDefaults.AuthenticationScheme)));
             db.Write(tx => { tx.Audit(user.Login, "Angemeldet", "Nach neuem Passwort"); return 0; });

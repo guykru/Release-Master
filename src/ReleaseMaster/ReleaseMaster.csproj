@@ -19,6 +19,8 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.0.15" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.15" />
     <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <!-- QR-Code für die Einrichtung der Zwei-Faktor-Anmeldung (Authenticator-App), MIT-Lizenz. -->
+    <PackageReference Include="QRCoder" Version="1.9.0" />
     <!-- Nur wegen Sicherheitsmeldungen fest angegeben: sonst kämen ältere Stände über Microsoft.Data.Sqlite und PDFsharp mit. -->
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />

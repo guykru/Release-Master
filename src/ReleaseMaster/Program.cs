@@ -252,6 +252,7 @@ app.MapGet("/api/health", (Db d) =>
 
 AuthApi.Map(app, dataDir);
 PasswordResetApi.Map(app);
+TotpApi.Map(app);
 ReleaseApi.Map(app);
 EntryApi.Map(app);
 EntryFileApi.Map(app);

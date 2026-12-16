@@ -114,8 +114,8 @@ function setupWizard() {
   draw();
 }
 
-function loginPage() {
-  const err = h('div');
+function loginPage(prefill, message) {
+  const err = h('div', null, message ? note(message, 'ok') : null);
   if (authStatus.restartPending) return setPage(h('div', { class: 'card stack login' }, h('h1', { text: 'Neustart nötig' }),
     h('p', { text: 'Die Ersteinrichtung ist abgeschlossen. Die gewählte Anmeldeart gilt nach dem Neustart des Dienstes bzw. Containers.' })));
   if (authStatus.guided) return setupWizard();
@@ -149,14 +149,21 @@ function loginPage() {
   }
   const login = h('input', { autocomplete: 'username', required: true });
   const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  // Zwei-Faktor: erscheint erst, wenn das Passwort stimmt und das Konto sie eingeschaltet hat.
+  const code = h('input', { autocomplete: 'one-time-code', spellcheck: 'false', maxlength: '20', placeholder: '123456' });
+  const codeBox = h('div', { class: 'stack tight', hidden: true }, field('Code aus der Authenticator-App', code),
+    h('p', { class: 'help mt0', text: 'Ohne Telefon: einen Ihrer Wiederherstellungscodes eingeben (Form XXXXX-XXXXX). Jeder gilt nur einmal.' }));
   setPage(h('form', { class: 'card stack login', onsubmit: async ev => { ev.preventDefault();
-    try { await api('/api/auth/login', 'POST', { login: login.value, password: pw.value }); me = null; route(); }
-    catch (e) { err.replaceChildren(note(e.message, 'bad')); } } },
-    h('h1', { text: 'Anmelden' }), field('Benutzername', login), field('Passwort', pw), err, h('button', { class: 'btn p', text: 'Anmelden' }),
+    try {
+      const r = await api('/api/auth/login', 'POST', { login: login.value, password: pw.value, code: codeBox.hidden ? '' : code.value });
+      if (r && r.needCode) { codeBox.hidden = false; err.replaceChildren(); code.focus(); return; }
+      me = null; route();
+    } catch (e) { err.replaceChildren(note(e.message, 'bad')); if (!codeBox.hidden) { code.value = ''; code.focus(); } } } },
+    h('h1', { text: 'Anmelden' }), field('Benutzername', login), field('Passwort', pw), codeBox, err, h('button', { class: 'btn p', text: 'Anmelden' }),
     h('div', { class: 'row', style: 'justify-content:space-between;gap:12px;flex-wrap:wrap' },
       h('button', { type: 'button', class: 'linkbtn', text: 'Passwort vergessen?', onclick: () => forgotPage(login.value) }),
       h('button', { type: 'button', class: 'linkbtn', text: 'Ich habe einen Code', onclick: () => resetPage(login.value) }))));
-  login.focus();
+  if (typeof prefill === 'string' && prefill) { login.value = prefill; pw.focus(); } else login.focus();
 }
 
 /** Passwort vergessen: Antrag an die Administratoren (oder Link per Mail, wenn eingeschaltet und eine Adresse hinterlegt ist). */
@@ -187,7 +194,12 @@ function resetPage(prefill, token) {
   const pw2 = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: '12' });
   setPage(h('form', { class: 'card stack login', onsubmit: async ev => { ev.preventDefault();
     if (pw.value !== pw2.value) { err.replaceChildren(note('Die beiden Passwörter sind nicht gleich.', 'bad')); return; }
-    try { await api('/api/auth/reset', 'POST', { login: login.value, code: token || code.value, new: pw.value }); me = null; location.hash = '#/'; await route(); toast('Passwort geändert. Alle anderen Sitzungen dieses Kontos sind beendet.'); }
+    try {
+      const r = await api('/api/auth/reset', 'POST', { login: login.value, code: token || code.value, new: pw.value });
+      // Mit Zwei-Faktor meldet das neue Passwort allein nicht an.
+      if (r && r.login) { location.hash = '#/'; return loginPage(login.value, 'Passwort geändert. Bitte mit dem neuen Passwort und dem Code aus der App anmelden.'); }
+      me = null; location.hash = '#/'; await route(); toast('Passwort geändert. Alle anderen Sitzungen dieses Kontos sind beendet.');
+    }
     catch (e) { err.replaceChildren(note(e.message, 'bad')); } } },
     h('h1', { text: 'Neues Passwort setzen' }),
     h('p', { class: 'sub', text: token ? 'Der Link gilt 30 Minuten und nur einmal.' : 'Den Einmal-Code erhalten Sie von Ihren Administratoren. Er gilt 30 Minuten und nur einmal.' }),
@@ -215,7 +227,65 @@ async function accountSection() {
     : me.canChangePassword ? h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/auth/password', 'POST', { current: cur.value, new: nw.value }); toast('Passwort geändert.'); cur.value = nw.value = ''; } catch (e) { fail(e); } } },
     h('h2', { text: 'Passwort ändern' }), field('Bisheriges Passwort', cur), field('Neues Passwort (mindestens 12 Zeichen)', nw), h('div', null, h('button', { class: 'btn p', text: 'Speichern' }))) : null;
-  return h('div', { class: 'stack' }, await tipsCard(), await myKeyCard(), pw);
+  return h('div', { class: 'stack' }, await tipsCard(), await myKeyCard(), pw, await twoFactorCard());
+}
+
+/** Zwei-Faktor-Anmeldung mit Authenticator-App (nur eigene Benutzer): einschalten, ausschalten, neue Wiederherstellungscodes. */
+async function twoFactorCard() {
+  let s; try { s = await api('/api/auth/totp'); } catch { return null; }
+  if (!s.available) return null;
+  const card = h('section', { class: 'card stack', 'aria-label': 'Zwei-Faktor-Anmeldung' },
+    h('div', { class: 'row wrap' }, h('h2', { class: 'grow', text: 'Zwei-Faktor-Anmeldung' }), s.enabled ? pill('Eingeschaltet', 'ok') : pill('Aus', 'warn')));
+  if (me.demo) { card.append(note('Im Demo-Modus nicht änderbar: Die Einstellung gälte nur in der Demo.', 'warn')); return card; }
+  // Passwort und Code in einem Dialog. Gibt { password, code } zurück oder null.
+  const askBoth = (title, okText, danger) => {
+    const p = h('input', { type: 'password', autocomplete: 'current-password' });
+    const c = h('input', { autocomplete: 'one-time-code', spellcheck: 'false', maxlength: '20', placeholder: '123456 oder XXXXX-XXXXX' });
+    return uiDialog(title, [field('Ihr Passwort', p), field('Code aus der App oder Wiederherstellungscode', c)], okText, danger,
+      () => ({ password: p.value, code: c.value.trim() }),
+      ok => { const sync = () => { ok.disabled = !p.value || !c.value.trim(); }; p.addEventListener('input', sync); c.addEventListener('input', sync); sync(); });
+  };
+  const showCodes = (codes) => uiDialog('Wiederherstellungscodes', [
+    note('Jetzt sichern: Die Codes erscheinen nur dieses eine Mal. Jeder gilt einmal, falls das Telefon fehlt.', 'warn'),
+    h('pre', { class: 'codes', text: codes.join('\n') }),
+    h('div', { class: 'row wrap' },
+      h('button', { type: 'button', class: 'btn s', text: 'Kopieren', onclick: async ev => { try { await navigator.clipboard.writeText(codes.join('\n')); ev.currentTarget.textContent = 'Kopiert'; } catch { /* Zwischenablage gesperrt */ } } }),
+      h('a', { class: 'btn s', download: 'release-master-wiederherstellungscodes.txt', href: 'data:text/plain;charset=utf-8,' + encodeURIComponent('Release Master, Wiederherstellungscodes für ' + me.login + '\n\n' + codes.join('\n') + '\n'), text: 'Als Datei speichern' }))],
+    'Gesichert');
+  if (!s.enabled) {
+    card.append(h('p', { class: 'mt0', text: 'Zusätzlich zum Passwort fragt die Anmeldung nach einem Code aus einer Authenticator-App auf Ihrem Telefon (zum Beispiel Microsoft Authenticator, Google Authenticator oder 1Password). Wer nur Ihr Passwort kennt, kommt so nicht hinein.' }),
+      h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Einschalten …', onclick: async () => {
+        const password = await uiAsk('Zwei-Faktor einschalten', 'Ihr Passwort', { type: 'password', ok: 'Weiter' });
+        if (!password) return;
+        let setup; try { setup = await api('/api/auth/totp/setup', 'POST', { password }); } catch (e) { return fail(e); }
+        const c = h('input', { autocomplete: 'one-time-code', inputmode: 'numeric', maxlength: '7', placeholder: '123456' });
+        const msg = h('div');
+        let codes = null;
+        const d = h('dialog', { class: 'assistdlg uidlg', 'aria-label': 'Zwei-Faktor einschalten' }, h('h2', { text: 'Zwei-Faktor einschalten' }),
+          h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault();
+            try { codes = (await api('/api/auth/totp/enable', 'POST', { code: c.value })).recovery; d.close(); }
+            catch (e) { msg.replaceChildren(note(e.message, 'bad')); c.value = ''; c.focus(); } } },
+            h('p', { class: 'mt0', text: '1. QR-Code mit der Authenticator-App scannen.' }),
+            h('img', { class: 'totpqr', src: setup.qr, alt: 'QR-Code für die Authenticator-App', width: '200', height: '200' }),
+            h('p', { class: 'help mt0' }, 'Scannen geht nicht? Diesen Schlüssel von Hand eingeben: ', h('code', { class: 'tnum', text: setup.secret })),
+            field('2. Den Code eingeben, den die App jetzt zeigt', c), msg,
+            h('div', { class: 'row wrap' }, h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => d.close() }), h('button', { class: 'btn p', text: 'Einschalten' }))));
+        d.addEventListener('close', async () => { d.remove(); if (codes) { await showCodes(codes); toast('Zwei-Faktor ist eingeschaltet. Alle anderen Sitzungen sind beendet.'); accountPage(); } });
+        document.body.append(d); d.showModal(); c.focus();
+      } })));
+    return card;
+  }
+  card.append(h('p', { class: 'mt0', text: 'Die Anmeldung fragt nach dem Code aus Ihrer Authenticator-App. Noch ' + s.recoveryLeft + ' von 10 Wiederherstellungscodes übrig.' }),
+    s.recoveryLeft <= 3 ? note('Nur noch wenige Wiederherstellungscodes. Bitte neue erstellen.', 'warn') : null,
+    h('div', { class: 'row wrap' },
+      h('button', { type: 'button', class: 'btn', text: 'Neue Wiederherstellungscodes …', onclick: async () => {
+        const v = await askBoth('Neue Wiederherstellungscodes', 'Erstellen'); if (!v) return;
+        try { const r = await api('/api/auth/totp/recovery', 'POST', v); await showCodes(r.recovery); accountPage(); } catch (e) { fail(e); } } }),
+      h('button', { type: 'button', class: 'btn danger', text: 'Ausschalten …', onclick: async () => {
+        const v = await askBoth('Zwei-Faktor ausschalten', 'Ausschalten', true); if (!v) return;
+        try { await api('/api/auth/totp/disable', 'POST', v); toast('Zwei-Faktor ist ausgeschaltet. Alle anderen Sitzungen sind beendet.'); accountPage(); } catch (e) { fail(e); } } })),
+    h('p', { class: 'muted', text: 'Telefon verloren und keine Wiederherstellungscodes mehr? Eine administrierende Person kann die Zwei-Faktor-Anmeldung zurücksetzen.' }));
+  return card;
 }
 
 /** Eigener Schlüssel für den Assistenten. Er wird nie angezeigt, auch nicht teilweise. */
