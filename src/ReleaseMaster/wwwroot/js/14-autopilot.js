@@ -110,7 +110,7 @@ function todoCard(rid, c, r) {
     h('div', { class: 'grow stack tight' }, h('strong', { text: i.title }), h('div', { class: 'why', text: i.how })),
     textAi(i), fixBtn(i.fix, true));
   const warnRow = (w) => h('li', { class: 'pilotrow', 'data-mine': w.fix ? '1' : null },
-    h('span', { class: 'lvl ' + w.level, 'aria-label': 'Stufe ' + w.level }),
+    h('span', { class: 'lvl ' + w.level, role: 'img', 'aria-label': 'Stufe ' + w.level }),
     h('div', { class: 'grow stack tight' }, h('strong', { text: w.title }), h('div', { class: 'why', text: w.why })), fixBtn(w.fix));
   const lessonRow = (l) => h('li', { class: 'pilotrow' }, h('span', { class: 'lvl blau', 'aria-hidden': 'true' }),
     h('div', { class: 'grow stack tight' }, h('strong', { text: l.text }), h('div', { class: 'why', text: 'Lehre aus ' + l.release + ' · ' + l.apps + ' · ' + l.by })));
