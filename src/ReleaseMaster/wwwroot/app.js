@@ -134,10 +134,6 @@ function setCurrentRelease(r) {
   currentRelease = r.id; currentReleaseInfo = r; localStorage.setItem('rm-release', String(r.id));
 }
 
-/** Logo und Name in der Kopfzeile. */
-function brand() {
-  return h('div', { class: 'brand' }, h('img', { src: 'logo-negativ.svg', alt: '', width: 30, height: 30 }), 'Release Master');
-}
 
 // Bereiche der Seitenleiste. Jeder Bereich hat Tabs (Unterseiten) und weitere Seiten, die ihn hervorheben.
 // Die Schlüssel sind die «active»-Werte aus routes. Eine Seite verschieben (z. B. die Zeitleiste) = ihre Zeile verschieben.
@@ -1331,18 +1327,6 @@ function goLine(rid, c, detail, act) {
   return { box, main: mainBtn };
 }
 
-function ring(percent, ok) {
-  const NS = 'http://www.w3.org/2000/svg';
-  const el = (t, a) => { const x = document.createElementNS(NS, t); for (const [k, v] of Object.entries(a)) x.setAttribute(k, v); return x; };
-  const s = el('svg', { viewBox: '0 0 120 120', width: '168', height: '168', role: 'img', 'aria-label': 'Bereitschaft ' + percent + ' Prozent' });
-  s.append(el('circle', { cx: 60, cy: 60, r: 52, fill: 'none', stroke: '#E3E8EF', 'stroke-width': 10 }),
-    el('circle', { cx: 60, cy: 60, r: 52, fill: 'none', stroke: ok ? '#15803D' : '#1D4ED8', 'stroke-width': 10, 'stroke-linecap': 'round',
-      'stroke-dasharray': (percent * 3.267).toFixed(1) + ' 400', transform: 'rotate(-90 60 60)' }));
-  const t = el('text', { x: 60, y: 66, 'text-anchor': 'middle', 'font-size': 28, 'font-weight': 700, fill: '#17212F' }); t.textContent = percent + '%';
-  const b = el('text', { x: 60, y: 84, 'text-anchor': 'middle', 'font-size': 9, fill: '#566273' }); b.textContent = 'bereit';
-  s.append(t, b);
-  return s;
-}
 const OK_ICON = () => svg(['c:12,12,10', 'M7.5 12.2l3 3 6-6.2']);
 const OPEN_ICON = () => svg(['c:12,12,9', 'M12 7v6', 'M12 16.5v.01']);
 
@@ -1354,7 +1338,6 @@ async function cockpitPage(rid) {
   const r = c.release;
   const isAuthor = detail.authors.some(a => a.toLowerCase() === me.login.toLowerCase());
   const openGates = c.gates.filter(g => g.active && !g.ok);
-  const days = r.planned ? Math.round((new Date(r.planned + 'T00:00:00') - new Date(new Date().toDateString())) / 86400000) : null;
   const msg = h('div');
   // Wer mitgeschrieben hat und trotzdem darf (Regel «Mit Begründung» oder «Aus»), wird beim Klick nach dem Grund gefragt.
   const go = async () => {

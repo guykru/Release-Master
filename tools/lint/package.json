@@ -1,0 +1,9 @@
+{
+  "name": "release-master-lint",
+  "private": true,
+  "description": "Prüft das JavaScript der Oberfläche (src/ReleaseMaster/wwwroot). Aufruf aus dem Repository: npm ci --prefix tools/lint --ignore-scripts && tools/lint/node_modules/.bin/eslint -c tools/lint/eslint.config.mjs src/ReleaseMaster/wwwroot",
+  "devDependencies": {
+    "eslint": "10.17.0",
+    "globals": "17.15.0"
+  }
+}

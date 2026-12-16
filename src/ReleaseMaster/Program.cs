@@ -98,6 +98,14 @@ if (db.Warning is not null) Console.WriteLine($"Hinweis zur Datenbank: {db.Warni
 // «Heute» gilt in der Zeitzone aus Einstellungen › Allgemein, nicht in der des Servers (siehe AppClock).
 var timeZone = AdminApi.Setting(db, builder.Configuration, AppClock.SettingKey);
 if (!AppClock.Use(timeZone)) Console.WriteLine($"Hinweis: Zeitzone «{timeZone}» ist auf diesem System unbekannt, verwendet wird {AppClock.Zone.Id}.");
+// Nur für die README-Bilder (tools/screenshots.js) und nur in der Entwicklungsumgebung: ein fester Zeitpunkt, damit die
+// Bilder von Tag zu Tag gleich bleiben. Im Betrieb (Production) wird die Einstellung nie gelesen.
+if (builder.Environment.IsDevelopment() && builder.Configuration["Screenshots:Now"] is { Length: > 0 } fixedNow
+    && DateTimeOffset.TryParse(fixedNow, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var screenshotNow))
+{
+    AppClock.Shift(screenshotNow - DateTimeOffset.UtcNow);
+    Console.WriteLine($"Hinweis: Uhr für Bilder auf {screenshotNow:o} gestellt (nur Entwicklungsumgebung).");
+}
 // Demo-Modus: Anfragen arbeiten dann mit einer eigenen Datenbank voller erfundener Beispieldaten (siehe DemoMode).
 var demo = new DemoMode(db, dataDir);
 if (demo.Resume() is { } demoNote) Console.WriteLine(demoNote);
