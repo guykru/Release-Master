@@ -7,7 +7,9 @@ using ReleaseMaster.Domain;
 namespace ReleaseMaster.Api;
 
 public sealed record AppIn(string? Name, string? Customer, string? Version, string? Owner, string? Criticality, string? Status,
-    string? Vendor, string? DataClass, string? OperatingHours, string? Description, Dictionary<string, string>? Extra);
+    string? Vendor, string? DataClass, string? OperatingHours, string? Description, Dictionary<string, string>? Extra,
+    // Stempel des Stands, der bearbeitet wurde (siehe EditStamp). null: ohne Prüfung.
+    string? Stamp = null);
 
 public sealed record AppVersionIn(long AppId, string? Version);
 
@@ -41,7 +43,7 @@ public static class AppApi
         {
             a.Id, recurring, holdUntil = hold.Until ?? "", holdReason = hold.Reason ?? "", name = a.F["name"], customer = a.F["customer"], version = a.F["version"], owner = a.F["owner"], criticality = a.F["criticality"],
             status = a.F["status"], vendor = a.F["vendor"], dataClass = a.F["data_class"], operatingHours = a.F["operating_hours"],
-            description = a.F["description"], extra = a.Extra.Select(e => new { key = e.Key, value = e.Value }), a.Origin, a.UpdatedAt, a.UpdatedBy,
+            description = a.F["description"], extra = a.Extra.Select(e => new { key = e.Key, value = e.Value }), a.Origin, a.UpdatedAt, a.UpdatedBy, stamp = EditStamp.Of(a),
             // Woher die aktuelle Version stammt: «Release «Mai»» (mit Verweis, solange es das Release gibt), Inventar, Import oder von Hand.
             versionFrom = a.VersionFrom, versionAt = a.VersionAt, versionReleaseId = a.VersionReleaseId,
             // Zielversion des Namens (zum Vorbelegen der neuen Version) und, in einem Release, die dort festgehaltene neue Version.
@@ -146,6 +148,7 @@ public static class AppApi
             {
                 var old = Apps.All(tx).FirstOrDefault(x => x.Id == id);
                 if (old is null) return Results.NotFound();
+                if (!EditStamp.Fits(input.Stamp, EditStamp.Of(old))) return EditStamp.Conflict("Die Applikation", old.UpdatedBy);
                 if (Exists(tx, f["name"], f["customer"], id)) return Http.Fail(409, "Diese Applikation gibt es für diesen Kunden schon.");
                 var changed = Apps.Fields.Where(x => old.F[x.Column] != f[x.Column]).Select(x => $"{x.Label}: {old.F[x.Column]} → {f[x.Column]}").ToList();
                 if (Apps.ExtraJson(old.Extra) != Apps.ExtraJson(extra)) changed.Add("Weitere Angaben");

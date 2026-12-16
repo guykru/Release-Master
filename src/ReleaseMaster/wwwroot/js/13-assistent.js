@@ -188,6 +188,14 @@ async function uiConfirm(title, text, opts) {
   return (await uiDialog(title, String(text).split('\n\n').map(t => h('p', { class: 'mt0 prewrap', text: t })), o.ok || 'OK', o.danger)) === true;
 }
 
+/** Überschreibschutz: Hat jemand anders inzwischen gespeichert (409 mit conflict), fragt die App, ob neu geladen werden soll.
+ *  Bleibt die Person, steht ihr Formular noch da, damit sie ihre Eingaben abschreiben kann. true, wenn es ein solcher Konflikt war. */
+async function editConflict(e, reload) {
+  if (!(e instanceof ApiError) || e.status !== 409 || !(e.body && e.body.conflict)) return false;
+  if (await uiConfirm('Inzwischen geändert', e.message + '\n\nJetzt neu laden? Ihre Eingaben in diesem Formular gehen dabei verloren.', { ok: 'Neu laden' })) reload();
+  return true;
+}
+
 // ---------- Dialoge der KI-Hilfen ----------
 function assistDialog(title, ...kids) {
   const d = h('dialog', { class: 'assistdlg', 'aria-label': title },

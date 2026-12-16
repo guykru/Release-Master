@@ -547,8 +547,8 @@ async function customerDetail(id) {
   const f = h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); const e = ev.target.elements;
     try { await api('/api/customers/' + id, 'PUT', { shortName: e.shortName.value, heatNames: e.heatNames.value, notes: e.notes.value,
       rhythmNth: Number(e.nth.value || 0), rhythmWeekday: e.nth.value ? Number(e.wd.value || 0) : 0, rhythmLead: Number(e.lead.value || 21),
-      announce: [...ev.target.querySelectorAll('input[name=ann]:checked')].map(x => Number(x.value)) });
-      toast('Kundenkartei gespeichert.'); reload(); } catch (err) { fail(err); } } },
+      announce: [...ev.target.querySelectorAll('input[name=ann]:checked')].map(x => Number(x.value)), stamp: c.stamp });
+      toast('Kundenkartei gespeichert.'); reload(); } catch (err) { if (!(await editConflict(err, reload))) fail(err); } } },
     h('div', { class: 'row wrap' },
       h('div', { class: 'grow' }, field('Kurzname (für Release-Namen)', h('input', { name: 'shortName', value: s.shortName, placeholder: s.name.replace(/\s+(AG|SA|GmbH)$/i, '') }))),
       h('div', { class: 'grow' }, field('So heisst der Kunde im Ticket-System (mit Komma trennen)', h('input', { name: 'heatNames', value: c.heatNames, placeholder: 'z. B. MUBA, Musterbank' })))),

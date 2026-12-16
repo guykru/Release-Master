@@ -340,10 +340,11 @@ function appForm(a, customers) {
     const f = new FormData(ev.target);
     const body = Object.fromEntries(['name', 'customer', 'version', 'owner', 'criticality', 'status', 'vendor', 'dataClass', 'operatingHours', 'description'].map(k => [k, f.get(k) || '']));
     body.extra = Object.fromEntries([...extraBox.querySelectorAll('.extra')].map(r => [...r.querySelectorAll('input')].map(i => i.value.trim())).filter(([k, x]) => k && x));
+    if (a) body.stamp = a.stamp;
     try {
       if (a) { await api('/api/apps/' + a.id, 'PUT', body); appEditing = null; toast('Gespeichert.'); appsPage(a.id); }
       else { const r = await api('/api/apps', 'POST', body); appEditing = null; toast('Erfasst.'); location.hash = '#/applikationen/' + r.id; }
-    } catch (e) { fail(e); }
+    } catch (e) { if (!(await editConflict(e, () => { appEditing = null; appsPage(a.id); }))) fail(e); }
   };
   return h('aside', { class: 'panel', 'aria-label': a ? 'Applikation bearbeiten' : 'Neue Applikation' },
     h('h2', { class: 'mt0', text: a ? a.name + ' bearbeiten' : 'Neue Applikation' }),

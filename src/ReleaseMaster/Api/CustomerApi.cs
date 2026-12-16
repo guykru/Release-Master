@@ -6,7 +6,9 @@ using ReleaseMaster.Domain;
 namespace ReleaseMaster.Api;
 
 public sealed record CustomerNewIn(string? Name);
-public sealed record CustomerIn(string? ShortName, string? HeatNames, string? Notes, int? RhythmNth, int? RhythmWeekday, int? RhythmLead, int[]? Announce);
+public sealed record CustomerIn(string? ShortName, string? HeatNames, string? Notes, int? RhythmNth, int? RhythmWeekday, int? RhythmLead, int[]? Announce,
+    // Stempel des Stands, der bearbeitet wurde (siehe EditStamp). null: ohne Prüfung.
+    string? Stamp = null);
 public sealed record CustomerNameIn(string? Name);
 public sealed record CustomerLogoIn(string? Logo);
 public sealed record ContactIn(string? Name, string? Email, string? Audience, string? Role);
@@ -73,7 +75,7 @@ public static class CustomerApi
             return Results.Ok(new
             {
                 summary = Summary(db, c, today), usage = Usage(db, c.Name), c.HeatNames, c.Notes, c.RhythmNth, c.RhythmWeekday, c.RhythmLead, announce = Announce.ParseDays(c.Announce),
-                announceChoices = Announce.Choices, upcoming, c.UpdatedAt, c.UpdatedBy,
+                announceChoices = Announce.Choices, upcoming, c.UpdatedAt, c.UpdatedBy, stamp = EditStamp.Of(c),
                 logo = db.Query("SELECT logo FROM customers WHERE id=$a", r => r.GetString(0), id).First(),
                 contacts = !work ? [] : db.Query("SELECT id, name, email, audience, role FROM customer_contacts WHERE customer_id=$a ORDER BY audience, name",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), email = r.GetString(2), audience = r.GetString(3), r = r.GetString(4) }, id)
@@ -122,6 +124,7 @@ public static class CustomerApi
             {
                 var old = tx.Read($"SELECT {Customer.Columns} FROM customers WHERE id=$a", Customer.Read, id).FirstOrDefault();
                 if (old is null) return Results.NotFound();
+                if (!EditStamp.Fits(input.Stamp, EditStamp.Of(old))) return EditStamp.Conflict("Die Kundenkartei", old.UpdatedBy);
                 tx.Exec("UPDATE customers SET short_name=$a, heat_names=$b, notes=$c, rhythm_nth=$d, rhythm_weekday=$e, rhythm_lead=$f, announce=$g, updated_at=$h, updated_by=$i WHERE id=$j",
                     shortName, heat, notes, nth, wd, lead, announce, AppClock.UtcNow.ToString("o"), u.Login(), id);
                 var now = tx.Read($"SELECT {Customer.Columns} FROM customers WHERE id=$a", Customer.Read, id).First();
