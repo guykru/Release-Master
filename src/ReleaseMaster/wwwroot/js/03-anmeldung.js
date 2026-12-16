@@ -227,7 +227,18 @@ async function accountSection() {
     : me.canChangePassword ? h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
     try { await api('/api/auth/password', 'POST', { current: cur.value, new: nw.value }); toast('Passwort geändert.'); cur.value = nw.value = ''; } catch (e) { fail(e); } } },
     h('h2', { text: 'Passwort ändern' }), field('Bisheriges Passwort', cur), field('Neues Passwort (mindestens 12 Zeichen)', nw), h('div', null, h('button', { class: 'btn p', text: 'Speichern' }))) : null;
-  return h('div', { class: 'stack' }, await tipsCard(), await myKeyCard(), pw, await twoFactorCard());
+  return h('div', { class: 'stack' }, themeCard(), await tipsCard(), await myKeyCard(), pw, await twoFactorCard());
+}
+
+/** Hell, dunkel oder wie das System. Gilt für diesen Browser (auch für die Seiten für Empfänger und Prüfer). */
+function themeCard() {
+  const cur = applyTheme(localStorage.getItem('rm-theme'));
+  return h('section', { class: 'card stack' }, h('h2', { text: 'Darstellung' }),
+    h('div', { class: 'chips', role: 'radiogroup', 'aria-label': 'Darstellung' }, ...THEMES.map(([k, label]) => h('button', {
+      type: 'button', role: 'radio', class: 'chip' + (k === cur ? ' on' : ''), 'aria-checked': String(k === cur), text: label,
+      onclick: ev => { localStorage.setItem('rm-theme', applyTheme(k));
+        ev.currentTarget.parentElement.querySelectorAll('button').forEach(b => { const on = b === ev.currentTarget; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }); } }))),
+    h('p', { class: 'muted mt0', text: 'Gilt für diesen Browser. «Wie das System» wechselt mit der Einstellung von Windows oder macOS.' }));
 }
 
 /** Zwei-Faktor-Anmeldung mit Authenticator-App (nur eigene Benutzer): einschalten, ausschalten, neue Wiederherstellungscodes. */

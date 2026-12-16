@@ -98,6 +98,14 @@ jobs:
         working-directory: tools/ui-test
         run: node flow.js
 
+      - name: Bildschirmfotos im dunklen Design
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dunkles-design
+          path: tools/ui-test/dunkel-*.png
+          if-no-files-found: ignore
+
       - name: Bildschirmfoto bei Fehler im Hauptablauf
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

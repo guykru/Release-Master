@@ -1,6 +1,8 @@
 // Gemeinsame Hilfen für die öffentlichen Seiten (Empfänger und Prüfer). Der Zugang steht im URL-Fragment
 // und wird sofort aus der Adresszeile entfernt; er geht nur als Header an den Server, nie in Server-Logs.
 'use strict';
+// Darstellung wie in der App gewählt (Mein Konto › Darstellung), sonst wie das System.
+(() => { const t = localStorage.getItem('rm-theme'); if (t === 'hell' || t === 'dunkel') document.documentElement.setAttribute('data-theme', t === 'dunkel' ? 'dark' : 'light'); })();
 const PUB = (() => {
   const key = 'rm-token-' + location.pathname;
   if (location.hash.length > 20) { sessionStorage.setItem(key, location.hash.slice(1)); history.replaceState(null, '', location.pathname); }
