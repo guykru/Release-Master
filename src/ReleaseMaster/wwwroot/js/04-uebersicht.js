@@ -85,7 +85,7 @@ async function overview() {
   const newBtn = form ? h('button', { type: 'button', class: 'btn s', text: 'Neues Release', 'aria-expanded': String(!rels.length), onclick: () => {
     newBox.hidden = !newBox.hidden; newBtn.setAttribute('aria-expanded', String(!newBox.hidden)); if (!newBox.hidden) form.elements.name.focus(); } }) : null;
   const [tasks, brief, steps] = await Promise.all([api('/api/me/tasks').catch(() => []), canWork() ? api('/api/me/briefing').catch(() => null) : null,
-    can('Administrator') ? api('/api/first-steps').catch(() => null) : null]);
+    api('/api/first-steps').catch(() => null)]);
   setPage(head(new Date().toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'long' }),
       'Guten Tag, ' + (me.display || '').replace(/\.$/, '') + '. ' + (tasks.length ? (tasks.length === 1 ? '1 Sache wartet' : tasks.length + ' Dinge warten') + ' auf Sie.' : 'Nichts wartet auf Sie.'),
       tasks.length ? 'Ein Klick öffnet die Stelle, an der es weitergeht.' : 'Alles erledigt. Unten finden Sie alle Releases.', can('Autor') ? link('#/import', 'Dateien einspielen') : null),
@@ -98,14 +98,14 @@ async function overview() {
   draw();
 }
 
-/** «Erste Schritte» für Administratoren einer neuen Installation; verschwindet, wenn alles erledigt oder ausgeblendet ist. */
+/** «Erste Schritte» einer neuen Installation, nur mit den Schritten, die die eigenen Rollen erlauben; verschwindet, wenn nichts offen oder ausgeblendet ist. */
 function firstStepsCard(d) {
-  if (!d || d.hidden || d.steps.every(x => x.done)) return null;
+  if (!d || d.hidden || !d.steps.length || d.steps.every(x => x.done)) return null;
   const done = d.steps.filter(x => x.done).length;
   const card = h('section', { class: 'card stack', 'aria-label': 'Erste Schritte' },
     h('div', { class: 'row wrap' }, h('h2', { class: 'grow mt0', text: 'Erste Schritte' }), h('span', { class: 'muted tnum', text: done + ' von ' + d.steps.length + ' erledigt' }),
       h('button', { type: 'button', class: 'btn s', text: 'Ausblenden', onclick: async () => {
-        try { await api('/api/first-steps/hide', 'POST'); card.remove(); toast('Ausgeblendet. Die Einstellungen bleiben jederzeit erreichbar.'); } catch (e) { fail(e); } } })),
+        try { await api('/api/first-steps/hide', 'POST'); card.remove(); toast(can('Administrator') ? 'Für alle ausgeblendet. Die Einstellungen bleiben jederzeit erreichbar.' : 'Ausgeblendet.'); } catch (e) { fail(e); } } })),
     h('ol', { class: 'daylist' }, ...d.steps.map(x => h('li', { class: 'dayrow' + (x.done ? ' muted' : '') },
       h('span', { class: 'when' }, pill(x.done ? 'erledigt' : 'offen', x.done ? 's-Freigegeben' : '')),
       h('div', { class: 'grow' }, h('strong', { text: x.title }), h('div', { class: 'muted', text: x.why })),
