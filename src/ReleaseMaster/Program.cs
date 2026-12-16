@@ -299,7 +299,7 @@ app.MapGet("/api/audit/verify", (Db d) => d.VerifyAudit()).RequireAuthorization(
 app.Run();
 return 0;
 
-/// <summary>Grenzen für Eingaben. Die Kategorien müssen zur Auswahl in wwwroot/app.js passen.</summary>
+/// <summary>Grenzen für Eingaben. Die Kategorien müssen zur Auswahl in wwwroot/js/01-grundlagen.js passen.</summary>
 public static class Limits
 {
     public const int Name = 200, Title = 300, Text = 4000, Reference = 200, CabReason = 1000, TestHint = 1000;

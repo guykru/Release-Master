@@ -366,7 +366,7 @@ public sealed class PilotTests : IDisposable
     [Fact]
     public async Task Neues_Release_oeffnet_direkt_im_Cockpit()
     {
-        var js = await _app.CreateClient().GetStringAsync("/app.js");
+        var js = await Frontend.AppJs(_app.CreateClient());
         Assert.Contains("'#/release/') + r.id", js);
         Assert.Contains("function todoCard", js);
     }

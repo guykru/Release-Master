@@ -35,7 +35,7 @@ public sealed class LogoTests(AppFactory app) : IClassFixture<AppFactory>
     [Fact]
     public async Task Kopfzeile_zeigt_das_Logo()
     {
-        var js = await app.CreateClient().GetStringAsync("/app.js");
+        var js = await Frontend.AppJs(app.CreateClient());
         Assert.Contains("logo-negativ.svg", js);
     }
 

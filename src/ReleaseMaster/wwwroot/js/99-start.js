@@ -1,0 +1,40 @@
+// Release Master, Oberfläche: Seitenliste und Start. Kommt zuletzt, weil die Liste auf Funktionen aller Dateien zeigt.
+'use strict';
+
+const routes = [
+  [/^#?\/?$/, '#/', overview],
+  [/^#\/release\/(\d+)$/, 'cockpit', cockpitPage],
+  [/^#\/board\/(\d+)(?:\/(\d+))?$/, 'board', board],
+  [/^#\/eintrag\/(\d+)$/, 'board', entryPage],
+  [/^#\/pruefung\/(\d+)$/, 'cockpit', checkPage],
+  [/^#\/diff\/(\d+)$/, 'board', diffPage],
+  [/^#\/zielgruppen\/(\d+)$/, 'verteilen', audiencePage],
+  [/^#\/notes\/(\d+)$/, 'cockpit', notesPage],
+  [/^#\/kalender(?:\/(\d{4})-(\d{2}))?$/, 'kalender', calendarPage],
+  [/^#\/verteilen\/(\d+)$/, 'verteilen', distributePage],
+  [/^#\/golive\/(\d+)$/, 'golive', goLivePage],
+  [/^#\/pruefer\/(\d+)$/, 'pruefer', auditorPage],
+  [/^#\/autopilot\/(\d+)$/, 'cockpit', autopilotPage],
+  [/^#\/bestaetigen\/(\d+)$/, 'cockpit', confirmPage],
+  [/^#\/sollist\/(\d+)$/, 'sollist', verifyPage],
+  [/^#\/kunden(?:\/(\d+))?$/, 'kunden', customersPage],
+  [/^#\/uebersicht(?:\/(.+))?$/, 'uebersicht', customerOverviewPage],
+  [/^#\/applikationen$/, 'applikationen', () => appsPage()],
+  [/^#\/applikationen\/import$/, 'applikationen', appImportPage],
+  [/^#\/applikationen\/inventar$/, 'applikationen', inventoryPage],
+  [/^#\/applikationen\/kunden$/, 'applikationen', appMatrixPage],
+  [/^#\/applikationen\/(\d+)$/, 'applikationen', appsPage],
+  [/^#\/listen(?:\/(\d+))?$/, 'listen', listsPage],
+  [/^#\/(?:heat|tickets)$/, 'heat', () => heatChangesPage('changes')],
+  [/^#\/(?:heat|tickets)\/incidents$/, 'heat', () => heatChangesPage('incidents')],
+  [/^#\/(?:heat|tickets)\/problems$/, 'heat', () => heatChangesPage('problems')],
+  [/^#\/zeitleiste$/, '#/zeitleiste', timelinePage],
+  [/^#\/import$/, '#/import', importPage],
+  [/^#\/archiv$/, '#/archiv', archivePage],
+  [/^#\/audit$/, '#/audit', auditPage],
+  [/^#\/einstellungen$/, '#/einstellungen', settingsPage],
+  [/^#\/hilfe$/, '#/hilfe', helpPage],
+  [/^#\/konto$/, '#/konto', accountPage],
+];
+
+route();

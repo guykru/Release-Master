@@ -66,14 +66,15 @@ jobs:
           node-version: 22
 
       - name: JavaScript auf Syntaxfehler prüfen
-        run: for f in src/ReleaseMaster/wwwroot/*.js tools/*.js tools/logo/*.js; do node --check "$f" || exit 1; done
+        run: for f in src/ReleaseMaster/wwwroot/*.js src/ReleaseMaster/wwwroot/js/*.js tools/*.js tools/logo/*.js; do node --check "$f" || exit 1; done
 
       - name: JavaScript der Oberfläche mit ESLint prüfen
-        # Findet, was node --check nicht sieht: Tippfehler in Namen, doppelte Schlüssel, unerreichbarer Code.
+        # Findet, was node --check nicht sieht: Tippfehler in Namen, doppelte Schlüssel, unerreichbarer Code,
+        # und ob ein Skript unter wwwroot/js beim Laden etwas aus einer späteren Datei braucht.
         # Feste Version laut Lockfile, keine Installationsskripte, keine Secrets.
         run: |
           npm ci --prefix tools/lint --ignore-scripts --no-audit --no-fund
-          tools/lint/node_modules/.bin/eslint -c tools/lint/eslint.config.mjs src/ReleaseMaster/wwwroot
+          node tools/lint/lint.mjs
 
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
