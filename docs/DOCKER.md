@@ -78,7 +78,7 @@ Abschnitte «Anmeldung einstellen» und «Betrieb»). Vorgaben im Image:
 | `Server__BehindProxy` | `true` | TLS am Proxy, Container lauscht HTTP auf 8080 |
 | `Server__TrustedProxies` | *(leer, Pflicht)* | Adresse(n) des Proxys, z. B. `172.30.0.10`. Mehrere mit `;` trennen, Netze als `10.1.2.0/24` (höchstens /8) |
 | `AllowedHosts` | *(Pflicht)* | Name(n), unter denen der Dienst aufgerufen wird, z. B. `rm.firma.ch` |
-| `TZ` | – | Zeitzone für Zeitpläne (Sicherung, Heat), z. B. `Europe/Zurich` |
+| `TZ` | – | Zeitzone für Zeitstempel im Log, z. B. `Europe/Zurich`. «Heute», Fristen und Zeitpläne richten sich nach Einstellungen › Allgemein › Zeitzone |
 
 ### Geheimnisse aus Dateien
 

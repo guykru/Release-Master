@@ -103,7 +103,7 @@ public static class AutopilotApi
                 if (e.Origin.Length == 0) return Http.Fail(409, "Dieser Eintrag stammt nicht vom Autopiloten.");
                 if (!e.Unconfirmed) return Results.Ok(new { rev = e.Rev });
                 if (input.Rev is { } rev && rev != e.Rev) return Http.Fail(409, "Der Eintrag wurde inzwischen geändert. Bitte neu laden.");
-                if (e.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{e.LockedBy} bearbeitet den Eintrag gerade.");
+                if (e.LockedFor(user, AppClock.UtcNow)) return Http.Fail(423, $"{e.LockedBy} bearbeitet den Eintrag gerade.");
                 // Nur Vorschläge für Felder, die noch leer sind, und nur aus der gleichen Regel wie im Stapel angezeigt.
                 var accept = (input.Accept ?? []).Where(Column.ContainsKey).ToHashSet();
                 var proposals = Prefill.ForEntry(db, e.Id, e.ReleaseId, Current(e)).Where(p => accept.Contains(p.Field)).ToList();
@@ -114,7 +114,7 @@ public static class AutopilotApi
                     if (check is not null) return Http.Fail(400, check);
                     tx.Exec($"UPDATE entries SET {Column[p.Field]}=$a WHERE id=$b AND {Column[p.Field]}=''", p.Value, id);
                 }
-                var now = DateTime.UtcNow.ToString("o");
+                var now = AppClock.UtcNow.ToString("o");
                 tx.Exec("UPDATE entries SET confirmed_by=$a, confirmed_at=$b, rev=rev+1 WHERE id=$c", user, now, id);
                 // Geänderter Inhalt braucht wieder eine Prüfung durch eine zweite Person.
                 if (e.Status == Statuses.Approved) tx.Exec("UPDATE entries SET status=$a WHERE id=$b", Statuses.Review, id);
@@ -178,7 +178,7 @@ public static class AutopilotApi
             {
                 // Kette pro Release: im Nachweis-Paket lässt sie sich ohne andere Kunden nachrechnen.
                 var prev = tx.Scalar("SELECT hash FROM release_checks WHERE release_id=$a ORDER BY id DESC LIMIT 1", id) as string ?? "";
-                var ts = DateTime.UtcNow.ToString("o");
+                var ts = AppClock.UtcNow.ToString("o");
                 var hash = Seal.Hash(prev, content);
                 var cid = tx.Insert("INSERT INTO release_checks(release_id, ts, user, content, hash, prev_hash) VALUES($a,$b,$c,$d,$e,$f)", id, ts, u.Login(), content, hash, prev);
                 tx.Audit(u.Login(), "Soll/Ist als Nachweis versiegelt", $"Release #{id} {r.Name}, Abgleich #{cid}: {result.Summary}, Prüfwert {hash}");

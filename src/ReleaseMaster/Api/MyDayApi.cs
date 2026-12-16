@@ -86,5 +86,5 @@ public static class MyDayApi
     }
 
     public static void Map(WebApplication app) =>
-        app.MapGet("/api/me/tasks", (ClaimsPrincipal u, Db db) => Results.Ok(For(db, u, DateOnly.FromDateTime(DateTime.Now))));
+        app.MapGet("/api/me/tasks", (ClaimsPrincipal u, Db db) => Results.Ok(For(db, u, AppClock.Today)));
 }

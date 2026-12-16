@@ -132,7 +132,7 @@ public sealed class BackupScheduler(Db db, IDataProtectionProvider dp, IConfigur
             try
             {
                 var s = BackupSettings.Load(db, dp);
-                var now = DateTime.Now;
+                var now = AppClock.Now;
                 if (!Due(s, now, Meta(LastOkKey), Meta(LastAttemptKey))) continue;
                 var run = RunNow(db, dataDir, s, now);
                 if (run.Ok) log.LogInformation("Sicherung erstellt: {File}", run.File);

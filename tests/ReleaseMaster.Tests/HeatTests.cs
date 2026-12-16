@@ -105,7 +105,7 @@ public sealed class HeatUnitTests
     [Fact]
     public void Gate_zaehlt_Ausnahme_ohne_CAB_als_erledigt_und_nennt_sie()
     {
-        var now = DateTime.UtcNow;
+        var now = AppClock.UtcNow;
         var g = Gates.HeatGate([E("4711"), X("4712", "Notfall-Fix"), X("INC 9001", "Störung")], S(now, ("4711", "Approved"), ("4712", "Requested")), now);
         Assert.True(g.Ok, g.Detail);
         Assert.Contains("2 Ausnahmen ohne CAB", g.Detail);
@@ -129,13 +129,13 @@ public sealed class HeatUnitTests
     [Fact]
     public void Gate_inaktiv_ohne_Anbindung()
     {
-        Assert.False(Gates.HeatGate([E("4711")], HeatState.Off, DateTime.UtcNow).Active);
+        Assert.False(Gates.HeatGate([E("4711")], HeatState.Off, AppClock.UtcNow).Active);
     }
 
     [Fact]
     public void Gate_erfuellt_wenn_alle_genehmigt()
     {
-        var now = DateTime.UtcNow;
+        var now = AppClock.UtcNow;
         var g = Gates.HeatGate([E("CHG 4711"), E("4712")], S(now, ("4711", "Approved"), ("4712", "scheduled")), now);
         Assert.True(g.Active);
         Assert.True(g.Ok, g.Detail);
@@ -144,7 +144,7 @@ public sealed class HeatUnitTests
     [Fact]
     public void Gate_offen_bei_nicht_genehmigt_unbekannt_oder_alt()
     {
-        var now = DateTime.UtcNow;
+        var now = AppClock.UtcNow;
         var g = Gates.HeatGate([E("4711"), E("4713"), E("ohne")], S(now, ("4711", "Requested")), now);
         Assert.False(g.Ok);
         Assert.Contains("nicht genehmigt: 4711 (Requested)", g.Detail);
@@ -159,7 +159,7 @@ public sealed class HeatUnitTests
     public void Gate_offen_wenn_ein_genehmigter_Change_seit_ueber_24_Stunden_nicht_mehr_gelesen_wurde()
     {
         // Ein frischer Lauf (z. B. Import einer Datei ohne diesen Change) macht einen alten Stand nicht frisch.
-        var now = DateTime.UtcNow;
+        var now = AppClock.UtcNow;
         var state = S(now, ("4711", "Approved"), ("4712", "Approved")) with
         {
             FetchedAt = new Dictionary<string, DateTime> { ["4711"] = now.AddHours(-30), ["4712"] = now },

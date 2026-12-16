@@ -60,7 +60,7 @@ public static partial class Backups
             var dbFile = Path.Combine(tmp, DbEntry);
             db.SnapshotTo(dbFile);
             var (releases, users, audit) = Counts(dbFile);
-            var created = DateTime.UtcNow.ToString("o");
+            var created = AppClock.UtcNow.ToString("o");
             var dbHash = Sha256(dbFile);
             // Das Geheimnis des Firmenkontos reist nur in einer Sicherung mit Passwort mit.
             var settings = CarriedSettings(dataDir, secrets: !string.IsNullOrEmpty(password)).ToJsonString();
@@ -161,7 +161,7 @@ public static partial class Backups
         if (!File.Exists(p.DbPath)) throw new BackupException("Die geprüfte Sicherung ist abgelaufen. Bitte die Datei nochmals prüfen.");
         var dir = SafetyDir(dataDir);
         Directory.CreateDirectory(dir);
-        var safety = Path.Combine(dir, $"{SafetyPrefix}{DateTime.Now:yyyy-MM-dd_HHmmss}.rmbackup");
+        var safety = Path.Combine(dir, $"{SafetyPrefix}{AppClock.Now:yyyy-MM-dd_HHmmss}.rmbackup");
         using (var f = CreatePrivate(safety)) Create(db, dataDir, f, null);
         Prune(dir, SafetyPrefix, 5);
 

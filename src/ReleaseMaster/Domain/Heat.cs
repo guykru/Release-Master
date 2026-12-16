@@ -266,7 +266,7 @@ public static class HeatStore
 {
     public static int Save(Db db, IReadOnlyCollection<HeatChange> changes, string source, string user, string detail, string tool = "")
     {
-        var now = DateTime.UtcNow.ToString("o");
+        var now = AppClock.UtcNow.ToString("o");
         return db.Write(tx =>
         {
             var changed = 0;
@@ -331,7 +331,7 @@ public static class HeatStore
 
     private static int SaveTickets(Db db, string table, IReadOnlyCollection<HeatChange> incidents, string tool)
     {
-        var now = DateTime.UtcNow.ToString("o");
+        var now = AppClock.UtcNow.ToString("o");
         return db.Write(tx =>
         {
             var added = 0;
@@ -345,7 +345,7 @@ public static class HeatStore
     }
 
     public static void Failed(Db db, string source, string message) =>
-        db.Write(tx => { tx.Exec("INSERT INTO heat_runs(ts, source, ok, count, message) VALUES($a,$b,0,0,$c)", DateTime.UtcNow.ToString("o"), source, message); return 0; });
+        db.Write(tx => { tx.Exec("INSERT INTO heat_runs(ts, source, ok, count, message) VALUES($a,$b,0,0,$c)", AppClock.UtcNow.ToString("o"), source, message); return 0; });
 
     /// <summary>Alle Ticketnummern aus Einträgen von Releases, die nicht archiviert sind.</summary>
     public static string[] OpenNumbers(Db db) =>
@@ -385,8 +385,8 @@ public sealed class HeatScheduler(Db db, IDataProtectionProvider dp, IServicePro
             try
             {
                 var s = HeatSettings.Load(db, dp);
-                if (!s.Configured || DateTime.UtcNow - last < TimeSpan.FromMinutes(s.IntervalMinutes)) continue;
-                last = DateTime.UtcNow;
+                if (!s.Configured || AppClock.UtcNow - last < TimeSpan.FromMinutes(s.IntervalMinutes)) continue;
+                last = AppClock.UtcNow;
                 await SyncNow(db, sp.GetRequiredService<ItsmClients>(), s, "System", stop);
             }
             catch (Exception x) when (x is not OperationCanceledException) { log.LogWarning(x, "Abgleich mit dem Ticket-System fehlgeschlagen"); }

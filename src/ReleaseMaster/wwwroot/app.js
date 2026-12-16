@@ -705,7 +705,7 @@ async function board(rid, openId) {
     try { await api('/api/entries/' + e.id + '/move', 'POST', { status }); board(rid, openId); }
     catch (x) {
       if (x.status === 403 && data.authorRule === 'Mit Begründung' && status === 'Freigegeben') {
-        const reason = prompt('Sie haben an diesem Eintrag mitgeschrieben. Warum geben Sie trotzdem selbst frei? (mindestens 10 Zeichen, steht im Audit-Trail)');
+        const reason = await uiAsk('Selbst freigeben', 'Begründung (steht im Audit-Trail)', { text: 'Sie haben an diesem Eintrag mitgeschrieben. Warum geben Sie trotzdem selbst frei?', min: 10, multiline: true, ok: 'Freigeben' });
         if (!reason) return;
         try { await api('/api/entries/' + e.id + '/move', 'POST', { status, reason }); board(rid, openId); } catch (y) { fail(y); }
       } else fail(x);
@@ -745,9 +745,9 @@ async function board(rid, openId) {
   };
   // Entfernen direkt auf der Karte: gleiche Rechte, Rückfrage und Audit wie auf der Eintragsseite.
   const remove = async (e) => {
-    if (!confirm('Eintrag «' + (e.title || '(ohne Titel)') + '» wirklich entfernen? Das steht danach im Audit-Trail.'
+    if (!await uiConfirm('Eintrag entfernen', 'Eintrag «' + (e.title || '(ohne Titel)') + '» wirklich entfernen? Das steht danach im Audit-Trail.'
       + (e.reference ? ' Das Ticket ' + e.reference + ' selbst bleibt unverändert.' : '')
-      + (e.status === 'Freigegeben' ? ' Das Release braucht danach eine neue Freigabe.' : ''))) return;
+      + (e.status === 'Freigegeben' ? ' Das Release braucht danach eine neue Freigabe.' : ''), { ok: 'Entfernen', danger: true })) return;
     try { await api('/api/entries/' + e.id, 'DELETE'); toast('Eintrag entfernt.');
       if (e.id === openId) location.hash = '#/board/' + rid; else board(rid, openId); } catch (x) { fail(x); }
   };
@@ -784,13 +784,13 @@ async function simpleRelease(rid, openId) {
   const last = data.seals.length ? data.seals[data.seals.length - 1] : null;
   const gapsOf = (e) => [!(e.title || '').trim() ? 'Titel' : null, !(e.description || '').trim() ? 'Beschreibung' : null].filter(Boolean);
   const open = entries.filter(e => gapsOf(e).length);
-  const add = async () => { const title = (prompt('Titel des neuen Eintrags') || '').trim(); if (!title) return; try { const x = await api('/api/releases/' + rid + '/entries', 'POST', { category: 'Neu', title }); location.hash = '#/eintrag/' + x.id; } catch (e) { fail(e); } };
+  const add = async () => { const title = await uiAsk('Neuer Eintrag', 'Titel', { ok: 'Anlegen', max: 300 }); if (!title) return; try { const x = await api('/api/releases/' + rid + '/entries', 'POST', { category: 'Neu', title }); location.hash = '#/eintrag/' + x.id; } catch (e) { fail(e); } };
   const publish = async () => {
     try { const s = await api('/api/releases/' + rid + '/publish', 'POST'); toast('Veröffentlicht als ' + s.version + '. Das PDF liegt im Archiv.'); simpleRelease(rid, openId); }
     catch (e) { fail(e); }
   };
   const del = async () => {
-    const name = prompt('Löscht den Entwurf mit allen Einträgen. Zur Bestätigung den Namen eingeben: ' + r.name);
+    const name = await uiAsk('Entwurf löschen', 'Name des Release', { text: 'Löscht den Entwurf mit allen Einträgen. Zur Bestätigung den Namen eingeben: ' + r.name, match: r.name, ok: 'Löschen', danger: true });
     if (name === null) return;
     try { await api('/api/releases/' + rid, 'DELETE', { confirm: name });
       if (currentRelease === Number(rid)) { currentRelease = null; currentReleaseInfo = null; localStorage.removeItem('rm-release'); }
@@ -1009,7 +1009,7 @@ async function entryPage(eid) {
     }
   };
   const save = async (ev) => { ev.preventDefault(); if (await persist()) location.hash = '#/board/' + e.releaseId; };
-  const del = async () => { if (!confirm('Eintrag wirklich entfernen? Das steht danach im Audit-Trail.')) return;
+  const del = async () => { if (!await uiConfirm('Eintrag entfernen', 'Eintrag wirklich entfernen? Das steht danach im Audit-Trail.', { ok: 'Entfernen', danger: true })) return;
     try { await api('/api/entries/' + eid, 'DELETE'); location.hash = '#/board/' + e.releaseId; } catch (x) { fail(x); } };
 
   const comments = h('div', { class: 'stack' });
@@ -1096,7 +1096,7 @@ async function entryPage(eid) {
       try { await go(); }
       catch (x) {
         if (x.status === 403 && status === 'Freigegeben' && /Begründung/.test(x.message || '')) {
-          const reason = prompt('Sie haben an diesem Eintrag mitgeschrieben. Warum geben Sie trotzdem selbst frei? (mindestens 10 Zeichen, steht im Audit-Trail)');
+          const reason = await uiAsk('Selbst freigeben', 'Begründung (steht im Audit-Trail)', { text: 'Sie haben an diesem Eintrag mitgeschrieben. Warum geben Sie trotzdem selbst frei?', min: 10, multiline: true, ok: 'Freigeben' });
           if (reason) { try { await go(reason); } catch (y) { fail(y); } }
         } else fail(x);
       }
@@ -1229,7 +1229,7 @@ function flowSteps(rid, c, detail, act) {
 
 /** Neuer Eintrag: Titel abfragen, dann direkt die geführte Eintragsseite öffnen. */
 async function addEntry(rid) {
-  const title = (prompt('Titel des neuen Eintrags') || '').trim(); if (!title) return;
+  const title = await uiAsk('Neuer Eintrag', 'Titel', { ok: 'Anlegen', max: 300 }); if (!title) return;
   try { const x = await api('/api/releases/' + rid + '/entries', 'POST', { category: 'Neu', title }); location.hash = '#/eintrag/' + x.id; } catch (e) { fail(e); }
 }
 
@@ -1360,7 +1360,7 @@ async function cockpitPage(rid) {
   const go = async () => {
     let reason = '';
     if (isAuthor && detail.authorRule !== 'Streng') {
-      reason = prompt(detail.authorRule === 'Aus' ? 'Sie haben mitgeschrieben. Begründung (freiwillig):' : 'Sie haben mitgeschrieben. Warum erteilen Sie das Go selbst? Mindestens 10 Zeichen, steht im Audit-Trail.');
+      reason = await uiAsk('Go selbst erteilen', detail.authorRule === 'Aus' ? 'Begründung (freiwillig)' : 'Begründung (steht im Audit-Trail)', { text: 'Sie haben an diesem Release mitgeschrieben.' + (detail.authorRule === 'Aus' ? '' : ' Warum erteilen Sie das Go selbst?'), min: detail.authorRule === 'Aus' ? 0 : 10, optional: detail.authorRule === 'Aus', multiline: true, ok: 'Go erteilen' });
       if (reason === null) return;
     }
     try { const s = await api('/api/releases/' + rid + '/approve', 'POST', { reason }); toast('Go erteilt. Fassung ' + s.version + ' versiegelt, Prüfwert ' + s.hash.slice(0, 12) + '…'); cockpitPage(rid); } catch (e) { fail(e); } };
@@ -1539,7 +1539,7 @@ function versionsCard(rid, r) {
       h('p', { class: 'muted mt0', text: 'Das Release ist eingeführt. Angehakte Versionen gelten danach in der Applikationsliste, mit «Zuletzt aktualisiert in ' + r.name + '». Steht im Audit-Trail.' }),
       h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['', 'Applikation', 'Bisher', 'Neu', ''].map(t => h('th', { text: t })))), h('tbody', null, ...lines.map(l => l.row)))),
       edit ? h('div', { class: 'row wrap' }, h('button', { type: 'button', class: 'btn p', text: 'Übernehmen', onclick: take }),
-        h('button', { type: 'button', class: 'btn', text: 'Nichts übernehmen', title: 'Schliesst die Frage ab, ohne eine Version zu ändern.', onclick: () => { if (confirm('Keine Version übernehmen und die Frage abschliessen?')) send([]); } }),
+        h('button', { type: 'button', class: 'btn', text: 'Nichts übernehmen', title: 'Schliesst die Frage ab, ohne eine Version zu ändern.', onclick: async () => { if (await uiConfirm('Nichts übernehmen', 'Keine Version übernehmen und die Frage abschliessen?', { ok: 'Abschliessen' })) send([]); } }),
         h('span', { class: 'grow' }), auto) : h('p', { class: 'muted', text: 'Übernehmen dürfen Autoren oder Freigeber.' }));
   }).catch(() => box.remove());
   return box;
@@ -2242,7 +2242,7 @@ async function appsPage(selId) {
     // Gelöscht wird nur, was gerade angezeigt wird: was Suche oder Filter ausblenden, bleibt.
     const del = shown.filter(a => picked.has(a.id)), ids = del.map(a => a.id), linked = del.filter(a => a.releases.length).length;
     if (!ids.length) return;
-    if (!confirm(ids.length + (ids.length === 1 ? ' Applikation' : ' Applikationen') + ' endgültig löschen?\n\n' + del.slice(0, 8).map(a => '· ' + a.name).join('\n') + (del.length > 8 ? '\n… und ' + (del.length - 8) + ' weitere' : '') + (linked ? '\n\n' + linked + ' davon sind mit Releases verknüpft; diese Verknüpfungen werden entfernt.' : ''))) return;
+    if (!await uiConfirm('Applikationen löschen', ids.length + (ids.length === 1 ? ' Applikation' : ' Applikationen') + ' endgültig löschen?\n\n' + del.slice(0, 8).map(a => '· ' + a.name).join('\n') + (del.length > 8 ? '\n… und ' + (del.length - 8) + ' weitere' : '') + (linked ? '\n\n' + linked + ' davon sind mit Releases verknüpft; diese Verknüpfungen werden entfernt.' : ''), { ok: 'Löschen', danger: true })) return;
     try { const r = await api('/api/apps/delete', 'POST', { appIds: ids }); toast(r.deleted + ' gelöscht.' + (r.blocked && r.blocked.length ? ' ' + r.blocked.length + ' nicht gelöscht, weil sie zu freigegebenen oder archivierten Releases gehören: ' + r.blocked.slice(0, 5).join(', ') + (r.blocked.length > 5 ? ' und weitere' : '') + '.' : '')); if (location.hash === '#/applikationen') appsPage(); else location.hash = '#/applikationen'; } catch (e) { fail(e); } } });
   const hiddenNote = h('span', { class: 'muted' });
   const addBtn = h('button', { type: 'button', class: 'btn', onclick: () => addToReleaseDialog(shown.filter(a => picked.has(a.id))) });
@@ -2296,7 +2296,7 @@ async function appsPage(selId) {
 function appDetail(a) {
   const facts = [['Kunde', a.customer], ['Version', a.version], ['Verantwortlich', a.owner], ['Status', a.status], ['Lieferant', a.vendor],
     ['Datenklasse', a.dataClass], ['Betriebszeit', a.operatingHours]].filter(([, v]) => v);
-  const del = async () => { if (!confirm('Applikation «' + a.name + '» löschen? Verknüpfungen mit Releases werden entfernt.')) return;
+  const del = async () => { if (!await uiConfirm('Applikation löschen', 'Applikation «' + a.name + '» löschen? Verknüpfungen mit Releases werden entfernt.', { ok: 'Löschen', danger: true })) return;
     try { await api('/api/apps/' + a.id, 'DELETE'); toast('Gelöscht.'); location.hash = '#/applikationen'; } catch (e) { fail(e); } };
   return h('aside', { class: 'panel', 'aria-label': 'Details zur Applikation' },
     h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'kicker', text: a.customer || 'Ohne Kunde' }), h('h2', { class: 'mt0', text: a.name })),
@@ -2470,7 +2470,7 @@ function matrixPanel(a, again) {
   };
   const act = async (c, action) => {
     let reason = '';
-    if (action === 'skip') { reason = prompt(c.customer + ' lässt ' + a.name + ' ' + a.target + ' aus. Grund (steht im Audit-Trail):') || ''; if (!reason.trim()) return; }
+    if (action === 'skip') { reason = await uiAsk('Auslassen', 'Grund (steht im Audit-Trail)', { text: c.customer + ' lässt ' + a.name + ' ' + a.target + ' aus.', ok: 'Auslassen' }) || ''; if (!reason.trim()) return; }
     try {
       const r = await api('/api/apps/' + c.id + '/rollout', 'POST', { action, reason });
       toast(action === 'take' ? 'Eingeplant in ' + r.release + '. Der Eintrag wartet auf Bestätigung.' : action === 'later' ? 'Nicht in ' + r.release + ', erst im Release danach.' : action === 'skip' ? 'Ausgelassen.' : 'Wieder offen.');
@@ -2480,9 +2480,9 @@ function matrixPanel(a, again) {
   const hold = async (c, on) => {
     let until = '', reason = '';
     if (on) {
-      until = prompt('Gesperrt bis (JJJJ-MM-TT), z. B. Ende eines Freeze:', new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)) || '';
+      until = await uiAsk('Applikation sperren', 'Gesperrt bis', { type: 'date', text: 'Zum Beispiel bis zum Ende eines Freeze.', value: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10), minDate: new Date().toISOString().slice(0, 10), ok: 'Weiter' }) || '';
       if (!until.trim()) return;
-      reason = prompt('Grund der Sperre (z. B. Jahresabschluss, eigene Abnahme):') || '';
+      reason = await uiAsk('Applikation sperren', 'Grund der Sperre', { placeholder: 'z. B. Jahresabschluss, eigene Abnahme', ok: 'Sperren' }) || '';
       if (!reason.trim()) return;
     }
     try { await api('/api/apps/' + c.id + '/hold', 'PUT', { until: until.trim(), reason: reason.trim() }); toast(on ? 'Gesperrt.' : 'Sperre aufgehoben.'); again(); } catch (e) { fail(e); }
@@ -2964,7 +2964,7 @@ async function listsPage(id) {
 
 async function listDetail(id) {
   const l = await api('/api/lists/' + id);
-  const del = async () => { if (!confirm('Liste «' + l.name + '» mit allen Zeilen löschen?')) return;
+  const del = async () => { if (!await uiConfirm('Liste löschen', 'Liste «' + l.name + '» mit allen Zeilen löschen?', { ok: 'Löschen', danger: true })) return;
     try { await api('/api/lists/' + l.id, 'DELETE'); toast('Gelöscht.'); location.hash = '#/listen'; } catch (e) { fail(e); } };
   const actions = [link('#/listen', 'Alle Listen'), can('Administrator') ? h('button', { type: 'button', class: 'btn', text: 'Löschen', onclick: del }) : null];
   if (l.kind === 'Formular') {
@@ -3096,7 +3096,7 @@ async function evidenceField(input, e, eid, editable, reference, onEntryChanged)
     h('span', { class: 'grow stack tight' }, h('a', { href: '/api/entries/' + eid + '/files/' + f.id, download: f.name, text: f.name }),
       h('span', { class: 'help', text: fileSize(f.size) + ' · hochgeladen von ' + f.uploadedBy + ' am ' + dt(f.uploadedAt) + ' · Prüfsumme ' + f.sha256.slice(0, 8) + '…' })),
     editable ? h('button', { type: 'button', class: 'btn s', text: 'Entfernen', 'aria-label': 'Dokument ' + f.name + ' entfernen', onclick: async () => {
-      if (!confirm('Dokument «' + f.name + '» entfernen? Das steht danach im Audit-Trail.')) return;
+      if (!await uiConfirm('Dokument entfernen', 'Dokument «' + f.name + '» entfernen? Das steht danach im Audit-Trail.', { ok: 'Entfernen', danger: true })) return;
       try { const r = await api('/api/entries/' + eid + '/files/' + f.id, 'DELETE'); files = files.filter(x => x.id !== f.id); drawFiles(); onEntryChanged(r);
         const parts = input.value.split(/,\s*/).filter(x => x.trim() && x.trim() !== f.name);
         if (parts.join(', ') !== input.value.trim()) { input.value = parts.join(', '); input.dispatchEvent(new Event('input', { bubbles: true })); }
@@ -3306,7 +3306,7 @@ function appSuggestBlock(rid, reload) {
     const picked = new Set(d.hits.map(x => x.appId));
     const colsText = d.auto ? 'automatisch erkannt' + (d.columns.length ? ': ' + d.columns.join(', ') : '') : d.columns.join(', ');
     const setCols = h('button', { type: 'button', class: 'btn s', text: 'Spalten festlegen', hidden: !can('Administrator'), onclick: async () => {
-      const v = prompt('Spalte(n) aus dem Ticket-System, die die Applikation nennen (Komma getrennt, leer = automatisch erkennen):', d.configured.join(', '));
+      const v = await uiAsk('Spalten festlegen', 'Spalte(n) aus dem Ticket-System', { text: 'Spalten, die die Applikation nennen, mit Komma getrennt. Leer: automatisch erkennen.', value: d.configured.join(', '), optional: true, ok: 'Speichern' });
       if (v === null) return;
       try { await api('/api/app-suggestions/columns', 'PUT', { columns: v }); reload(); } catch (e) { fail(e); } } });
     const apply = h('button', { type: 'button', class: 'btn s primary', text: 'Markierte verknüpfen', onclick: async () => {
@@ -3725,7 +3725,7 @@ const ADMIN_SECTIONS = ['Allgemein', 'Arbeitsweise', 'Demo-Modus', 'Benutzer und
 /** Nicht-Administrierende sehen nur, was sie selbst brauchen und ändern dürfen (die API prüft die Rolle ohnehin). */
 const sectionsFor = () => can('Administrator') ? ['Mein Konto', ...ADMIN_SECTIONS] : ['Mein Konto'];
 const SECTION_KEYS = {
-  'Allgemein': [['General:Company', 'Firmenname'], ['General:Language', 'Sprache'], ['General:TimeZone', 'Zeitzone'], ['General:BaseUrl', 'Adresse des Tools für Links in E-Mails']],
+  'Allgemein': [['General:Company', 'Firmenname'], ['General:TimeZone', 'Zeitzone (für «heute», Fristen und Vorankündigungen, z. B. Europe/Zurich)'], ['General:BaseUrl', 'Adresse des Tools für Links in E-Mails']],
   'E-Mail': [['Mail:Host', 'SMTP-Server'], ['Mail:Port', 'Port'], ['Mail:Ssl', 'Verschlüsselt (ja/nein)'], ['Mail:From', 'Absender'], ['Mail:PickupDirectory', 'Oder: Ablageordner statt SMTP']],
   'Kalender': [['Calendar:MaintenanceDays', 'Wartungstage (z. B. Sa, So)']],
   'Import': [['Import:Sure', 'Ampel grün ab (%)'], ['Import:Check', 'Ampel gelb ab (%)']],
@@ -4111,7 +4111,7 @@ async function heatSection() {
       (st.exportChanges || st.incidents || st.problems) ? h('div', { class: 'stack' }, h('h3', { text: 'Importierte Daten löschen' }),
         h('p', { class: 'muted mt0', text: 'Gespeichert aus Exporten: ' + st.exportChanges + ' Changes, ' + st.incidents + ' Incidents und ' + (st.problems || 0) + ' Problems. Löschen entfernt sie aus Release Master. Einträge in Releases bleiben unverändert, auch die Nummer im Feld Ticket. Ohne importierte Changes ist das Gate «Changes vom CAB genehmigt» inaktiv, bis wieder importiert wird (ausser die direkte Anbindung ist eingerichtet).' }),
         h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Alle importierten Tickets löschen', onclick: async (ev) => {
-          if (!confirm('Wirklich ' + st.exportChanges + ' Changes, ' + st.incidents + ' Incidents und ' + (st.problems || 0) + ' Problems aus Exporten löschen? Einträge in Releases bleiben unverändert.')) return;
+          if (!await uiConfirm('Importierte Tickets löschen', 'Wirklich ' + st.exportChanges + ' Changes, ' + st.incidents + ' Incidents und ' + (st.problems || 0) + ' Problems aus Exporten löschen? Einträge in Releases bleiben unverändert.', { ok: 'Löschen', danger: true })) return;
           ev.target.disabled = true;
           try { const x = await api('/api/heat/imported', 'DELETE'); toast(x.changes + ' Changes, ' + x.incidents + ' Incidents und ' + x.problems + ' Problems gelöscht.', 'ok'); show(); }
           catch (e) { ev.target.disabled = false; fail(e); } } }))) : null);
@@ -4375,7 +4375,7 @@ async function usersSection() {
       h('td', null, h('div', { class: 'stack' }, h('button', { type: 'button', class: 'btn s', text: 'Speichern', onclick: async () => {
         try { const r = await api('/api/users/' + u.id, 'PUT', { roles: pickRoles(boxes), active: active.checked, email: mail.value }); const waits = r.pending.concat(r.pendingChange ? [r.pendingChange] : []);
           toast(waits.length ? 'Gespeichert. ' + waits.join(', ') + ' wird wirksam, wenn eine zweite administrierende Person bestätigt.' : 'Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } }),
-        me.mode === 'Local' ? h('button', { type: 'button', class: 'btn s', text: 'Passwort setzen', onclick: async () => { const pw = prompt('Neues Passwort für ' + u.login + ' (mindestens 12 Zeichen)');
+        me.mode === 'Local' ? h('button', { type: 'button', class: 'btn s', text: 'Passwort setzen', onclick: async () => { const pw = await uiAsk('Passwort setzen', 'Neues Passwort für ' + u.login, { type: 'password', min: 12, help: 'Mindestens 12 Zeichen.', ok: 'Passwort setzen' });
           if (pw) try { const r = await api('/api/users/' + u.id + '/password', 'POST', { new: pw });
             toast(r && r.pending ? 'Beantragt. Das neue Passwort gilt, wenn eine zweite administrierende Person bestätigt.' : 'Passwort gesetzt. Alle Sitzungen dieser Person sind beendet.'); settingsPage(); } catch (e) { fail(e); } } }) : null)));
   });
@@ -4533,6 +4533,48 @@ function toggleCenter(force) {
   bellEl.setAttribute('aria-expanded', 'true');
   const first = c.querySelector('.tipitem, a'); if (first) first.focus();
   c.addEventListener('keydown', ev => { if (ev.key === 'Escape') { toggleCenter(); bellEl.focus(); } });
+}
+
+// ---------- Eigene Rückfragen statt prompt() und confirm() des Browsers ----------
+// Browser-Popups zeigen Passwörter im Klartext, kennen kein Datumsfeld, prüfen keine Mindestlänge und werden in
+// manchen eingebetteten Browsern unterdrückt. Beide Helfer geben ein Promise zurück: Text bzw. true, oder null/false.
+function uiDialog(title, body, okText, danger, ready, setup) {
+  return new Promise(resolve => {
+    let result = null;
+    const ok = h('button', { type: 'submit', class: 'btn ' + (danger ? 'danger' : 'p'), text: okText || 'OK' });
+    const form = h('form', { method: 'dialog', class: 'stack' }, ...body,
+      h('div', { class: 'row wrap' }, h('span', { class: 'grow' }),
+        h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => d.close() }), ok));
+    const d = h('dialog', { class: 'assistdlg uidlg', 'aria-label': title }, h('h2', { text: title }), form);
+    form.addEventListener('submit', ev => { if (ok.disabled) { ev.preventDefault(); return; } result = ready ? ready() : true; });
+    d.addEventListener('close', () => { d.remove(); resolve(result); });
+    document.body.append(d); d.showModal();
+    if (setup) setup(ok);
+    const first = d.querySelector('input, textarea'); (first || ok).focus();
+    if (first && first.select && first.type !== 'date') first.select();
+  });
+}
+/** Fragt einen Text ab. type: text, password, date. min: Mindestlänge (ohne Leerzeichen am Rand), match: genau dieser Wert. */
+function uiAsk(title, label, opts) {
+  const o = opts || {};
+  const input = h(o.multiline ? 'textarea' : 'input', { type: o.multiline ? undefined : (o.type || 'text'), value: o.value || '', rows: o.multiline ? 3 : undefined,
+    autocomplete: o.type === 'password' ? 'new-password' : 'off', placeholder: o.placeholder, maxlength: o.max || undefined, min: o.type === 'date' ? o.minDate : undefined });
+  const hint = h('span', { class: 'help', 'aria-live': 'polite' });
+  const check = () => {
+    const v = o.type === 'password' ? input.value : input.value.trim();
+    const short = o.min ? Math.max(0, o.min - v.length) : 0;
+    const okay = (o.optional || v.length > 0) && short === 0 && (o.match === undefined || v === o.match);
+    hint.textContent = short && v.length ? 'Noch ' + short + ' Zeichen' : o.match !== undefined && v && v !== o.match ? 'Stimmt noch nicht überein.' : (o.help || '');
+    return okay;
+  };
+  return uiDialog(title, [o.text ? h('p', { class: 'mt0', text: o.text }) : null, h('label', { class: 'f' }, label, input), hint],
+    o.ok, o.danger, () => o.type === 'password' ? input.value : input.value.trim(),
+    ok => { const sync = () => { ok.disabled = !check(); }; input.addEventListener('input', sync); sync(); });
+}
+/** Ja/Nein-Rückfrage. Gibt true nur bei «OK» zurück. */
+async function uiConfirm(title, text, opts) {
+  const o = opts || {};
+  return (await uiDialog(title, String(text).split('\n\n').map(t => h('p', { class: 'mt0 prewrap', text: t })), o.ok || 'OK', o.danger)) === true;
 }
 
 // ---------- Dialoge der KI-Hilfen ----------
@@ -5426,7 +5468,7 @@ async function customerDetail(id) {
   logoIn.addEventListener('change', () => { const file = logoIn.files[0]; if (!file) return; const rd = new FileReader();
     rd.onload = async () => { try { await api('/api/customers/' + id + '/logo', 'PUT', { logo: rd.result }); toast('Logo gespeichert. Es erscheint oben rechts im PDF.'); reload(); } catch (e) { fail(e); } };
     rd.readAsDataURL(file); });
-  const rename = async () => { const n = prompt('Neuer Name für «' + s.name + '». Er wird in allen Releases, Applikationen und Prüfer-Links angepasst; versiegelte Fassungen behalten den alten Namen.', s.name);
+  const rename = async () => { const n = await uiAsk('Kunde umbenennen', 'Neuer Name', { text: 'Der Name wird in allen Releases, Applikationen und Prüfer-Links angepasst; versiegelte Fassungen behalten den alten Namen.', value: s.name, ok: 'Umbenennen' });
     if (!n || n === s.name) return; try { await api('/api/customers/' + id + '/name', 'PUT', { name: n }); toast('Umbenannt.'); reload(); } catch (e) { fail(e); } };
   const section = (title, count, ...kids) => h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow mt0', text: title }), count !== null ? h('span', { class: 'cnt', text: String(count) }) : null), ...kids);
   return h('div', { class: 'stack' },

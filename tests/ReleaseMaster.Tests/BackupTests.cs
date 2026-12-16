@@ -272,7 +272,7 @@ public sealed class BackupSchedulerTests : IDisposable
     [Fact]
     public void Verschluesselung_ohne_Passwort_schlaegt_fehl_statt_offen_zu_sichern()
     {
-        var run = BackupScheduler.RunNow(_d.Db, _d.Dir, S() with { Password = null }, DateTime.Now);
+        var run = BackupScheduler.RunNow(_d.Db, _d.Dir, S() with { Password = null }, AppClock.Now);
         Assert.False(run.Ok);
         Assert.Contains("Passwort", run.Message);
         Assert.Empty(Directory.GetFiles(_folder));
@@ -283,7 +283,7 @@ public sealed class BackupSchedulerTests : IDisposable
     {
         var bad = Path.Combine(_folder, "datei-statt-ordner");
         File.WriteAllText(bad, "x");
-        var run = BackupScheduler.RunNow(_d.Db, _d.Dir, S(folder: bad), DateTime.Now);
+        var run = BackupScheduler.RunNow(_d.Db, _d.Dir, S(folder: bad), AppClock.Now);
         Assert.False(run.Ok);
         Assert.Equal(1, _d.Db.Query("SELECT COUNT(*) FROM backup_runs WHERE ok=0", r => r.GetInt32(0)).Single());
         Assert.NotNull(BackupScheduler.TestFolder(bad));

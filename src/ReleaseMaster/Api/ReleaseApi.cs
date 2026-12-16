@@ -72,7 +72,7 @@ public static class ReleaseApi
     {
         var count = (long)tx.Scalar("SELECT COUNT(*) FROM seals WHERE release_id=$a", r.Id)!;
         var version = $"v{count + 1}.0";
-        var ts = DateTime.UtcNow.ToString("o");
+        var ts = AppClock.UtcNow.ToString("o");
         var content = Seal.Serialize(new SealedRelease(r.Id, r.Name, r.Customer, version, r.Planned, user, Authors(db, r.Id), ts,
             Sealed(db, entries), exception, mark, SealedApps(db, r.Id)));
         var prev = Seal.LastHash(tx);
@@ -348,7 +348,7 @@ public static class ReleaseApi
         var s = db.Query("SELECT id, content, hash FROM seals WHERE release_id=$a ORDER BY id DESC LIMIT 1",
             x => (Id: x.GetInt64(0), Content: x.GetString(1), Hash: x.GetString(2)), id).FirstOrDefault();
         if (s.Content is not null) return (Seal.Parse(s.Content), s.Hash, s.Id, false);
-        var draft = new SealedRelease(id, r.Name, r.Customer, r.Version, r.Planned, "", Authors(db, id), DateTime.UtcNow.ToString("o"),
+        var draft = new SealedRelease(id, r.Name, r.Customer, r.Version, r.Planned, "", Authors(db, id), AppClock.UtcNow.ToString("o"),
             Sealed(db, Entries(db, id)), null, Workflow.IsSimple(db) ? Workflow.SealMark : null, SealedApps(db, id));
         return (draft, "", null, true);
     }

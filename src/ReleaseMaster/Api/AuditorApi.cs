@@ -18,7 +18,7 @@ public static class AuditorApi
     private static Link? Auditor(Db db, HttpContext ctx, string what)
     {
         if (Tokens.FromRequest(ctx) is not { } hash) return null;
-        var now = DateTime.UtcNow.ToString("o");
+        var now = AppClock.UtcNow.ToString("o");
         var link = db.Query("SELECT name, customer, expires FROM auditor_links WHERE token_hash=$a AND revoked_at='' AND expires>$b",
             r => new Link(r.GetString(0), r.GetString(1), r.GetString(2)), hash, now).FirstOrDefault();
         if (link is null) return null;
@@ -76,7 +76,7 @@ public static class AuditorApi
 
         app.MapGet("/api/auditor-links", (Db db) =>
         {
-            var now = DateTime.UtcNow.ToString("o");
+            var now = AppClock.UtcNow.ToString("o");
             return db.Query("SELECT id, name, expires, created_by, created_at, revoked_at, customer FROM auditor_links ORDER BY id DESC",
                 r => new { id = r.GetInt64(0), name = r.GetString(1), expires = r.GetString(2), createdBy = r.GetString(3), createdAt = r.GetString(4),
                     revokedAt = r.GetString(5), customer = r.GetString(6), active = r.GetString(5).Length == 0 && string.CompareOrdinal(r.GetString(2), now) > 0 });
@@ -91,12 +91,12 @@ public static class AuditorApi
             if (customer.Length == 0 || !db.Query("SELECT 1 FROM releases WHERE customer=$a LIMIT 1", r => r.GetInt32(0), customer).Any())
                 return Results.BadRequest("Kunde wählen: ein Prüfer-Link gilt für genau einen Kunden");
             var (token, hash) = Tokens.New();
-            var expires = DateTime.UtcNow.AddDays(input.Days.Value).ToString("o");
+            var expires = AppClock.UtcNow.AddDays(input.Days.Value).ToString("o");
             var id = db.Write(tx =>
             {
                 Customers.Ensure(tx, customer);
                 var id = tx.Insert("INSERT INTO auditor_links(name, token_hash, expires, created_by, created_at, customer) VALUES($a,$b,$c,$d,$e,$f)",
-                    name, hash, expires, u.Login(), DateTime.UtcNow.ToString("o"), customer);
+                    name, hash, expires, u.Login(), AppClock.UtcNow.ToString("o"), customer);
                 tx.Audit(u.Login(), "Prüfer-Link erstellt", $"#{id} für {name}, Kunde {customer}, gültig bis {expires}");
                 return id;
             });
@@ -105,7 +105,7 @@ public static class AuditorApi
 
         app.MapDelete("/api/auditor-links/{id:long}", (long id, ClaimsPrincipal u, Db db) => db.Write(tx =>
         {
-            if (tx.Exec("UPDATE auditor_links SET revoked_at=$a WHERE id=$b AND revoked_at=''", DateTime.UtcNow.ToString("o"), id) == 0) return Results.NotFound();
+            if (tx.Exec("UPDATE auditor_links SET revoked_at=$a WHERE id=$b AND revoked_at=''", AppClock.UtcNow.ToString("o"), id) == 0) return Results.NotFound();
             tx.Audit(u.Login(), "Prüfer-Link widerrufen", $"#{id}");
             return Results.Ok();
         })).RequireAuthorization(Roles.Admin);

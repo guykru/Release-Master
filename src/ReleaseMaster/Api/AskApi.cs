@@ -80,7 +80,7 @@ public static class AskApi
             {
                 var e = tx.Read($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
                 if (e is null) return Results.NotFound();
-                if (e.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{e.LockedBy} bearbeitet den Eintrag gerade.");
+                if (e.LockedFor(user, AppClock.UtcNow)) return Http.Fail(423, $"{e.LockedBy} bearbeitet den Eintrag gerade.");
                 if (tx.Scalar("SELECT archived_at FROM releases WHERE id=$a", e.ReleaseId) is not "") return Http.Fail(409, "Das Release ist archiviert.");
                 var setB = business.Length > 0 && e.TextBusiness.Trim().Length == 0;
                 var setM = mgmt.Length > 0 && e.TextMgmt.Trim().Length == 0;
@@ -110,7 +110,7 @@ public static class AskApi
             // Der Verlauf kommt aus dem Browser: gekürzt und erneut maskiert.
             var history = (input.History ?? []).TakeLast(AiRelease.MaxTurns)
                 .Select(h => (masker.Mask(Cut(h.Q, 600)), masker.Mask(Cut(h.A, 600)))).ToList();
-            var today = DateOnly.FromDateTime(DateTime.Now);
+            var today = AppClock.Today;
             var (system, user) = AiRelease.AskPrompt(context, history, masker.Mask(question), today.ToString("yyyy-MM-dd"));
             if (input.DryRun) return Results.Ok(new { request = user, provider = a.Provider, local = a.Local });
             if (Users.Find(db, u.Login()) is not { } me) return Results.Forbid();

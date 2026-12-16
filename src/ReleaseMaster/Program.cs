@@ -95,6 +95,9 @@ Console.WriteLine($"Datenbank: {db.Settings.Describe()}");
 db.Init();
 db.UseWal();
 if (db.Warning is not null) Console.WriteLine($"Hinweis zur Datenbank: {db.Warning}");
+// «Heute» gilt in der Zeitzone aus Einstellungen › Allgemein, nicht in der des Servers (siehe AppClock).
+var timeZone = AdminApi.Setting(db, builder.Configuration, AppClock.SettingKey);
+if (!AppClock.Use(timeZone)) Console.WriteLine($"Hinweis: Zeitzone «{timeZone}» ist auf diesem System unbekannt, verwendet wird {AppClock.Zone.Id}.");
 // Demo-Modus: Anfragen arbeiten dann mit einer eigenen Datenbank voller erfundener Beispieldaten (siehe DemoMode).
 var demo = new DemoMode(db, dataDir);
 if (demo.Resume() is { } demoNote) Console.WriteLine(demoNote);
@@ -158,7 +161,7 @@ if (OperatingSystem.IsWindows() && listen.Warning?.StartsWith(ListenPlan.KeyAcce
     try
     {
         if (new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.StartWindowsHelper)
-            .RequestCertificateFix(DateTime.UtcNow))
+            .RequestCertificateFix(AppClock.UtcNow))
             app.Logger.LogWarning("Update-Helfer gebeten, das Leserecht auf das HTTPS-Zertifikat nachzutragen.");
     }
     catch (Exception e) when (e is IOException or UnauthorizedAccessException or ReleaseMaster.Update.UpdateException)

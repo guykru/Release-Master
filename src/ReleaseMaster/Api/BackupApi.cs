@@ -40,7 +40,7 @@ public static class BackupApi
             catch { Backups.TryDelete(tmp); throw; }
             db.Write(tx => { tx.Audit(u.Login(), "Sicherung heruntergeladen", pw is null ? "unverschlüsselt" : "verschlüsselt"); return 0; });
             var stream = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Delete, 81920, FileOptions.DeleteOnClose);
-            return Results.File(stream, "application/octet-stream", $"{BackupScheduler.MachinePrefix}{DateTime.Now:yyyy-MM-dd_HHmm}.rmbackup");
+            return Results.File(stream, "application/octet-stream", $"{BackupScheduler.MachinePrefix}{AppClock.Now:yyyy-MM-dd_HHmm}.rmbackup");
         }).RequireAuthorization(Roles.Admin);
 
         app.MapGet("/api/backup/settings", (Db db, IDataProtectionProvider dp) =>
@@ -121,7 +121,7 @@ public static class BackupApi
         {
             var s = BackupSettings.Load(db, dp);
             if (s.Folder.Length == 0) return Http.Fail(400, "Bitte zuerst einen Zielordner speichern.");
-            var run = BackupScheduler.RunNow(db, dataDir, s, DateTime.Now, u.Login());
+            var run = BackupScheduler.RunNow(db, dataDir, s, AppClock.Now, u.Login());
             return run.Ok ? Results.Ok(run) : Http.Fail(500, run.Message);
         }).RequireAuthorization(Roles.Admin);
 
@@ -154,7 +154,7 @@ public static class BackupApi
                 await using (var file = File.OpenRead(upload))
                     p = Backups.Check(file, pw.Length > 0 ? pw : null, work);
                 var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
-                Pending[token] = (p, DateTime.UtcNow.AddMinutes(15));
+                Pending[token] = (p, AppClock.UtcNow.AddMinutes(15));
                 var current = db.Query("SELECT COUNT(*) FROM releases", r => r.GetInt32(0)).Single();
                 return Results.Ok(new
                 {
@@ -171,7 +171,7 @@ public static class BackupApi
             if (Denied(ctx, db, state, dataDir) is { } denied) return denied;
             if (input.Confirm != ConfirmWord) return Http.Fail(400, $"Zur Bestätigung bitte {ConfirmWord} eintippen.");
             if (input.Token is null || !Pending.TryRemove(input.Token, out var pending)) return Expired();
-            if (pending.Until < DateTime.UtcNow) { Backups.TryDelete(pending.Preview.DbPath); return Expired(); }
+            if (pending.Until < AppClock.UtcNow) { Backups.TryDelete(pending.Preview.DbPath); return Expired(); }
             var user = ctx.User.Login() is { Length: > 0 } login ? login : "Ersteinrichtung";
             try
             {

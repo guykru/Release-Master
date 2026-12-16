@@ -43,7 +43,7 @@ public static partial class Verify
         var r = ReleaseApi.Get(db, releaseId) ?? throw new InvalidOperationException("Release fehlt");
         var started = db.Query("SELECT live_started_at FROM releases WHERE id=$a", x => x.GetString(0), releaseId).FirstOrDefault() ?? "";
         var startedAt = Autopilot.ParseTime(started);
-        var since = Autopilot.ParseDate(started) ?? (DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var p) ? p : DateOnly.FromDateTime(DateTime.Now));
+        var since = Autopilot.ParseDate(started) ?? (DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var p) ? p : AppClock.Today);
         var entries = ReleaseApi.Entries(db, releaseId);
         var apps = Apps.All(db).Where(a => a.Customer.Equals(r.Customer, StringComparison.OrdinalIgnoreCase)).ToList();
         // Die beim Verknüpfen festgehaltene neue Version ist das Soll; ohne sie gilt die Version aus dem Text der Einträge.

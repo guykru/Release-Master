@@ -82,7 +82,7 @@ public static class GoLiveApi
             db.Write(tx =>
             {
                 tx.Exec("INSERT INTO announcements(release_id, kind, planned, lead, ts, sent) VALUES($a,$b,$c,$d,$e,$f)",
-                    id, due.Value.Kind, r.Planned, due.Value.Lead, DateTime.UtcNow.ToString("o"), ok);
+                    id, due.Value.Kind, r.Planned, due.Value.Lead, AppClock.UtcNow.ToString("o"), ok);
                 tx.Audit("System (Vorankündigung)", due.Value.Kind == Announce.Correction ? "Terminänderung angekündigt" : "Vorankündigung verschickt",
                     $"Release #{id}, {due.Value.Kind}, Termin {r.Planned}, {ok} von {people.Count} Empfängern");
                 return 0;
@@ -104,7 +104,7 @@ public static class GoLiveApi
             var sent = Sent(db, id);
             var recipients = db.Query("SELECT audience, COUNT(*) FROM recipients WHERE release_id=$a GROUP BY audience", x => (x.GetString(0), x.GetInt32(1)), id)
                 .ToDictionary(x => x.Item1, x => x.Item2);
-            var due = Announce.Due(DateOnly.FromDateTime(DateTime.Now), r.Planned, days, sent);
+            var due = Announce.Due(AppClock.Today, r.Planned, days, sent);
             var kind = due?.Kind ?? (days.Length > 0 ? "T-" + days.Min() : "T-7");
             var preview = DistributionApi.Audiences.Keys.ToDictionary(a => a, a => Announce.Text(kind, r, from, to, a, "[Name]", entries, due?.Lead));
             return Results.Ok(new
@@ -160,7 +160,7 @@ public static class GoLiveApi
                             string.Join(", ", still) + "."));
                 }
                 tx.Exec("UPDATE releases SET review_result=$a, review_issues=$b, review_lesson=$c, review_by=$d, review_at=$e WHERE id=$f",
-                    result, issues, lesson, u.Login(), DateTime.UtcNow.ToString("o"), id);
+                    result, issues, lesson, u.Login(), AppClock.UtcNow.ToString("o"), id);
                 tx.Audit(u.Login(), "Nachbetrachtung", $"Release #{id}: {result}" + (lesson.Length > 0 ? ", Lehre festgehalten" : ""));
                 // Auf Wunsch (Einstellung) die bekannten neuen Versionen gleich in die Applikationsliste übernehmen.
                 // Beim Verknüpfen festgehaltene Versionen immer, eingeplante Zielversionen nur mit der Einstellung «automatisch».
@@ -216,7 +216,7 @@ public sealed class AnnounceScheduler(Db db, Mailer mailer, ILogger<AnnounceSche
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5));
         do
         {
-            try { GoLiveApi.SendDue(db, mailer, DateOnly.FromDateTime(DateTime.Now), log); }
+            try { GoLiveApi.SendDue(db, mailer, AppClock.Today, log); }
             catch (Exception e) when (e is not OperationCanceledException) { log.LogError(e, "Vorankündigung fehlgeschlagen"); }
         } while (await timer.WaitForNextTickAsync(stop));
     }

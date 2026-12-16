@@ -33,7 +33,8 @@ Gilt für den Stand von `main`. Wo etwas noch nicht gebaut ist, steht es ausdrü
 - [ ] Betriebssystem aktuell, Patchprozess festgelegt, Virenschutz/EDR eingerichtet. Ausnahmen für den
       Datenordner nur nach Absprache (SQLite-Datei).
 - [ ] **Uhrzeit** mit der Domäne/NTP synchron. Audit-Trail, Siegel, Sitzungen und Kerberos hängen davon ab.
-- [ ] **Zeitzone** des Servers passend; Einstellungen › Allgemein hat zusätzlich eine eigene Zeitzone.
+- [ ] **Zeitzone:** Massgebend ist Einstellungen › Allgemein › Zeitzone (Vorgabe `Europe/Zurich`): «heute», Fristen,
+      Vorankündigungen und die Zeitpläne für Sicherung und Updates. Die Zeitzone des Servers spielt dafür keine Rolle.
 - [ ] Nur Administratoren dürfen sich am Server anmelden. Keine anderen Dienste auf dem Server.
 - [ ] Datenträger verschlüsselt (BitLocker/FileVault), besonders wenn der Server virtuell läuft und Abbilder entstehen.
 - [ ] **Dienstkonto:** Der Dienst läuft auf Windows unter dem eingeschränkten Konto `NT SERVICE\ReleaseMaster`, auf
@@ -137,7 +138,7 @@ Gilt für den Stand von `main`. Wo etwas noch nicht gebaut ist, steht es ausdrü
 
 Unter Einstellungen (Administratoren). Jede Änderung steht im Audit-Trail.
 
-- [ ] **Allgemein:** Adresse des Tools (`https://release.firma.ch`), Firmenname, Sprache, Zeitzone. Die Adresse steht
+- [ ] **Allgemein:** Adresse des Tools (`https://release.firma.ch`), Firmenname, Zeitzone. Die Adresse steht
       in allen Links für Empfänger und Prüfer.
 - [ ] **E-Mail:** SMTP-Server, Port, Verschlüsselung, Absender; oder nur Ablageordner (`.eml`-Dateien mit persönlichen
       Links: Ordner nur für Dienst und Mailserver zugänglich). Test: Empfänger verteilen und Mail ankommen sehen.

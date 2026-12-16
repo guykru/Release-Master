@@ -230,7 +230,7 @@ public static class HeatChangesApi
                 if (row is null) return Http.Fail(404, $"{k.Label} {number} ist nicht gespeichert.");
                 var before = row.Display;
                 tx.Exec($"UPDATE {HeatNames.Table(k.Path)} SET short_title=$a, short_by=$b, short_at=$c WHERE number=$d",
-                    title, title.Length > 0 ? user : "", title.Length > 0 ? DateTime.UtcNow.ToString("o") : "", number);
+                    title, title.Length > 0 ? user : "", title.Length > 0 ? AppClock.UtcNow.ToString("o") : "", number);
                 var after = title.Length > 0 ? title : HeatNames.Suggest(row.Subject);
                 tx.Audit(user, title.Length > 0 ? "Kurzname gesetzt" : "Kurzname zurückgesetzt", $"{k.Label} {number}: «{after}», Betreff im Ticket-System «{row.Subject}»");
                 var old = new HashSet<string>([before, row.Subject.Trim(), Cut(row.Subject.Trim(), Limits.Title), HeatNames.Suggest(row.Subject)]);

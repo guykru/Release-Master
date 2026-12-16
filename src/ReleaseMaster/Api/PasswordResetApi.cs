@@ -64,7 +64,7 @@ public static class PasswordResetApi
                 if (byMail)
                 {
                     tx.Exec("INSERT INTO password_resets(user_id, kind, state, created_at, origin, code_hash, code_by, code_at, expires_at) VALUES($a,$b,$c,$d,$e,$f,'System',$d,$g)",
-                        user.Id, KindMail, Active, Now(), origin, tokenHash, DateTime.UtcNow.Add(CodeLifetime).ToString("o"));
+                        user.Id, KindMail, Active, Now(), origin, tokenHash, AppClock.UtcNow.Add(CodeLifetime).ToString("o"));
                     tx.Audit(user.Login, "Passwort vergessen: Link per Mail", $"Link an die hinterlegte Mailadresse, gültig {CodeLifetime.TotalMinutes:0} Minuten, Absender {origin}");
                     return KindMail;
                 }
@@ -209,7 +209,7 @@ public static class PasswordResetApi
                         + "Bitte den Notfallbefehl «ReleaseMaster notfall-admin " + u.Login + "» am Server verwenden.";
                 var now = Now();
                 tx.Exec("UPDATE password_resets SET state=$a, code_hash=$b, code_by=$c, code_at=$d, expires_at=$e WHERE id=$f",
-                    wait ? AwaitingConfirm : Active, hash, me.Login(), now, wait ? "" : DateTime.UtcNow.Add(CodeLifetime).ToString("o"), id);
+                    wait ? AwaitingConfirm : Active, hash, me.Login(), now, wait ? "" : AppClock.UtcNow.Add(CodeLifetime).ToString("o"), id);
                 tx.Audit(me.Login(), "Passwort vergessen: Einmal-Code erstellt", u.Login + (wait ? ", gilt erst nach Bestätigung durch eine zweite administrierende Person" : $", gültig {CodeLifetime.TotalMinutes:0} Minuten"));
                 return "";
             });
@@ -230,7 +230,7 @@ public static class PasswordResetApi
                 var login = tx.Scalar("SELECT login FROM users WHERE id=$a", r.UserId) as string ?? "";
                 if (r.CodeBy.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) || login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase))
                     return "403";
-                tx.Exec("UPDATE password_resets SET state=$a, confirmed_by=$b, expires_at=$c WHERE id=$d", Active, me.Login(), DateTime.UtcNow.Add(CodeLifetime).ToString("o"), id);
+                tx.Exec("UPDATE password_resets SET state=$a, confirmed_by=$b, expires_at=$c WHERE id=$d", Active, me.Login(), AppClock.UtcNow.Add(CodeLifetime).ToString("o"), id);
                 tx.Audit(me.Login(), "Passwort vergessen: Einmal-Code bestätigt", $"{login}, Code von {r.CodeBy}, gültig {CodeLifetime.TotalMinutes:0} Minuten");
                 return "";
             });

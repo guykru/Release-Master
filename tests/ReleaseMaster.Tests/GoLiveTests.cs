@@ -133,7 +133,7 @@ public sealed class GoLiveTests : IDisposable
         var dir = Path.Combine(Path.GetTempPath(), "rm-ank-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         (await admin.PutAsJsonAsync("/api/settings", new Dictionary<string, string> { ["Mail:PickupDirectory"] = dir, ["Mail:From"] = "release@firma.example" })).EnsureSuccessStatusCode();
-        var today = DateOnly.FromDateTime(DateTime.Now);
+        var today = AppClock.Today;
         var rid = await Flow.Release(admin, "Ankündigung 2", today.AddDays(5).ToString("yyyy-MM-dd"));
         await Flow.Entry(admin, rid);
         foreach (var (n, a) in new[] { ("IT", "it"), ("Fach", "fach") })

@@ -79,7 +79,7 @@ public static class InventoryApi
             return db.Write(tx =>
             {
                 var all = Apps.All(tx).ToDictionary(x => x.Id);
-                var today = DateTime.Now.ToString("dd.MM.yyyy");
+                var today = AppClock.Now.ToString("dd.MM.yyyy");
                 var origin = $"Inventar {file} · {today}";
                 var changed = new List<string>();
                 foreach (var up in updates)

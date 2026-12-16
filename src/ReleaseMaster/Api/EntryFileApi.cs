@@ -74,11 +74,11 @@ public static class EntryFileApi
             {
                 var cur = Get(d, id);
                 if (cur is null) return Results.NotFound();
-                if (cur.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
+                if (cur.LockedFor(user, AppClock.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
                 var count = Convert.ToInt64(tx.Scalar("SELECT COUNT(*) FROM entry_files WHERE entry_id=$a", id));
                 if (count >= EvidenceFiles.MaxPerEntry)
                     return Http.Fail(409, $"Ein Eintrag hat höchstens {EvidenceFiles.MaxPerEntry} Dokumente. Bitte zuerst eines entfernen.");
-                var now = DateTime.UtcNow.ToString("o");
+                var now = AppClock.UtcNow.ToString("o");
                 var fid = tx.Insert("""
                     INSERT INTO entry_files(entry_id, release_id, name, kind, content_type, size, sha256, uploaded_by, uploaded_at, content)
                     VALUES($a,$b,$c,$d,$e,$f,$g,$h,$i,$j)
@@ -115,7 +115,7 @@ public static class EntryFileApi
             {
                 var cur = Get(d, id);
                 if (cur is null) return Results.NotFound();
-                if (cur.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
+                if (cur.LockedFor(user, AppClock.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
                 var row = tx.Read("SELECT name, sha256 FROM entry_files WHERE id=$a AND entry_id=$b", r => (Name: r.GetString(0), Hash: r.GetString(1)), fid, id).FirstOrDefault();
                 if (row.Name is null) return Results.NotFound();
                 tx.Exec("DELETE FROM entry_files WHERE id=$a", fid);

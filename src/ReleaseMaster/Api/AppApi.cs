@@ -30,12 +30,12 @@ public static class AppApi
     private static HashSet<long> Recurring(Db db) => db.Query("SELECT id FROM applications WHERE recurring=1", r => r.GetInt64(0)).ToHashSet();
 
     private static Dictionary<long, (string Until, string Reason)> Holds(Db db) => db.Query("SELECT id, hold_until, hold_reason FROM applications WHERE hold_until>=$a",
-        r => (r.GetInt64(0), r.GetString(1), r.GetString(2)), DateTime.Now.ToString("yyyy-MM-dd")).ToDictionary(x => x.Item1, x => (x.Item2, x.Item3));
+        r => (r.GetInt64(0), r.GetString(1), r.GetString(2)), AppClock.TodayIso).ToDictionary(x => x.Item1, x => (x.Item2, x.Item3));
 
     private static object Dto(AppRecord a, IEnumerable<Linked> releases, bool recurring, (string Until, string Reason) hold = default,
         string target = "", string newVersion = "")
     {
-        var today = DateTime.Now.ToString("yyyy-MM-dd");
+        var today = AppClock.TodayIso;
         var rel = releases.ToList();
         return new
         {
@@ -132,7 +132,7 @@ public static class AppApi
             return db.Write(tx =>
             {
                 if (Exists(tx, f["name"], f["customer"], 0)) return Http.Fail(409, "Diese Applikation gibt es für diesen Kunden schon.");
-                var id = Apps.Insert(tx, f, extra, $"Von Hand erfasst am {DateTime.Now:dd.MM.yyyy} durch {u.Display()}", u.Login(), Apps.FromHand);
+                var id = Apps.Insert(tx, f, extra, $"Von Hand erfasst am {AppClock.Now:dd.MM.yyyy} durch {u.Display()}", u.Login(), Apps.FromHand);
                 tx.Audit(u.Login(), "Applikation erfasst", $"#{id} {f["name"]} ({(f["customer"].Length > 0 ? f["customer"] : "ohne Kunde")})");
                 return Results.Ok(new { id });
             });
@@ -150,7 +150,7 @@ public static class AppApi
                 var changed = Apps.Fields.Where(x => old.F[x.Column] != f[x.Column]).Select(x => $"{x.Label}: {old.F[x.Column]} → {f[x.Column]}").ToList();
                 if (Apps.ExtraJson(old.Extra) != Apps.ExtraJson(extra)) changed.Add("Weitere Angaben");
                 if (changed.Count == 0) return Results.Ok();
-                Apps.Update(tx, id, f, extra, old.Origin.StartsWith("Von Hand", StringComparison.Ordinal) ? old.Origin : old.Origin + $" · bearbeitet am {DateTime.Now:dd.MM.yyyy}", u.Login(), Apps.FromHand);
+                Apps.Update(tx, id, f, extra, old.Origin.StartsWith("Von Hand", StringComparison.Ordinal) ? old.Origin : old.Origin + $" · bearbeitet am {AppClock.Now:dd.MM.yyyy}", u.Login(), Apps.FromHand);
                 tx.Audit(u.Login(), "Applikation geändert", $"#{id} {f["name"]}: {string.Join("; ", changed)}");
                 return Results.Ok();
             });
@@ -289,7 +289,7 @@ public static class AppApi
             if (verr is not null) return Results.BadRequest(verr);
             var all = Apps.All(tx).ToDictionary(a => a.Id);
             if (wanted.Any(w => !all.ContainsKey(w))) return Results.BadRequest("Unbekannte Applikation");
-            var holdDay = rel.Planned.Length > 0 ? rel.Planned : DateTime.Now.ToString("yyyy-MM-dd");
+            var holdDay = rel.Planned.Length > 0 ? rel.Planned : AppClock.TodayIso;
             var holds = tx.Read("SELECT id, hold_until FROM applications WHERE hold_until<>''", r => (r.GetInt64(0), r.GetString(1))).ToDictionary(x => x.Item1, x => x.Item2);
             var current = tx.Read("SELECT app_id FROM release_apps WHERE release_id=$a", r => r.GetInt64(0), id).ToHashSet();
             var added = new List<string>(); var skipped = new List<object>();

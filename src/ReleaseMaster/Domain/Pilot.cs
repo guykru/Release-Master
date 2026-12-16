@@ -132,7 +132,7 @@ public static class PilotInboxes
         if (keys.Count != 1) { db.Write(tx => { foreach (var (k, _) in made) Decide(tx, rid, k, "take", user); return 0; }); return ids; }
         db.Write(tx =>
         {
-            var now = DateTime.UtcNow.ToString("o");
+            var now = AppClock.UtcNow.ToString("o");
             foreach (var id in ids)
             {
                 if (tx.Exec("UPDATE entries SET confirmed_by=$a, confirmed_at=$b, rev=rev+1 WHERE id=$c AND confirmed_at=''", user, now, id) == 0) continue;
@@ -151,7 +151,7 @@ public static class PilotInboxes
     {
         var mk = MarkKey(rid, key);
         var cur = tx.Scalar("SELECT value FROM settings WHERE key=$a", mk) is string v ? PilotStore.Parse<PilotMark>(v) : null;
-        PilotStore.Put(tx, mk, new PilotMark(key, cur?.First ?? DateTime.UtcNow.ToString("o"), decision, decision.Length > 0 ? user : "", decision.Length > 0 ? DateTime.UtcNow.ToString("o") : "",
+        PilotStore.Put(tx, mk, new PilotMark(key, cur?.First ?? AppClock.UtcNow.ToString("o"), decision, decision.Length > 0 ? user : "", decision.Length > 0 ? AppClock.UtcNow.ToString("o") : "",
             title.Length > 0 ? title : cur?.Title ?? ""));
     }
 
@@ -206,7 +206,7 @@ public static class PilotLearn
     }
 
     public static void Never(Db.Tx tx, string customer, (string Id, string Label) subject, string user) =>
-        PilotStore.Put(tx, Prefix(customer) + "n:" + subject.Id, new PilotRule(customer.Trim(), "never", subject.Id, subject.Label, "", user, DateTime.UtcNow.ToString("o")));
+        PilotStore.Put(tx, Prefix(customer) + "n:" + subject.Id, new PilotRule(customer.Trim(), "never", subject.Id, subject.Label, "", user, AppClock.UtcNow.ToString("o")));
 
     public static List<(string Key, PilotRule Rule)> Rules(Db db, string customer) => customer.Trim().Length == 0 ? [] : PilotStore.Read(db, Prefix(customer))
         .Select(x => (x.Key, Rule: PilotStore.Parse<PilotRule>(x.Value))).Where(x => x.Rule is not null).Select(x => (x.Key, x.Rule!)).OrderBy(x => x.Item2.At).ToList();
@@ -279,7 +279,7 @@ public static class PilotLearn
     {
         // Nur Korrekturen am Vorschlag selbst: solange er unbestätigt ist, beim Speichern, das ihn bestätigt,
         // oder kurz nach «Übernehmen» im Cockpit (bis 24 Stunden). Spätere Änderungen gelten nur für dieses Release.
-        var fresh = DateTime.TryParse(cur.ConfirmedAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var at) && (DateTime.UtcNow - at.ToUniversalTime()).TotalHours < LearnHours;
+        var fresh = DateTime.TryParse(cur.ConfirmedAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var at) && (AppClock.UtcNow - at.ToUniversalTime()).TotalHours < LearnHours;
         if (cur.Origin.Length == 0 || !(cur.Unconfirmed || next.Confirm == true || fresh)) return;
         var customer = tx.Scalar("SELECT customer FROM releases WHERE id=$a", cur.ReleaseId) as string ?? "";
         var apps = PilotStore.AppsIn(next.Impact ?? cur.Impact).ToList();
@@ -294,7 +294,7 @@ public static class PilotLearn
         {
             var v = after[field];
             if (string.IsNullOrEmpty(v) || v == Value(cur, field)) continue;
-            PilotStore.Put(tx, $"{Prefix(customer)}f:{PilotStore.H(app)}:{field}", new PilotRule(customer.Trim(), "field", app, field, v, user, DateTime.UtcNow.ToString("o")));
+            PilotStore.Put(tx, $"{Prefix(customer)}f:{PilotStore.H(app)}:{field}", new PilotRule(customer.Trim(), "field", app, field, v, user, AppClock.UtcNow.ToString("o")));
             learned.Add($"{label} «{v}»");
         }
         if (learned.Count > 0)
@@ -524,7 +524,7 @@ public static class Hypercare
     /// <summary>Zuordnung lösen: der Incident hat nichts mit dem Release zu tun.</summary>
     public static void Dismiss(Db db, long rid, string number, string user) => db.Write(tx =>
     {
-        PilotStore.Put(tx, Prefix(rid) + PilotStore.H(number), new Dismissed(number, user, DateTime.UtcNow.ToString("o")));
+        PilotStore.Put(tx, Prefix(rid) + PilotStore.H(number), new Dismissed(number, user, AppClock.UtcNow.ToString("o")));
         tx.Audit(user, "Hypercare: Incident gehört nicht zum Release", $"Release #{rid}, Incident {number}");
         return 0;
     });

@@ -74,7 +74,7 @@ public static class EvidencePack
                     r => new[] { r.GetString(0), r.GetString(1), r.GetInt64(2).ToString(CultureInfo.InvariantCulture), r.GetInt64(3) == 1 ? "ja" : "nein", r.GetString(4) },
                     releaseId, scoped ? s.Ts : "9999"))))),
             ("LIESMICH.txt", Encoding.UTF8.GetBytes(
-                $"Nachweis-Paket Release Master\r\nRelease: {s.Name} {s.Version} · Kunde: {s.Customer}\r\nErstellt: {DateTime.UtcNow:o}\r\n\r\n" +
+                $"Nachweis-Paket Release Master\r\nRelease: {s.Name} {s.Version} · Kunde: {s.Customer}\r\nErstellt: {AppClock.UtcNow:o}\r\n\r\n" +
                 "Inhalt\r\n- release.json: versiegelter Stand, so wie er beim Go eingefroren wurde.\r\n" +
                 "- release-notes-*.html: Fassungen für IT-Betrieb, Fachbereich und Management.\r\n" +
                 (scoped

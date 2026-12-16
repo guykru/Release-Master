@@ -28,7 +28,7 @@ public static class DistributionApi
 
     private static Rcpt? ByToken(Db db, HttpContext ctx) =>
         Tokens.FromRequest(ctx) is { } h
-            ? db.Query($"SELECT {Cols} FROM recipients WHERE token_hash=$a AND token_at>$b", Read, h, DateTime.UtcNow.AddDays(-LinkDays).ToString("o")).FirstOrDefault()
+            ? db.Query($"SELECT {Cols} FROM recipients WHERE token_hash=$a AND token_at>$b", Read, h, AppClock.UtcNow.AddDays(-LinkDays).ToString("o")).FirstOrDefault()
             : null;
 
     public sealed record View(object Head, List<object> Items);
@@ -104,7 +104,7 @@ public static class DistributionApi
                       question=CASE WHEN seal_id=$c THEN question ELSE '' END, question_at=CASE WHEN seal_id=$c THEN question_at ELSE '' END,
                       seal_id=$c
                     WHERE id=$d
-                    """, hash, DateTime.UtcNow.ToString("o"), seal, p.Id);
+                    """, hash, AppClock.UtcNow.ToString("o"), seal, p.Id);
                 tx.Audit(user, action, $"Release #{releaseId}, Empfänger #{p.Id} {p.Email} ({Audiences[p.Audience]}), Fassung #{seal}");
                 return 0;
             });
@@ -198,7 +198,7 @@ public static class DistributionApi
             if (p.OpenedAt.Length == 0)
                 db.Write(tx =>
                 {
-                    tx.Exec("UPDATE recipients SET opened_at=$a WHERE id=$b AND opened_at=''", DateTime.UtcNow.ToString("o"), p.Id);
+                    tx.Exec("UPDATE recipients SET opened_at=$a WHERE id=$b AND opened_at=''", AppClock.UtcNow.ToString("o"), p.Id);
                     tx.Audit("Empfänger " + p.Email, "Release-Info geöffnet", $"Release #{p.ReleaseId}");
                     return 0;
                 });
@@ -217,7 +217,7 @@ public static class DistributionApi
             var ts = p.AckAt;
             if (ts.Length == 0)
             {
-                ts = DateTime.UtcNow.ToString("o");
+                ts = AppClock.UtcNow.ToString("o");
                 db.Write(tx =>
                 {
                     tx.Exec("UPDATE recipients SET ack_at=$a, opened_at=CASE WHEN opened_at='' THEN $a ELSE opened_at END WHERE id=$b", ts, p.Id);
@@ -237,7 +237,7 @@ public static class DistributionApi
             if (text.Length == 0 || text.Length > Limits.Text) return Results.BadRequest("Frage fehlt oder ist zu lang");
             db.Write(tx =>
             {
-                tx.Exec("UPDATE recipients SET question=$a, question_at=$b WHERE id=$c", text, DateTime.UtcNow.ToString("o"), p.Id);
+                tx.Exec("UPDATE recipients SET question=$a, question_at=$b WHERE id=$c", text, AppClock.UtcNow.ToString("o"), p.Id);
                 tx.Audit("Empfänger " + p.Email, "Frage gestellt", $"Release #{p.ReleaseId}, Empfänger #{p.Id}");
                 return 0;
             });

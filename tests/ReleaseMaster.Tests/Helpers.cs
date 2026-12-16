@@ -35,6 +35,7 @@ public static class Flow
         textBusiness = "Sicherere Verbindungen.", textTech = "TLS 1.2 wird abgelehnt.", textMgmt = "Sicherheit auf aktuellem Stand.",
     };
 
+    /// <summary>Legt ein Release an. Das Standarddatum 19.12.2026 liegt vier Tage nach dem «Heute» der Tests (TestClock).</summary>
     public static Task<long> Release(HttpClient author, string name, string planned = "2026-12-19", string customer = "Musterbank AG") =>
         Id(author.PostAsJsonAsync("/api/releases", new { name, customer, planned }).Result);
 

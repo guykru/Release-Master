@@ -94,7 +94,7 @@ public static class AppSuggest
         }
 
         var linked = db.Query("SELECT app_id FROM release_apps WHERE release_id=$a", x => x.GetInt64(0), releaseId).ToHashSet();
-        var held = db.Query("SELECT id FROM applications WHERE hold_until>=$a", x => x.GetInt64(0), DateTime.Now.ToString("yyyy-MM-dd")).ToHashSet();
+        var held = db.Query("SELECT id FROM applications WHERE hold_until>=$a", x => x.GetInt64(0), AppClock.TodayIso).ToHashSet();
         var all = Apps.All(db).Where(a => (r.Customer.Length == 0 || a.Customer.Equals(r.Customer, StringComparison.OrdinalIgnoreCase)) && a.F["status"] != "Ausser Betrieb").ToList();
 
         // Wert → (Spalte, Tickets)

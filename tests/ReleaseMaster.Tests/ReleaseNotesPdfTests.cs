@@ -58,7 +58,7 @@ public sealed class ReleaseNotesPdfTests(AppFactory app) : IClassFixture<AppFact
     {
         SealedEntry E(string cat, string risk, string biz = "", string mgmt = "") =>
             new("CHG-1", cat, "T", "Beschreibung", biz, "", "", "", "", "", "", "", risk, mgmt);
-        var r = new SealedRelease(1, "R", "K", "v1.0", "2027-01-12", "frei", ["a"], DateTime.UtcNow.ToString("o"),
+        var r = new SealedRelease(1, "R", "K", "v1.0", "2027-01-12", "frei", ["a"], AppClock.UtcNow.ToString("o"),
             [E("Neu", "Niedrig"), E("Breaking Change", "Niedrig", "Fach"), E("Fehlerbehebung", "Hoch", "", "Mgmt")]);
         Assert.Equal(["Breaking Change", "Fehlerbehebung"], PdfArchive.EntriesFor(r, "mgmt").Select(e => e.Category));
         Assert.Equal(3, PdfArchive.EntriesFor(r, "fach").Count());

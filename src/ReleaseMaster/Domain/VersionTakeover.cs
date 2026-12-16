@@ -96,7 +96,7 @@ public static class VersionTakeover
             // Wie beim Inventar: Ist die Version neuer als bei allen anderen Kunden, wird sie Zielversion.
             if (p.Customer.Trim().Length > 0) Rollouts.NoteVersion(tx, p.Name, v, $"{Apps.FromRelease(releaseName)}, Kunde {p.Customer.Trim()}", user);
         }
-        if (close) tx.Exec("UPDATE releases SET versions_at=$a, versions_by=$b WHERE id=$c", DateTime.UtcNow.ToString("o"), user, releaseId);
+        if (close) tx.Exec("UPDATE releases SET versions_at=$a, versions_by=$b WHERE id=$c", AppClock.UtcNow.ToString("o"), user, releaseId);
         tx.Audit(user, auto ? "Versionen automatisch übernommen" : "Versionen übernommen",
             $"Release #{releaseId} {releaseName}: " + (changed.Count > 0 ? string.Join("; ", changed) : "keine Version geändert"));
         return (changed, null);
@@ -134,7 +134,7 @@ public static class VersionTakeover
         {
             // Alles gilt schon: die Übernahme ist erledigt, das Cockpit fragt nicht weiter.
             if (props.Count > 0 && props.All(p => p.Current))
-                tx.Exec("UPDATE releases SET versions_at=$a, versions_by=$b WHERE id=$c", DateTime.UtcNow.ToString("o"), user, releaseId);
+                tx.Exec("UPDATE releases SET versions_at=$a, versions_by=$b WHERE id=$c", AppClock.UtcNow.ToString("o"), user, releaseId);
             return;
         }
         var close = props.All(p => p.Current || items.Any(i => i.AppId == p.AppId));
@@ -169,7 +169,7 @@ public static class VersionTakeover
                 if (Rollouts.Same(rows[i].To, h.From)) h = rows[i];
             var cur = Apps.Current(tx, a.Id)!.Value;
             tx.Exec("UPDATE applications SET version=$a, version_from=$b, version_at=$c, version_release_id=$d, updated_at=$e, updated_by=$f WHERE id=$g",
-                h.From, h.Prev.From, h.Prev.At, h.Prev.ReleaseId, DateTime.UtcNow.ToString("o"), user, a.Id);
+                h.From, h.Prev.From, h.Prev.At, h.Prev.ReleaseId, AppClock.UtcNow.ToString("o"), user, a.Id);
             Apps.LogVersion(tx, a.Id, releaseId, a.Version, h.From, $"Zurückgesetzt: {Apps.FromRelease(releaseName)} {why}", user, cur.Origin);
             reset.Add($"{a.Label}: {a.Version} → {(h.From.Length > 0 ? h.From : "leer")}");
             DropTargetFrom(tx, a.Name, a.Version, releaseName, user);

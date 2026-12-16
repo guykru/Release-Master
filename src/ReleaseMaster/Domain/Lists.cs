@@ -140,8 +140,8 @@ public static partial class Lists
     {
         var plan = Compute(tx, r);
         var p = plan.Preview;
-        var now = DateTime.UtcNow.ToString("o");
-        var origin = $"{r.File}, {r.Table} · importiert am {DateTime.Now:dd.MM.yyyy}";
+        var now = AppClock.UtcNow.ToString("o");
+        var origin = $"{r.File}, {r.Table} · importiert am {AppClock.Now:dd.MM.yyyy}";
         var key = r.Kind == Form ? "Feld" : (r.Key ?? "").Trim();
         var id = tx.Scalar("SELECT id FROM lists WHERE name=$a", p.Name) is long found ? found : 0;
         if (id == 0)

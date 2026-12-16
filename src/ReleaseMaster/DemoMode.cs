@@ -118,7 +118,7 @@ public sealed class DemoMode
             var summary = DemoSeed.Summary(demo);
             Real.Write(tx =>
             {
-                tx.SetMeta(ActiveKey, DateTime.UtcNow.ToString("o"));
+                tx.SetMeta(ActiveKey, AppClock.UtcNow.ToString("o"));
                 tx.SetMeta(ByKey, user);
                 tx.Audit(user, "Demo-Modus eingeschaltet", $"Anfragen arbeiten mit erfundenen Beispieldaten ({summary.Text}). Diese Datenbank bleibt unverändert.");
                 return 0;
@@ -191,14 +191,14 @@ public sealed class DemoMode
     private Db Build(string user)
     {
         Directory.CreateDirectory(_folder);
-        var file = Path.Combine(_folder, $"demo-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid().ToString("N")[..6]}.db");
+        var file = Path.Combine(_folder, $"demo-{AppClock.UtcNow:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid().ToString("N")[..6]}.db");
         try
         {
             var demo = Open(file);
             demo.Init();
             demo.UseWal();
             DemoSeed.Run(demo, Real, user);
-            demo.Write(tx => { tx.SetMeta(SeededKey, DateTime.UtcNow.ToString("o")); return 0; });
+            demo.Write(tx => { tx.SetMeta(SeededKey, AppClock.UtcNow.ToString("o")); return 0; });
             return demo;
         }
         catch
