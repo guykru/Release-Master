@@ -13,7 +13,12 @@ const PW = 'ci-passwort-lang-genug';
   const note = (m) => problems.push(`[${where}] ${m}`);
   page.on('pageerror', e => note('Skriptfehler: ' + e.message));
   page.on('console', m => { if (m.type() === 'error' && !(where === 'Ersteinrichtung' && /401/.test(m.text()))) note('Konsole: ' + m.text()); });
-  page.on('requestfailed', r => note(`Anfrage fehlgeschlagen: ${r.url()} ${r.failure()?.errorText}`));
+  // Das Freigeben der Bearbeitungssperre beim Verlassen eines Eintrags geht mit keepalive raus. Lädt der Test die Seite
+  // gleich danach neu, meldet der Browser die Anfrage als abgebrochen, obwohl sie den Server trotzdem erreicht.
+  page.on('requestfailed', r => {
+    if (/\/unlock$/.test(new URL(r.url()).pathname) && r.failure()?.errorText === 'net::ERR_ABORTED') return;
+    note(`Anfrage fehlgeschlagen: ${r.url()} ${r.failure()?.errorText}`);
+  });
   page.on('response', r => { if (r.status() >= 500) note(`Serverfehler ${r.status()}: ${r.url()}`); });
 
   const call = async (method, url, data) => {
