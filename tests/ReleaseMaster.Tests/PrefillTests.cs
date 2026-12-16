@@ -101,7 +101,7 @@ public sealed class PrefillApiTests : IDisposable
     public async Task Release_Vorschlag_ausserhalb_Freeze_am_Wartungstag_ohne_Doppelbelegung()
     {
         var admin = _app.Admin();
-        var from = DateTime.Now.Date.AddDays(1);
+        var from = AppClock.Now.Date.AddDays(1);
         (await admin.PostAsJsonAsync("/api/freezes", new { name = "Sperre", start = from.ToString("yyyy-MM-dd"), end = from.AddDays(20).ToString("yyyy-MM-dd") })).EnsureSuccessStatusCode();
         var r = await admin.GetFromJsonAsync<JsonElement>("/api/releases/prefill?customer=Musterbank%20AG");
         var day = DateOnly.Parse(r.GetProperty("planned").GetString()!);

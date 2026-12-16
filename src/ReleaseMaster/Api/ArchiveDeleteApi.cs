@@ -68,7 +68,7 @@ public static class ArchiveDeleteApi
                     return Results.Ok(new { deleted = true });
                 }
                 tx.Exec("UPDATE releases SET delete_requested_by=$a, delete_requested_at=$b, delete_reason=$c WHERE id=$d",
-                    me, DateTime.UtcNow.ToString("o"), reason, id);
+                    me, AppClock.UtcNow.ToString("o"), reason, id);
                 tx.Audit(me, $"Löschung {Kind(archived)} beantragt",
                     $"Release #{id} «{r.Name}», Kunde {Customer(r)}, Grund: {reason}. Wartet auf eine zweite administrierende Person");
                 return Results.Ok(new { deleted = false });
@@ -115,7 +115,7 @@ public static class ArchiveDeleteApi
     /// <summary>Platzhalter schreiben, dann alles entfernen. Läuft in einer Transaktion: scheitert etwas, bleibt alles stehen.</summary>
     private static void Delete(Db.Tx tx, ReleaseRow r, string requestedBy, string deletedBy, string reason, bool alone)
     {
-        var now = DateTime.UtcNow.ToString("o");
+        var now = AppClock.UtcNow.ToString("o");
         var kind = Kind(tx.Read("SELECT archived_at FROM releases WHERE id=$a", x => x.GetString(0), r.Id).FirstOrDefault() is { Length: > 0 }, capital: true);
         var seals = tx.Read("SELECT id, version, ts, approved_by, hash, prev_hash FROM seals WHERE release_id=$a ORDER BY id",
             x => (Id: x.GetInt64(0), Version: x.GetString(1), Ts: x.GetString(2), By: x.GetString(3), Hash: x.GetString(4), Prev: x.GetString(5)), r.Id);

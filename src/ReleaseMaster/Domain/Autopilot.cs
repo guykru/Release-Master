@@ -66,7 +66,7 @@ public static class Autopilot
     /// <summary>Zeitfenster: vom Tag nach dem vorherigen Release desselben Kunden bis zur Einführung, ohne Vorgänger 35 Tage.</summary>
     public static (DateOnly From, DateOnly To) Window(Db db, ReleaseRow r)
     {
-        var to = DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var p) ? p : DateOnly.FromDateTime(DateTime.Now).AddDays(14);
+        var to = DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var p) ? p : AppClock.Today.AddDays(14);
         var prev = db.Query("SELECT MAX(planned) FROM releases WHERE id<>$a AND lower(customer)=lower($b) AND planned<>'' AND planned<$c",
             x => x.IsDBNull(0) ? "" : x.GetString(0), r.Id, r.Customer, to.ToString("yyyy-MM-dd")).FirstOrDefault() ?? "";
         var from = DateOnly.TryParseExact(prev, "yyyy-MM-dd", out var pd) ? pd.AddDays(1) : to.AddDays(-35);
@@ -265,7 +265,7 @@ public static class Autopilot
         var existing = tx.Scalar("SELECT id FROM inventory_snapshots WHERE customer=$a AND sha256=$b", customer.Trim(), sha256);
         if (existing is long id) return id;
         var nid = tx.Insert("INSERT INTO inventory_snapshots(customer, computer, taken_at, read_at, file, sha256, content, read_by) VALUES($a,$b,$c,$d,$e,$f,$g,$h)",
-            customer.Trim(), Cut(inv.Computer, 100), Cut(inv.Timestamp, 60), DateTime.UtcNow.ToString("o"), Cut(file, 200), sha256, JsonSerializer.Serialize(inv), user);
+            customer.Trim(), Cut(inv.Computer, 100), Cut(inv.Timestamp, 60), AppClock.UtcNow.ToString("o"), Cut(file, 200), sha256, JsonSerializer.Serialize(inv), user);
         tx.Audit(user, "Inventar gespeichert", $"#{nid} Server {Cut(inv.Computer, 100)}, Kunde {customer.Trim()}, {inv.Apps.Count} Programme, {inv.Kbs.Count} Updates, Datei {Cut(file, 200)}, SHA-256 {sha256}");
         return nid;
     }
@@ -365,7 +365,7 @@ public static class Autopilot
                 ids.Add((p.Key, id.Value));
                 made.Add(p);
             }
-            tx.Exec("UPDATE releases SET autopilot=$a WHERE id=$b", DateTime.UtcNow.ToString("o"), releaseId);
+            tx.Exec("UPDATE releases SET autopilot=$a WHERE id=$b", AppClock.UtcNow.ToString("o"), releaseId);
             tx.Audit(user, "Autopilot: Entwurf zusammengestellt", $"Release #{releaseId}, Zeitfenster {plan.From} bis {plan.To}: {ids.Count} Vorschläge übernommen"
                 + (ids.Count > 0 ? " (" + string.Join(", ", made.GroupBy(p => p.Source).Select(g => $"{g.Count()} {g.Key}")) + ")" : "") + ", alle warten auf Bestätigung");
             return ids;
@@ -405,7 +405,7 @@ public static class Autopilot
             var rid = db.Write(tx =>
             {
                 if (tx.Scalar("SELECT 1 FROM settings WHERE key=$a", mark) is not null) return 0L;
-                tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b)", mark, DateTime.UtcNow.ToString("o"));
+                tx.Exec("INSERT INTO settings(key, value) VALUES($a,$b)", mark, AppClock.UtcNow.ToString("o"));
                 if (tx.Scalar("SELECT 1 FROM releases WHERE lower(customer)=lower($a) AND planned=$b", c.Name, iso) is not null) return 0L;
                 var name = ReleaseName(c, day);
                 var id = tx.Insert("INSERT INTO releases(name, customer, version, status, planned, announce) VALUES($a,$b,'v0.1','Entwurf',$c,$d)", name, c.Name, iso, c.Announce);
@@ -453,7 +453,7 @@ public sealed class RhythmScheduler(Db db, ILogger<RhythmScheduler> log) : Backg
         {
             try
             {
-                foreach (var run in Autopilot.RunRhythms(db, DateOnly.FromDateTime(DateTime.Now), (name, e) => log.LogError(e, "Rhythmus für {Kunde} fehlgeschlagen", name)))
+                foreach (var run in Autopilot.RunRhythms(db, AppClock.Today, (name, e) => log.LogError(e, "Rhythmus für {Kunde} fehlgeschlagen", name)))
                     log.LogInformation("Rhythmus: Release #{Id} für {Customer} am {Planned} angelegt, {Entries} Vorschläge", run.ReleaseId, run.Customer, run.Planned, run.Entries);
             }
             catch (Exception e) when (e is not OperationCanceledException) { log.LogError(e, "Rhythmus fehlgeschlagen"); }

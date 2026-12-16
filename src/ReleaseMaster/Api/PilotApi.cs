@@ -17,7 +17,7 @@ public static class PilotApi
     /// <summary>Was das Cockpit über den Autopiloten zeigt. Leser sehen Risiken und Hypercare, aber keine Vorschläge.</summary>
     public static object Cockpit(Db db, IConfiguration cfg, ReleaseRow r, List<Entry> entries, Gate[] gates, ClaimsPrincipal u)
     {
-        var now = DateTime.UtcNow;
+        var now = AppClock.UtcNow;
         var work = u.IsInRole(Roles.Author) || u.IsInRole(Roles.Reviewer) || u.IsInRole(Roles.Approver) || u.IsInRole(Roles.Admin);
         var simple = Workflow.IsSimple(db);
         return new
@@ -90,7 +90,7 @@ public static class PilotApi
             {
                 var e = tx.Read($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
                 if (e is null) return Results.NotFound();
-                if (e.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{e.LockedBy} bearbeitet den Eintrag gerade.");
+                if (e.LockedFor(user, AppClock.UtcNow)) return Http.Fail(423, $"{e.LockedBy} bearbeitet den Eintrag gerade.");
                 if (tx.Scalar("SELECT archived_at FROM releases WHERE id=$a", e.ReleaseId) is not "") return Http.Fail(409, "Das Release ist archiviert.");
                 if (GoList.Fields(e)[field].Trim().Length > 0) return Results.Ok(new { rev = e.Rev, filled = false });
                 var p = Prefill.ForEntry(db, e.Id, e.ReleaseId, GoList.Fields(e)).FirstOrDefault(x => x.Field == field);
@@ -121,7 +121,7 @@ public static class PilotApi
             {
                 var e = tx.Read($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
                 if (e is null) return Results.NotFound();
-                if (e.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{e.LockedBy} bearbeitet den Eintrag gerade.");
+                if (e.LockedFor(user, AppClock.UtcNow)) return Http.Fail(423, $"{e.LockedBy} bearbeitet den Eintrag gerade.");
                 if (tx.Scalar("SELECT archived_at FROM releases WHERE id=$a", e.ReleaseId) is not "") return Http.Fail(409, "Das Release ist archiviert.");
                 if (e.SpecialTest) return Results.Ok(new { rev = e.Rev });
                 var text = e.TestHint.Length > 0 ? e.TestHint : hint;
@@ -147,7 +147,7 @@ public static class PilotApi
         }).RequireAuthorization(Roles.Author);
 
         app.MapGet("/api/me/briefing", (ClaimsPrincipal u, Db db, IConfiguration cfg) =>
-            Results.Ok(new { items = Briefing.For(db, cfg, u, DateTime.UtcNow) })).RequireAuthorization(AuthSetup.WorkPolicy);
+            Results.Ok(new { items = Briefing.For(db, cfg, u, AppClock.UtcNow) })).RequireAuthorization(AuthSetup.WorkPolicy);
     }
 }
 
@@ -161,7 +161,7 @@ public sealed class PilotScheduler(Db db, ILogger<PilotScheduler> log) : Backgro
         {
             try
             {
-                var n = PilotInboxes.ScanAll(db, DateTime.UtcNow);
+                var n = PilotInboxes.ScanAll(db, AppClock.UtcNow);
                 if (n > 0) log.LogInformation("Autopilot: {Count} neue Vorschläge", n);
             }
             catch (Exception e) when (e is not OperationCanceledException) { log.LogError(e, "Autopilot-Lauf fehlgeschlagen"); }

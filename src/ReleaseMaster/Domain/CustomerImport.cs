@@ -192,7 +192,7 @@ public static class CustomerImport
         foreach (var c in order.Where(x => x.Dirty))
         {
             if (c.IsNew) { Customers.Ensure(tx, c.Name); c.Id = (long)tx.Scalar("SELECT id FROM customers WHERE name=$a", c.Name)!; }
-            tx.Exec("UPDATE customers SET short_name=$a, heat_names=$b, notes=$c, updated_at=$d, updated_by=$e WHERE id=$f", c.Short, c.Heat, c.Notes, DateTime.UtcNow.ToString("o"), user!, c.Id);
+            tx.Exec("UPDATE customers SET short_name=$a, heat_names=$b, notes=$c, updated_at=$d, updated_by=$e WHERE id=$f", c.Short, c.Heat, c.Notes, AppClock.UtcNow.ToString("o"), user!, c.Id);
         }
         foreach (var (k, owner) in newContacts)
             tx.Insert("INSERT INTO customer_contacts(customer_id, name, email, audience, role) VALUES($a,$b,$c,$d,$e)", owner.Id, k.Name, k.Email, k.Audience, k.Role);

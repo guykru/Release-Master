@@ -52,7 +52,7 @@ public static class Gates
                 : new Gate("freeze", "Kein Konflikt mit Freeze-Fenster", true, false, $"Einführung {day:dd.MM.yyyy} liegt im Freeze «{hit.Name}»");
         }
 
-        var heat = HeatGate(entries, heatState ?? HeatState.Off, DateTime.UtcNow);
+        var heat = HeatGate(entries, heatState ?? HeatState.Off, AppClock.UtcNow);
 
         var missing = entries.Where(e => string.IsNullOrWhiteSpace(e.TextBusiness) || (InManagementView(e) && string.IsNullOrWhiteSpace(e.TextMgmt))).ToList();
         var texts = new Gate("texts", "Texte für alle Zielgruppen", true, n > 0 && missing.Count == 0,

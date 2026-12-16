@@ -61,7 +61,7 @@ public sealed class AppSuggestTests : IDisposable
     public async Task Bestaetigen_verknuepft_und_schreibt_Audit_gesperrte_fehlen()
     {
         var (admin, rid, ebank, sap) = await Setup();
-        Assert.Equal(System.Net.HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/apps/{sap}/hold", new { until = DateTime.Now.AddDays(5).ToString("yyyy-MM-dd"), reason = "Freeze" })).StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/apps/{sap}/hold", new { until = AppClock.Now.AddDays(5).ToString("yyyy-MM-dd"), reason = "Freeze" })).StatusCode);
         var d = await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/app-suggestions");
         Assert.Single(d.GetProperty("hits").EnumerateArray());
         Assert.Contains("Gesperrt", d.GetProperty("notes")[0].GetString());

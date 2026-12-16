@@ -121,7 +121,7 @@ public static class PdfArchive
         XGraphics g = null!;
         double y = 0;
         var pageNo = 0;
-        var foot = (demo ? "DEMO, erfundene Beispieldaten · " : "") + (draft ? $"Entwurf vom {DateTime.UtcNow:dd.MM.yyyy HH:mm} UTC · nicht freigegeben"
+        var foot = (demo ? "DEMO, erfundene Beispieldaten · " : "") + (draft ? $"Entwurf vom {AppClock.UtcNow:dd.MM.yyyy HH:mm} UTC · nicht freigegeben"
             : $"{(r.Simple ? "Veröffentlicht" : "Versiegelt")} am {TimeCh(r.Ts)} · Prüfwert {Short(hash)}");
         if (demo) doc.Info.Subject = "DEMO, erfundene Beispieldaten · " + doc.Info.Subject;
 

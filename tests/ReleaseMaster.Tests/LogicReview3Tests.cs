@@ -11,7 +11,7 @@ public sealed class LogicReview3Tests : IDisposable
     private readonly AppFactory _app = new();
     public void Dispose() => _app.Dispose();
 
-    private static string Day(int days) => DateTime.Now.AddDays(days).ToString("yyyy-MM-dd");
+    private static string Day(int days) => AppClock.Now.AddDays(days).ToString("yyyy-MM-dd");
 
     private static async Task<JsonElement> Json(HttpResponseMessage r)
     {

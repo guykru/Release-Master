@@ -75,7 +75,7 @@ public static class Apps
     public static long Insert(Db.Tx tx, Dictionary<string, string> f, Dictionary<string, string> extra, string origin, string user, string versionFrom = "")
     {
         var cols = Fields.Select(x => x.Column).ToArray();
-        var now = DateTime.UtcNow.ToString("o");
+        var now = AppClock.UtcNow.ToString("o");
         var hasVersion = f.GetValueOrDefault("version", "").Trim().Length > 0;
         var values = cols.Select(c => (object)f.GetValueOrDefault(c, c == "status" ? "Aktiv" : "").Trim())
             .Concat([ExtraJson(extra), origin, now, user, hasVersion ? versionFrom : "", hasVersion && versionFrom.Length > 0 ? now : ""]).ToArray();
@@ -99,7 +99,7 @@ public static class Apps
         tx.Insert("""
             INSERT INTO app_versions(app_id, release_id, from_version, to_version, source, changed_at, changed_by, prev_from, prev_at, prev_release_id)
             VALUES($a,$b,$c,$d,$e,$f,$g,$h,$i,$j)
-            """, appId, releaseId, from.Trim(), to.Trim(), source, DateTime.UtcNow.ToString("o"), user, prev.From, prev.At, prev.ReleaseId);
+            """, appId, releaseId, from.Trim(), to.Trim(), source, AppClock.UtcNow.ToString("o"), user, prev.From, prev.At, prev.ReleaseId);
 
     /// <summary>Speichert alle Felder. Ändert sich die Version, hält <paramref name="versionFrom"/> fest, woher die neue stammt
     /// (der Bezug zu einem Release entfällt dann).</summary>
@@ -111,11 +111,11 @@ public static class Apps
         if (!before.Trim().Equals(after, StringComparison.OrdinalIgnoreCase))
         {
             tx.Exec("UPDATE applications SET version_from=$a, version_at=$b, version_release_id=0 WHERE id=$c",
-                after.Length > 0 ? versionFrom : "", after.Length > 0 ? DateTime.UtcNow.ToString("o") : "", id);
+                after.Length > 0 ? versionFrom : "", after.Length > 0 ? AppClock.UtcNow.ToString("o") : "", id);
             LogVersion(tx, id, 0, before, after, versionFrom, user, cur?.Origin ?? new Origin("", "", 0));
         }
         var cols = Fields.Select(x => x.Column).ToArray();
-        var values = cols.Select(c => (object)f.GetValueOrDefault(c, "").Trim()).Concat([ExtraJson(extra), origin, DateTime.UtcNow.ToString("o"), user, id]).ToArray();
+        var values = cols.Select(c => (object)f.GetValueOrDefault(c, "").Trim()).Concat([ExtraJson(extra), origin, AppClock.UtcNow.ToString("o"), user, id]).ToArray();
         var sets = string.Join(", ", cols.Concat(["extra", "origin", "updated_at", "updated_by"]).Select((c, i) => $"{c}=${(char)('a' + i)}"));
         Customers.Ensure(tx, f.GetValueOrDefault("customer", ""));
         tx.Exec($"UPDATE applications SET {sets} WHERE id=${(char)('a' + values.Length - 1)}", values);
@@ -124,7 +124,7 @@ public static class Apps
     /// <summary>Übernimmt die Version aus einem Release (nach der Nachbetrachtung). Herkunft wird «Release «Name»» mit Verweis aufs Release.</summary>
     public static void SetFromRelease(Db.Tx tx, long id, string version, long releaseId, string releaseName, string user)
     {
-        var now = DateTime.UtcNow.ToString("o");
+        var now = AppClock.UtcNow.ToString("o");
         if (Current(tx, id) is { } cur) LogVersion(tx, id, releaseId, cur.Version, version, FromRelease(releaseName), user, cur.Origin);
         tx.Exec("UPDATE applications SET version=$a, version_from=$b, version_at=$c, version_release_id=$d, updated_at=$c, updated_by=$e WHERE id=$f",
             version.Trim(), FromRelease(releaseName), now, releaseId, user, id);

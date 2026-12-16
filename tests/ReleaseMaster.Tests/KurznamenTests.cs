@@ -67,7 +67,7 @@ public sealed class KurznamenUnitTests
     {
         SealedEntry E(string reference, string title, string? test = null, string? original = null) =>
             new(reference, "Neu", title, "Beschreibung", "", "", "", "", "", "", "", "", "Mittel", null, null, test, original);
-        var r = new SealedRelease(1, "R", "K", "v1.0", "2027-01-12", "frei", ["a"], DateTime.UtcNow.ToString("o"),
+        var r = new SealedRelease(1, "R", "K", "v1.0", "2027-01-12", "frei", ["a"], AppClock.UtcNow.ToString("o"),
             [E("922320", "PAM-Server: Überwachung", "Alarme kommen an", "_ NetWrix Monitoring for swl-pamdb001/002 (Service Request 922320)"),
              E("INC 1181679", "Laufwerk P verbinden", ""), E("", "Ohne Ticket")],
             Apps: [new SealedApp("Citrix Workspace App", "2409", "Client-Team", "hoch")]);

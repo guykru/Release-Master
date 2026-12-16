@@ -120,7 +120,7 @@ public static class AppImport
         var plan = new List<Planned>();
         var crit = new Dictionary<string, int>();
         var customers = new HashSet<string>();
-        var today = DateTime.Now.ToString("dd.MM.yyyy");
+        var today = AppClock.Now.ToString("dd.MM.yyyy");
 
         for (var i = 0; i < r.Rows.Count; i++)
         {
@@ -231,12 +231,12 @@ public static class AppImport
             foreach (var a in missing)
             {
                 var f = new Dictionary<string, string>(a.F) { ["status"] = "Ausser Betrieb" };
-                Apps.Update(tx, a.Id, f, a.Extra, $"Ausser Betrieb gesetzt, fehlte in {r.File} · {DateTime.Now:dd.MM.yyyy}", user, Apps.FromImport);
+                Apps.Update(tx, a.Id, f, a.Extra, $"Ausser Betrieb gesetzt, fehlte in {r.File} · {AppClock.Now:dd.MM.yyyy}", user, Apps.FromImport);
                 retired++;
             }
         if (r.SaveTemplate)
             tx.Upsert("import_templates", ["signature"], ["signature", "name", "mapping", "updated_at"],
-                Signature(r.Header), r.File, JsonSerializer.Serialize(r.Mapping), DateTime.UtcNow.ToString("o"));
+                Signature(r.Header), r.File, JsonSerializer.Serialize(r.Mapping), AppClock.UtcNow.ToString("o"));
         tx.Audit(user, "Applikationen importiert",
             $"Datei {r.File}, {r.Table}: {preview.New} neu, {preview.Changed} geändert, {preview.Errors} übersprungen, {retired} ausser Betrieb" +
             (r.Cleaned > 0 ? $", {Math.Min(r.Cleaned, 100000)} Bereinigungen vor dem Import übernommen" : "") + $". SHA-256 {r.FileHash}");

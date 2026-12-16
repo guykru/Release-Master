@@ -647,3 +647,4 @@ details.more-menu,.more details.more-menu{border:0;padding:0}.more-menu>summary{
 .evfiles{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}.evfiles:empty{display:none}
 .evfiles li{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px}
 .evfiles a{font-weight:600;word-break:break-all}
+.uidlg .prewrap{white-space:pre-line}.uidlg textarea{min-height:72px}

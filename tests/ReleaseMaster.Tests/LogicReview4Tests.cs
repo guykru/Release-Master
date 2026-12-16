@@ -25,7 +25,7 @@ public sealed class LogicReview4Tests : IDisposable
     public async Task Applikation_in_freigegebenem_Release_laesst_sich_nicht_loeschen()
     {
         var admin = _app.Admin();
-        var (rid, approver) = await Flow.ReadyRelease(_app, "Mai", DateTime.Now.AddDays(5).ToString("yyyy-MM-dd"));
+        var (rid, approver) = await Flow.ReadyRelease(_app, "Mai", AppClock.Now.AddDays(5).ToString("yyyy-MM-dd"));
         var kern = await Flow.Id(await admin.PostAsJsonAsync("/api/apps", new { name = "Kernbank", customer = "Musterbank AG", version = "24.4" }));
         var frei = await Flow.Id(await admin.PostAsJsonAsync("/api/apps", new { name = "CRM", customer = "Musterbank AG", version = "7.1" }));
         await Json(await admin.PostAsJsonAsync($"/api/releases/{rid}/apps/add", new { appIds = new[] { kern } }));
@@ -146,7 +146,7 @@ public sealed class LogicReview4Tests : IDisposable
     public async Task Soll_Ist_nimmt_die_neue_Version_aus_der_Verknuepfung()
     {
         var admin = _app.Admin();
-        var rid = await Flow.Release(admin, "Juni", DateTime.Now.AddDays(-1).ToString("yyyy-MM-dd"));
+        var rid = await Flow.Release(admin, "Juni", AppClock.Now.AddDays(-1).ToString("yyyy-MM-dd"));
         var kern = await Flow.Id(await admin.PostAsJsonAsync("/api/apps", new { name = "Kernbank", customer = "Musterbank AG", version = "24.4" }));
         await Json(await admin.PostAsJsonAsync($"/api/releases/{rid}/apps/add", new { appIds = new[] { kern }, versions = new[] { new { appId = kern, version = "24.10" } } }));
         var row = Verify.Compute(_app.OpenDb(), rid).Rows.Single(x => x.Name == "Kernbank");

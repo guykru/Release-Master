@@ -96,7 +96,7 @@ public static class DemoSeed
         ImportHeat(demo, Files[3].Prefix);
         ImportHeat(demo, "Incident Export");
         ImportHeat(demo, "Problem Export");
-        var dates = Dates(DateOnly.FromDateTime(DateTime.Now));
+        var dates = Dates(AppClock.Today);
         Prepare(demo, dates);
         Releases(demo, dates);
     }
@@ -115,7 +115,7 @@ public static class DemoSeed
         if (!demo.IsDemo) throw new InvalidOperationException("Nur in der Demo-Datenbank.");
         var (kind, changes, file, sha) = ReadHeat(Files[6].Prefix);
         var (changed, removed) = HeatImport.Commit(demo, kind, changes, file, sha, user);
-        demo.Write(tx => { tx.SetMeta(SecondStandMeta, DateTime.UtcNow.ToString("o")); return 0; });
+        demo.Write(tx => { tx.SetMeta(SecondStandMeta, AppClock.UtcNow.ToString("o")); return 0; });
         return (changes.Count, changed, removed);
     }
 
@@ -230,7 +230,7 @@ public static class DemoSeed
                 var app = c.Subject.Contains(" - ", StringComparison.Ordinal) ? c.Subject[(c.Subject.LastIndexOf(" - ", StringComparison.Ordinal) + 3)..].Trim() : "";
                 var what = c.Subject.Contains(" - ", StringComparison.Ordinal) ? c.Subject[..c.Subject.LastIndexOf(" - ", StringComparison.Ordinal)].Trim() : c.Subject;
                 var title = app.Length > 0 ? $"{app}: {what}" : what;
-                tx.Exec("UPDATE heat_changes SET short_title=$a, short_by=$b, short_at=$c WHERE number=$d", title, Reviewer, DateTime.UtcNow.ToString("o"), c.Number);
+                tx.Exec("UPDATE heat_changes SET short_title=$a, short_by=$b, short_at=$c WHERE number=$d", title, Reviewer, AppClock.UtcNow.ToString("o"), c.Number);
                 tx.Audit(Reviewer, "Kurzname gesetzt", $"Change {c.Number}: «{title}», Betreff im Ticket-System «{c.Subject}»");
             }
             return 0;

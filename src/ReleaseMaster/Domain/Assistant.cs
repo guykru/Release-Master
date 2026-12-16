@@ -108,7 +108,7 @@ public sealed class Assistant(Db db, IConfiguration cfg, HttpClient http, IDataP
 
     public void SetKey(Db.Tx tx, long userId, string key) =>
         tx.Upsert("assistant_keys", ["user_id"], ["user_id", "provider", "value", "updated_at"],
-            userId, Target, Protector(userId).Protect(key), DateTime.UtcNow.ToString("O"));
+            userId, Target, Protector(userId).Protect(key), AppClock.UtcNow.ToString("O"));
 
     public static void DeleteKey(Db.Tx tx, long userId) => tx.Exec("DELETE FROM assistant_keys WHERE user_id=$a", userId);
 

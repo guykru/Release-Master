@@ -12,10 +12,11 @@ COPY tools/beispiele/ReleaseMaster-Testdaten.zip tools/beispiele/
 RUN dotnet publish src/ReleaseMaster -c Release --no-restore -o /app -p:Version=$VERSION -p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
-# Sicherheitsupdates des Basis-Images einspielen. Kerberos (Anmeldeart «Windows» mit Keytab) braucht die GSSAPI-Bibliothek.
+# Sicherheitsupdates des Basis-Images einspielen. Kerberos (Anmeldeart «Windows» mit Keytab) braucht die GSSAPI-Bibliothek,
+# die Zeitzone aus den Einstellungen (Europe/Zurich) die Zeitzonendaten.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
+    && apt-get install -y --no-install-recommends libgssapi-krb5-2 tzdata \
     && rm -rf /var/lib/apt/lists/*
 ARG VERSION=0.0.0
 ARG REVISION=unbekannt

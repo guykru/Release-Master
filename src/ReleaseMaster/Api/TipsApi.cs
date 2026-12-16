@@ -30,7 +30,7 @@ public static class TipsApi
         {
             if (Users.Find(db, u.Login()) is not { } me) return Results.Forbid();
             var (mode, muted) = TipPrefs.Get(db, me.Id);
-            var tips = Tips.For(db, cfg, u, DateTime.Now, AiFor(a, me.Id)).Where(t => !muted.Contains(t.Kind)).ToList();
+            var tips = Tips.For(db, cfg, u, AppClock.Now, AiFor(a, me.Id)).Where(t => !muted.Contains(t.Kind)).ToList();
             return Results.Ok(new { mode, muted, kinds = Tips.Kinds.Select(k => new { kind = k.Kind, label = k.Label }), tips });
         });
 
@@ -64,7 +64,7 @@ public static class TipsApi
         // Vorschlag für ein neues Release: Name und Datum nach Regeln.
         app.MapGet("/api/releases/prefill", (string? customer, Db db, IConfiguration cfg) =>
         {
-            var (name, planned, why) = Prefill.ForRelease(db, cfg, (customer ?? "").Trim(), DateOnly.FromDateTime(DateTime.Now));
+            var (name, planned, why) = Prefill.ForRelease(db, cfg, (customer ?? "").Trim(), AppClock.Today);
             return Results.Ok(new { name, planned, why });
         }).RequireAuthorization(Roles.Author);
 

@@ -37,7 +37,7 @@ public static class AdminApi
     /// <summary>Einstellungen mit Vorgabewert. Werte aus config.json sind Startwerte, Änderungen liegen in der Datenbank.</summary>
     public static readonly (string Key, string Default)[] Settings =
     [
-        ("General:Company", ""), ("General:Language", "Deutsch (Schweiz)"), ("General:TimeZone", "Europe/Zurich"),
+        ("General:Company", ""), ("General:Language", "Deutsch (Schweiz)"), (AppClock.SettingKey, AppClock.DefaultZone),
         ("Auth:Mode", AuthModes.Local), ("Auth:AdminGroup", ""), (PasswordResets.MailSetting, "aus"), ("Auth:Oidc:Authority", ""), ("Auth:Oidc:ClientId", ""),
         
         ("Import:Sure", "90"), ("Import:Check", "60"),
@@ -127,6 +127,10 @@ public static class AdminApi
                 if (k == PasswordResets.MailSetting && v is not ("an" or "aus")) return Results.BadRequest(PasswordResets.MailSetting + " ist an oder aus");
                 if (k == AiHelp.SettingKey && v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(x => !AiHelp.All.Contains(x)))
                     return Results.BadRequest("Unbekannte KI-Hilfe. Erlaubt: " + string.Join(", ", AiHelp.All));
+                // Nur neue Werte prüfen: Ohne Sprachdaten (z. B. Windows Server 2016) kennt das System «Europe/Zurich» nicht,
+                // speichern muss trotzdem gehen; die Uhr nimmt dann die Zeitzone des Servers.
+                if (k == AppClock.SettingKey && v != Setting(db, cfg, k) && AppClock.Find(v) is null)
+                    return Results.BadRequest($"Unbekannte Zeitzone «{v}». Beispiel: {AppClock.DefaultZone}");
                 if (k is "Import:Sure" or "Import:Check" or "Archive:Years" or "Mail:Port" && !int.TryParse(v, out _))
                     return Results.BadRequest($"{k} muss eine Zahl sein");
             }
@@ -164,6 +168,8 @@ public static class AdminApi
                 }
                 return 0;
             });
+            // Die Demo-Datenbank hat eigene Einstellungen; die Uhr der App folgt nur der echten.
+            if (!db.IsDemo && values.TryGetValue(AppClock.SettingKey, out var tz)) AppClock.Use(tz);
             return Results.Ok(new { restartNeeded = values.ContainsKey("Auth:Mode") && values["Auth:Mode"] != state.Mode, pending = authPending });
         }).RequireAuthorization(Roles.Admin);
 

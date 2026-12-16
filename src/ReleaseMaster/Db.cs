@@ -334,7 +334,7 @@ public sealed class Db
             ALTER TABLE recipients ADD COLUMN token_at TEXT NOT NULL DEFAULT '';
             """);
         // Bestehende Links gelten ab dem Versand, ersatzweise ab jetzt.
-        tx.Exec("UPDATE recipients SET token_at = CASE WHEN sent_at <> '' THEN sent_at ELSE $a END WHERE token_hash <> ''", DateTime.UtcNow.ToString("o"));
+        tx.Exec("UPDATE recipients SET token_at = CASE WHEN sent_at <> '' THEN sent_at ELSE $a END WHERE token_hash <> ''", AppClock.UtcNow.ToString("o"));
     }
 
     /// <summary>
@@ -803,7 +803,7 @@ public sealed class Db
         public void Audit(string user, string action, string detail)
         {
             var prev = Scalar("SELECT hash FROM audit ORDER BY id DESC LIMIT 1") as string ?? "";
-            var ts = DateTime.UtcNow.ToString("o");
+            var ts = AppClock.UtcNow.ToString("o");
             Exec("INSERT INTO audit(ts, user, action, detail, hash) VALUES($a,$b,$c,$d,$e)",
                 ts, user, action, detail, AuditHash(prev, ts, user, action, detail));
         }

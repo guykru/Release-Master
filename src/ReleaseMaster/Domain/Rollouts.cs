@@ -82,7 +82,7 @@ public static partial class Rollouts
         .Where(x => x.Row.State == Skipped || x.Exists && (x.Row.State != Planned || x.Linked))
         .GroupBy(x => (x.Row.AppId, x.Row.Version.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.First().Row);
 
-    private static string Today => DateTime.Now.ToString("yyyy-MM-dd");
+    private static string Today => AppClock.TodayIso;
 
     /// <summary>Stand jeder Zuordnung (Zeile der Applikationsliste) gegenüber der Zielversion ihres Namens.</summary>
     public static List<RolloutCell> Cells(Db db)
@@ -146,7 +146,7 @@ public static partial class Rollouts
 
     /// <summary>Hält einen Entscheid fest (ersetzt einen früheren für dieselbe Zuordnung und Version).</summary>
     public static void Decide(Db.Tx tx, long appId, string version, string state, long releaseId, string reason, string user) => tx.Upsert("app_rollouts", ["app_id", "version"],
-        ["app_id", "version", "state", "release_id", "reason", "decided_by", "decided_at"], appId, version.Trim(), state, releaseId, reason, user, DateTime.UtcNow.ToString("o"));
+        ["app_id", "version", "state", "release_id", "reason", "decided_by", "decided_at"], appId, version.Trim(), state, releaseId, reason, user, AppClock.UtcNow.ToString("o"));
 
     /// <summary>
     /// Vorschläge des Autopiloten für ein Release: Applikationen des Kunden, die die Zielversion noch nicht haben, nicht gesperrt sind,
@@ -206,7 +206,7 @@ public static partial class Rollouts
     public static void SetTarget(Db.Tx tx, string name, string version, string source, string user)
     {
         var old = TargetOf(tx, name);
-        tx.Upsert("app_targets", ["name"], ["name", "version", "source", "set_at", "set_by"], name.Trim(), version.Trim(), Cut(source, 300), DateTime.UtcNow.ToString("o"), user);
+        tx.Upsert("app_targets", ["name"], ["name", "version", "source", "set_at", "set_by"], name.Trim(), version.Trim(), Cut(source, 300), AppClock.UtcNow.ToString("o"), user);
         var n = (long)tx.Scalar("""
             SELECT COUNT(*) FROM applications WHERE name=$a AND status='Aktiv' AND lower(trim(version))<>lower(trim($b))
             """, name.Trim(), version.Trim())!;

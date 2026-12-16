@@ -141,7 +141,7 @@ public sealed class FourEyesTests(AppFactory app) : IClassFixture<AppFactory>
         var token = sent.GetProperty("links")[0].GetProperty("url").GetString()!.Split('#')[1];
         async Task<HttpStatusCode> Open() { var q = new HttpRequestMessage(HttpMethod.Get, "/api/public/recipient"); q.Headers.Add("X-Access-Token", token); return (await app.CreateClient().SendAsync(q)).StatusCode; }
         Assert.Equal(HttpStatusCode.OK, await Open());
-        app.Sql($"UPDATE recipients SET token_at='{DateTime.UtcNow.AddDays(-91):o}' WHERE release_id={rid}");
+        app.Sql($"UPDATE recipients SET token_at='{AppClock.UtcNow.AddDays(-91):o}' WHERE release_id={rid}");
         Assert.Equal(HttpStatusCode.Unauthorized, await Open());
     }
 

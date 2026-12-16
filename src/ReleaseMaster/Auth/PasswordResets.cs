@@ -50,10 +50,10 @@ public static class PasswordResets
     public static string NormalizeCode(string code) =>
         new string(code.ToUpperInvariant().Where(c => c is >= 'A' and <= 'Z' or >= '0' and <= '9').ToArray());
 
-    public static string Now() => DateTime.UtcNow.ToString("o");
+    public static string Now() => AppClock.UtcNow.ToString("o");
 
     public static bool IsPast(string isoUtc) =>
-        DateTime.TryParse(isoUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var t) && t.ToUniversalTime() <= DateTime.UtcNow;
+        DateTime.TryParse(isoUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var t) && t.ToUniversalTime() <= AppClock.UtcNow;
 
     /// <summary>Abgelaufene Anträge und Codes schliessen. Läuft vor jedem Lesen und Schreiben, braucht keinen Hintergrunddienst.</summary>
     public static void ExpireOld(Db.Tx tx)

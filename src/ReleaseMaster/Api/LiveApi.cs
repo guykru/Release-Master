@@ -55,7 +55,7 @@ public static class LiveApi
 
     private static bool Time(string s) => TimeOnly.TryParseExact(s, "HH:mm", out _);
     private static bool Lead(ClaimsPrincipal u) => u.IsInRole(Roles.Author) || u.IsInRole(Roles.Approver);
-    private static string Now => DateTime.UtcNow.ToString("o");
+    private static string Now => AppClock.UtcNow.ToString("o");
 
     /// <summary>Neuer Termin: der Go-Live beginnt von vorn (ausser er läuft gerade).</summary>
     internal static void ResetForNewDate(Db.Tx tx, long id)

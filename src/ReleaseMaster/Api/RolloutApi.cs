@@ -116,7 +116,7 @@ public static class RolloutApi
                 if (next is not { } rel)
                     return Http.Fail(409, $"{a.Customer} hat kein offenes Release ab heute. Legen Sie eines an; der Autopilot schlägt {a.Name} {t.Version} dort vor.");
                 // Wie beim Autopiloten: gesperrt bis nach dem Einführungstag des Release heisst nicht einplanen.
-                var holdDay = rel.Planned.Length > 0 ? rel.Planned : DateTime.Now.ToString("yyyy-MM-dd");
+                var holdDay = rel.Planned.Length > 0 ? rel.Planned : AppClock.TodayIso;
                 if (action == "take" && a.Hold.Length > 0 && string.CompareOrdinal(a.Hold, holdDay) >= 0)
                     return Http.Fail(409, $"{a.Name} ist bei {a.Customer} bis {a.Hold} gesperrt" + (a.HoldReason.Length > 0 ? $": {a.HoldReason}" : "") + ". Sperre zuerst aufheben.");
                 if (action == "later")
@@ -152,7 +152,7 @@ public static class RolloutApi
             var until = (input.Until ?? "").Trim();
             var reason = (input.Reason ?? "").Trim();
             if (until.Length > 0 && !DateOnly.TryParseExact(until, "yyyy-MM-dd", out _)) return Results.BadRequest("Datum im Format JJJJ-MM-TT angeben.");
-            if (until.Length > 0 && string.CompareOrdinal(until, DateTime.Now.ToString("yyyy-MM-dd")) < 0) return Results.BadRequest("Das Datum liegt in der Vergangenheit.");
+            if (until.Length > 0 && string.CompareOrdinal(until, AppClock.TodayIso) < 0) return Results.BadRequest("Das Datum liegt in der Vergangenheit.");
             if (until.Length > 0 && reason.Length == 0) return Results.BadRequest("Bitte einen Grund für die Sperre angeben.");
             if (reason.Length > Rollouts.MaxReason) return Results.BadRequest($"Grund ist länger als {Rollouts.MaxReason} Zeichen.");
             return db.Write(tx =>

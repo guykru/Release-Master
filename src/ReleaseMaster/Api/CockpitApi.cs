@@ -59,7 +59,7 @@ public static class CockpitApi
             var live = LiveApi.StateOf(db, id);
             var stage = Lifecycle.Stage(entries.Count,
                 entries.All(e => e.Status != Statuses.Draft), entries.All(e => e.Status == Statuses.Approved),
-                r.Status == Statuses.Approved, live.Live is LiveApi.Done or LiveApi.RolledBack || Lifecycle.LiveDone(r.Planned, DateOnly.FromDateTime(DateTime.Now)), archived.Length > 0);
+                r.Status == Statuses.Approved, live.Live is LiveApi.Done or LiveApi.RolledBack || Lifecycle.LiveDone(r.Planned, AppClock.Today), archived.Length > 0);
             var simple = Workflow.IsSimple(db);
             if (simple) stage = r.Status == Statuses.Approved ? Workflow.Published : Workflow.Draft;
             return Results.Ok(new
@@ -95,7 +95,7 @@ public static class CockpitApi
             if (r.Status != Statuses.Approved) return Http.Fail(409, "Archivieren geht erst nach dem Go.");
             if ((string)tx.Scalar("SELECT review_result FROM releases WHERE id=$a", id)! is { Length: 0 })
                 return Http.Fail(409, "Archivieren geht erst nach der Nachbetrachtung: drei kurze Fragen im Cockpit.");
-            tx.Exec("UPDATE releases SET archived_at=$a WHERE id=$b", DateTime.UtcNow.ToString("o"), id);
+            tx.Exec("UPDATE releases SET archived_at=$a WHERE id=$b", AppClock.UtcNow.ToString("o"), id);
             tx.Audit(u.Login(), "Release archiviert", $"Release #{id}");
             return Results.Ok();
         })).RequireAuthorization(Roles.Approver);

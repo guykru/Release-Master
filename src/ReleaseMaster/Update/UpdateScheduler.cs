@@ -38,7 +38,7 @@ public sealed class UpdateScheduler(UpdateService svc, Db db, ILogger<UpdateSche
                     status = await svc.CheckAsync(stop);
                     log.LogInformation("Update-Suche: {Message}", status.Message);
                 }
-                var now = DateTime.Now;
+                var now = AppClock.Now;
                 if (InstallDue(s, now, Meta(AutoAttemptKey), status.Available, svc.Pending() is not null))
                 {
                     db.Write(tx => tx.SetMeta(AutoAttemptKey, now.ToString("o")));

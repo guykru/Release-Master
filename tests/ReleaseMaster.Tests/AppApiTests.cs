@@ -42,8 +42,8 @@ public sealed class AppApiTests : IDisposable
         var gesperrt = await Id(await a.PostAsJsonAsync("/api/apps", App("Frozen")));
         var alt = await Id(await a.PostAsJsonAsync("/api/apps", App("Alt")));
         await a.PutAsJsonAsync($"/api/apps/{alt}", new { name = "Alt", customer = "Musterbank AG", version = "1", owner = "x", criticality = "hoch", status = "Ausser Betrieb" });
-        (await a.PutAsJsonAsync($"/api/apps/{gesperrt}/hold", new { until = DateTime.Now.AddDays(400).ToString("yyyy-MM-dd"), reason = "Freeze" })).EnsureSuccessStatusCode();
-        var rid = await Id(await a.PostAsJsonAsync("/api/releases", new { name = "R1", customer = "Musterbank AG", planned = DateTime.Now.AddDays(30).ToString("yyyy-MM-dd") }));
+        (await a.PutAsJsonAsync($"/api/apps/{gesperrt}/hold", new { until = AppClock.Now.AddDays(400).ToString("yyyy-MM-dd"), reason = "Freeze" })).EnsureSuccessStatusCode();
+        var rid = await Id(await a.PostAsJsonAsync("/api/releases", new { name = "R1", customer = "Musterbank AG", planned = AppClock.Now.AddDays(30).ToString("yyyy-MM-dd") }));
 
         var res = await a.PostAsJsonAsync($"/api/releases/{rid}/apps/add", new { appIds = new[] { crm, portal, fremd, gesperrt, alt } });
         res.EnsureSuccessStatusCode();

@@ -135,7 +135,7 @@ public sealed class PasswordResetTests
         Assert.Equal(PasswordResets.Expired, app.Strings("SELECT r.state FROM password_resets r JOIN users u ON u.id=r.user_id WHERE u.login='anna'").Single());
         Assert.NotEqual(HttpStatusCode.OK, (await Redeem(app.CreateClient(), "anna", annaCode)).StatusCode);
 
-        app.Sql($"UPDATE password_resets SET expires_at='{DateTime.UtcNow.AddMinutes(-1):o}' WHERE user_id=(SELECT id FROM users WHERE login='bert')");
+        app.Sql($"UPDATE password_resets SET expires_at='{AppClock.UtcNow.AddMinutes(-1):o}' WHERE user_id=(SELECT id FROM users WHERE login='bert')");
         Assert.Equal(HttpStatusCode.BadRequest, (await Redeem(app.CreateClient(), "bert", bertCode)).StatusCode);
         Assert.Empty(await Requests(admin));
     }

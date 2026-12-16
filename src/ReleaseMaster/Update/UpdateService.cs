@@ -221,7 +221,7 @@ public sealed partial class UpdateService(Db db, string dataDir, Func<string?, H
         // Sicherung vor dem Update, die letzten 5 bleiben.
         var safetyDir = Backups.SafetyDir(dataDir);
         Directory.CreateDirectory(safetyDir);
-        var safety = Path.Combine(safetyDir, $"{SafetyPrefix}{DateTime.Now:yyyy-MM-dd_HHmmss}.rmbackup");
+        var safety = Path.Combine(safetyDir, $"{SafetyPrefix}{AppClock.Now:yyyy-MM-dd_HHmmss}.rmbackup");
         try
         {
             using (var f = Backups.CreatePrivate(safety)) Backups.Create(db, dataDir, f, null);

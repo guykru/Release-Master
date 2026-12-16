@@ -12,7 +12,7 @@ public static class EntryApi
 {
     public static object Dto(Entry e, long comments = 0)
     {
-        var locked = e.LockedFor("", DateTime.UtcNow) ? e.LockedBy : "";
+        var locked = e.LockedFor("", AppClock.UtcNow) ? e.LockedBy : "";
         return new
         {
             e.Id, e.ReleaseId, e.Status, e.Category, e.Title, e.Description, e.TextBusiness, e.TextTech, e.Impact, e.Reference,
@@ -30,7 +30,7 @@ public static class EntryApi
         var e = tx.Read($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, entryId).FirstOrDefault();
         if (e is null) return;
         tx.Exec("INSERT INTO entry_history(entry_id, release_id, ts, user, deleted, content) VALUES($a,$b,$c,$d,$e,$f)",
-            entryId, e.ReleaseId, DateTime.UtcNow.ToString("o"), user, deleted ? 1 : 0,
+            entryId, e.ReleaseId, AppClock.UtcNow.ToString("o"), user, deleted ? 1 : 0,
             System.Text.Json.JsonSerializer.Serialize(new { status = e.Status, entry = Seal.From(e) }, HistoryJson));
     }
 
@@ -74,7 +74,7 @@ public static class EntryApi
         reason = reason.Trim();
         if (reason == current.Trim()) return;
         tx.Exec("UPDATE entries SET cab_exception=$a, cab_exception_by=$b, cab_exception_at=$c WHERE id=$d",
-            reason, reason.Length > 0 ? user : "", reason.Length > 0 ? DateTime.UtcNow.ToString("o") : "", entryId);
+            reason, reason.Length > 0 ? user : "", reason.Length > 0 ? AppClock.UtcNow.ToString("o") : "", entryId);
         tx.Audit(user, reason.Length > 0 ? "Ausnahme ohne CAB-Freigabe gesetzt" : "Ausnahme ohne CAB-Freigabe aufgehoben",
             $"Eintrag #{entryId}" + (reason.Length > 0 ? $", Begründung: {reason}" : ""));
     }
@@ -92,7 +92,7 @@ public static class EntryApi
     /// eine Freigabe wird aufgehoben. Gibt false zurück, wenn jemand anderes den Eintrag gerade bearbeitet.</summary>
     internal static bool Retitle(Db.Tx tx, Entry cur, string title, string user, string why)
     {
-        if (cur.LockedFor(user, DateTime.UtcNow) || cur.Title == title) return false;
+        if (cur.LockedFor(user, AppClock.UtcNow) || cur.Title == title) return false;
         tx.Exec("UPDATE entries SET title=$a, rev=rev+1, status=CASE WHEN status=$b THEN $c ELSE status END WHERE id=$d",
             title, Statuses.Approved, Statuses.Review, cur.Id);
         Author(tx, cur.ReleaseId, cur.Id, user);
@@ -126,7 +126,7 @@ public static class EntryApi
             {
                 var cur = Get(d, id);
                 if (cur is null) return Results.NotFound();
-                if (cur.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
+                if (cur.LockedFor(user, AppClock.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
                 if (cur.Rev != e.Rev) return Results.Json(new { message = "Jemand hat den Eintrag inzwischen geändert.", current = Dto(cur) }, statusCode: 409);
                 tx.Exec("""
                     UPDATE entries SET category=$a, title=$b, description=$c, impact=$d, reference=$e, owner=$f, test_evidence=$g,
@@ -142,7 +142,7 @@ public static class EntryApi
                 SetSpecialTest(tx, id, cur.SpecialTest, cur.TestHint, e.SpecialTest, e.TestHint);
                 // Wer einen Vorschlag des Autopiloten im Formular speichert, hat ihn angesehen: gilt als bestätigt.
                 var confirms = cur.Unconfirmed && e.Confirm == true;
-                if (confirms) tx.Exec("UPDATE entries SET confirmed_by=$a, confirmed_at=$b WHERE id=$c", user, DateTime.UtcNow.ToString("o"), id);
+                if (confirms) tx.Exec("UPDATE entries SET confirmed_by=$a, confirmed_at=$b WHERE id=$c", user, AppClock.UtcNow.ToString("o"), id);
                 Snapshot(tx, id, user);
                 Reopen(tx, cur.ReleaseId, user);
                 // Was geprüft wurde, ist nicht mehr das, was jetzt dasteht: der Eintrag geht zurück in die Prüfung.
@@ -160,7 +160,7 @@ public static class EntryApi
             {
                 var cur = Get(d, id);
                 if (cur is null) return Results.NotFound();
-                if (cur.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
+                if (cur.LockedFor(user, AppClock.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
                 Snapshot(tx, id, user, deleted: true);
                 var files = tx.Exec("DELETE FROM entry_files WHERE entry_id=$a", id);
                 tx.Exec("DELETE FROM entries WHERE id=$a", id);
@@ -214,8 +214,8 @@ public static class EntryApi
             {
                 var cur = Get(d, id);
                 if (cur is null) return Results.NotFound();
-                if (cur.LockedFor(user, DateTime.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
-                tx.Exec("UPDATE entries SET locked_by=$a, locked_until=$b WHERE id=$c", user, DateTime.UtcNow.AddMinutes(2).ToString("o"), id);
+                if (cur.LockedFor(user, AppClock.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
+                tx.Exec("UPDATE entries SET locked_by=$a, locked_until=$b WHERE id=$c", user, AppClock.UtcNow.AddMinutes(2).ToString("o"), id);
                 return Results.Ok();
             });
         }).RequireAuthorization(Roles.Author);
@@ -241,7 +241,7 @@ public static class EntryApi
             var cid = d.Write(tx =>
             {
                 if (tx.Scalar("SELECT 1 FROM entries WHERE id=$a", id) is null) return (long?)null;
-                var cid = tx.Insert("INSERT INTO comments(entry_id, user, ts, text) VALUES($a,$b,$c,$d)", id, user, DateTime.UtcNow.ToString("o"), text);
+                var cid = tx.Insert("INSERT INTO comments(entry_id, user, ts, text) VALUES($a,$b,$c,$d)", id, user, AppClock.UtcNow.ToString("o"), text);
                 tx.Audit(user, "Kommentar", $"Eintrag #{id}, Kommentar #{cid}");
                 return cid;
             });

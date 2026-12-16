@@ -28,7 +28,7 @@ public static class CustomerApi
             recurring = N("SELECT COUNT(*) FROM applications WHERE customer=$a AND recurring=1 AND status<>'Ausser Betrieb'"),
             contacts = db.Query("SELECT COUNT(*) FROM customer_contacts WHERE customer_id=$a", r => r.GetInt64(0), c.Id).First(),
             freezes = N("SELECT COUNT(*) FROM freeze_windows WHERE customer=$a COLLATE NOCASE"),
-            links = db.Query("SELECT COUNT(*) FROM auditor_links WHERE customer=$a COLLATE NOCASE AND revoked_at='' AND expires>$b", r => r.GetInt64(0), c.Name, DateTime.UtcNow.ToString("o")).First(),
+            links = db.Query("SELECT COUNT(*) FROM auditor_links WHERE customer=$a COLLATE NOCASE AND revoked_at='' AND expires>$b", r => r.GetInt64(0), c.Name, AppClock.UtcNow.ToString("o")).First(),
             snapshots = N("SELECT COUNT(*) FROM inventory_snapshots WHERE customer=$a"),
         };
     }
@@ -55,7 +55,7 @@ public static class CustomerApi
         app.MapGet("/api/customers", (Db db) =>
         {
             Customers.Sync(db);
-            var today = DateOnly.FromDateTime(DateTime.Now);
+            var today = AppClock.Today;
             return Customers.All(db).Select(c => Summary(db, c, today));
         });
 
@@ -66,8 +66,8 @@ public static class CustomerApi
             var admin = u.IsInRole(Roles.Admin);
             var c = Customers.Get(db, id);
             if (c is null) return Results.NotFound();
-            var now = DateTime.UtcNow.ToString("o");
-            var today = DateOnly.FromDateTime(DateTime.Now);
+            var now = AppClock.UtcNow.ToString("o");
+            var today = AppClock.Today;
             var upcoming = new List<string>();
             for (DateOnly? d = Customers.NextDate(c, today); d is { } x && upcoming.Count < 3; d = Customers.NextDate(c, x.AddDays(1))) upcoming.Add(x.ToString("yyyy-MM-dd"));
             return Results.Ok(new
@@ -101,7 +101,7 @@ public static class CustomerApi
             return db.Write(tx =>
             {
                 if (Customers.Find(tx, name) is { } c) return Http.Fail(409, $"Den Kunden «{c.Name}» gibt es schon.");
-                var id = tx.Insert("INSERT INTO customers(name, updated_at, updated_by) VALUES($a,$b,$c)", name, DateTime.UtcNow.ToString("o"), u.Login());
+                var id = tx.Insert("INSERT INTO customers(name, updated_at, updated_by) VALUES($a,$b,$c)", name, AppClock.UtcNow.ToString("o"), u.Login());
                 tx.Audit(u.Login(), "Kunde angelegt", $"#{id} {name}");
                 return Results.Ok(new { id });
             });
@@ -123,7 +123,7 @@ public static class CustomerApi
                 var old = tx.Read($"SELECT {Customer.Columns} FROM customers WHERE id=$a", Customer.Read, id).FirstOrDefault();
                 if (old is null) return Results.NotFound();
                 tx.Exec("UPDATE customers SET short_name=$a, heat_names=$b, notes=$c, rhythm_nth=$d, rhythm_weekday=$e, rhythm_lead=$f, announce=$g, updated_at=$h, updated_by=$i WHERE id=$j",
-                    shortName, heat, notes, nth, wd, lead, announce, DateTime.UtcNow.ToString("o"), u.Login(), id);
+                    shortName, heat, notes, nth, wd, lead, announce, AppClock.UtcNow.ToString("o"), u.Login(), id);
                 var now = tx.Read($"SELECT {Customer.Columns} FROM customers WHERE id=$a", Customer.Read, id).First();
                 var changes = new List<string>();
                 if (old.ShortName != now.ShortName) changes.Add($"Kurzname «{now.ShortName}»");
@@ -169,7 +169,7 @@ public static class CustomerApi
                     tx.Exec("DELETE FROM settings WHERE key=$a", k);
                     tx.SetSetting(InventoryReader.AliasPrefix + name.ToLowerInvariant() + "|" + k[prefix.Length..], v);
                 }
-                tx.Exec("UPDATE customers SET name=$a, updated_at=$b, updated_by=$c WHERE id=$d", name, DateTime.UtcNow.ToString("o"), u.Login(), id);
+                tx.Exec("UPDATE customers SET name=$a, updated_at=$b, updated_by=$c WHERE id=$d", name, AppClock.UtcNow.ToString("o"), u.Login(), id);
                 tx.Audit(u.Login(), "Kunde umbenannt", $"#{id} «{c.Name}» → «{name}», {n} Datensätze angepasst. Versiegelte Fassungen behalten den alten Namen.");
                 return Results.Ok();
             });
@@ -255,7 +255,7 @@ public static class CustomerApi
             {
                 var name = tx.Scalar("SELECT name FROM customers WHERE id=$a", id) as string;
                 if (name is null) return Results.NotFound();
-                tx.Exec("UPDATE customers SET logo=$a, updated_at=$b, updated_by=$c WHERE id=$d", logo, DateTime.UtcNow.ToString("o"), u.Login(), id);
+                tx.Exec("UPDATE customers SET logo=$a, updated_at=$b, updated_by=$c WHERE id=$d", logo, AppClock.UtcNow.ToString("o"), u.Login(), id);
                 tx.Audit(u.Login(), logo.Length > 0 ? "Kundenlogo gesetzt" : "Kundenlogo entfernt", $"#{id} {name}"
                     + (bytes is not null ? $", {bytes.Length / 1024} KB, SHA-256 {Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))}" : ""));
                 return Results.Ok();
@@ -314,7 +314,7 @@ public static class CustomerApi
         // Rhythmus sofort prüfen statt auf den stündlichen Lauf zu warten.
         app.MapPost("/api/rhythms/run", (Db db, ILoggerFactory logs) =>
             // Ein Fehler bei einem Kunden hält die anderen nicht auf (wie beim stündlichen Lauf).
-            Results.Ok(Autopilot.RunRhythms(db, DateOnly.FromDateTime(DateTime.Now), (customer, e) => logs.CreateLogger("Rhythmus").LogError(e, "Rhythmus für {Customer} fehlgeschlagen", customer))
+            Results.Ok(Autopilot.RunRhythms(db, AppClock.Today, (customer, e) => logs.CreateLogger("Rhythmus").LogError(e, "Rhythmus für {Customer} fehlgeschlagen", customer))
                 .Select(x => new { customer = x.Customer, releaseId = x.ReleaseId, planned = x.Planned, entries = x.Entries })))
             .RequireAuthorization(Roles.Admin);
     }

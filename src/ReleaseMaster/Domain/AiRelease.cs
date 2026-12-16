@@ -151,11 +151,11 @@ public static class AiRelease
                 $" | Systeme {m.Mask(Short(e.Impact, 100))} | Ticket {m.Mask(Short(e.Reference, 40))}" + (e.Owner.Length > 0 ? $" | verantwortlich {m.Mask(Short(e.Owner, 80))}" : "") + (e.Origin.Length > 0 ? $" | vom Autopiloten: {m.Mask(Short(e.Origin, 160))}" : "") +
                 (Completeness.Gaps(e) is { Length: > 0 } g ? " | fehlt: " + string.Join(", ", g) : "") + (e.SpecialTest ? " | speziell testen" : "") +
                 $" | Fachtext: {m.Mask(Short(e.TextBusiness.Length > 0 ? e.TextBusiness : e.Description, 240))}\n");
-        var go = GoList.For(db, cfg, r, entries, gates, u, DateOnly.FromDateTime(DateTime.Now));
+        var go = GoList.For(db, cfg, r, entries, gates, u, AppClock.Today);
         if (go.Count > 0) sb.Append("\nBis Go fehlt noch:\n" + string.Join("\n", go.Select(i => "- " + m.Mask(i.Title) + (i.Id.StartsWith("gap:", StringComparison.Ordinal) ? "" : ": " + m.Mask(Short(i.How, 200))))) + "\n");
-        var warn = History.For(db, cfg, r, entries, u, DateTime.UtcNow);
+        var warn = History.For(db, cfg, r, entries, u, AppClock.UtcNow);
         if (warn.Count > 0) sb.Append("\nWarnungen aus früheren Releases:\n" + string.Join("\n", warn.Select(w => $"- {m.Mask(w.Title)}: {m.Mask(Short(w.Why, 300))}")) + "\n");
-        if (Hypercare.For(db, r, DateTime.UtcNow) is { Incidents.Count: > 0 } hc)
+        if (Hypercare.For(db, r, AppClock.UtcNow) is { Incidents.Count: > 0 } hc)
             sb.Append("\nIncidents nach dem Go-Live:\n" + string.Join("\n", hc.Incidents.Select(i => $"- {i.Number} ({m.Mask(i.App)}, {i.Status})")) + "\n");
         var past = db.Query("SELECT id, name, planned, live_state, rollback_reason, review_lesson FROM releases WHERE id<>$a AND lower(customer)=lower($b) AND planned<>'' AND planned<$c ORDER BY planned DESC LIMIT 3",
             x => (Id: x.GetInt64(0), Name: x.GetString(1), Planned: x.GetString(2), Live: x.GetString(3), Reason: x.GetString(4), Lesson: x.GetString(5)), r.Id, r.Customer, r.Planned.Length > 0 ? r.Planned : "9999");

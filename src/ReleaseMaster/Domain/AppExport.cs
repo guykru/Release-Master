@@ -48,7 +48,7 @@ public static class AppExport
 
     public static string FileName(AppFilter filter, string extension)
     {
-        var name = "Applikationsliste" + (filter.Customer.Length > 0 ? "-" + filter.Customer : "") + "-" + DateTime.Now.ToString("yyyy-MM-dd");
+        var name = "Applikationsliste" + (filter.Customer.Length > 0 ? "-" + filter.Customer : "") + "-" + AppClock.TodayIso;
         return string.Concat(name.Select(c => char.IsLetterOrDigit(c) || c is '-' or '.' ? c : '_')) + "." + extension;
     }
 
@@ -186,7 +186,7 @@ public static class AppExport
     public static byte[] Pdf(IReadOnlyList<AppRecord> apps, AppFilter filter, string by)
     {
         PdfArchive.EnsureFonts();
-        var stand = DateTime.Now.ToString("dd.MM.yyyy HH:mm");
+        var stand = AppClock.Now.ToString("dd.MM.yyyy HH:mm");
         var doc = new PdfDocument();
         doc.Info.Title = "Applikationsliste";
         doc.Info.Author = by;

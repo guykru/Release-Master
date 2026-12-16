@@ -111,7 +111,7 @@ public sealed class TipsApiTests : IDisposable
     private readonly AppFactory _app = new();
     public void Dispose() => _app.Dispose();
 
-    private static string Day(int fromToday) => DateTime.Now.Date.AddDays(fromToday).ToString("yyyy-MM-dd");
+    private static string Day(int fromToday) => AppClock.Now.Date.AddDays(fromToday).ToString("yyyy-MM-dd");
 
     private async Task<JsonElement> Tips(HttpClient c) => await c.GetFromJsonAsync<JsonElement>("/api/tips");
     private static List<JsonElement> Of(JsonElement t, string kind) => t.GetProperty("tips").EnumerateArray().Where(x => x.GetProperty("kind").GetString() == kind).ToList();
