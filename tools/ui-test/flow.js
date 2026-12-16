@@ -81,17 +81,27 @@ let page = null;
   await axe('Board');
 
   step('Freigeben');
+  // Vier-Augen-Prinzip (Regel «Streng»): freigeben muss eine andere Person. ci legt dafür einen Prüfer an, der sich
+  // in einem eigenen Browser-Kontext anmeldet; danach geht es als ci weiter.
+  const created = await ctx.request.post(`${BASE}/api/users`, { data: { login: 'pruefer-ci', display: 'Prüfer CI', password: PW, roles: ['Prüfer'] } });
+  if (!created.ok() && created.status() !== 409) throw new Error('Prüfer anlegen: ' + created.status() + ' ' + await created.text());
+  const ctx2 = await browser.newContext({ viewport: { width: 1360, height: 900 }, locale: 'de-CH' });
+  const main = page;
+  page = await ctx2.newPage();
+  page.on('pageerror', e => note('Skriptfehler: ' + e.message));
+  await page.goto(BASE);
+  await page.getByLabel('Benutzername').fill('pruefer-ci');
+  await page.getByLabel('Passwort', { exact: true }).fill(PW);
+  await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
+  await page.getByRole('heading', { name: 'Releases', exact: true }).waitFor();
   await page.goto(`${BASE}/#/eintrag/${eid}`);
   const approve = page.getByRole('button', { name: 'Eintrag freigeben', exact: true });
   await approve.waitFor();
+  await axe('Eintrag (Prüfer)');
   await approve.click();
-  // ci hat den Eintrag selbst geschrieben: die App verlangt eine Begründung (Vier-Augen-Prinzip mit Ausnahme).
-  const why = page.getByRole('dialog', { name: 'Selbst freigeben' });
-  if (await why.isVisible({ timeout: 5000 }).catch(() => false)) {
-    await why.getByRole('textbox').fill('Durchgehender Test in CI, keine zweite Person vorhanden.');
-    await why.getByRole('button', { name: 'Freigeben', exact: true }).click();
-  }
   await page.waitForURL(/#\/board\/\d+/);
+  await ctx2.close();
+  page = main;
 
   step('Release Notes');
   await page.goto(`${BASE}/#/notes/${rid}`);
