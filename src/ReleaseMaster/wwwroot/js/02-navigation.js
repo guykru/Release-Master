@@ -147,7 +147,7 @@ async function route() {
       else if (!currentReleaseInfo && currentRelease) { try { setCurrentRelease((await api('/api/releases/' + currentRelease)).release); } catch { currentRelease = null; localStorage.removeItem('rm-release'); } }
       if (seq !== navSeq) return;
       renderTop(active);
-      try { await page(...args); } catch (e) { if (!(e instanceof ApiError) && !e.stale) console.error(e); fail(e); }
+      try { await page(...args); } catch (e) { if (!(e instanceof ApiError) && !e.stale) { console.error(e); reportError(e, 'Seite ' + active); } fail(e); }
       if (seq !== navSeq) return;
       tipsAfterRoute();
       return;
@@ -157,7 +157,22 @@ async function route() {
 }
 window.addEventListener('hashchange', route);
 // Ein Klick, dessen Fehler niemand abfängt, soll nicht wirkungslos bleiben.
-window.addEventListener('unhandledrejection', ev => { if (ev.reason && ev.reason.stale) { ev.preventDefault(); return; } fail(ev.reason || new Error('Unbekannter Fehler')); });
+window.addEventListener('unhandledrejection', ev => { if (ev.reason && ev.reason.stale) { ev.preventDefault(); return; } reportError(ev.reason, 'unhandledrejection'); fail(ev.reason || new Error('Unbekannter Fehler')); });
+// Skriptfehler zusätzlich ans Serverprotokoll melden (nicht Antworten des Servers: die stehen dort schon). Je Seitenaufruf
+// höchstens 10 verschiedene, damit eine Schleife das Protokoll nicht füllt. Ohne Anmeldung wird nichts gemeldet.
+const reportedErrors = new Set();
+function reportError(e, source) {
+  try {
+    if (!e || e.stale || e instanceof ApiError || !me) return;
+    const message = String((e && e.message) || e).slice(0, 500);
+    if (!message || reportedErrors.has(message) || reportedErrors.size >= 10) return;
+    reportedErrors.add(message);
+    fetch('/api/client-error', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, stack: String(e.stack || '').slice(0, 4000), page: location.hash.slice(0, 200), source: (source || '').slice(0, 300) }) })
+      .catch(() => { /* still: Melden darf nie selbst einen Fehler zeigen */ });
+  } catch { /* still */ }
+}
+window.addEventListener('error', ev => reportError(ev.error || new Error(ev.message), ev.filename ? ev.filename.replace(location.origin, '') + ':' + ev.lineno + ':' + ev.colno : 'window.onerror'));
 
 // Anwesenheit: wer gerade wo arbeitet.
 let presence = [];
