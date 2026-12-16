@@ -39,8 +39,9 @@ public sealed class LoadTests
             timings.Add((url, sw.ElapsedMilliseconds));
         }
         var report = string.Join(", ", timings.Select(t => $"{t.Url} {t.Ms} ms"));
-        Assert.True(timings.All(t => t.Ms < 2000), "Zu langsam: " + report);
-        Assert.Fail("Messung (vorläufig): " + report);
+        // Gemessen auf GitHub (16.12.2026): Cockpit 260 ms, Wochenübersicht 240 ms, Ticketlisten um 300 ms, Rest unter 160 ms.
+        // Vorher lasen Cockpit und Wochenübersicht alle Tickets mehrmals neu (über 1 s).
+        Assert.True(timings.All(t => t.Ms < 1000), "Zu langsam: " + report);
     }
 
     /// <summary>Vervielfacht ein echtes Release und einen echten Eintrag direkt in der Datenbank.</summary>

@@ -118,7 +118,8 @@ public sealed class LogicReview2Tests : IDisposable
     public void Kundenansicht_Datum_in_Ortszeit()
     {
         const string iso = "2026-12-12T23:30:00.0000000Z";
-        Assert.Equal(DateTime.Parse(iso, null, System.Globalization.DateTimeStyles.RoundtripKind).ToLocalTime().ToString("yyyy-MM-dd"), CustomerViewApi.LocalDay(iso));
+        // Ortszeit heisst die Zeitzone aus den Einstellungen (Zürich), nicht die des Servers: 23:30 UTC ist dort schon der 13.
+        Assert.Equal("2026-12-13", CustomerViewApi.LocalDay(iso));
         Assert.Equal("", CustomerViewApi.LocalDay(""));
     }
 }
