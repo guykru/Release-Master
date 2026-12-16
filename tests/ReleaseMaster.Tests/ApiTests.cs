@@ -124,7 +124,10 @@ public sealed class ApiTests(AppFactory app) : IClassFixture<AppFactory>
         var html = await _http.GetStringAsync("/");
         Assert.DoesNotContain("<style", html);
         Assert.DoesNotMatch(@"<script(?![^>]*\bsrc=)", html);
-        Assert.Equal(HttpStatusCode.OK, (await _http.GetAsync("/app.js")).StatusCode);
+        var scripts = await Frontend.Scripts(_http);
+        Assert.True(scripts.Count >= 10, "index.html lädt die Skripte unter js/");
+        Assert.Equal("/js/99-start.js", scripts[^1]);
+        foreach (var s in scripts) Assert.Equal(HttpStatusCode.OK, (await _http.GetAsync(s)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await _http.GetAsync("/app.css")).StatusCode);
     }
 

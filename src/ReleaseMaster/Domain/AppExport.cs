@@ -8,7 +8,7 @@ namespace ReleaseMaster.Domain;
 /// <summary>Filter der Seite «Applikationen»: Suche, Kunde und ob Applikationen ausser Betrieb mitkommen.</summary>
 public sealed record AppFilter(string Q, string Customer, bool Retired)
 {
-    /// <summary>Gleiche Regeln wie die Liste in der Oberfläche (app.js, appsPage).</summary>
+    /// <summary>Gleiche Regeln wie die Liste in der Oberfläche (wwwroot/js/09-applikationen.js, appsPage).</summary>
     public List<AppRecord> Apply(IEnumerable<AppRecord> all)
     {
         var q = Q.Trim().ToLowerInvariant();

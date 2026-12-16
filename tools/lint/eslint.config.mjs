@@ -4,7 +4,7 @@ import globals from "globals";
 
 export default [
   {
-    files: ["src/ReleaseMaster/wwwroot/*.js"],
+    files: ["src/ReleaseMaster/wwwroot/**/*.js"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "script",

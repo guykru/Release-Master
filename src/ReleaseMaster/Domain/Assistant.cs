@@ -27,7 +27,7 @@ public static class AssistantProviders
 }
 
 /// <summary>Modelle zur Auswahl je Anbieter und Umwandlung von Anzeigenamen in die genaue Kennung.
-/// Muss zu MODEL_CHOICES in wwwroot/app.js passen.</summary>
+/// Muss zu MODEL_CHOICES in wwwroot/js/11-verwaltung.js passen.</summary>
 public static class AssistantModels
 {
     public static readonly string[] Claude = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
