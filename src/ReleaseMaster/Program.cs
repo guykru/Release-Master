@@ -317,6 +317,7 @@ UpdateApi.Map(app);
 DemoApi.Map(app);
 FirstStepsApi.Map(app);
 ClientErrorApi.Map(app);
+CalendarFeedApi.Map(app);
 
 // Zu lange Suchbegriffe kürzen statt die Suche abzuschalten (sonst erschienen die neuesten Einträge als Treffer).
 static string Short(string? q) { var s = (q ?? "").Trim(); return s.Length > 200 ? s[..200] : s; }

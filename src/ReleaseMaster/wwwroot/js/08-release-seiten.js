@@ -41,6 +41,7 @@ async function calendarPage(year, month) {
       h('div', { class: 'scroll' }, grid),
       h('aside', { class: 'stack' },
         h('section', { class: 'card stack' }, h('h2', { text: 'Einführung prüfen oder verschieben' }), field('Release', relSel), field('Datum', date), checks),
+        feedCard(),
         h('section', { class: 'card stack' }, h('h2', { text: 'Freeze-Fenster' }),
           freezes.length ? h('ul', { class: 'plain' }, ...freezes.map(f => h('li', { class: 'row' }, h('span', { class: 'grow', text: f.name + ': ' + dateCh(f.start) + ' bis ' + dateCh(f.end) + (f.customer ? ' (nur ' + f.customer + ')' : '') }),
             admin ? h('button', { type: 'button', class: 'btn s', text: 'Entfernen', onclick: async () => { try { await api('/api/freezes/' + f.id, 'DELETE'); calendarPage(y, m); } catch (e) { fail(e); } } }) : null)))
@@ -54,6 +55,29 @@ async function calendarPage(year, month) {
             field('Termin', evTitle), field('Datum', evDate), h('div', null, h('button', { class: 'btn s', text: 'Termin anlegen' }))),
           h('p', { class: 'muted', text: 'Wartungstage stellen Sie unter Einstellungen › Kalender ein (jetzt: ' + (cal.maintenanceDays.join(', ') || 'keine') + ').' })) : null)));
   syncDate();
+}
+
+// Kalender-Abo: persönlicher Link für Outlook und andere Kalender. Der Link erscheint nur direkt nach dem Erzeugen.
+function feedCard() {
+  const box = h('div', { class: 'stack' });
+  const card = h('section', { class: 'card stack' }, h('h2', { text: 'In Outlook abonnieren' }),
+    h('p', { class: 'muted', text: 'Releases, Freeze-Fenster und Termine erscheinen in Ihrem Kalender und bleiben dort aktuell. Der Link ist persönlich, geben Sie ihn nicht weiter.' }), box);
+  const show = async (url) => {
+    let active = !!url;
+    if (!url) { try { active = (await api('/api/calendar/feed')).active; } catch { /* still */ } }
+    const make = async () => { try { show((await api('/api/calendar/feed', 'POST')).url); } catch (e) { fail(e); } };
+    const stop = async () => { if (!(await uiConfirm('Kalender-Abo beenden?', 'Ihr Kalender bekommt danach keine Aktualisierungen mehr.', { ok: 'Abo beenden', danger: true }))) return; try { await api('/api/calendar/feed', 'DELETE'); show(); toast('Kalender-Abo beendet.'); } catch (e) { fail(e); } };
+    box.replaceChildren(
+      url ? h('div', { class: 'stack' },
+        h('div', { class: 'row' }, h('input', { value: url, readonly: true, class: 'grow mono', 'aria-label': 'Link für das Kalender-Abo', onfocus: ev => ev.target.select() }),
+          h('button', { type: 'button', class: 'btn s', text: 'Kopieren', onclick: () => navigator.clipboard && navigator.clipboard.writeText(url).then(() => toast('Kopiert.')) })),
+        h('p', { class: 'muted', text: 'Outlook: Kalender › Kalender hinzufügen › Aus dem Internet abonnieren, Link einfügen. Diesen Link sehen Sie nur jetzt.' })) : null,
+      !url && active ? h('p', { class: 'muted', text: 'Ein Abo ist eingerichtet. Ein neuer Link macht den bisherigen ungültig.' }) : null,
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn s', text: active ? 'Neuen Link erzeugen' : 'Link erzeugen', onclick: make }),
+        active ? h('button', { type: 'button', class: 'btn s', text: 'Abo beenden', onclick: stop }) : null));
+  };
+  show();
+  return card;
 }
 
 // Ein freigegebener Eintrag geht nach einer Änderung zurück in die Prüfung; das soll niemand übersehen.
