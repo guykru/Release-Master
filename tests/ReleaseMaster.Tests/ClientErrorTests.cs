@@ -50,10 +50,10 @@ public sealed class ClientErrorTests(AppFactory app) : IClassFixture<AppFactory>
     [Fact]
     public void Meldung_kann_keine_eigenen_Protokollzeilen_erzeugen()
     {
-        var s = ClientErrorApi.Clean("Zeile 1\r\nwarn: gefälscht x\u0000y", 100);
+        var s = ClientErrorApi.Clean("Zeile 1\r\nwarn: gefälscht\u2028x\u0000y", 100);
         Assert.DoesNotContain('\n', s);
         Assert.DoesNotContain('\r', s);
-        Assert.DoesNotContain(' ', s);
+        Assert.DoesNotContain('\u2028', s);
         Assert.DoesNotContain('\0', s);
         Assert.Contains("⏎", s);
     }

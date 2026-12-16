@@ -53,7 +53,7 @@ public static class ClientErrorApi
         {
             if (b.Length >= max) { b.Append('…'); break; }
             if (ch is '\n') b.Append(" ⏎ ");
-            else if (char.IsControl(ch) || ch is ' ' or ' ') b.Append(' ');
+            else if (char.IsControl(ch) || ch is '\u2028' or '\u2029') b.Append(' ');
             else b.Append(ch);
         }
         return b.ToString().Trim();
