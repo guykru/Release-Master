@@ -355,12 +355,15 @@ async function updateSection() {
 }
 
 // ---------- Einstellungen ----------
-const ADMIN_SECTIONS = ['Allgemein', 'Arbeitsweise', 'Nutzung', 'Demo-Modus', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Kalender', 'Assistent', 'Ticket-System', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
+const ADMIN_SECTIONS = ['Allgemein', 'Arbeitsweise', 'Nutzung', 'Demo-Modus', 'Benutzer und Rollen', 'Freigabe', 'Anmeldung', 'Zertifikate', 'E-Mail', 'Benachrichtigungen', 'Kalender', 'Assistent', 'Ticket-System', 'Import', 'Archiv', 'Datenbank und Sicherung', 'Updates'];
 /** Nicht-Administrierende sehen nur, was sie selbst brauchen und ändern dürfen (die API prüft die Rolle ohnehin). */
 const sectionsFor = () => can('Administrator') ? ['Mein Konto', ...ADMIN_SECTIONS] : ['Mein Konto'];
 const SECTION_KEYS = {
   'Allgemein': [['General:Company', 'Firmenname'], ['General:TimeZone', 'Zeitzone (für «heute», Fristen und Vorankündigungen, z. B. Europe/Zurich)'], ['General:BaseUrl', 'Adresse des Tools für Links in E-Mails']],
   'E-Mail': [['Mail:Host', 'SMTP-Server'], ['Mail:Port', 'Port'], ['Mail:Ssl', 'Verschlüsselt (ja/nein)'], ['Mail:From', 'Absender'], ['Mail:PickupDirectory', 'Oder: Ablageordner statt SMTP']],
+  'Benachrichtigungen': [['Notify:ReviewMail', 'E-Mail an Prüfer, sobald ein Eintrag zur Prüfung kommt (an/aus)'],
+    ['Notify:Digest', 'Tageszusammenfassung «Was auf Sie wartet» per E-Mail, Montag bis Freitag (an/aus)'], ['Notify:DigestTime', 'Uhrzeit der Zusammenfassung (HH:MM)'],
+    ['Notify:TeamsWebhook', 'Teams: Adresse des Workflows (leer = aus)']],
   'Kalender': [['Calendar:MaintenanceDays', 'Wartungstage (z. B. Sa, So)']],
   'Import': [['Import:Sure', 'Ampel grün ab (%)'], ['Import:Check', 'Ampel gelb ab (%)']],
   'Archiv': [['Archive:Years', 'Aufbewahrung in Jahren'], ['Archive:Format', 'Format']],
@@ -368,6 +371,7 @@ const SECTION_KEYS = {
 const SECTION_HINTS = {
   'Allgemein': 'Die Adresse brauchen E-Mails an Empfänger und Prüfer-Links, z. B. https://release.firma.ch. Leer: die Adresse, unter der Sie gerade arbeiten.',
   'E-Mail': 'Ohne SMTP-Server zeigt das Tool die persönlichen Links zum Kopieren an. Ein Ablageordner legt jede Mail als Datei ab, die Ihr Mailserver abholt.',
+  'Benachrichtigungen': 'E-Mails gehen an die Adresse jeder Person aus «Benutzer und Rollen», über den Server aus «E-Mail». Für Teams im Kanal einen Workflow «Wenn eine Webhook-Anforderung empfangen wird» anlegen und dessen Adresse hier eintragen; Teams bekommt «Zur Prüfung» und einen Tagesüberblick. Im Demo-Modus geht nichts hinaus.',
   'Kalender': 'An diesen Wochentagen schlägt der Kalender Einführungen vor. Freeze-Fenster und Termine pflegen Sie direkt im Kalender.',
 };
 let settingsSection = 'Allgemein';
@@ -397,7 +401,9 @@ async function keySection(name) {
     try { await api('/api/settings', 'PUT', Object.fromEntries(inputs.filter(([k]) => k !== 'Archive:Format').map(([k, , i]) => [k, i.value]))); toast('Gespeichert.'); } catch (e) { fail(e); } } },
     h('h2', { text: name }), ...inputs.map(([k, l, i]) => field(l + ' (' + all[k].source + ')', i)),
     SECTION_HINTS[name] ? h('p', { class: 'muted', text: SECTION_HINTS[name] }) : null,
-    h('div', null, h('button', { class: 'btn p', text: 'Speichern' })));
+    h('div', { class: 'row' }, h('button', { class: 'btn p', text: 'Speichern' }),
+      name === 'Benachrichtigungen' ? h('button', { type: 'button', class: 'btn s', text: 'Probe an Teams senden', onclick: async () => {
+        try { await api('/api/notify/teams-test', 'POST'); toast('Teams hat die Probe-Nachricht angenommen.'); } catch (e) { fail(e); } } }) : null));
 }
 
 // Modelle zur Auswahl. Muss zu AssistantModels in Domain/Assistant.cs passen.

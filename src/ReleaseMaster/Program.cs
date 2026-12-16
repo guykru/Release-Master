@@ -149,6 +149,11 @@ builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<Releas
     new ReleaseMaster.Domain.Mailer(db, sp.GetRequiredService<IConfiguration>())));
 builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Domain.RhythmScheduler>(sp, db));
 builder.Services.AddHostedService(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Api.PilotScheduler>(sp, db));
+// Benachrichtigungen per E-Mail und Teams; ohne Weiterleitungen (die Adresse kommt aus den Einstellungen).
+builder.Services.AddHttpClient(ReleaseMaster.Domain.Notifier.HttpName, c => c.Timeout = TimeSpan.FromSeconds(15))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton(sp => ActivatorUtilities.CreateInstance<ReleaseMaster.Domain.Notifier>(sp, db));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ReleaseMaster.Domain.Notifier>());
 builder.Services.AddSingleton(sp => new ReleaseMaster.Update.UpdateService(db, dataDir, ReleaseMaster.Update.UpdateHttp.Create,
     OperatingSystem.IsWindows() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.StartWindowsHelper)
     : OperatingSystem.IsMacOS() ? new ReleaseMaster.Update.HelperLauncher(dataDir, ReleaseMaster.Update.UpdateHelperPaths.DefaultRoot, ReleaseMaster.Update.HelperLauncher.NoTrigger)
@@ -318,6 +323,10 @@ DemoApi.Map(app);
 FirstStepsApi.Map(app);
 ClientErrorApi.Map(app);
 CalendarFeedApi.Map(app);
+// Probe-Nachricht an Teams mit der gespeicherten Adresse (Einstellungen › Benachrichtigungen).
+app.MapPost("/api/notify/teams-test", async (Db d, IConfiguration cfg, ReleaseMaster.Domain.Notifier n) =>
+    ReleaseMaster.Domain.Notify.TeamsUrl(d, cfg) is not { } url ? Http.Fail(400, "Zuerst die Teams-Adresse eintragen und speichern.")
+    : await n.TestTeams(url) is { } problem ? Http.Fail(502, problem) : Results.Ok()).RequireAuthorization(Roles.Admin);
 
 // Zu lange Suchbegriffe kürzen statt die Suche abzuschalten (sonst erschienen die neuesten Einträge als Treffer).
 static string Short(string? q) { var s = (q ?? "").Trim(); return s.Length > 200 ? s[..200] : s; }
