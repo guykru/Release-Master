@@ -63,6 +63,12 @@ public static class AppExport
     public static byte[] Xlsx(IReadOnlyList<AppRecord> apps)
     {
         var (header, rows) = Table(apps);
+        return Xlsx(SheetName, header, rows);
+    }
+
+    /// <summary>Eine Tabelle als Excel-Datei: Kopfzeile fixiert und mit Filter, alle Zellen als Text. Auch für die Kennzahlen.</summary>
+    public static byte[] Xlsx(string sheetName, string[] header, List<string[]> rows)
+    {
         var lastCol = Column(header.Length - 1);
         var lastRow = rows.Count + 1;
 
@@ -97,10 +103,10 @@ public static class AppExport
             new XElement(S + "pageSetup", new XAttribute("orientation", "landscape"), new XAttribute("paperSize", 9))));
 
         var workbook = new XDocument(new XElement(S + "workbook", new XAttribute(XNamespace.Xmlns + "r", R),
-            new XElement(S + "sheets", new XElement(S + "sheet", new XAttribute("name", SheetName), new XAttribute("sheetId", 1), new XAttribute(R + "id", "rId1"))),
+            new XElement(S + "sheets", new XElement(S + "sheet", new XAttribute("name", sheetName), new XAttribute("sheetId", 1), new XAttribute(R + "id", "rId1"))),
             new XElement(S + "definedNames", new XElement(S + "definedName", new XAttribute("name", "_xlnm._FilterDatabase"),
-                new XAttribute("localSheetId", 0), new XAttribute("hidden", 1), $"'{SheetName}'!$A$1:${lastCol}${lastRow}"),
-                new XElement(S + "definedName", new XAttribute("name", "_xlnm.Print_Titles"), new XAttribute("localSheetId", 0), $"'{SheetName}'!$1:$1"))));
+                new XAttribute("localSheetId", 0), new XAttribute("hidden", 1), $"'{sheetName}'!$A$1:${lastCol}${lastRow}"),
+                new XElement(S + "definedName", new XAttribute("name", "_xlnm.Print_Titles"), new XAttribute("localSheetId", 0), $"'{sheetName}'!$1:$1"))));
 
         var styles = new XDocument(new XElement(S + "styleSheet",
             new XElement(S + "fonts", new XAttribute("count", 2),

@@ -95,6 +95,7 @@ const initials = (name) => name.split(/[\s.@-]+/).filter(Boolean).map(w => w[0])
 const can = (role) => !!me && me.roles.includes(role);
 // Audit-Trail: Prüfer, Freigeber, Administrator. Empfänger und Verteilung: alle ausser reinen Lesern.
 const canAudit = () => can('Prüfer') || can('Freigeber') || can('Administrator');
+const canKpi = () => can('Freigeber') || can('Administrator');
 const canWork = () => can('Autor') || canAudit();
 // Einfacher Modus (Einstellungen › Arbeitsweise): nur erfassen und als PDF veröffentlichen, ohne Gates, Prüfung und Go-Live.
 const simple = () => !!me && me.workflow === 'Einfach';

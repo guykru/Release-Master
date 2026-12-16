@@ -31,6 +31,7 @@ const routes = [
   [/^#\/zeitleiste$/, '#/zeitleiste', timelinePage],
   [/^#\/import$/, '#/import', importPage],
   [/^#\/archiv$/, '#/archiv', archivePage],
+  [/^#\/kennzahlen$/, '#/kennzahlen', kpiPage],
   [/^#\/audit$/, '#/audit', auditPage],
   [/^#\/einstellungen$/, '#/einstellungen', settingsPage],
   [/^#\/hilfe$/, '#/hilfe', helpPage],

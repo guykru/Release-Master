@@ -663,3 +663,20 @@ details.more-menu,.more details.more-menu{border:0;padding:0}.more-menu>summary{
 /* Zwei-Faktor-Anmeldung: QR-Code und Wiederherstellungscodes */
 .totpqr{width:200px;height:200px;image-rendering:pixelated;border:1px solid var(--line);border-radius:8px;background:var(--c-ffffff)}
 pre.codes{margin:0;padding:12px 16px;background:var(--soft);border-radius:8px;font:600 15px/1.7 ui-monospace,Consolas,monospace;letter-spacing:.04em;columns:2}
+/* Kennzahlen (Optimierung 3) */
+.kfilter{align-items:flex-end}.kfilter .f{min-width:180px}
+.kgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.kpi{display:flex;flex-direction:column;gap:4px}.kpi .lbl{font-size:12.5px;font-weight:600;color:var(--muted)}
+.kpi .n{font-size:32px;font-weight:600;letter-spacing:-.01em;line-height:1.15}.kpi .d{font-size:13px;color:var(--muted);line-height:1.4}
+.trend{font-size:12.5px;font-weight:600;color:var(--muted)}.trend.up{color:var(--c-15803d)}.trend.down{color:var(--c-b42318)}
+.kseg{display:flex;height:16px;gap:2px;border-radius:4px;overflow:hidden}
+.kseg button{border:0;padding:0;margin:0;min-width:6px;cursor:pointer}.kseg button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.k-ok{background:var(--c-15803d)}.k-mid{background:var(--c-d97706)}.k-bad{background:var(--c-b42318)}.k-open{background:var(--c-c9d1dc)}
+.klegend{display:flex;gap:6px 16px;flex-wrap:wrap}
+.klegend button{border:0;background:none;padding:4px 0;font:inherit;font-size:13px;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.klegend i{display:inline-block;width:10px;height:10px;border-radius:2px}
+.kbars{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;align-items:end;height:150px;border-bottom:1px solid var(--line)}
+.kbars div{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;height:100%}
+.kbars b{display:block;width:60%;background:var(--blue);border-radius:4px 4px 0 0}.kbars small{font-size:12px;font-weight:600}
+.kaxis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;font-size:12px;color:var(--muted);text-align:center}
+tr.rowlink{cursor:pointer}tr.rowlink:hover td,tr.rowlink:focus-visible td{background:var(--soft)}
