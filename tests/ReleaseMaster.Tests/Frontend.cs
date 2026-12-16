@@ -9,7 +9,8 @@ public static class Frontend
     public static async Task<List<string>> Scripts(HttpClient c)
     {
         var html = await c.GetStringAsync("/");
-        return Regex.Matches(html, "<script src=\"(js/[^\"]+\\.js)\"></script>").Select(m => "/" + m.Groups[1].Value).ToList();
+        // Der Server hängt beim Ausliefern einen Versionsstempel an (?v=…, siehe AssetStamp); der gehört nicht zum Pfad.
+        return Regex.Matches(html, "<script src=\"(js/[^\"?]+\\.js)(?:\\?v=[0-9a-f]+)?\"></script>").Select(m => "/" + m.Groups[1].Value).ToList();
     }
 
     /// <summary>Alle Skripte der Oberfläche zusammen, in der Ladereihenfolge.</summary>
