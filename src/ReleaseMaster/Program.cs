@@ -119,8 +119,14 @@ builder.Services.AddTransient<ReleaseMaster.Domain.Mailer>();
 // Keine Weiterleitungen: Schlüssel in Kopfzeilen (api-key, x-api-key) gingen sonst an die neue Adresse mit.
 builder.Services.AddHttpClient<ReleaseMaster.Domain.Assistant>(c => { c.Timeout = TimeSpan.FromSeconds(90); c.MaxResponseContentBufferSize = 8 * 1024 * 1024; })
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
-// Nur Skripte und Stylesheets komprimieren: sie enthalten nichts Geheimes (kein BREACH-Risiko wie bei API-Antworten).
-builder.Services.AddResponseCompression(o => { o.EnableForHttps = true; o.MimeTypes = ["text/javascript", "application/javascript", "text/css"]; });
+// Komprimiert werden Oberfläche (HTML, Skripte, Stile, SVG) und API-Antworten (JSON). Gegen BREACH (Rückschluss auf
+// Geheimnisse aus der Grösse komprimierter Antworten) werden API-Antworten nur für die eigene Oberfläche komprimiert,
+// siehe CompressionGuard: Anfragen, die eine fremde Seite auslösen kann, bleiben unkomprimiert.
+builder.Services.AddResponseCompression(o =>
+{
+    o.EnableForHttps = true;
+    o.MimeTypes = ["text/html", "text/javascript", "application/javascript", "text/css", "image/svg+xml", "application/json"];
+});
 // Schlüssel für die Anmelde-Cookies im Datenverzeichnis, damit Anmeldungen einen Neustart überstehen.
 var keys = builder.Services.AddDataProtection().SetApplicationName("ReleaseMaster")
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")));
@@ -208,10 +214,37 @@ app.Use(async (ctx, next) =>
     }
     await next();
 });
+app.Use((ctx, next) =>
+{
+    CompressionGuard.Apply(ctx.Request);
+    return next(ctx);
+});
 app.UseResponseCompression();
+// HTML-Seiten mit Versionsstempeln an Skripten und Stilen (siehe AssetStamp). Die Seite selbst fragt der Browser
+// jedes Mal nach, die gestempelten Dateien behält er, bis ein Update ihren Inhalt und damit den Stempel ändert.
+var stamps = new AssetStamp(app.Environment.WebRootFileProvider);
+app.Use(async (ctx, next) =>
+{
+    var path = ctx.Request.Path.Value ?? "";
+    if (path == "/") path = "/index.html";
+    if ((HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method))
+        && AssetStamp.Pages.Contains(path, StringComparer.Ordinal) && stamps.Page(path) is { } html)
+    {
+        ctx.Response.ContentType = "text/html; charset=utf-8";
+        ctx.Response.Headers.CacheControl = "no-cache";
+        if (HttpMethods.IsHead(ctx.Request.Method)) return;
+        await ctx.Response.WriteAsync(html);
+        return;
+    }
+    await next();
+});
 app.UseDefaultFiles();
-// Der Browser fragt bei jedem Aufruf nach, ob sich die Oberfläche geändert hat (wichtig nach einem Update).
-app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "no-cache" });
+// Gestempelte Dateien (passender ?v=) ein Jahr behalten; alles andere bei jedem Aufruf nachfragen (wichtig nach einem Update).
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = c => c.Context.Response.Headers.CacheControl =
+        stamps.Matches(c.Context.Request.Path.Value ?? "", c.Context.Request.Query["v"]) ? AssetStamp.LongCache : "no-cache",
+});
 
 app.UseAuthentication();
 app.UseAuthorization();
@@ -332,6 +365,20 @@ public static class Limits
 }
 
 /// <summary>Ändernde Anfragen nur von der eigenen Oberfläche. Programme ohne Browser senden keinen der beiden Köpfe.</summary>
+/// <summary>
+/// Schutz vor BREACH: API-Antworten werden nur komprimiert, wenn der Browser meldet, dass die eigene Oberfläche fragt
+/// (Sec-Fetch-Site: same-origin). Eine fremde Seite kann zwar GET-Anfragen auslösen (bei Windows-Anmeldung samt
+/// Anmeldung), bekommt dann aber nur unkomprimierte Antworten, deren Grösse nichts über Geheimnisse verrät.
+/// </summary>
+public static class CompressionGuard
+{
+    public static void Apply(HttpRequest r)
+    {
+        if (r.Path.StartsWithSegments("/api") && r.Headers["Sec-Fetch-Site"].ToString() != "same-origin")
+            r.Headers.Remove("Accept-Encoding");
+    }
+}
+
 public static class SameSite
 {
     public static bool Allowed(HttpRequest r)
