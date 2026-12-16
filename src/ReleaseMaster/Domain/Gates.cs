@@ -80,7 +80,7 @@ public static class Gates
         if (entries.Count == 0) return new Gate("heat", HeatTitle, true, true, ex);
         if (h.DataAt is null) return new Gate("heat", HeatTitle, true, false, "Noch kein erfolgreicher Abgleich mit dem Ticket-System.");
         if (now - h.DataAt.Value > HeatState.MaxAge)
-            return new Gate("heat", HeatTitle, true, false, $"Stand aus dem Ticket-System ist älter als 24 Stunden ({h.DataAt.Value.ToLocalTime():dd.MM.yyyy HH:mm}). Abgleich oder Export erneuern.");
+            return new Gate("heat", HeatTitle, true, false, $"Stand aus dem Ticket-System ist älter als 24 Stunden ({AppClock.ToLocal(h.DataAt.Value):dd.MM.yyyy HH:mm}). Abgleich oder Export erneuern.");
         string T(Entry e) => "«" + (e.Title.Length > 0 ? e.Title : "ohne Titel") + "»";
         var noTicket = entries.Where(e => HeatSettings.Numbers(e.Reference).Length == 0).ToList();
         var unknown = entries.SelectMany(e => HeatSettings.Numbers(e.Reference)).Where(n => !h.Status.ContainsKey(n)).Distinct().ToList();
@@ -94,7 +94,7 @@ public static class Gates
         var count = entries.SelectMany(e => HeatSettings.Numbers(e.Reference)).Distinct().Count();
         if (ex.Length > 0) problems.Add(ex);
         return problems.Count == (ex.Length > 0 ? 1 : 0)
-            ? new Gate("heat", HeatTitle, true, true, $"{count} von {count} Changes genehmigt · " + (ex.Length > 0 ? ex + " · " : "") + $"Stand {h.DataAt.Value.ToLocalTime():dd.MM. HH:mm}, Quelle {(h.Source == "Heat" ? "API" : h.Source)}")
+            ? new Gate("heat", HeatTitle, true, true, $"{count} von {count} Changes genehmigt · " + (ex.Length > 0 ? ex + " · " : "") + $"Stand {AppClock.ToLocal(h.DataAt.Value):dd.MM. HH:mm}, Quelle {(h.Source == "Heat" ? "API" : h.Source)}")
             : new Gate("heat", HeatTitle, true, false, string.Join(" · ", problems));
     }
 
