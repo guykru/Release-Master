@@ -17,7 +17,7 @@ public static class CustomerViewApi
     /// <summary>Tag eines ISO-Zeitstempels in Ortszeit (wie auf der Applikationsseite), sonst leer.</summary>
     public static string LocalDay(string iso) =>
         DateTime.TryParse(iso, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var d)
-            ? (d.Kind == DateTimeKind.Utc ? d.ToLocalTime() : d).ToString("yyyy-MM-dd") : "";
+            ? AppClock.ToLocal(d).ToString("yyyy-MM-dd") : "";
 
     public static void Map(WebApplication app)
     {

@@ -144,7 +144,7 @@ public static class Tips
                 var since = inReview.Count == 0 ? [] : db.Query("SELECT entry_id, MAX(ts) FROM entry_history WHERE release_id=$a GROUP BY entry_id",
                     x => (x.GetInt64(0), x.GetString(1)), r.Id).ToDictionary(x => x.Item1, x => x.Item2);
                 var old = inReview.Where(e => since.TryGetValue(e.Id, out var ts) && DateTime.TryParse(ts, null, System.Globalization.DateTimeStyles.RoundtripKind, out var t)
-                    && (now.ToUniversalTime() - t.ToUniversalTime()).TotalDays >= ReviewWaitDays).ToList();
+                    && (AppClock.ToUtc(now) - t.ToUniversalTime()).TotalDays >= ReviewWaitDays).ToList();
                 var forMe = reviewer ? old.Where(e => !written.Contains(e.Id)).ToList() : [];
                 var mineWaiting = author ? old.Where(Mine).ToList() : [];
                 if (forMe.Count > 0)
@@ -199,7 +199,7 @@ public static class Tips
 
             // Hypercare: neue Incidents zur gleichen Applikation kurz nach dem Go-Live. Ab zwei offenen: Rollback prüfen.
             if (worker && !simple && approved && ReleaseApi.Get(db, r.Id) is { } row
-                && Hypercare.For(db, row, now.ToUniversalTime()) is { Active: true, Incidents.Count: > 0 } hc)
+                && Hypercare.For(db, row, AppClock.ToUtc(now)) is { Active: true, Incidents.Count: > 0 } hc)
                 list.Add(new($"hypercare:{r.Id}:{hc.Incidents.Count}", "hypercare", hc.SuggestRollback, "Nach Go-Live",
                     hc.SuggestRollback ? $"{hc.Incidents.Count(i => i.Open)} offene Incidents nach dem Go-Live von «{r.Name}»: Rollback prüfen?"
                         : $"Incident {hc.Incidents[^1].Number} nach dem Go-Live von «{r.Name}»",

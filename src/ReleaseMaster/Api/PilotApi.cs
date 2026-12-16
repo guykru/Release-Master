@@ -23,7 +23,7 @@ public static class PilotApi
         return new
         {
             inbox = work && u.IsInRole(Roles.Author) ? PilotInboxes.For(db, r, now) : null,
-            goList = work ? GoList.For(db, cfg, r, entries, gates, u, DateOnly.FromDateTime(now.ToLocalTime())) : null,
+            goList = work ? GoList.For(db, cfg, r, entries, gates, u, AppClock.DateOf(now)) : null,
             warnings = simple ? [] : History.For(db, cfg, r, entries, u, now),
             hypercare = simple ? null : Hypercare.For(db, r, now),
         };

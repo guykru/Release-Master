@@ -468,11 +468,11 @@ public static class Hypercare
 
     public sealed record Inc(string Number, string Status, string Subject, Dictionary<string, string> Extra, DateTimeOffset? Opened);
 
-    public static List<Inc> Incidents(Db db) => db.Query("SELECT number, status, subject, extra FROM heat_incidents",
-        x => (Number: x.GetString(0), Status: x.GetString(1), Subject: x.GetString(2), Extra: Autopilot.ParseExtra(x.GetString(3))))
+    /// <summary>Alle Incidents mit Eröffnungszeit; zwischengespeichert bis zur nächsten Änderung (TicketRows). Nicht verändern.</summary>
+    public static List<Inc> Incidents(Db db) => TicketRows.Derived(db, "heat_incidents", "hypercare", rows => rows
         .Select(i => new Inc(i.Number, i.Status, i.Subject, i.Extra,
             i.Extra.Where(kv => Autopilot.OpenedCols.Any(c => kv.Key.Contains(c, StringComparison.OrdinalIgnoreCase))).Select(kv => Autopilot.ParseTime(kv.Value)).FirstOrDefault(t => t is not null)))
-        .ToList();
+        .ToList());
 
     /// <summary>Applikationen eines Release: verknüpfte aus der Applikationsliste und die aus «Betroffene Systeme».</summary>
     public static List<string> AppsOf(Db db, long rid, IEnumerable<Entry> entries) =>
@@ -549,7 +549,7 @@ public static class History
         var list = new List<PilotWarning>();
         if (entries.Count == 0 && r.Planned.Length == 0) return list;
         var author = u.IsInRole(Roles.Author) && r.Status != Statuses.Approved;
-        var before = r.Planned.Length > 0 ? r.Planned : DateOnly.FromDateTime(nowUtc.ToLocalTime()).ToString("yyyy-MM-dd");
+        var before = r.Planned.Length > 0 ? r.Planned : AppClock.DateOf(nowUtc).ToString("yyyy-MM-dd");
         var past = db.Query("SELECT id, name, customer, planned, live_state, rollback_reason, status FROM releases WHERE id<>$a AND planned<>'' AND planned<$b ORDER BY planned DESC",
             x => new Past(x.GetInt64(0), x.GetString(1), x.GetString(2), x.GetString(3), x.GetString(4), x.GetString(5), x.GetString(6)), r.Id, before);
         var incidents = Hypercare.Incidents(db);
@@ -623,7 +623,7 @@ public static class History
         }
 
         // 4 Konflikte am Einführungstag: anderes Release des Kunden, Termin, kein Wartungstag. Freeze steht in «Bis Go fehlt noch».
-        if (r.Status != Statuses.Approved && DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var day) && day >= DateOnly.FromDateTime(nowUtc.ToLocalTime()))
+        if (r.Status != Statuses.Approved && DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var day) && day >= AppClock.DateOf(nowUtc))
         {
             var maintenance = CalendarApi.MaintenanceDays(db, cfg);
             var others = db.Query("SELECT id, name, customer, planned FROM releases WHERE planned<>'' AND archived_at=''", x => (x.GetInt64(0), x.GetString(1), x.GetString(2), x.GetString(3)));
@@ -653,7 +653,7 @@ public static class Briefing
     public static List<BriefItem> For(Db db, IConfiguration cfg, ClaimsPrincipal u, DateTime nowUtc)
     {
         var list = new List<BriefItem>();
-        var today = DateOnly.FromDateTime(nowUtc.ToLocalTime());
+        var today = AppClock.DateOf(nowUtc);
         var ahead = today.AddDays(AheadDays).ToString("yyyy-MM-dd");
         var back = today.AddDays(-BackDays).ToString("yyyy-MM-dd");
         var iso = today.ToString("yyyy-MM-dd");

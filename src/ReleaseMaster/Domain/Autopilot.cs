@@ -43,7 +43,7 @@ public static class Autopilot
 
     /// <summary>Datum aus einem Heat- oder Inventar-Wert (ISO, Schweizer Schreibweise, amerikanisch). Ohne Kulturabhängigkeit.
     /// Werte mit Zeitzone zählen am Kalendertag der Ortszeit des Servers.</summary>
-    public static DateOnly? ParseDate(string? value) => ParseTime(value) is { } t ? DateOnly.FromDateTime(t.ToLocalTime().DateTime) : null;
+    public static DateOnly? ParseDate(string? value) => ParseTime(value) is { } t ? DateOnly.FromDateTime(AppClock.ToLocal(t)) : null;
 
     /// <summary>Zeitpunkt aus einem Heat- oder Inventar-Wert; ohne Zeitzone gilt die Ortszeit des Servers. Unsinnige Werte: null.</summary>
     public static DateTimeOffset? ParseTime(string? value)
@@ -121,9 +121,7 @@ public static class Autopilot
         if (heat.Active)
         {
             int noDate = 0, otherCustomer = 0, notApproved = 0;
-            var changes = db.Query("SELECT number, status, subject, extra, short_title FROM heat_changes",
-                x => (Number: x.GetString(0), Status: x.GetString(1), Subject: x.GetString(2), Extra: Parse(x.GetString(3)), Short: x.GetString(4)));
-            foreach (var c in changes.OrderBy(c => long.TryParse(c.Number, out var n) ? n : 0))
+            foreach (var c in TicketRows.Sorted(db, "heat_changes"))
             {
                 if (usedChanges.Contains(c.Number)) continue;
                 var when = ParseDate(HeatChangesApi.Pick(c.Extra, DateCols));
@@ -189,10 +187,8 @@ public static class Autopilot
         if (r.Customer.Length > 0) InventoryProposals(db, r, from, appsOfCustomer, text, list, notes);
 
         // 4 Gelöste Incidents mit Fix in einem Release, im Zeitfenster gelöst.
-        var incidents = db.Query("SELECT number, status, subject, extra, short_title FROM heat_incidents",
-            x => (Number: x.GetString(0), Status: x.GetString(1), Subject: x.GetString(2), Extra: Parse(x.GetString(3)), Short: x.GetString(4)));
         var incNoDate = 0;
-        foreach (var i in incidents.OrderBy(c => long.TryParse(c.Number, out var n) ? n : 0))
+        foreach (var i in TicketRows.Sorted(db, "heat_incidents"))
         {
             if (usedIncidents.Contains(i.Number)) continue;
             if (!ResolvedStatus.Any(s => i.Status.Contains(s, StringComparison.OrdinalIgnoreCase))) continue;

@@ -28,6 +28,23 @@ public static class AppClock
     /// <summary>Heute als «yyyy-MM-dd», wie Einführungsdaten gespeichert sind.</summary>
     public static string TodayIso => Today.ToString("yyyy-MM-dd");
 
+    /// <summary>Ein Zeitpunkt in Ortszeit der eingestellten Zeitzone. Ohne Angabe der Art gilt er schon als Ortszeit.</summary>
+    public static DateTime ToLocal(DateTime t) =>
+        t.Kind == DateTimeKind.Unspecified ? t : TimeZoneInfo.ConvertTimeFromUtc(t.ToUniversalTime(), zone);
+
+    public static DateTime ToLocal(DateTimeOffset t) => TimeZoneInfo.ConvertTimeFromUtc(t.UtcDateTime, zone);
+
+    /// <summary>Ein Zeitpunkt in UTC. Ohne Angabe der Art gilt er als Ortszeit der eingestellten Zeitzone (wie <see cref="Now"/>).</summary>
+    public static DateTime ToUtc(DateTime t) => t.Kind switch
+    {
+        DateTimeKind.Utc => t,
+        DateTimeKind.Local => t.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(t - zone.GetUtcOffset(t), DateTimeKind.Utc),
+    };
+
+    /// <summary>Kalendertag eines Zeitpunkts in der eingestellten Zeitzone.</summary>
+    public static DateOnly DateOf(DateTime t) => DateOnly.FromDateTime(ToLocal(t));
+
     /// <summary>Zeitzone nach Kennung (IANA wie «Europe/Zurich» oder Windows wie «W. Europe Standard Time»), sonst null.</summary>
     public static TimeZoneInfo? Find(string? id)
     {
