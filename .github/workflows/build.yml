@@ -94,6 +94,18 @@ jobs:
           npx playwright install --with-deps chromium
           node smoke.js
 
+      - name: Hauptablauf im Browser durchspielen, mit Barrierefreiheits-Check (axe)
+        working-directory: tools/ui-test
+        run: node flow.js
+
+      - name: Bildschirmfoto bei Fehler im Hauptablauf
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: flow-fehler
+          path: tools/ui-test/flow-fehler.png
+          if-no-files-found: ignore
+
       - name: Anwendungslog bei Fehler
         if: failure()
         run: tail -50 app.log
