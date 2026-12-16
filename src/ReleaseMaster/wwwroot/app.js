@@ -1397,12 +1397,18 @@ async function cockpitPage(rid) {
       link('#/pruefung/' + rid, 'Vollständigkeit im Detail')));
   const flowAct = { go, archive, review: () => { const f = main().querySelector('form[aria-label="Nachbetrachtung"]'); if (f) { f.scrollIntoView({ behavior: 'smooth' }); const b = f.querySelector('button'); if (b) b.focus(); } } };
   const line = goLine(rid, c, detail, flowAct);
+  const askRelease = async () => {
+    const q = await uiAsk('Release fragen', 'Ihre Frage', { text: 'Zum Beispiel «Was ändert sich für die Filialen?». Mit Ihrem Firmenkonto, Personen maskiert. Nichts wird ohne Ihren Klick gespeichert.', min: 3, max: 500, multiline: true, ok: 'Fragen' });
+    if (q && q.trim()) askDialog(rid, q.trim().slice(0, 500)); };
   const openDelete = () => { delForm.hidden = false; delForm.scrollIntoView({ behavior: 'smooth', block: 'center' }); delName.focus(); };
   setPage(
     head((r.customer || 'Ohne Kunde') + ', Version ' + r.version, r.name, null,
-      link('#/notes/' + rid, 'Release Notes ansehen'), line.main,
+      link('#/notes/' + rid, 'Release Notes ansehen'),
+      helperOn('ask') && canWork() ? h('button', { type: 'button', class: 'btn ai', text: 'Release fragen', onclick: askRelease }) : null,
+      line.main,
       moreMenu('Weitere Aktionen',
         pdfLink(r, 'btn'),
+        helperOn('notes') && (can('Autor') || can('Freigeber')) ? h('button', { type: 'button', class: 'btn', text: 'Release Notes mit KI entwerfen …', onclick: () => notesDialog(rid, 'kunde') }) : null,
         r.status !== 'Freigegeben' && can('Freigeber') ? h('button', { type: 'button', class: 'btn', text: 'No-Go festhalten …', onclick: () => { nogoForm.hidden = false; reason.focus(); } }) : null,
         deletable ? h('button', { type: 'button', class: 'btn danger', text: 'Entwurf löschen …', onclick: openDelete }) : null)),
     line.box,
@@ -1412,15 +1418,12 @@ async function cockpitPage(rid) {
     msg, nogoForm, delForm,
     can('Administrator') && (c.archived || (r.status !== 'Freigegeben' && c.hasSeal)) ? archiveDeleteCard(rid, r, c) : null,
     c.pilot.hypercare ? hypercareCard(rid, c.pilot.hypercare) : null,
-    pilotCard(rid, c.pilot.inbox),
-    assistCard(rid, c),
+    todoCard(rid, c, r),
     c.live.live === 'Läuft' ? h('div', { class: 'msg warn', role: 'status' }, h('strong', { text: 'Go-Live läuft. ' }), 'Seit ' + dt(c.live.startedAt) + '. ', h('a', { href: '#/golive/' + rid, text: 'Zum Ablauf' })) : null,
     c.live.live === 'Zurückgerollt' ? h('div', { class: 'msg bad', role: 'status' }, h('strong', { text: 'Zurückgerollt. ' }), c.live.rollbackReason) : null,
-    riskCard(rid, c.pilot.warnings, c.lessons),
     r.status === 'Freigegeben' && (c.stage === 'Nachbetrachtung' || c.review.result || c.archived) ? reviewCard(rid, c) : null,
     r.status === 'Freigegeben' && (c.review.result === 'Erfolgreich' || c.review.result === 'Mit Problemen') ? versionsCard(rid, r) : null,
-    h('section', { class: 'card stack readiness', 'aria-label': 'Bis Go und Gates' },
-      goListBox(rid, c.pilot.goList, r),
+    h('section', { class: 'card stack readiness', 'aria-label': 'Gates' },
       h('div', { class: 'row wrap gatesline' },
         h('span', { class: 'grow muted', text: (activeGates.length - openGates.length) + ' von ' + activeGates.length + ' Gates erfüllt' + (openGates.length ? ', offen: ' + openGates.map(g => GATE_SHORT[g.title] || g.title).join(', ') : '') }),
         gateBtn),
@@ -1430,12 +1433,6 @@ async function cockpitPage(rid) {
     h('section', { class: 'card more' },
       h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Ablauf im Detail' }), h('span', { class: 'muted', text: 'wer was in welchem Schritt tut' })),
         releaseFlow(rid, c, detail, flowAct)),
-      h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Was jetzt zu tun ist' }), h('span', { class: 'muted', text: c.todos.length + (c.todos.length === 1 ? ' Aufgabe' : ' Aufgaben') })),
-        c.todos.length ? h('ul', { class: 'todos' }, ...c.todos.slice(0, 6).map(t => h('li', null, h('span', { class: 'av', 'aria-hidden': 'true', text: initials(t.who) }),
-          h('div', { class: 'grow' }, h('strong', { text: t.who }), h('div', { text: t.what })),
-          t.entryId ? h('a', { class: 'btn s', href: '#/board/' + rid + '/' + t.entryId, text: 'Öffnen' }) : null)))
-          : h('p', { class: 'muted', text: 'Nichts offen.' }),
-        c.todos.length > 6 ? link('#/pruefung/' + rid, 'Alle ' + c.todos.length + ' Aufgaben ansehen') : null),
       h('details', null, h('summary', null, h('span', { class: 'grow', text: 'Risiko nach System' }), h('span', { class: 'muted', text: c.systems.length ? 'höchstes: ' + c.risk : 'keine Systeme' })),
         c.systems.length ? h('div', { class: 'stack' }, ...c.systems.map(s => h('div', { class: 'sysrow' },
           h('div', { class: 'row' }, h('strong', { class: 'grow', text: s.name }), h('span', { class: 'muted', text: s.risk + ' · ' + s.entries + (s.entries === 1 ? ' Eintrag' : ' Einträge') })),
@@ -4455,9 +4452,18 @@ async function loadTips(force) {
   return tipData;
 }
 
+// Im Cockpit eines Release steht schon in «Zu tun», was diese Tipps sagen: dort weder Popup noch Zahl an der Glocke.
+const COCKPIT_TIP_KINDS = ['fehlt', 'pruefung', 'lehre', 'fachtext', 'hypercare', 'immer', 'freeze', 'incident'];
+function tipsShown() {
+  if (!tipData) return [];
+  const m = location.hash.match(/^#\/release\/(\d+)$/);
+  return m ? tipData.tips.filter(t => !(t.releaseId === Number(m[1]) && COCKPIT_TIP_KINDS.includes(t.kind))) : tipData.tips;
+}
+
 /** Nach jedem Seitenwechsel: Tipps holen und, wenn es passt, einen zeigen. */
 function tipsAfterRoute() {
   clearTimeout(tipTimer);
+  drawBell();
   tipTimer = setTimeout(async () => { await loadTips(); maybeShowTip(); }, 2500);
 }
 
@@ -4468,7 +4474,7 @@ function maybeShowTip() {
   const snooze = tipStore('rm-tip-snooze', {}), now = Date.now();
   const seen = new Set(JSON.parse(sessionStorage.getItem('rm-tip-seen') || '[]'));
   const times = tipStore('rm-tip-times', []).filter(t => now - t < 3600000);
-  const open = tipData.tips.filter(t => !(snooze[t.id] > now) && !seen.has(t.id) && (tipData.mode !== 'wichtig' || t.important));
+  const open = tipsShown().filter(t => !(snooze[t.id] > now) && !seen.has(t.id) && (tipData.mode !== 'wichtig' || t.important));
   const tip = open.find(t => t.important) || (times.length < TIP_LIMIT ? open[0] : null);
   if (!tip) return;
   if (!tip.important) tipSave('rm-tip-times', times.concat([now]));
@@ -4532,7 +4538,7 @@ function doneToast(text, undo) {
 // Glocke mit Zahl offener Tipps in der Seitenleiste, öffnet das Tipp-Center.
 const bellEl = h('button', { type: 'button', class: 'bell', 'aria-label': 'Tipp-Center öffnen', onclick: () => toggleCenter() });
 function drawBell() {
-  const n = tipData ? tipData.tips.length : 0;
+  const n = tipsShown().length;
   bellEl.replaceChildren(svg(['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.94 1.94 0 0 0 3.4 0']), h('span', { text: 'Tipps' }),
     n ? h('span', { class: 'bellnum', text: String(n) }) : null);
   bellEl.setAttribute('aria-label', 'Tipp-Center öffnen, ' + n + (n === 1 ? ' Tipp' : ' Tipps'));
@@ -4541,7 +4547,7 @@ function toggleCenter(force) {
   let c = document.getElementById('tipcenter');
   if (c && !force) { c.remove(); bellEl.setAttribute('aria-expanded', 'false'); return; }
   if (c) c.remove();
-  const list = tipData ? tipData.tips : [];
+  const list = tipsShown();
   c = h('div', { id: 'tipcenter', class: 'tipcenter noprint', role: 'dialog', 'aria-label': 'Tipp-Center' },
     h('div', { class: 'row' }, h('strong', { class: 'grow', text: 'Tipp-Center' }), h('a', { href: '#/konto', onclick: () => toggleCenter(), text: 'Einstellungen' }),
       h('button', { type: 'button', class: 'tipx', 'aria-label': 'Schliessen', onclick: () => toggleCenter() }, svg(['M18 6 6 18', 'M6 6l12 12']))),
@@ -4729,21 +4735,6 @@ function fieldsAssist(inp, eid) {
     h('span', { class: 'help', text: 'Nur Titel, Beschreibung und technische Details gehen an den Assistenten, Personen maskiert.' })), out);
 }
 
-/** Karte im Cockpit: die KI-Hilfen für das ganze Release. Fragen mit Kontext, Release Notes für drei Leser, fehlende Fachtexte. */
-function assistCard(rid, c) {
-  const ask = helperOn('ask') && canWork(), notes = helperOn('notes') && (can('Autor') || can('Freigeber'));
-  if (!ask && !notes) return null;
-  const q = h('input', { type: 'text', placeholder: 'Fragen Sie das Release, z. B. «Was ändert sich für die Filialen?»', 'aria-label': 'Frage an das Release', maxlength: '500' });
-  const missing = c.pilot.goList ? c.pilot.goList.find(i => i.id === 'texte') : null;
-  return h('section', { class: 'card stack assistcard', 'aria-label': 'Assistent' },
-    h('div', { class: 'row wrap' }, h('span', { class: 'tiptag ai', text: 'Mit KI' }),
-      h('span', { class: 'grow muted', text: 'Mit Ihrem Firmenkonto, Personen maskiert. Nichts wird ohne Ihren Klick gespeichert.' }),
-      notes ? h('button', { type: 'button', class: 'btn s', text: 'Release Notes entwerfen', onclick: () => notesDialog(rid, 'kunde') }) : null,
-      notes && missing && can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Fehlende Fachtexte entwerfen', onclick: () => textsDialog(rid) }) : null),
-    ask ? h('form', { class: 'row askrow', onsubmit: ev => { ev.preventDefault(); if (q.value.trim()) { askDialog(rid, q.value.trim()); q.value = ''; } } },
-      h('div', { class: 'grow' }, q), h('button', { class: 'btn ai', text: 'Fragen' })) : null);
-}
-
 /** Release Notes für drei Leser: Kunde und Fachbereich, IT und Betrieb, Geschäftsleitung. Mit Selbstprüfung nach Regeln. */
 function notesDialog(rid, start) {
   const AUD = [['kunde', 'Kunde und Fachbereich'], ['it', 'IT und Betrieb'], ['gl', 'Geschäftsleitung']];
@@ -4912,7 +4903,7 @@ function helpPage() {
     ['Einträge sammeln', 'Einträge auf dem Board von Hand erfassen oder unter «Bibliothek» mit «Importieren» bestehende Word-, Excel- und CSV-Dateien einspielen. Die Import-Vorschau zeigt mit einer Ampel, wie sicher jeder Eintrag erkannt wurde.'],
     ['Auf dem Board bearbeiten', 'Ein Klick auf eine Karte öffnet rechts das Detail-Panel mit den Texten für IT, Fachbereich und Management, dem Überblick und den Kommentaren. Mit @Benutzername holen Sie Kolleginnen und Kollegen dazu. Ist ein Assistent eingerichtet, schlägt er die Texte für Fachbereich und Management vor.'],
     ['Einführung planen', 'Im Kalender sehen Sie Freeze-Fenster, Wartungstage und andere Releases. Wählen Sie ein Datum, prüft das Tool Konflikte, bevor Sie das Release verschieben.'],
-    ['Gates erfüllen', 'Das Cockpit zeigt, was vor dem Go erfüllt sein muss: vollständige Einträge, getesteter Rollback bei hohem Risiko, geprüfte Einträge, kein Freeze am Einführungstag und Texte für alle Zielgruppen. «Was jetzt zu tun ist» nennt, wer was erledigen muss.'],
+    ['Gates erfüllen', 'Das Cockpit zeigt, was vor dem Go erfüllt sein muss: vollständige Einträge, getesteter Rollback bei hohem Risiko, geprüfte Einträge, kein Freeze am Einführungstag und Texte für alle Zielgruppen. Die Liste «Zu tun» unter der Go-Linie nennt alles an einem Ort: was das Go blockiert, Neues vom Autopiloten, Warnungen und wer was erledigen muss.'],
     ['Go oder No-Go', 'Sind alle Gates grün, erteilt eine Person mit der Rolle Freigeber das Go. Das versiegelt die Fassung mit einem Prüfwert. Wer mitgeschrieben hat, darf je nach Einstellung unter «Freigabe» nicht oder nur mit Begründung freigeben. Ein No-Go braucht eine Begründung.'],
     ['Verteilen und Kenntnisnahme', 'Unter «Verteilen» erfassen Sie Empfänger je Zielgruppe. Jede Person erhält einen eigenen Link, liest ihre Fassung ohne Anmeldung, bestätigt «gelesen und verstanden» oder stellt eine Frage. Das Cockpit zählt die Bestätigungen.'],
     ['Vorankündigen', 'Unter «Verteilen» tragen Sie das Wartungsfenster ein und schalten die Vorankündigung 7 und 1 Tag vorher ein. Die App schreibt den Text selbst und schickt bei einem neuen Termin eine Korrektur.'],
@@ -4962,10 +4953,10 @@ function fixBtn(fix, primary) {
 }
 const PILOT_ICON = { heat: '⇄', rollout: '↑', recurring: '↻', inventory: '▣', incident: '!' };
 
-/** Vorschläge des Autopiloten, oben im Cockpit: was neu ist, mit Begründung, ein Klick pro Zeile. Wer übernimmt, bestätigt. */
-function pilotCard(rid, p) {
+/** Autopilot-Teil der Liste «Zu tun»: Zeilen mit Übernehmen/Nicht dabei, «Alle übernehmen», Ausgelassenes und die Fusszeile. */
+function pilotParts(rid, p) {
   if (!p) return null;
-  const items = p.items, fresh = items.filter(i => i.new).length;
+  const items = p.items;
   const reload = () => route();
   const take = async (keys, btn) => {
     if (btn) btn.disabled = true;
@@ -4993,7 +4984,7 @@ function pilotCard(rid, p) {
       h('button', { type: 'button', class: 'btn s', text: 'Nie mehr: ' + i.never, title: 'Gilt für alle Releases dieses Kunden', onclick: ev => skip(i.key, true, ev.currentTarget) }),
       h('button', { type: 'button', class: 'btn s', text: 'Abbrechen', onclick: plain }));
     plain();
-    return h('li', { class: 'pilotrow' }, h('span', { class: 'pilotico', 'aria-hidden': 'true', text: PILOT_ICON[i.kind] || '•' }),
+    return h('li', { class: 'pilotrow', 'data-mine': can('Autor') ? '1' : null }, h('span', { class: 'pilotico', 'aria-hidden': 'true', text: PILOT_ICON[i.kind] || '•' }),
       h('div', { class: 'grow stack tight' },
         h('div', { class: 'row wrap' }, h('strong', { text: i.title }), i.new ? pill('neu', 'ok') : null, h('span', { class: 'muted', text: i.source })),
         h('div', { class: 'why', text: 'Warum: ' + i.why }),
@@ -5014,50 +5005,83 @@ function pilotCard(rid, p) {
       draw(l.rules);
     } catch (e) { d.append(note(e.message, 'bad')); }
   };
-  const foot = h('div', { class: 'row wrap muted pilotfoot' },
-    h('span', { class: 'grow', text: 'Der Autopilot prüft Ticket-System, Inventar, «Immer dabei» und gelöste Incidents jede Stunde (Zeitfenster ' + dateCh(p.from) + ' bis ' + dateCh(p.to) + '). Nichts kommt ohne Ihren Klick ins Release.' }),
-    p.learned ? h('button', { type: 'button', class: 'linkbtn', text: p.learned + ' gelernt', onclick: learned }) : null,
-    link('#/autopilot/' + rid, 'Alle Quellen'));
-  const extra = (p.skipped.length || p.notes.length) ? h('details', { class: 'pilotmore' }, h('summary', { text: [p.skipped.length ? p.skipped.length + ' ausgelassen' : '', p.notes.length ? p.notes.length + (p.notes.length === 1 ? ' Hinweis' : ' Hinweise') : ''].filter(Boolean).join(' · ') }),
-    ...p.skipped.map(m => h('div', { class: 'row' }, h('span', { class: 'grow', text: m.title + ' · ausgelassen von ' + m.by }),
+  const fresh = items.filter(i => i.new).length;
+  return {
+    rows: items.map(row),
+    title: fresh ? 'Neu vom Autopiloten: ' + fresh + (items.length > fresh ? ' (insgesamt ' + items.length + ')' : '') : 'Vom Autopiloten: ' + items.length,
+    all: can('Autor') && items.length > 1 ? h('button', { type: 'button', class: 'btn s', text: 'Alle übernehmen', onclick: ev => take(items.map(i => i.key), ev.currentTarget) }) : null,
+    skipped: p.skipped.map(m => h('div', { class: 'row' }, h('span', { class: 'grow', text: m.title + ' · ausgelassen von ' + m.by }),
       can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Wieder zeigen', onclick: async () => { try { await api('/api/releases/' + rid + '/pilot/restore', 'POST', { key: m.k }); reload(); } catch (e) { fail(e); } } }) : null)),
-    ...p.notes.map(n => h('p', { class: 'help', text: n }))) : null;
-  if (!items.length) return h('section', { class: 'pilot quiet', 'aria-label': 'Autopilot' },
-    h('div', { class: 'row wrap' }, h('span', { class: 'tiptag rule', text: 'Autopilot' }),
-      h('span', { class: 'grow', text: 'Nichts Neues seit gestern.', title: 'Prüft Ticket-System, Inventar, «Immer dabei» und gelöste Incidents jede Stunde (' + dateCh(p.from) + ' bis ' + dateCh(p.to) + '). Nichts kommt ohne Ihren Klick ins Release.' }),
+    notes: p.notes.map(n => h('p', { class: 'help', text: n })),
+    foot: h('div', { class: 'row wrap muted pilotfoot' },
+      h('span', { class: 'grow', text: (items.length ? '' : 'Autopilot: nichts Neues seit gestern. ') + 'Er prüft Ticket-System, Inventar, «Immer dabei» und gelöste Incidents jede Stunde (Zeitfenster ' + dateCh(p.from) + ' bis ' + dateCh(p.to) + '). Nichts kommt ohne Ihren Klick ins Release.' }),
       p.learned ? h('button', { type: 'button', class: 'linkbtn', text: p.learned + ' gelernt', onclick: learned }) : null,
-      h('a', { href: '#/autopilot/' + rid, text: 'Alle Quellen' })), extra);
-  return h('section', { class: 'card stack pilot', 'aria-label': 'Vorschläge des Autopiloten' },
-    h('div', { class: 'row wrap' }, h('span', { class: 'tiptag rule', text: 'Autopilot' }),
-      h('h2', { class: 'grow', text: fresh ? 'Neu seit gestern: ' + fresh + (items.length > fresh ? ' (insgesamt ' + items.length + ')' : '') : items.length + (items.length === 1 ? ' Vorschlag' : ' Vorschläge') + ' für dieses Release' }),
-      can('Autor') && items.length > 1 ? h('button', { type: 'button', class: 'btn s p', text: 'Alle übernehmen', onclick: ev => take(items.map(i => i.key), ev.currentTarget) }) : null),
-    h('ul', { class: 'pilotlist' }, ...items.map(row)), extra, foot);
+      link('#/autopilot/' + rid, 'Alle Quellen')),
+  };
 }
 
-/** «Bis Go fehlt noch»: eine Liste statt Ampeln und Tipps, jede Zeile mit ihrer Lösung. */
-function goListBox(rid, list, r) {
-  if (!list || r.status === 'Freigegeben') return null;
-  if (!list.length) return h('div', { class: 'msg ok', role: 'status' }, h('strong', { text: 'Nichts fehlt. ' }), 'Bereit für das Go.');
-  const blocking = list.filter(i => i.blocking).length;
-  return h('div', { class: 'stack tight golist', 'aria-label': 'Bis Go fehlt noch' },
-    h('div', { class: 'row' }, h('strong', { class: 'grow', text: 'Bis Go fehlt noch' + (blocking ? ': ' + blocking : '') }), list.length > blocking ? h('span', { class: 'muted', text: (list.length - blocking) + ' Hinweis' + (list.length - blocking === 1 ? '' : 'e') }) : null),
-    h('ul', { class: 'pilotlist' }, ...list.map(i => h('li', { class: 'pilotrow' },
-      h('span', { class: 'pilotico ' + (i.blocking ? 'block' : 'hint'), 'aria-hidden': 'true', text: i.blocking ? '!' : 'i' }),
-      h('div', { class: 'grow stack tight' }, h('strong', { text: i.title }), h('div', { class: 'why', text: i.how })),
-      i.id === 'texte' && helperOn('notes') && can('Autor') ? h('button', { type: 'button', class: 'btn s ai', text: 'Mit KI entwerfen', onclick: () => textsDialog(rid) }) : null,
-      fixBtn(i.fix, true)))));
+/** Gehört eine Aufgabe aus dem Cockpit der angemeldeten Person? «Prüfer» meint alle, die prüfen dürfen. */
+function todoMine(who) {
+  if (who === 'Prüfer') return can('Prüfer') || can('Freigeber');
+  const w = (who || '').trim().toLowerCase();
+  return !!w && (w === (me.display || '').trim().toLowerCase() || w === (me.login || '').toLowerCase());
 }
 
-/** Aufpassen: Risiken und Konflikte aus der eigenen Geschichte, dazu Lehren aus früheren Releases. */
-function riskCard(rid, warnings, lessons) {
-  if (!warnings.length && !lessons.length) return null;
-  return h('section', { class: 'card stack risk', 'aria-label': 'Aufpassen, aus der eigenen Geschichte' },
-    h('div', { class: 'row' }, h('span', { class: 'tiptag rule', text: 'Regel' }), h('h2', { class: 'grow', text: 'Aufpassen, aus der eigenen Geschichte' })),
-    warnings.length ? h('ul', { class: 'pilotlist' }, ...warnings.map(w => h('li', { class: 'pilotrow' },
-      h('span', { class: 'lvl ' + w.level, 'aria-label': 'Stufe ' + w.level }),
-      h('div', { class: 'grow stack tight' }, h('strong', { text: w.title }), h('div', { class: 'why', text: w.why })),
-      fixBtn(w.fix)))) : null,
-    ...lessons.map(l => h('div', { class: 'lesson' }, l.text, h('div', { class: 'muted', text: 'Lehre aus ' + l.release + ' · ' + l.apps + ' · ' + l.by }))));
+/** «Zu tun»: eine Liste unter der Go-Linie statt sieben Stellen. Blockiert das Go, neu vom Autopiloten, aufpassen,
+ *  Aufgaben (eigene zuerst), Hinweise zugeklappt. Filter «Alle», «Nur meine», «Blockiert Go» merkt sich der Browser. */
+function todoCard(rid, c, r) {
+  const goList = r.status === 'Freigegeben' ? [] : (c.pilot.goList || []);
+  const blocking = goList.filter(i => i.blocking), hints = goList.filter(i => !i.blocking);
+  const pp = pilotParts(rid, c.pilot.inbox);
+  const warnings = c.pilot.warnings || [], lessons = c.lessons || [];
+  const todos = (c.todos || []).map(t => Object.assign({ mine: todoMine(t.who) }, t)).sort((a, b) => (b.mine ? 1 : 0) - (a.mine ? 1 : 0));
+  const textAi = (i) => i.id === 'texte' && helperOn('notes') && can('Autor') ? h('button', { type: 'button', class: 'btn s ai', text: 'Mit KI entwerfen', onclick: () => textsDialog(rid) }) : null;
+  const goRow = (i) => h('li', { class: 'pilotrow', 'data-mine': i.fix ? '1' : null, 'data-block': i.blocking ? '1' : null },
+    h('span', { class: 'pilotico ' + (i.blocking ? 'block' : 'hint'), 'aria-hidden': 'true', text: i.blocking ? '!' : 'i' }),
+    h('div', { class: 'grow stack tight' }, h('strong', { text: i.title }), h('div', { class: 'why', text: i.how })),
+    textAi(i), fixBtn(i.fix, true));
+  const warnRow = (w) => h('li', { class: 'pilotrow', 'data-mine': w.fix ? '1' : null },
+    h('span', { class: 'lvl ' + w.level, 'aria-label': 'Stufe ' + w.level }),
+    h('div', { class: 'grow stack tight' }, h('strong', { text: w.title }), h('div', { class: 'why', text: w.why })), fixBtn(w.fix));
+  const lessonRow = (l) => h('li', { class: 'pilotrow' }, h('span', { class: 'lvl blau', 'aria-hidden': 'true' }),
+    h('div', { class: 'grow stack tight' }, h('strong', { text: l.text }), h('div', { class: 'why', text: 'Lehre aus ' + l.release + ' · ' + l.apps + ' · ' + l.by })));
+  const todoRow = (t) => h('li', { class: 'pilotrow', 'data-mine': t.mine ? '1' : null },
+    h('span', { class: 'av', 'aria-hidden': 'true', text: initials(t.who) }),
+    h('div', { class: 'grow stack tight' }, h('div', { class: 'row wrap' }, h('strong', { text: t.who }), t.mine ? pill('Sie', 'ai') : null), h('div', { class: 'why', text: t.what })),
+    t.entryId ? h('a', { class: 'btn s', href: '#/board/' + rid + '/' + t.entryId, text: 'Öffnen' }) : null);
+  const group = (title, rows, extra) => rows.length ? h('div', { class: 'todogrp' }, h('div', { class: 'row wrap' }, h('h3', { class: 'grow', text: title }), extra || null), h('ul', { class: 'pilotlist' }, ...rows)) : null;
+  const moreCount = hints.length + (pp ? pp.skipped.length + pp.notes.length : 0);
+  const more = moreCount ? h('details', { class: 'pilotmore todomore' },
+    h('summary', { text: [hints.length ? hints.length + (hints.length === 1 ? ' Hinweis' : ' Hinweise') : '', pp && pp.skipped.length ? pp.skipped.length + ' ausgelassen' : '', pp && pp.notes.length ? pp.notes.length + ' vom Autopiloten' : ''].filter(Boolean).join(' · ') }),
+    hints.length ? h('ul', { class: 'pilotlist' }, ...hints.map(goRow)) : null, ...(pp ? pp.skipped.concat(pp.notes) : [])) : null;
+  const rows = [
+    group('Blockiert das Go', blocking.map(goRow)),
+    pp ? group(pp.title, pp.rows, pp.all) : null,
+    group('Aufpassen, aus der eigenen Geschichte', warnings.map(warnRow).concat(lessons.map(lessonRow))),
+    group('Aufgaben', todos.map(todoRow)),
+  ].filter(Boolean);
+  if (!rows.length && !more && r.status === 'Freigegeben') return pp ? h('section', { class: 'card stack todo', 'aria-label': 'Zu tun' }, pp.foot) : null;
+  const body = h('div', { class: 'stack' }, ...rows);
+  const empty = h('div', { class: 'msg ok', role: 'status', hidden: true }, h('strong', { text: 'Nichts offen. ' }), r.status === 'Freigegeben' ? '' : 'Bereit für das Go.');
+  const counts = { alle: body.querySelectorAll('.pilotrow').length, meine: body.querySelectorAll('.pilotrow[data-mine]').length, block: blocking.length };
+  const FILTERS = [['alle', 'Alle'], ['meine', 'Nur meine'], ['block', 'Blockiert Go']];
+  let cur = tipStore('rm-todo-filter', 'alle');
+  if (!FILTERS.some(f => f[0] === cur)) cur = 'alle';
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Filter' });
+  const apply = () => {
+    seg.replaceChildren(...FILTERS.map(([k, t]) => h('button', { type: 'button', class: k === cur ? 'on' : '', 'aria-pressed': String(k === cur), text: t + ' ' + counts[k],
+      onclick: () => { cur = k; tipSave('rm-todo-filter', k); apply(); } })));
+    body.querySelectorAll('.pilotrow').forEach(li => { li.hidden = cur === 'meine' ? !li.hasAttribute('data-mine') : cur === 'block' ? !li.hasAttribute('data-block') : false; });
+    body.querySelectorAll('.todogrp').forEach(g => { g.hidden = !g.querySelector('.pilotrow:not([hidden])'); });
+    if (more) more.hidden = cur !== 'alle';
+    empty.hidden = !!body.querySelector('.pilotrow:not([hidden])') || (cur === 'alle' && !!more);
+    if (cur !== 'alle' && empty.hidden === false) empty.replaceChildren(h('strong', { text: 'Nichts in dieser Ansicht. ' }), 'Unter «Alle» steht, was andere tun.');
+    else if (cur === 'alle') empty.replaceChildren(h('strong', { text: 'Nichts offen. ' }), r.status === 'Freigegeben' ? '' : 'Bereit für das Go.');
+  };
+  apply();
+  return h('section', { class: 'card stack todo', 'aria-label': 'Zu tun' },
+    h('div', { class: 'row wrap' }, h('h2', { class: 'grow', text: 'Zu tun' }), counts.alle ? seg : null),
+    empty, body, more, pp ? pp.foot : null);
 }
 
 /** Hypercare: Incidents zur gleichen Applikation kurz nach dem Go-Live. */

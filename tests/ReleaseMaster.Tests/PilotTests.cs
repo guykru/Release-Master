@@ -368,6 +368,6 @@ public sealed class PilotTests : IDisposable
     {
         var js = await _app.CreateClient().GetStringAsync("/app.js");
         Assert.Contains("'#/release/') + r.id", js);
-        Assert.Contains("function pilotCard", js);
+        Assert.Contains("function todoCard", js);
     }
 }
