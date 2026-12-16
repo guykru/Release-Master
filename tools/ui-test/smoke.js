@@ -39,7 +39,7 @@ const PW = 'ci-passwort-lang-genug';
   const pages = ['#/', '#/hilfe', `#/release/${rid}`, `#/board/${rid}`, `#/eintrag/${eid}`, `#/notes/${rid}`, `#/diff/${rid}`,
     `#/zielgruppen/${rid}`, `#/verteilen/${rid}`, `#/golive/${rid}`, `#/pruefer/${rid}`, `#/autopilot/${rid}`, `#/sollist/${rid}`,
     '#/kalender', '#/kunden', '#/applikationen', '#/applikationen/import', '#/applikationen/inventar', '#/applikationen/kunden',
-    '#/listen', '#/heat', '#/heat/incidents', '#/heat/problems', '#/zeitleiste', '#/import', '#/archiv', '#/audit', '#/einstellungen', '#/konto'];
+    '#/listen', '#/heat', '#/heat/incidents', '#/heat/problems', '#/zeitleiste', '#/import', '#/archiv', '#/kennzahlen', '#/audit', '#/einstellungen', '#/konto'];
   for (const h of pages) {
     where = h;
     await page.goto(BASE + '/' + h);

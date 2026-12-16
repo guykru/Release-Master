@@ -30,7 +30,7 @@ public static class AuthModes
 public static class AuthSetup
 {
     public const string ActiveClaim = "rm_active", DisplayClaim = "rm_display", OidcScheme = "oidc";
-    public const string AuditPolicy = "Audit", WorkPolicy = "Mitarbeit";
+    public const string AuditPolicy = "Audit", WorkPolicy = "Mitarbeit", KpiPolicy = "Kennzahlen";
     private const string StartItem = "rm_start", StampItem = "rm_stamp";
 
     /// <summary>Nach dieser Zeit braucht es eine neue Anmeldung, auch wenn die Sitzung ständig benutzt wurde.</summary>
@@ -117,6 +117,8 @@ public static class AuthSetup
             o.AddPolicy(WorkPolicy, p => p.RequireClaim(ActiveClaim).RequireRole(Roles.Author, Roles.Reviewer, Roles.Approver, Roles.Admin));
             // Der Audit-Trail nennt alle Benutzer und Vorgänge; Leser und Autoren brauchen ihn nicht.
             o.AddPolicy(AuditPolicy, p => p.RequireClaim(ActiveClaim).RequireRole(Roles.Reviewer, Roles.Approver, Roles.Admin));
+            // Kennzahlen über alle Releases: für Freigeber und Administratoren (Optimierung 3).
+            o.AddPolicy(KpiPolicy, p => p.RequireClaim(ActiveClaim).RequireRole(Roles.Approver, Roles.Admin));
         });
     }
 

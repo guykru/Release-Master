@@ -22,6 +22,99 @@ async function archivePage() {
       h('p', { class: 'muted', text: '«Prüfen» rechnet den Prüfwert neu und vergleicht ihn mit dem gespeicherten Wert und der Kette. Download als PDF/A zum Ablegen oder als HTML.' })));
 }
 
+// ---------- Kennzahlen (Optimierung 3) ----------
+let kpiFilter = { period: '12m', customer: '' };
+const KPI_PERIODS = [['12m', 'Letzte 12 Monate'], ['6m', 'Letzte 6 Monate'], ['jahr', 'Dieses Jahr']];
+const KPI_PARTS = [['Erfolgreich', 'success', 'ok'], ['Mit Problemen', 'problems', 'mid'], ['Zurückgerollt', 'rolledBack', 'bad'], ['', 'open', 'open']];
+const kpiDate = (iso) => iso ? iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4) : 'offen';
+
+/** Vergleich mit dem Zeitraum davor als kurzer Text, z. B. «+6 Punkte gegenüber Vorjahr». Höher ist besser, ausser bei Tagen und Rollbacks. */
+function kpiTrend(now, before, unit, compare, lowerIsBetter) {
+  if (now === null || now === undefined || before === null || before === undefined) return h('span', { class: 'muted', text: 'Kein Vergleich möglich' });
+  const d = now - before;
+  if (d === 0) return h('span', { class: 'trend', text: 'gleich wie ' + compare.replace(/^gegenüber /, '') });
+  const good = lowerIsBetter ? d < 0 : d > 0;
+  const text = unit === 'Tage' ? Math.abs(d) + (Math.abs(d) === 1 ? ' Tag ' : ' Tage ') + (d < 0 ? 'schneller' : 'langsamer') + ' ' + compare.replace(/^gegenüber /, 'als ')
+    : (d > 0 ? '+' : '−') + Math.abs(d) + ' ' + unit + ' ' + compare;
+  return h('span', { class: 'trend ' + (good ? 'up' : 'down'), text });
+}
+
+async function kpiPage() {
+  const p = new URLSearchParams({ period: kpiFilter.period, customer: kpiFilter.customer });
+  const k = await api('/api/kpi?' + p);
+  const n = k.now, b = k.before;
+  let show = null;
+  const sel = (label, value, options, onchange) => field(label, h('select', { class: 'sel', onchange: (e) => onchange(e.target.value) },
+    ...options.map(([v, t]) => h('option', { value: v, text: t, selected: v === value }))));
+  const exp = async (format) => {
+    try {
+      const r = await fetch('/api/kpi/export?' + new URLSearchParams({ format, period: kpiFilter.period, customer: kpiFilter.customer }));
+      if (!r.ok) throw new ApiError(r.status, await r.json().catch(() => 'Fehler ' + r.status));
+      const name = fileNameOf(r) || 'Kennzahlen.' + format;
+      const a = h('a', { href: URL.createObjectURL(await r.blob()), download: name });
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      toast(name + ' heruntergeladen.');
+    } catch (e) { fail(e); }
+  };
+  const tile = (label, value, trend, text) => h('div', { class: 'card kpi' }, h('div', { class: 'lbl', text: label }), h('div', { class: 'n tnum', text: value }), trend, h('div', { class: 'd', text: text }));
+  const pct = (v) => v === null || v === undefined ? '–' : v + ' %';
+  const days = (v) => v === null || v === undefined ? '–' : v + (v === 1 ? ' Tag' : ' Tage');
+  const counts = { success: n.success, problems: n.problems, rolledBack: n.rolledBack, open: n.base - n.reviewed };
+  const names = { success: 'Erfolgreich', problems: 'Mit Problemen', rolledBack: 'Zurückgerollt', open: 'Ohne Nachbetrachtung' };
+  const matches = (r, key) => key === 'open' ? !r.result : r.result === names[key];
+
+  const body = h('tbody');
+  const caption = h('span', { class: 'muted' });
+  const drawRows = () => {
+    const rows = show ? k.rows.filter(r => matches(r, show)) : k.rows;
+    caption.textContent = show ? 'Nur «' + names[show] + '», ' + rows.length + ' von ' + k.rows.length : 'Sortiert nach Einführung, neueste zuerst';
+    body.replaceChildren(...rows.map(r => h('tr', { class: 'rowlink', tabindex: '0', title: 'Release öffnen' + (r.archived ? ' (archiviert, nur lesen)' : ''),
+      onclick: () => { location.hash = '#/release/' + r.id; }, onkeydown: (e) => { if (e.key === 'Enter') location.hash = '#/release/' + r.id; } },
+      h('td', null, h('strong', { text: r.name })), h('td', { text: r.customer }), h('td', { class: 'tnum', text: kpiDate(r.planned) }),
+      h('td', { class: 'tnum', text: r.moved }), h('td', { class: 'tnum', text: days(r.lead) }), h('td', { class: 'tnum', text: String(r.exceptions) }),
+      h('td', null, r.result ? pill(r.result, r.result === 'Erfolgreich' ? 'ok' : r.result === 'Zurückgerollt' ? 'bad' : 'warn') : pill('Nachbetrachtung offen')))));
+    clear.hidden = !show;
+  };
+  const clear = h('button', { type: 'button', class: 'btn s', text: 'Alle zeigen', hidden: true, onclick: () => { show = null; drawRows(); } });
+  const pick = (key) => { show = show === key ? null : key; drawRows(); };
+  const parts = KPI_PARTS.map(([, key, cls]) => [key, cls]).filter(([key]) => counts[key] > 0);
+  const seg = n.base ? h('div', { class: 'kseg', role: 'group', 'aria-label': 'Ergebnis der Nachbetrachtung' },
+    ...parts.map(([key, cls]) => h('button', { type: 'button', class: 'k-' + cls, style: 'flex:' + counts[key], title: names[key] + ': ' + counts[key],
+      'aria-label': names[key] + ': ' + counts[key] + ', Releases zeigen', onclick: () => pick(key) }))) : null;
+  const legend = h('div', { class: 'klegend' }, ...KPI_PARTS.map(([, key, cls]) => h('button', { type: 'button', class: 'linkish', onclick: () => pick(key) },
+    h('i', { class: 'k-' + cls }), names[key] + ' ', h('strong', { class: 'tnum', text: String(counts[key]) }))));
+  const max = Math.max(1, ...k.quarters.map(q => q.median || 0));
+  const bars = h('div', { class: 'kbars' }, ...k.quarters.map(q => h('div', { title: q.count + (q.count === 1 ? ' Release' : ' Releases') },
+    h('small', { class: 'tnum', text: q.median === null ? '–' : String(q.median) }),
+    q.median === null ? null : h('b', { style: 'height:' + Math.max(4, Math.round(q.median / max * 100)) + '%' }))));
+  const axis = h('div', { class: 'kaxis' }, ...k.quarters.map(q => h('span', { text: q.label })));
+  const rb = k.rollbacks.length ? k.rollbacks.map(r => r.name + (r.month ? ' (' + r.month + ')' : '')).join(', ') + '.' : 'Keines im Zeitraum.';
+
+  setPage(head('Kennzahlen', 'Wie gut laufen unsere Releases?', 'Gerechnet aus Nachbetrachtung, Audit-Trail und Go. Es muss nichts zusätzlich erfasst werden.'),
+    h('div', { class: 'card row kfilter' },
+      sel('Zeitraum', k.period, KPI_PERIODS, (v) => { kpiFilter.period = v; kpiPage().catch(fail); }),
+      sel('Kunde', k.customer, [['', 'Alle Kunden']].concat(k.customers.map(c => [c, c])), (v) => { kpiFilter.customer = v; kpiPage().catch(fail); }),
+      h('span', { class: 'grow muted', text: 'Grundlage: ' + n.base + (n.base === 1 ? ' Release' : ' Releases') + ' mit Go, davon ' + n.reviewed + ' mit Nachbetrachtung.' }),
+      h('span', { class: 'row', role: 'group', 'aria-label': 'Kennzahlen exportieren' },
+        h('button', { type: 'button', class: 'btn s', text: 'Als Excel', onclick: () => exp('xlsx') }),
+        h('button', { type: 'button', class: 'btn s', text: 'Als PDF', onclick: () => exp('pdf') }))),
+    h('div', { class: 'kgrid' },
+      tile('Erfolgreich eingeführt', pct(n.successPct), kpiTrend(n.successPct, b.successPct, 'Punkte', k.compare), n.success + ' von ' + n.reviewed + ' Nachbetrachtungen «Erfolgreich».'),
+      tile('Termintreue', pct(n.punctualPct), kpiTrend(n.punctualPct, b.punctualPct, 'Punkte', k.compare), n.punctual + ' von ' + n.base + ' nach dem Go nicht mehr verschoben.'),
+      tile('Durchlaufzeit (Median)', days(n.medianLead), kpiTrend(n.medianLead, b.medianLead, 'Tage', k.compare, true), 'Von «Release angelegt» bis Go.'),
+      tile('Zurückgerollt', String(n.rolledBack), kpiTrend(n.rolledBack, b.rolledBack, '', k.compare, true), rb)),
+    h('div', { class: 'grid2' },
+      h('div', { class: 'card stack' }, h('h2', { text: 'Ergebnis der Nachbetrachtung' }), seg || h('p', { class: 'muted', text: 'Im Zeitraum hat kein Release ein Go.' }), legend,
+        h('p', { class: 'muted', text: 'Ein Klick auf einen Teil zeigt die Releases dahinter.' })),
+      h('div', { class: 'card stack' }, h('h2', { text: 'Durchlaufzeit je Quartal, Median in Tagen' }), bars, axis)),
+    h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Releases im Zeitraum' }), caption, clear),
+      k.rows.length ? h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null,
+        ...['Release', 'Kunde', 'Einführung', 'Verschoben nach Go', 'Durchlaufzeit', 'Ausnahmen', 'Ergebnis'].map(t => h('th', { text: t })))), body))
+        : h('p', { class: 'muted', text: 'Im Zeitraum hat kein Release ein Go.' }),
+      h('p', { class: 'muted', text: '«Verschoben» zählt nur Verschiebungen nach dem Go. «Ausnahmen» zählt Vier-Augen-Ausnahmen aus dem Audit-Trail. Ein Klick auf eine Zeile öffnet das Release, auch archivierte (nur lesen).' })));
+  drawRows();
+}
+
 // ---------- Audit-Trail ----------
 async function auditPage() {
   let q = '', rows = [];

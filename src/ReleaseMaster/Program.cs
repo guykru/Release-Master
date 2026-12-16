@@ -323,6 +323,7 @@ DemoApi.Map(app);
 FirstStepsApi.Map(app);
 ClientErrorApi.Map(app);
 CalendarFeedApi.Map(app);
+KpiApi.Map(app);
 // Probe-Nachricht an Teams mit der gespeicherten Adresse (Einstellungen › Benachrichtigungen).
 app.MapPost("/api/notify/teams-test", async (Db d, IConfiguration cfg, ReleaseMaster.Domain.Notifier n) =>
     ReleaseMaster.Domain.Notify.TeamsUrl(d, cfg) is not { } url ? Http.Fail(400, "Zuerst die Teams-Adresse eintragen und speichern.")
