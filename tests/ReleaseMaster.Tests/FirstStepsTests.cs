@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace ReleaseMaster.Tests;
 
-/// <summary>«Erste Schritte» auf «Mein Tag»: haken sich selbst ab, lassen sich ausblenden, nur für Administratoren.</summary>
+/// <summary>«Erste Schritte» auf «Mein Tag»: haken sich selbst ab, lassen sich ausblenden, nur mit den Schritten, die die eigenen Rollen erlauben.</summary>
 public sealed class FirstStepsTests
 {
     private static async Task<Dictionary<string, bool>> Steps(HttpClient c)
@@ -42,11 +42,25 @@ public sealed class FirstStepsTests
     }
 
     [Fact]
-    public async Task Nur_fuer_Administratoren()
+    public async Task Autor_sieht_nur_Schritte_ohne_Administrator()
     {
         using var app = new AppFactory();
         var author = app.As("autorin", "Autor");
-        Assert.Equal(HttpStatusCode.Forbidden, (await author.GetAsync("/api/first-steps")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await author.PostAsync("/api/first-steps/hide", null)).StatusCode);
+        var s = await Steps(author);
+        Assert.Equal(["kunde", "apps", "release"], s.Keys.ToArray());
+
+        (await author.PostAsync("/api/first-steps/hide", null)).EnsureSuccessStatusCode();
+        Assert.True((await author.GetFromJsonAsync<JsonElement>("/api/first-steps")).GetProperty("hidden").GetBoolean());
+        Assert.False((await app.Admin().GetFromJsonAsync<JsonElement>("/api/first-steps")).GetProperty("hidden").GetBoolean());
+        Assert.Contains("Erste Schritte für sich ausgeblendet", await app.Admin().GetStringAsync("/api/audit"));
+    }
+
+    [Fact]
+    public async Task Leser_sieht_keine_Schritte_und_kann_nicht_ausblenden()
+    {
+        using var app = new AppFactory();
+        var reader = app.As("leser", "Leser");
+        Assert.Empty(await Steps(reader));
+        Assert.Equal(HttpStatusCode.Forbidden, (await reader.PostAsync("/api/first-steps/hide", null)).StatusCode);
     }
 }
