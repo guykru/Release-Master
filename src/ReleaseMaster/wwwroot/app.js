@@ -644,16 +644,33 @@ async function overview() {
   const newBox = form ? h('section', { class: 'card stack', 'aria-label': 'Neues Release anlegen', hidden: !!rels.length }, h('h2', { class: 'mt0', text: 'Neues Release anlegen' }), form) : null;
   const newBtn = form ? h('button', { type: 'button', class: 'btn s', text: 'Neues Release', 'aria-expanded': String(!rels.length), onclick: () => {
     newBox.hidden = !newBox.hidden; newBtn.setAttribute('aria-expanded', String(!newBox.hidden)); if (!newBox.hidden) form.elements.name.focus(); } }) : null;
-  const [tasks, brief] = await Promise.all([api('/api/me/tasks').catch(() => []), canWork() ? api('/api/me/briefing').catch(() => null) : null]);
+  const [tasks, brief, steps] = await Promise.all([api('/api/me/tasks').catch(() => []), canWork() ? api('/api/me/briefing').catch(() => null) : null,
+    can('Administrator') ? api('/api/first-steps').catch(() => null) : null]);
   setPage(head(new Date().toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'long' }),
       'Guten Tag, ' + (me.display || '').replace(/\.$/, '') + '. ' + (tasks.length ? (tasks.length === 1 ? '1 Sache wartet' : tasks.length + ' Dinge warten') + ' auf Sie.' : 'Nichts wartet auf Sie.'),
       tasks.length ? 'Ein Klick öffnet die Stelle, an der es weitergeht.' : 'Alles erledigt. Unten finden Sie alle Releases.', can('Autor') ? link('#/import', 'Dateien einspielen') : null),
+    firstStepsCard(steps),
     briefingCard(brief),
     myDay(tasks, rels),
     newBox,
     h('div', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('h2', { class: 'grow mt0', text: 'Releases' }), chips, newBtn),
       h('div', { class: 'scroll' }, h('table', { class: 'rellist' }, h('thead', null, h('tr', null, ...['Release', 'Kunde', 'Status', 'Risiko', 'Vollständig', 'Einführung'].map(t => h('th', { text: t })), h('th', { class: 'acts', text: 'PDF' }))), body))));
   draw();
+}
+
+/** «Erste Schritte» für Administratoren einer neuen Installation; verschwindet, wenn alles erledigt oder ausgeblendet ist. */
+function firstStepsCard(d) {
+  if (!d || d.hidden || d.steps.every(x => x.done)) return null;
+  const done = d.steps.filter(x => x.done).length;
+  const card = h('section', { class: 'card stack', 'aria-label': 'Erste Schritte' },
+    h('div', { class: 'row wrap' }, h('h2', { class: 'grow mt0', text: 'Erste Schritte' }), h('span', { class: 'muted tnum', text: done + ' von ' + d.steps.length + ' erledigt' }),
+      h('button', { type: 'button', class: 'btn s', text: 'Ausblenden', onclick: async () => {
+        try { await api('/api/first-steps/hide', 'POST'); card.remove(); toast('Ausgeblendet. Die Einstellungen bleiben jederzeit erreichbar.'); } catch (e) { fail(e); } } })),
+    h('ol', { class: 'daylist' }, ...d.steps.map(x => h('li', { class: 'dayrow' + (x.done ? ' muted' : '') },
+      h('span', { class: 'when' }, pill(x.done ? 'erledigt' : 'offen', x.done ? 's-Freigegeben' : '')),
+      h('div', { class: 'grow' }, h('strong', { text: x.title }), h('div', { class: 'muted', text: x.why })),
+      x.done ? null : h('a', { class: 'btn s', href: x.href, text: 'Öffnen', onclick: () => { if (x.section) settingsSection = x.section; } })))));
+  return card;
 }
 
 /** «Mein Tag»: Aufgaben nach Art gebündelt, je eine Kachel mit einem Knopf zur ersten Stelle. Darunter alle Aufgaben als Liste. */
