@@ -337,10 +337,20 @@ ob es einen Benutzernamen gibt. Zusätzlich lässt sich unter Einstellungen › 
 einschalten (Standard aus): nur für Konten mit hinterlegter Mailadresse, nie für Administratoren und Freigeber,
 und nur mit eingestelltem Mailversand und fester Adresse des Tools. Alles steht im Audit-Trail.
 
+**Zwei-Faktor-Anmeldung (eigene Benutzer):** Unter Einstellungen › Mein Konto schaltet jede Person sie selbst ein:
+Passwort bestätigen, QR-Code mit einer Authenticator-App scannen (Microsoft Authenticator, Google Authenticator,
+1Password …), ersten Code eingeben. Danach fragt die Anmeldung nach dem Passwort zusätzlich nach dem Code aus der App
+(TOTP, 6 Ziffern, 30 Sekunden; jeder Code gilt nur einmal). Für den Notfall gibt es zehn Wiederherstellungscodes, die
+nur beim Einschalten erscheinen. Der Schlüssel liegt verschlüsselt in der Datenbank, von den Wiederherstellungscodes nur
+Prüfwerte. Telefon verloren: Eine administrierende Person setzt die Zwei-Faktor-Anmeldung unter Einstellungen › Benutzer
+zurück, bei Administratoren und Freigebern erst nach dem OK einer zweiten. Ein neues Passwort über «Passwort vergessen»
+meldet nicht an, solange Zwei-Faktor an ist. Nach einer Wiederherstellung auf einem anderen Server ist der Schlüssel
+nicht lesbar; dann helfen ein Wiederherstellungscode oder das Zurücksetzen. Alles steht im Audit-Trail.
+
 **Notfallzugang:** Kann keine zweite administrierende Person mehr bestätigen (Passwort vergessen, Austritt,
 ausgesperrt nach einem Wechsel der Anmeldeart), hilft die Kommandozeile des Servers, als Administrator:
 `ReleaseMaster.exe notfall-admin <Anmeldename>`. Die Person wird aktiv und Administrator, bei eigenen
-Benutzern mit einem neuen Passwort. Mit `--anmeldung-aus-datei` gilt für die Anmeldung wieder `config.json`.
+Benutzern mit einem neuen Passwort und ohne Zwei-Faktor. Mit `--anmeldung-aus-datei` gilt für die Anmeldung wieder `config.json`.
 Jeder Aufruf steht im Audit-Trail.
 
 ## E-Mail, Kalender und Assistent einrichten

@@ -385,11 +385,11 @@ public static class AdminApi
         }).RequireAuthorization(Roles.Admin);
 
         // ---------- Benutzer ----------
-        app.MapGet("/api/users", (Db db) => db.Query($"SELECT {User.Columns}, last_seen, email FROM users ORDER BY display", r =>
+        app.MapGet("/api/users", (Db db) => db.Query($"SELECT {User.Columns}, last_seen, email, totp_secret FROM users ORDER BY display", r =>
         {
             var u = User.Read(r);
             return new { u.Id, u.Login, u.Display, roles = Roles.Parse(u.Roles), pendingRoles = Roles.Parse(u.PendingRoles), u.PendingBy, u.Active,
-                hasPassword = u.PasswordHash.Length > 0, u.PendingChange, u.PendingChangeBy, email = r.GetString(13) };
+                hasPassword = u.PasswordHash.Length > 0, u.PendingChange, u.PendingChangeBy, email = r.GetString(13), totp = r.GetString(14).Length > 0 };
         })).RequireAuthorization(Roles.Admin);
 
         app.MapPost("/api/users", (UserIn input, ClaimsPrincipal me, Db db) =>
@@ -485,12 +485,12 @@ public static class AdminApi
             if (u is null) return Results.NotFound();
             if (u.PendingRoles.Length == 0 && u.PendingChange.Length == 0) return Http.Fail(409, "Es wartet nichts auf Bestätigung.");
             // Aus dem echten Betrieb mitkopierte Anträge (Sperren, Passwort) lassen sich in der Demo nicht bestätigen.
-            if (db.IsDemo && u.PendingChange is PendingChanges.Deactivate or PendingChanges.Reactivate or PendingChanges.Password) return Http.Fail(409, DemoMode.AccountsBlocked);
+            if (db.IsDemo && u.PendingChange is PendingChanges.Deactivate or PendingChanges.Reactivate or PendingChanges.Password or PendingChanges.Totp) return Http.Fail(409, DemoMode.AccountsBlocked);
             bool Same(string a) => a.Equals(me.Login(), StringComparison.OrdinalIgnoreCase);
             // Neue Rechte bestätigt nie die Person selbst. Dem Entzug der eigenen Rechte darf sie dagegen zustimmen.
             var rolesOk = u.PendingRoles.Length > 0 && !Same(u.PendingBy) && !Same(u.Login);
             // Ein neues Passwort bestätigt nie die betroffene Person: Die beantragende Person kennt es.
-            var changeOk = u.PendingChange.Length > 0 && !Same(u.PendingChangeBy) && !(u.PendingChange == PendingChanges.Password && Same(u.Login));
+            var changeOk = u.PendingChange.Length > 0 && !Same(u.PendingChangeBy) && !(u.PendingChange is PendingChanges.Password or PendingChanges.Totp && Same(u.Login));
             if (!rolesOk && !changeOk) return Http.Fail(403, "Bestätigen muss eine zweite administrierende Person.");
             // Bestätigt wird genau der angezeigte Antrag: Wurde er inzwischen ausgetauscht (z. B. Freigeber → Administrator), zuerst neu ansehen.
             if (input is null || Roles.Join(Roles.Parse(string.Join(',', input.Roles ?? []))) != Roles.Join(Roles.Parse(u.PendingRoles)) || (input.Change ?? "") != u.PendingChange)
@@ -523,6 +523,7 @@ public static class AdminApi
                         tx.Exec("UPDATE users SET roles=$a WHERE id=$b", Roles.Join(roles.Where(r => r != Roles.Admin).DefaultIfEmpty(Roles.Reader)), id);
                     else if (u.PendingChange == PendingChanges.Password && u.PendingHash.Length > 0)
                         tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", u.PendingHash, id);
+                    else if (u.PendingChange == PendingChanges.Totp) Totp.Clear(tx, id);
                     tx.Exec("UPDATE users SET pending_change='', pending_change_by='', pending_hash='' WHERE id=$a", id);
                     Users.EndSessions(tx, id);
                     tx.Audit(me.Login(), "Änderung bestätigt", $"{u.Login}: {u.PendingChange}, beantragt von {u.PendingChangeBy}");

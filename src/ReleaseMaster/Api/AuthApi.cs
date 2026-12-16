@@ -2,11 +2,13 @@ using System.Net;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
 using ReleaseMaster.Auth;
 
 namespace ReleaseMaster.Api;
 
-public sealed record LoginIn(string? Login, string? Password);
+/// <summary>Code: Einmal-Code aus der Authenticator-App oder ein Wiederherstellungscode, wenn die Zwei-Faktor-Anmeldung an ist.</summary>
+public sealed record LoginIn(string? Login, string? Password, string? Code = null);
 /// <summary>Ersteinrichtung. BaseUrl, Mode und die Angaben zum Firmenkonto nur aus dem geführten Assistenten (Servermodus).</summary>
 public sealed record SetupIn(string? Login, string? Display, string? Password, string? Code,
     string? BaseUrl = null, string? Mode = null, string? OidcAuthority = null, string? OidcClientId = null);
@@ -91,7 +93,7 @@ public static class AuthApi
 
         SetupWizard.Map(app, dataDir);
 
-        app.MapPost("/api/auth/login", async (LoginIn input, HttpContext ctx, Db db, DemoMode demo, LoginThrottle throttle) =>
+        app.MapPost("/api/auth/login", async (LoginIn input, HttpContext ctx, Db db, DemoMode demo, LoginThrottle throttle, IDataProtectionProvider dp) =>
         {
             // Im Demo-Modus prüft die Anmeldung Kopien der echten Konten. Darum steht sie auch im echten Audit-Trail:
             // Die Demo-Kette verschwindet beim Beenden, Rateversuche sollen aber eine Spur hinterlassen.
@@ -121,9 +123,28 @@ public static class AuthApi
                 AlsoReal(login.Length > 0 ? login : "unbekannt", "Anmeldung fehlgeschlagen");
                 return Http.Fail(401, "Benutzername oder Passwort stimmt nicht.");
             }
+            // Zwei-Faktor: immer gegen die echte Datenbank, auch im Demo-Modus. Sonst liesse sich ein Code in der Demo
+            // ein zweites Mal verwenden, und ein dort verbrauchter Wiederherstellungscode gälte im echten Betrieb weiter.
+            var detail = "";
+            if (Totp.Enabled(demo.Real, user.Login))
+            {
+                var code = input.Code?.Trim() ?? "";
+                // Passwort stimmt, Code fehlt: die Seite fragt nach dem Code und schickt beides nochmals.
+                if (code.Length == 0) return Results.Ok(new { needCode = true });
+                var (check, recovery, left) = code.Length > 100 ? (Totp.Check.Wrong, false, 0) : Totp.Verify(demo.Real, dp, user.Login, code);
+                if (check != Totp.Check.Ok)
+                {
+                    throttle.Fail(name);
+                    throttle.Fail(sender);
+                    db.Write(tx => { tx.Audit(user.Login, "Anmeldung fehlgeschlagen", "Zwei-Faktor-Code falsch"); return 0; });
+                    AlsoReal(user.Login, "Anmeldung fehlgeschlagen");
+                    return Http.Fail(401, check == Totp.Check.Unreadable ? TotpApi.Unreadable : "Der Code stimmt nicht.");
+                }
+                detail = recovery ? $"Mit Wiederherstellungscode, noch {left} übrig" : "Mit Zwei-Faktor-Code";
+            }
             throttle.Success(name);
             await SignIn(ctx, user.Login);
-            db.Write(tx => { tx.Audit(user.Login, "Angemeldet", ""); return 0; });
+            db.Write(tx => { tx.Audit(user.Login, "Angemeldet", detail); return 0; });
             AlsoReal(user.Login, "Angemeldet");
             return Results.Ok();
         }).AllowAnonymous();
@@ -194,7 +215,7 @@ public static class AuthApi
         });
     }
 
-    private static Task SignIn(HttpContext ctx, string login) => ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
+    internal static Task SignIn(HttpContext ctx, string login) => ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
         new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, login)], CookieAuthenticationDefaults.AuthenticationScheme)));
 
     /// <summary>Abmeldeadresse des OIDC-Anbieters (end_session_endpoint) mit Rücksprung auf die App, oder null.</summary>

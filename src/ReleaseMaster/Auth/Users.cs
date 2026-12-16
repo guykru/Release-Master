@@ -13,7 +13,7 @@ public sealed record User(long Id, string Login, string Display, string Roles, s
 public static class PendingChanges
 {
     public const string Deactivate = "Sperren", RemoveAdmin = "Administratorrolle entziehen", Password = "Passwort zurücksetzen",
-        Reactivate = "Wieder aktivieren";
+        Reactivate = "Wieder aktivieren", Totp = "Zwei-Faktor zurücksetzen";
 }
 
 public static class Users

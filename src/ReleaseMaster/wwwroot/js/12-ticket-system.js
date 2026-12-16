@@ -513,12 +513,12 @@ async function usersSection() {
     const confirmUser = async () => { try { await api('/api/users/' + u.id + '/confirm', 'POST', { roles: u.pendingRoles, change: u.pendingChange }); toast('Bestätigt.'); settingsPage(); } catch (e) { fail(e); } };
     const active = h('input', { type: 'checkbox', checked: u.active });
     const mail = h('input', { type: 'email', value: u.email || '', placeholder: 'Mailadresse (freiwillig)', 'aria-label': 'Mailadresse von ' + u.login, style: 'margin-top:6px;min-width:180px' });
-    return h('tr', null, h('td', null, h('strong', { text: u.display }), h('div', { class: 'muted', text: u.login }), mail),
+    return h('tr', null, h('td', null, h('strong', { text: u.display }), h('div', { class: 'muted', text: u.login }), u.totp ? pill('Zwei-Faktor', 'ok') : null, mail),
       h('td', null, boxes, u.pendingRoles.length ? h('div', { class: 'row' }, pill('Wartet auf Bestätigung: ' + u.pendingRoles.join(', '), 'warn'),
         u.pendingBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'von Ihnen beantragt' }) : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: confirmUser })) : null,
         u.pendingChange ? h('div', { class: 'row' }, pill('Wartet auf Bestätigung: ' + u.pendingChange, 'warn'),
           u.pendingChangeBy.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'von Ihnen beantragt' })
-            : u.pendingChange === 'Passwort zurücksetzen' && u.login.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'bestätigt eine andere administrierende Person' })
+            : (u.pendingChange === 'Passwort zurücksetzen' || u.pendingChange === 'Zwei-Faktor zurücksetzen') && u.login.toLowerCase() === me.login.toLowerCase() ? h('span', { class: 'muted', text: 'bestätigt eine andere administrierende Person' })
             : h('button', { type: 'button', class: 'btn s', text: 'Bestätigen', onclick: confirmUser }),
           h('button', { type: 'button', class: 'btn s', text: 'Verwerfen', onclick: async () => { try { await api('/api/users/' + u.id + '/reject', 'POST'); toast('Verworfen.'); settingsPage(); } catch (e) { fail(e); } } })) : null),
       h('td', null, h('label', { class: 'row' }, active, 'Aktiv')),
@@ -527,7 +527,11 @@ async function usersSection() {
           toast(waits.length ? 'Gespeichert. ' + waits.join(', ') + ' wird wirksam, wenn eine zweite administrierende Person bestätigt.' : 'Gespeichert.'); settingsPage(); } catch (e) { fail(e); } } }),
         me.mode === 'Local' ? h('button', { type: 'button', class: 'btn s', text: 'Passwort setzen', onclick: async () => { const pw = await uiAsk('Passwort setzen', 'Neues Passwort für ' + u.login, { type: 'password', min: 12, help: 'Mindestens 12 Zeichen.', ok: 'Passwort setzen' });
           if (pw) try { const r = await api('/api/users/' + u.id + '/password', 'POST', { new: pw });
-            toast(r && r.pending ? 'Beantragt. Das neue Passwort gilt, wenn eine zweite administrierende Person bestätigt.' : 'Passwort gesetzt. Alle Sitzungen dieser Person sind beendet.'); settingsPage(); } catch (e) { fail(e); } } }) : null)));
+            toast(r && r.pending ? 'Beantragt. Das neue Passwort gilt, wenn eine zweite administrierende Person bestätigt.' : 'Passwort gesetzt. Alle Sitzungen dieser Person sind beendet.'); settingsPage(); } catch (e) { fail(e); } } }) : null,
+        me.mode === 'Local' && u.totp && u.login.toLowerCase() !== me.login.toLowerCase() ? h('button', { type: 'button', class: 'btn s', text: 'Zwei-Faktor zurücksetzen …', onclick: async () => {
+          if (!await uiConfirm('Zwei-Faktor zurücksetzen', u.display + ' meldet sich danach nur noch mit dem Passwort an und kann die Zwei-Faktor-Anmeldung unter «Mein Konto» neu einrichten.\n\nNur tun, wenn Sie sicher sind, dass es wirklich diese Person ist (zum Beispiel mit einem Rückruf).', { ok: 'Zurücksetzen', danger: true })) return;
+          try { const r = await api('/api/users/' + u.id + '/totp-reset', 'POST');
+            toast(r && r.pending ? 'Beantragt. Gilt, wenn eine zweite administrierende Person bestätigt.' : 'Zurückgesetzt. Alle Sitzungen dieser Person sind beendet.'); settingsPage(); } catch (e) { fail(e); } } }) : null)));
   });
   const login = h('input', { required: true }), display = h('input'), pw = h('input', { type: 'password', autocomplete: 'new-password' });
   const email = h('input', { type: 'email', autocomplete: 'off' });
