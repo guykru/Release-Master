@@ -46,6 +46,7 @@ public static class AdminApi
         ("Mail:Host", ""), ("Mail:Port", "25"), ("Mail:Ssl", "nein"), ("Mail:From", ""), ("Mail:PickupDirectory", ""),
         ("Assistant:Provider", AssistantProviders.Local), ("Assistant:Url", ""), ("Assistant:Model", ""), ("Assistant:OpenAIOrg", ""), ("Assistant:Import", "aus"),
         (AiHelp.SettingKey, AiHelp.DefaultSetting), (VersionTakeover.AutoSetting, "aus"),
+        (Notify.ReviewMail, "aus"), (Notify.Digest, "aus"), (Notify.DigestTime, "07:00"), (Notify.Teams, ""),
     ];
 
     /// <summary>Aktueller Wert einer Einstellung: zuerst Datenbank, dann Konfiguration, dann Vorgabe.</summary>
@@ -120,7 +121,11 @@ public static class AdminApi
             foreach (var (k, v) in values)
             {
                 if (!Settings.Any(s => s.Key == k)) return Results.BadRequest($"Unbekannte Einstellung {k}");
-                if (v.Length > Limits.Reference) return Results.BadRequest($"Wert für {k} ist zu lang");
+                // Adressen von Teams-Workflows sind lang (mit Signatur), darum dort mehr Platz.
+                if (v.Length > (k == Notify.Teams ? 2000 : Limits.Reference)) return Results.BadRequest($"Wert für {k} ist zu lang");
+                if (k is Notify.ReviewMail or Notify.Digest && v is not ("an" or "aus")) return Results.BadRequest(k + " ist an oder aus");
+                if (k == Notify.DigestTime && !Notify.ValidTime(v)) return Results.BadRequest("Uhrzeit der Zusammenfassung im Format HH:MM, z. B. 07:00");
+                if (k == Notify.Teams && Notify.TeamsProblem(v) is { } teamsProblem) return Results.BadRequest(teamsProblem);
                 if (k == "Auth:Mode" && !AuthModes.All.Contains(v)) return Results.BadRequest("Unbekannte Anmeldeart");
                 if (k == "Assistant:Import" && v is not ("an" or "aus")) return Results.BadRequest("Assistant:Import ist an oder aus");
                 if (k == VersionTakeover.AutoSetting && v is not ("an" or "aus")) return Results.BadRequest(VersionTakeover.AutoSetting + " ist an oder aus");

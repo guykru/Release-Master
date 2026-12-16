@@ -34,7 +34,7 @@ public static class EntryApi
             System.Text.Json.JsonSerializer.Serialize(new { status = e.Status, entry = Seal.From(e) }, HistoryJson));
     }
 
-    private static Entry? Get(Db db, long id) => db.Query($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
+    internal static Entry? Get(Db db, long id) => db.Query($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
 
     private static void Author(Db.Tx tx, long releaseId, long entryId, string user) =>
         tx.InsertIgnore("authors", ["release_id", "entry_id", "user"], ["release_id", "entry_id", "user"], releaseId, entryId, user);
@@ -172,12 +172,13 @@ public static class EntryApi
         }).RequireAuthorization(Roles.Author);
 
         // Board: Eintrag in eine andere Spalte schieben.
-        app.MapPost("/api/entries/{id:long}/move", (long id, MoveIn input, ClaimsPrincipal u, Db d) =>
+        app.MapPost("/api/entries/{id:long}/move", (long id, MoveIn input, ClaimsPrincipal u, Db d, Notifier notifier, IConfiguration cfg, HttpContext ctx) =>
         {
             var user = u.Login();
             var target = input.Status ?? "";
             if (!Statuses.All.Contains(target)) return Results.BadRequest("Unbekannter Status");
-            return d.Write(tx =>
+            var moved = false;
+            var result = d.Write(tx =>
             {
                 var cur = Get(d, id);
                 if (cur is null) return Results.NotFound();
@@ -202,8 +203,12 @@ public static class EntryApi
                 Snapshot(tx, id, user);
                 if (target != Statuses.Approved) Reopen(tx, cur.ReleaseId, user);
                 tx.Audit(user, "Eintrag verschoben", $"Eintrag #{id}: {cur.Status} → {target}");
+                moved = true;
                 return Results.Ok();
             });
+            // Prüfer benachrichtigen (E-Mail, Teams), wenn eingeschaltet. Läuft im Hintergrund, nach dem Speichern.
+            if (moved && target == Statuses.Review) notifier.ReviewWaiting(d, id, user, u.Display(), DistributionApi.BaseUrl(d, cfg, ctx));
+            return result;
         });
 
         // Wer bearbeitet, sperrt den Eintrag für zwei Minuten. Die Oberfläche verlängert die Sperre, solange sie offen ist.
