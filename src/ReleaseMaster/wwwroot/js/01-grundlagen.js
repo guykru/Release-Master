@@ -10,6 +10,16 @@ const ROLLBACK = ['Getestet', 'Beschrieben, nicht getestet', 'Nicht möglich'];
 const STATUSES = ['Entwurf', 'In Prüfung', 'Freigegeben'];
 const ROLES = ['Leser', 'Autor', 'Prüfer', 'Freigeber', 'Administrator'];
 
+// Darstellung: «system» folgt dem Betriebssystem (über CSS), «hell» und «dunkel» gelten fest (data-theme an <html>).
+const THEMES = [['system', 'Wie das System'], ['hell', 'Hell'], ['dunkel', 'Dunkel']];
+function applyTheme(t) {
+  const v = THEMES.some(([k]) => k === t) ? t : 'system';
+  if (v === 'system') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', v === 'dunkel' ? 'dark' : 'light');
+  return v;
+}
+applyTheme(localStorage.getItem('rm-theme'));
+
 // ---------- Hilfen ----------
 class ApiError extends Error { constructor(status, message, body) { super(message); this.status = status; this.body = body; } }
 

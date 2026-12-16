@@ -113,6 +113,21 @@ let page = null;
   await page.getByText('Durchlauf 2027.02').first().waitFor();
   await axe('Kalender');
 
+  // Dunkles Design: dieselben Seiten noch einmal, mit Barrierefreiheits-Check und Bildschirmfoto (CI lädt sie hoch).
+  step('Dunkles Design');
+  await page.evaluate(() => localStorage.setItem('rm-theme', 'dunkel'));
+  for (const [name, hash] of [['Übersicht', '#/'], ['Cockpit', `#/release/${rid}`], ['Eintrag', `#/eintrag/${eid}`], ['Board', `#/board/${rid}`],
+    ['Release Notes', `#/notes/${rid}`], ['Kalender', '#/kalender/2027-02'], ['Einstellungen', '#/einstellungen']]) {
+    where = 'Dunkel ' + name;
+    await page.goto(`${BASE}/${hash}`);
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    if (await page.evaluate(() => document.documentElement.getAttribute('data-theme')) !== 'dark') note('data-theme ist nicht dark');
+    await axe('Dunkel ' + name);
+    await page.screenshot({ path: `dunkel-${name.replace(/\W+/g, '-').toLowerCase()}.png`, fullPage: false });
+  }
+  await page.evaluate(() => localStorage.removeItem('rm-theme'));
+
   step('Ergebnis prüfen');
   const entry = await (await ctx.request.get(`${BASE}/api/entries/${eid}`)).json();
   const status = entry.status || (entry.entry && entry.entry.status);
