@@ -28,9 +28,10 @@ public sealed class LoadTests
         var open = seedRelease;
         var timings = new List<(string Url, long Ms)>();
         foreach (var url in new[] { "/api/releases", "/api/tips", "/api/me/tasks", "/api/me/briefing", $"/api/releases/{open}/cockpit",
-                     $"/api/releases/{open}/autopilot", "/api/heat/changes", "/api/heat/incidents", "/api/archive", "/api/calendar", "/api/apps", "/api/audit" })
+                     $"/api/releases/{open}/autopilot", "/api/heat/changes", "/api/heat/incidents", "/api/archive", "/api/calendar?month=" + AppClock.Today.ToString("yyyy-MM"), "/api/apps", "/api/audit" })
         {
-            (await admin.GetAsync(url)).EnsureSuccessStatusCode(); // erster Aufruf wärmt auf
+            var warm = await admin.GetAsync(url); // erster Aufruf wärmt auf
+            Assert.True(warm.IsSuccessStatusCode, url + ": " + (int)warm.StatusCode + " " + await warm.Content.ReadAsStringAsync());
             var sw = Stopwatch.StartNew();
             var r = await admin.GetAsync(url);
             sw.Stop();
