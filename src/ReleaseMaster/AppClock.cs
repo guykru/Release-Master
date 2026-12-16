@@ -28,6 +28,14 @@ public static class AppClock
     /// <summary>Heute als «yyyy-MM-dd», wie Einführungsdaten gespeichert sind.</summary>
     public static string TodayIso => Today.ToString("yyyy-MM-dd");
 
+    /// <summary>Lässt die Uhr ab jetzt um <paramref name="offset"/> verschoben laufen (Tests, README-Bilder).</summary>
+    public static void Shift(TimeSpan offset) => Provider = new ShiftedProvider(offset);
+
+    private sealed class ShiftedProvider(TimeSpan offset) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => TimeProvider.System.GetUtcNow() + offset;
+    }
+
     /// <summary>Ein Zeitpunkt in Ortszeit der eingestellten Zeitzone. Ohne Angabe der Art gilt er schon als Ortszeit.</summary>
     public static DateTime ToLocal(DateTime t) =>
         t.Kind == DateTimeKind.Unspecified ? t : TimeZoneInfo.ConvertTimeFromUtc(t.ToUniversalTime(), zone);

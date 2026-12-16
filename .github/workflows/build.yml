@@ -68,6 +68,13 @@ jobs:
       - name: JavaScript auf Syntaxfehler prüfen
         run: for f in src/ReleaseMaster/wwwroot/*.js tools/*.js tools/logo/*.js; do node --check "$f" || exit 1; done
 
+      - name: JavaScript der Oberfläche mit ESLint prüfen
+        # Findet, was node --check nicht sieht: Tippfehler in Namen, doppelte Schlüssel, unerreichbarer Code.
+        # Feste Version laut Lockfile, keine Installationsskripte, keine Secrets.
+        run: |
+          npm ci --prefix tools/lint --ignore-scripts --no-audit --no-fund
+          tools/lint/node_modules/.bin/eslint -c tools/lint/eslint.config.mjs src/ReleaseMaster/wwwroot
+
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: 10.0.x
@@ -986,10 +993,19 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Anwendung starten
+        env:
+          # Fester Zeitpunkt für die Beispieldaten (wirkt nur in der Entwicklungsumgebung), gleich wie in tools/screenshots.js.
+          ASPNETCORE_ENVIRONMENT: Development
+          Screenshots__Now: '2026-12-10T07:00:00Z'
         run: |
           export DataDir="$RUNNER_TEMP/data"
-          nohup dotnet run --project src/ReleaseMaster -c Release > app.log 2>&1 &
+          # Version in der Seitenleiste: Haupt- und Nebenversion des letzten Tags (z. B. 0.2.0), damit die Bilder nicht
+          # bei jedem Merge neu entstehen. Ohne Tag bleibt die Version aus dem Projekt.
+          last=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*/v##' | sort -V | tail -1)
+          ver=$(echo "$last" | awk -F. 'NF>=2 {print $1"."$2".0"}')
+          nohup dotnet run --project src/ReleaseMaster -c Release ${ver:+-p:Version=$ver} > app.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:5080/api/health && break; sleep 2; done
+          grep -m1 'Uhr für Bilder' app.log || { echo "Feste Uhr nicht aktiv"; tail -30 app.log; exit 1; }
           # Beispieldaten legt tools/screenshots.js über die Oberfläche und die Schnittstelle an.
 
       - name: Bilder erzeugen

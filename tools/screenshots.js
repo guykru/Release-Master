@@ -5,6 +5,9 @@ const { chromium } = require('playwright');
 const BASE = process.env.RM_URL || 'http://127.0.0.1:5080';
 const OUT = process.env.RM_SHOTS || 'docs/screenshots';
 const PW = 'beispiel-passwort-1234';
+// Fester «Jetzt»-Zeitpunkt für App (Screenshots__Now, nur Entwicklungsumgebung) und Browser: Die Beispieldaten
+// (Einführung 12.12.2026, Freeze ab 21.12.2026 …) passen so immer, und die Bilder ändern sich nicht von Tag zu Tag.
+const NOW = process.env.Screenshots__Now || '2026-12-10T07:00:00Z';
 
 (async () => {
   const browser = await chromium.launch();
@@ -12,6 +15,7 @@ const PW = 'beispiel-passwort-1234';
   const ctx = async () => {
     const c = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 1, locale: 'de-CH' });
     c.on('page', p => p.on('pageerror', e => errors.push(e.message)));
+    await c.clock.setFixedTime(new Date(NOW));
     return c;
   };
   const call = async (page, method, url, data) => {

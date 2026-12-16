@@ -16,11 +16,6 @@ public static class TestClock
     internal static void Init()
     {
         AppClock.Use(AppClock.DefaultZone);
-        AppClock.Provider = new Shifted(Start - TimeProvider.System.GetUtcNow());
-    }
-
-    private sealed class Shifted(TimeSpan offset) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => TimeProvider.System.GetUtcNow() + offset;
+        AppClock.Shift(Start - TimeProvider.System.GetUtcNow());
     }
 }
