@@ -1,0 +1,54 @@
+# Abhängigkeiten aktuell halten (Optimierung 8): einmal pro Woche, je Bereich ein gebündelter PR statt vieler einzelner.
+# Sicherheitsupdates kommen weiterhin sofort und einzeln (eigene Dependabot-Meldungen, nicht gebündelt).
+# Jeder PR läuft durch die volle CI (Tests, Pakete, Docker, Rauchtest) und wird wie jeder andere von Hand gemergt.
+version: 2
+updates:
+  # .NET-Pakete der App und der Tests
+  - package-ecosystem: nuget
+    directories: ["/src/ReleaseMaster", "/tests/ReleaseMaster.Tests"]
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Europe/Zurich }
+    open-pull-requests-limit: 3
+    groups:
+      nuget:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    # Grosse Sprünge (z. B. .NET 10 → 11) sind ein eigenes Vorhaben, nicht ein Wochen-Update.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    commit-message: { prefix: "Abhängigkeiten" }
+
+  # Werkzeuge für CI (ESLint, Playwright-Rauchtest)
+  - package-ecosystem: npm
+    directories: ["/tools/lint", "/tools/ui-test"]
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Europe/Zurich }
+    open-pull-requests-limit: 3
+    groups:
+      npm:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message: { prefix: "Abhängigkeiten" }
+
+  # GitHub Actions (bleiben auf feste Commit-Hashes gepinnt, Dependabot aktualisiert Hash und Kommentar)
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Europe/Zurich }
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message: { prefix: "Abhängigkeiten" }
+
+  # Basis-Images im Dockerfile (.NET SDK und ASP.NET Runtime)
+  - package-ecosystem: docker
+    directory: "/"
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Europe/Zurich }
+    open-pull-requests-limit: 2
+    groups:
+      docker:
+        patterns: ["*"]
+    # Grosse Sprünge (z. B. .NET 10 → 11) sind ein eigenes Vorhaben, nicht ein Wochen-Update.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    commit-message: { prefix: "Abhängigkeiten" }
