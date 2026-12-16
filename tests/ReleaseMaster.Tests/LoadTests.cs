@@ -8,7 +8,10 @@ namespace ReleaseMaster.Tests;
 /// Datenmenge nach etwa fünf Jahren mit mehreren Kunden: 300 Releases mit je 20 Einträgen samt Texten,
 /// 20'000 Changes und 20'000 Incidents aus dem Ticket-System. Die häufigsten Seiten müssen dann noch zügig antworten.
 /// Die Grenzen sind grosszügig (langsame CI-Rechner); sie fangen Abfragen ab, die mit den Daten wachsen.
+/// Läuft allein (eigene Sammlung ohne Parallelität) und nimmt je Seite die beste von drei Messungen: Sonst misst er auf
+/// dem CI-Rechner vor allem, wie viele andere Tests gerade gleichzeitig laufen (16.12.2026: Ticketliste 1147 ms statt 300 ms).
 /// </summary>
+[Collection(LoadTestsAlone.Name)]
 public sealed class LoadTests
 {
     private const int Releases = 300, EntriesPer = 20, Tickets = 20_000;
@@ -32,11 +35,16 @@ public sealed class LoadTests
         {
             var warm = await admin.GetAsync(url); // erster Aufruf wärmt auf
             Assert.True(warm.IsSuccessStatusCode, url + ": " + (int)warm.StatusCode + " " + await warm.Content.ReadAsStringAsync());
-            var sw = Stopwatch.StartNew();
-            var r = await admin.GetAsync(url);
-            sw.Stop();
-            r.EnsureSuccessStatusCode();
-            timings.Add((url, sw.ElapsedMilliseconds));
+            var best = long.MaxValue;
+            for (var i = 0; i < 3; i++)
+            {
+                var sw = Stopwatch.StartNew();
+                var r = await admin.GetAsync(url);
+                sw.Stop();
+                r.EnsureSuccessStatusCode();
+                best = Math.Min(best, sw.ElapsedMilliseconds);
+            }
+            timings.Add((url, best));
         }
         var report = string.Join(", ", timings.Select(t => $"{t.Url} {t.Ms} ms"));
         // Gemessen auf GitHub (16.12.2026): Cockpit 260 ms, Wochenübersicht 240 ms, Ticketlisten um 300 ms, Rest unter 160 ms.
@@ -104,4 +112,11 @@ public sealed class LoadTests
         foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
         cmd.ExecuteNonQuery();
     }
+}
+
+/// <summary>Lasttests laufen nicht gleichzeitig mit anderen Tests.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class LoadTestsAlone
+{
+    public const string Name = "Lasttest allein";
 }
