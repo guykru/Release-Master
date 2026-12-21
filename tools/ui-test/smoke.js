@@ -15,8 +15,10 @@ const PW = 'ci-passwort-lang-genug';
   page.on('console', m => { if (m.type() === 'error' && !(where === 'Ersteinrichtung' && /401/.test(m.text()))) note('Konsole: ' + m.text()); });
   // Das Freigeben der Bearbeitungssperre beim Verlassen eines Eintrags geht mit keepalive raus. Lädt der Test die Seite
   // gleich danach neu, meldet der Browser die Anfrage als abgebrochen, obwohl sie den Server trotzdem erreicht.
+  // Ab Playwright 1.66 (Chromium 161) meldet der Browser auch Anfragen, die das Neuladen der Seite abbricht, als
+  // fehlgeschlagen (ERR_ABORTED). Das ist kein Fehler der App; echte Serverfehler fängt der response-Handler unten.
   page.on('requestfailed', r => {
-    if (/\/unlock$/.test(new URL(r.url()).pathname) && r.failure()?.errorText === 'net::ERR_ABORTED') return;
+    if (r.failure()?.errorText === 'net::ERR_ABORTED') return;
     note(`Anfrage fehlgeschlagen: ${r.url()} ${r.failure()?.errorText}`);
   });
   page.on('response', r => { if (r.status() >= 500) note(`Serverfehler ${r.status()}: ${r.url()}`); });
