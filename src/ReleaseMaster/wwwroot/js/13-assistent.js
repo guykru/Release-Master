@@ -122,12 +122,12 @@ function doneToast(text, undo) {
 }
 
 // Glocke mit Zahl offener Tipps in der Seitenleiste, öffnet das Tipp-Center.
-const bellEl = h('button', { type: 'button', class: 'bell', 'aria-label': 'Tipp-Center öffnen', onclick: () => toggleCenter() });
+// Kein aria-label: Der Name kommt aus dem sichtbaren Text («Tipps 2»), sonst weicht er je nach Zahl davon ab (axe label-content-name-mismatch).
+const bellEl = h('button', { type: 'button', class: 'bell', title: 'Tipp-Center öffnen', 'aria-haspopup': 'dialog', onclick: () => toggleCenter() });
 function drawBell() {
   const n = tipsShown().length;
   bellEl.replaceChildren(svg(['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.94 1.94 0 0 0 3.4 0']), h('span', { text: 'Tipps' }),
-    n ? h('span', { class: 'bellnum', text: String(n) }) : null);
-  bellEl.setAttribute('aria-label', 'Tipp-Center öffnen, ' + n + (n === 1 ? ' Tipp' : ' Tipps'));
+    n ? [' ', h('span', { class: 'bellnum', text: String(n) })] : null);
 }
 function toggleCenter(force) {
   let c = document.getElementById('tipcenter');

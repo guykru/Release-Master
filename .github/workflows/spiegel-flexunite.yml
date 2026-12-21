@@ -1,0 +1,56 @@
+name: Spiegel fleXunite-AG
+
+# Hält github.com/fleXunite-AG/release-master als öffentlichen Spiegel aktuell (Entscheid Guy, 16.12.2026):
+# main und alle Versions-Tags v*. Hauptrepo bleibt guykru/release-master: Releases, Docker-Image, Secrets und
+# Auto-Updates der installierten Apps laufen nur dort. Die Release-Jobs prüfen darum den Besitzer des Repos.
+#
+# Braucht das Repository-Secret FLEXUNITE_MIRROR_TOKEN: fine-grained Token, Resource owner fleXunite-AG,
+# nur Repository release-master, Contents: Read and write, Workflows: Read and write. Fehlt es, passiert nichts.
+#
+# Läuft nach jedem Push auf main und nach jedem Build-Lauf: Tags aus dem Job version-tag (mit GITHUB_TOKEN
+# angelegt) lösen selbst keinen Lauf aus, der Build-Lauf danach schon.
+
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [Build Installer]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spiegel-flexunite
+  cancel-in-progress: false
+
+jobs:
+  spiegel:
+    if: github.repository_owner == 'guykru'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Token vorhanden?
+        id: token
+        env:
+          TOKEN: ${{ secrets.FLEXUNITE_MIRROR_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "::notice::FLEXUNITE_MIRROR_TOKEN fehlt, Spiegel wird übersprungen."; fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.token.outputs.ok == 'true'
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: main und Tags spiegeln
+        if: steps.token.outputs.ok == 'true'
+        env:
+          TOKEN: ${{ secrets.FLEXUNITE_MIRROR_TOKEN }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin
+          ziel="https://x-access-token:${TOKEN}@github.com/fleXunite-AG/release-master.git"
+          # main genau wie im Hauptrepo (dort ist main geschützt, also nur vorwärts).
+          git push --force "$ziel" "refs/remotes/origin/main:refs/heads/main"
+          # Versions-Tags sind unveränderlich: nur fehlende kommen dazu.
+          git push "$ziel" 'refs/tags/v*:refs/tags/v*'

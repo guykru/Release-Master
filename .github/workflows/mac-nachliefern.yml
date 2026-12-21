@@ -21,6 +21,8 @@ concurrency:
 
 jobs:
   nachliefern:
+    # Nur im Hauptrepo, nicht im Spiegel bei fleXunite-AG.
+    if: github.repository_owner == 'guykru'
     runs-on: ubuntu-latest
     steps:
       - name: Fehlende Mac-Pakete suchen und Bau starten
