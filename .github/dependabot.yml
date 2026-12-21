@@ -16,6 +16,10 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # Ab 6.5 ist PDFsharp AGPL-3.0 mit Lizenzprüfung (empira.License, wirft PdfSharpLicenseException).
+      # Bleibt auf 6.2.x (MIT), bis über einen Ersatz oder eine Lizenz entschieden ist.
+      - dependency-name: "PDFsharp"
+        versions: [">= 6.3.0"]
     commit-message: { prefix: "Abhängigkeiten" }
 
   # Werkzeuge für CI (ESLint, Playwright-Rauchtest)
