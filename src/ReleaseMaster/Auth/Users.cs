@@ -26,6 +26,11 @@ public static class Users
 
     public static bool Any(Db db) => db.Query("SELECT 1 FROM users LIMIT 1", r => 1).Count > 0;
 
+    /// <summary>Macht den Link des Kalender-Abos ungültig. Bei Passwort- und Zwei-Faktor-Massnahmen: Ein geleakter Link
+    /// soll nicht weiter alle Termine liefern, wenn das Konto gerade abgesichert wird. (Normales Abmelden lässt ihn stehen.)</summary>
+    public static void EndFeeds(Db.Tx tx, long id) =>
+        tx.Exec("UPDATE assistant_tip_prefs SET value='' WHERE user_id=$a AND key=$b", id, ReleaseMaster.Api.CalendarFeedApi.PrefKey);
+
     /// <summary>Beendet alle Sitzungen dieses Benutzers: Cookies mit dem alten Stempel gelten nicht mehr.</summary>
     public static string EndSessions(Db.Tx tx, long id)
     {

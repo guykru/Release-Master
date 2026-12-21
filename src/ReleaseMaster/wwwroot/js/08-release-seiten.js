@@ -3,7 +3,9 @@
 'use strict';
 
 // ---------- Kalender ----------
-const todayKey = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+// Tage immer in Ortszeit, nie über toISOString() (das wäre UTC: zwischen Mitternacht und 1 bzw. 2 Uhr noch der Vortag).
+const dayKeyIn = (days) => { const d = new Date(); d.setDate(d.getDate() + days); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const todayKey = () => dayKeyIn(0);
 async function calendarPage(year, month) {
   const now = new Date();
   const y = year || now.getFullYear(), m = month || now.getMonth() + 1;

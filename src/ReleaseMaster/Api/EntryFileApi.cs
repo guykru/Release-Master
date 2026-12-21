@@ -43,7 +43,7 @@ public static class EntryFileApi
             Get(d, id) is null ? Results.NotFound() : Results.Ok(List(d, id)));
 
         // Die Datei kommt als Rohdaten, der Name im Kopf X-File-Name (URL-kodiert, damit Umlaute ankommen).
-        app.MapPost("/api/entries/{id:long}/files", async (long id, HttpContext ctx, ClaimsPrincipal u, Db d) =>
+        app.MapPost("/api/entries/{id:long}/files", async (long id, HttpContext ctx, ClaimsPrincipal u, Db d, Notifier notifier, IConfiguration cfg) =>
         {
             if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f) f.MaxRequestBodySize = EvidenceFiles.MaxBytes + 64 * 1024;
             if (ctx.Request.ContentLength > EvidenceFiles.MaxBytes)
@@ -70,7 +70,8 @@ public static class EntryFileApi
             if (file is null) return Results.BadRequest(error);
             var hash = Convert.ToHexString(SHA256.HashData(content));
             var user = u.Login();
-            return d.Write(tx =>
+            var reopened = false;
+            var result = d.Write(tx =>
             {
                 var cur = Get(d, id);
                 if (cur is null) return Results.NotFound();
@@ -85,6 +86,7 @@ public static class EntryFileApi
                     """, id, cur.ReleaseId, file.Name, file.Kind, file.ContentType, (long)content.Length, hash, user, now, content);
                 var (rev, status) = Touch(tx, cur, user);
                 var back = cur.Status == Statuses.Approved;
+                reopened = back;
                 tx.Audit(user, "Testnachweis hochgeladen", $"Eintrag #{id}, Release #{cur.ReleaseId}, Dokument #{fid} «{file.Name}», {EvidenceFiles.Size(content.Length)}, SHA-256 {hash}"
                     + (back ? $", Freigabe aufgehoben: {Statuses.Approved} → {Statuses.Review}" : ""));
                 return Results.Ok(new
@@ -93,6 +95,8 @@ public static class EntryFileApi
                     rev, status,
                 });
             });
+            if (reopened) EntryApi.ReviewAgain(notifier, d, cfg, ctx, u, [id]);
+            return result;
         }).RequireAuthorization(Roles.Author);
 
         // Immer als Anhang mit festem Inhaltstyp: Der Browser zeigt oder führt nichts aus der Datei selbst aus.
@@ -108,10 +112,11 @@ public static class EntryFileApi
             return Results.File(row.Content, row.Type, row.Name);
         });
 
-        app.MapDelete("/api/entries/{id:long}/files/{fid:long}", (long id, long fid, ClaimsPrincipal u, Db d) =>
+        app.MapDelete("/api/entries/{id:long}/files/{fid:long}", (long id, long fid, ClaimsPrincipal u, Db d, Notifier notifier, IConfiguration cfg, HttpContext ctx) =>
         {
             var user = u.Login();
-            return d.Write(tx =>
+            var reopened = false;
+            var result = d.Write(tx =>
             {
                 var cur = Get(d, id);
                 if (cur is null) return Results.NotFound();
@@ -121,10 +126,13 @@ public static class EntryFileApi
                 tx.Exec("DELETE FROM entry_files WHERE id=$a", fid);
                 var (rev, status) = Touch(tx, cur, user);
                 var back = cur.Status == Statuses.Approved;
+                reopened = back;
                 tx.Audit(user, "Testnachweis entfernt", $"Eintrag #{id}, Release #{cur.ReleaseId}, Dokument #{fid} «{row.Name}», SHA-256 {row.Hash}"
                     + (back ? $", Freigabe aufgehoben: {Statuses.Approved} → {Statuses.Review}" : ""));
                 return Results.Ok(new { rev, status });
             });
+            if (reopened) EntryApi.ReviewAgain(notifier, d, cfg, ctx, u, [id]);
+            return result;
         }).RequireAuthorization(Roles.Author);
     }
 }

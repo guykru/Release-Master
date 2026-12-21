@@ -230,6 +230,31 @@ public sealed class LoginThrottle
     }
 
     public void Success(string login) => _fails.TryRemove(login, out _);
+
+    // Falsche Zwei-Faktor-Codes (Passwort stimmte schon): eigener Zähler, der nicht nach 5 Minuten verfällt.
+    // Je 5 Fehlversuche wird die Sperre doppelt so lang (5, 10, 20 Minuten …, höchstens 24 Stunden). So lassen sich
+    // Codes auch langsam nicht durchprobieren. Nur eine Anmeldung mit richtigem Code setzt ihn zurück.
+    private readonly ConcurrentDictionary<string, (int Count, DateTime Until)> _codeFails = new(StringComparer.OrdinalIgnoreCase);
+    public const int CodeTries = 5;
+
+    public DateTime? CodeBlockedUntil(string login) =>
+        _codeFails.TryGetValue(login, out var f) && f.Until > DateTime.UtcNow ? f.Until : null;
+
+    /// <summary>Zählt einen falschen Code. Gibt das Ende der Sperre zurück, wenn jetzt eine beginnt.</summary>
+    public DateTime? CodeFail(string login)
+    {
+        var f = _codeFails.AddOrUpdate(login, _ => Next(1), (_, old) => Next(old.Count + 1, old.Until));
+        return f.Count % CodeTries == 0 ? f.Until : null;
+
+        static (int, DateTime) Next(int count, DateTime until = default)
+        {
+            if (count % CodeTries != 0) return (count, until);
+            var minutes = Math.Min(24 * 60, 5 * Math.Pow(2, Math.Min(count / CodeTries - 1, 20)));
+            return (count, DateTime.UtcNow.AddMinutes(minutes));
+        }
+    }
+
+    public void CodeSuccess(string login) => _codeFails.TryRemove(login, out _);
 }
 
 /// <summary>Wer in den letzten 45 Sekunden aktiv war. Nur im Speicher, geht bei einem Neustart verloren.</summary>

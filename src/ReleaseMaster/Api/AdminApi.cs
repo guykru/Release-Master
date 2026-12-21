@@ -50,6 +50,14 @@ public static class AdminApi
     ];
 
     /// <summary>Aktueller Wert einer Einstellung: zuerst Datenbank, dann Konfiguration, dann Vorgabe.</summary>
+    /// <summary>Was im Audit-Trail steht: Geheimnisse wie die Teams-Adresse (Signatur in der Adresse) nie im Klartext, nur ihr Host.</summary>
+    public static string AuditValue(string key, string value)
+    {
+        if (key != Notify.Teams) return value;
+        if (value.Trim().Length == 0) return "(leer)";
+        return Uri.TryCreate(value.Trim(), UriKind.Absolute, out var u) ? $"(gesetzt, {u.Host})" : "(gesetzt)";
+    }
+
     public static string Setting(Db db, IConfiguration cfg, string key) =>
         db.Query("SELECT value FROM settings WHERE key=$a", r => r.GetString(0), key).FirstOrDefault()
         ?? cfg[key] ?? Settings.FirstOrDefault(s => s.Key == key).Default ?? "";
@@ -163,7 +171,7 @@ public static class AdminApi
                 foreach (var (k, v) in values)
                 {
                     tx.SetSetting(k, v);
-                    tx.Audit(me, "Einstellung geändert", $"{k} = {v}");
+                    tx.Audit(me, "Einstellung geändert", $"{k} = {AuditValue(k, v)}");
                 }
                 if (authPending)
                 {
@@ -531,6 +539,7 @@ public static class AdminApi
                     else if (u.PendingChange == PendingChanges.Totp) Totp.Clear(tx, id);
                     tx.Exec("UPDATE users SET pending_change='', pending_change_by='', pending_hash='' WHERE id=$a", id);
                     Users.EndSessions(tx, id);
+                    if (u.PendingChange is PendingChanges.Password or PendingChanges.Totp) Users.EndFeeds(tx, id);
                     tx.Audit(me.Login(), "Änderung bestätigt", $"{u.Login}: {u.PendingChange}, beantragt von {u.PendingChangeBy}");
                 }
                 return false;
@@ -582,6 +591,7 @@ public static class AdminApi
                 {
                     tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), id);
                     Users.EndSessions(tx, id);
+                    Users.EndFeeds(tx, id);
                     // Ein offener Antrag «Passwort vergessen» ist damit erledigt, ein schon erstellter Code gilt nicht mehr.
                     var closed = tx.Exec("UPDATE password_resets SET state=$a, closed_at=$b, closed_by=$c WHERE user_id=$d AND state IN ($e,$f,$g)",
                         PasswordResets.Done, PasswordResets.Now(), me.Login(), id, PasswordResets.Open, PasswordResets.AwaitingConfirm, PasswordResets.Active);

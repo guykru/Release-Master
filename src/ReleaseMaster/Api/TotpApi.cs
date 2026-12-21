@@ -130,6 +130,7 @@ public static class TotpApi
                 {
                     Totp.Clear(tx, id);
                     Users.EndSessions(tx, id);
+                    Users.EndFeeds(tx, id);
                     tx.Audit(me.Login(), "Zwei-Faktor zurückgesetzt", $"{u.Login} meldet sich wieder nur mit Passwort an, alle Sitzungen beendet");
                 }
                 return 0;

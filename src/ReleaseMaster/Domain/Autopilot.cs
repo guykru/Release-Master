@@ -42,17 +42,19 @@ public static class Autopilot
         "M/d/yyyy HH:mm", "MM/dd/yyyy", "MM/dd/yyyy HH:mm", "yyyyMMdd"];
 
     /// <summary>Datum aus einem Heat- oder Inventar-Wert (ISO, Schweizer Schreibweise, amerikanisch). Ohne Kulturabhängigkeit.
-    /// Werte mit Zeitzone zählen am Kalendertag der Ortszeit des Servers.</summary>
+    /// Es zählt der Kalendertag in der eingestellten Zeitzone der App.</summary>
     public static DateOnly? ParseDate(string? value) => ParseTime(value) is { } t ? DateOnly.FromDateTime(AppClock.ToLocal(t)) : null;
 
-    /// <summary>Zeitpunkt aus einem Heat- oder Inventar-Wert; ohne Zeitzone gilt die Ortszeit des Servers. Unsinnige Werte: null.</summary>
+    /// <summary>Zeitpunkt aus einem Heat- oder Inventar-Wert; ohne Zeitzone gilt die eingestellte Zeitzone der App
+    /// (nicht die des Servers, der z. B. im Container in UTC läuft). Unsinnige Werte: null.</summary>
     public static DateTimeOffset? ParseTime(string? value)
     {
         var v = (value ?? "").Trim();
         if (v.Length == 0 || v.Length > 64) return null;
-        if (DateTime.TryParseExact(v, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeLocal, out var d))
-            return new DateTimeOffset(d);
-        if (DateTimeOffset.TryParse(v, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var o)) return o;
+        if (DateTime.TryParseExact(v, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var d))
+            return new DateTimeOffset(v.EndsWith('Z') ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : AppClock.ToUtc(DateTime.SpecifyKind(d, DateTimeKind.Unspecified)), TimeSpan.Zero);
+        if (DateTime.TryParse(v, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var o))
+            return new DateTimeOffset(AppClock.ToUtc(o), TimeSpan.Zero);
         // /Date(1700000000000)/ aus PowerShell
         if (Regex.Match(v, @"/Date\((\d{10,13})") is { Success: true } m && long.TryParse(m.Groups[1].Value, out var ms))
         {

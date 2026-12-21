@@ -16,12 +16,12 @@ async function board(rid, openId) {
   const high = entries.filter(e => e.risk === 'Hoch').length, complete = entries.filter(e => !e.gaps.length).length;
   const pres = h('div', { class: 'row muted', role: 'status' });
   const move = async (e, status) => {
-    try { await api('/api/entries/' + e.id + '/move', 'POST', { status }); board(rid, openId); }
+    try { await api('/api/entries/' + e.id + '/move', 'POST', { status, rev: e.rev }); board(rid, openId); }
     catch (x) {
       if (x.status === 403 && data.authorRule === 'Mit Begründung' && status === 'Freigegeben') {
         const reason = await uiAsk('Selbst freigeben', 'Begründung (steht im Audit-Trail)', { text: 'Sie haben an diesem Eintrag mitgeschrieben. Warum geben Sie trotzdem selbst frei?', min: 10, multiline: true, ok: 'Freigeben' });
         if (!reason) return;
-        try { await api('/api/entries/' + e.id + '/move', 'POST', { status, reason }); board(rid, openId); } catch (y) { fail(y); }
+        try { await api('/api/entries/' + e.id + '/move', 'POST', { status, reason, rev: e.rev }); board(rid, openId); } catch (y) { fail(y); }
       } else fail(x);
     }
   };
