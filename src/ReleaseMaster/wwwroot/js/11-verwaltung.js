@@ -262,6 +262,7 @@ function restoreCard(setupCode, onDone) {
       ['Herkunft', preview.ownServer ? '✓ von diesem Server, unverändert' : preview.encrypted ? 'Anderer Server, mit Passwort geschützt' : 'Nicht prüfbar']];
     card.replaceChildren(...head2(2), h('div', { class: 'tiles facts' }, ...facts.map(([k, v]) => h('div', { class: 'fact' }, h('div', { class: 'muted', text: k }), h('strong', { text: v })))),
       preview.ownServer || preview.encrypted ? null : note('Diese Sicherung ist ohne Passwort und stammt nicht nachweisbar von diesem Server. Ob sie unterwegs verändert wurde, lässt sich nicht feststellen. Nur wiederherstellen, wenn Sie der Quelle vertrauen. Die Herkunft wird im Audit-Trail vermerkt.', 'warn'),
+      !preview.ownServer && preview.totpUsers > 0 ? note((preview.totpUsers === 1 ? '1 Konto nutzt' : preview.totpUsers + ' Konten nutzen') + ' die Zwei-Faktor-Anmeldung. Deren Schlüssel gehört zum Server, auf dem die Sicherung entstand. Auf einem anderen Server kommen diese Personen danach nur noch mit ihren Wiederherstellungscodes hinein. Ohne Codes hilft «release-master notfall-admin» bzw. ein Zurücksetzen durch Administratoren.', 'warn') : null,
       note('Der jetzige Stand (' + preview.currentReleases + ' Releases) wird vollständig ersetzt. Vorher wird er automatisch als Sicherheitskopie im Datenverzeichnis gesichert.', 'warn'),
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Andere Datei', onclick: step1 }), h('button', { type: 'button', class: 'btn p', text: 'Weiter', onclick: step3 })));
   };

@@ -19,6 +19,11 @@ public static class CalendarFeedApi
     /// <summary>Wie weit zurück der Kalender reicht; Zukünftiges ist immer dabei.</summary>
     public const int PastDays = 365;
 
+    public const string InDemo = "Im Demo-Modus nicht möglich: Das Kalender-Abo gilt für die echten Daten. Bitte zuerst den Demo-Modus beenden.";
+
+    private static long UserOf(Db db, string token) =>
+        db.Query("SELECT user_id FROM assistant_tip_prefs WHERE key=$a AND value=$b", r => r.GetInt64(0), PrefKey, Hash(token.ToLowerInvariant())).FirstOrDefault();
+
     public static string Hash(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     public static void Map(WebApplication app)
@@ -33,6 +38,7 @@ public static class CalendarFeedApi
         // Neuer Link; ein früherer gilt ab sofort nicht mehr.
         app.MapPost("/api/calendar/feed", (ClaimsPrincipal u, Db db, IConfiguration cfg, HttpContext ctx) =>
         {
+            if (db.IsDemo) return Http.Fail(409, InDemo);
             if (Users.Find(db, u.Login()) is not { } me) return Results.Forbid();
             var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
             db.Write(tx =>
@@ -46,6 +52,7 @@ public static class CalendarFeedApi
 
         app.MapDelete("/api/calendar/feed", (ClaimsPrincipal u, Db db) =>
         {
+            if (db.IsDemo) return Http.Fail(409, InDemo);
             if (Users.Find(db, u.Login()) is not { } me) return Results.Forbid();
             db.Write(tx =>
             {
@@ -57,11 +64,12 @@ public static class CalendarFeedApi
         });
 
         // Ohne Anmeldung, der Schlüssel in der Adresse ist die Anmeldung. Unbekannt und gesperrt sehen gleich aus (404).
-        app.MapGet("/api/calendar/feed/{token}.ics", (string token, Db db, IConfiguration cfg, HttpContext ctx) =>
+        app.MapGet("/api/calendar/feed/{token}.ics", (string token, DemoMode demo, IConfiguration cfg, HttpContext ctx) =>
         {
             if (token.Length != 64 || !token.All(Uri.IsHexDigit)) return Results.NotFound();
-            var userId = db.Query("SELECT user_id FROM assistant_tip_prefs WHERE key=$a AND value=$b", r => r.GetInt64(0), PrefKey, Hash(token.ToLowerInvariant()))
-                .FirstOrDefault();
+            // Ein echter Link liefert auch während einer Demo die echten Termine (wie Verteil- und Prüfer-Links).
+            var db = demo.ForLink(real => UserOf(real, token) != 0);
+            var userId = UserOf(db, token);
             if (userId == 0 || Users.Get(db, userId) is not { Active: true }) return Results.NotFound();
             var ics = Build(db, DistributionApi.BaseUrl(db, cfg, ctx), AppClock.Today, AppClock.UtcNow);
             return Results.Text(ics, "text/calendar; charset=utf-8");

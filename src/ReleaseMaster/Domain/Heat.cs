@@ -267,6 +267,14 @@ public static class HeatStore
     public static int Save(Db db, IReadOnlyCollection<HeatChange> changes, string source, string user, string detail, string tool = "")
     {
         var now = AppClock.UtcNow.ToString("o");
+        // Ein Export auf einen Change aus dem Abgleich ändert nur die Zusatzspalten (fetched_at bleibt, es zählt der Abgleich).
+        // Das Merkmal des Zwischenspeichers sähe eine gleich lange Änderung nicht: darum hier ausdrücklich verwerfen.
+        try { return SaveCore(db, changes, source, user, detail, tool, now); }
+        finally { TicketRows.Forget(db); }
+    }
+
+    private static int SaveCore(Db db, IReadOnlyCollection<HeatChange> changes, string source, string user, string detail, string tool, string now)
+    {
         return db.Write(tx =>
         {
             var changed = 0;

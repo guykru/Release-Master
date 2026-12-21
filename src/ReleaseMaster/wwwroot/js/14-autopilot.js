@@ -412,7 +412,7 @@ async function customerOverviewPage(custArg) {
   };
 
   const viewC = () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayKey();
     const cards = names.map(n => {
       const c = (t) => nOpen(n, t);
       const level = c('Incident') > 0 ? 0 : (c('Change') + c('App') + c('Problem') > 0 ? 1 : 2);

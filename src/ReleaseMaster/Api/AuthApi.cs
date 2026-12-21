@@ -131,18 +131,23 @@ public static class AuthApi
                 var code = input.Code?.Trim() ?? "";
                 // Passwort stimmt, Code fehlt: die Seite fragt nach dem Code und schickt beides nochmals.
                 if (code.Length == 0) return Results.Ok(new { needCode = true });
+                if (throttle.CodeBlockedUntil(name) is { } until)
+                    return Http.Fail(429, $"Zu viele falsche Codes. Die Anmeldung ist bis {AppClock.ToLocal(until):dd.MM.yyyy HH:mm} gesperrt. Ein Administrator kann die Zwei-Faktor-Anmeldung zurücksetzen.");
                 var (check, recovery, left) = code.Length > 100 ? (Totp.Check.Wrong, false, 0) : Totp.Verify(demo.Real, dp, user.Login, code);
                 if (check != Totp.Check.Ok)
                 {
                     throttle.Fail(name);
                     throttle.Fail(sender);
-                    db.Write(tx => { tx.Audit(user.Login, "Anmeldung fehlgeschlagen", "Zwei-Faktor-Code falsch"); return 0; });
+                    var lockedUntil = throttle.CodeFail(name);
+                    db.Write(tx => { tx.Audit(user.Login, "Anmeldung fehlgeschlagen", "Zwei-Faktor-Code falsch"
+                        + (lockedUntil is { } l ? $", Zwei-Faktor-Anmeldung gesperrt bis {AppClock.ToLocal(l):dd.MM.yyyy HH:mm}" : "")); return 0; });
                     AlsoReal(user.Login, "Anmeldung fehlgeschlagen");
                     return Http.Fail(401, check == Totp.Check.Unreadable ? TotpApi.Unreadable : "Der Code stimmt nicht.");
                 }
                 detail = recovery ? $"Mit Wiederherstellungscode, noch {left} übrig" : "Mit Zwei-Faktor-Code";
             }
             throttle.Success(name);
+            if (detail.Length > 0) throttle.CodeSuccess(name);
             await SignIn(ctx, user.Login);
             db.Write(tx => { tx.Audit(user.Login, "Angemeldet", detail); return 0; });
             AlsoReal(user.Login, "Angemeldet");
@@ -200,6 +205,7 @@ public static class AuthApi
             {
                 tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), user.Id);
                 Users.EndSessions(tx, user.Id);
+                Users.EndFeeds(tx, user.Id);
                 tx.Audit(user.Login, "Passwort geändert", "Alle anderen Sitzungen beendet");
                 return 0;
             });

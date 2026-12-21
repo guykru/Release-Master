@@ -119,6 +119,10 @@ public sealed class Db
     private void InitSqlite() => Write(tx =>
     {
         var version = (long)tx.Scalar("PRAGMA user_version")!;
+        // Wie bei SQL Server: Eine ältere App darf nicht auf einer neueren Datenbank laufen. Sie kennt neue Spalten nicht
+        // (z. B. die Zwei-Faktor-Anmeldung ab Schema 19) und würde sie still übergehen.
+        if (version > SchemaVersion)
+            throw new InvalidOperationException($"Die Datenbank hat Schema {version}, diese Version von Release Master kennt nur bis {SchemaVersion}. Bitte zuerst aktualisieren.");
         if (version < SchemaVersion)
         {
             if (version < 1) CreateV1(tx);

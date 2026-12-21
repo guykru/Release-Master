@@ -40,7 +40,7 @@ public static class KpiApi
                 period = v.Period.Key, from = v.Period.From.ToString("yyyy-MM-dd"), to = v.Period.To.ToString("yyyy-MM-dd"), compare = v.Period.Compare,
                 customer = v.Customer, customers = v.Customers,
                 now = Nums(v.Now), before = Nums(v.Before),
-                rollbacks = Kpi.Sorted(v.Current.Where(r => r.Result == Kpi.RolledBack)).Select(r => new { id = r.Id, name = r.Name, month = Kpi.Month(r.Planned) }),
+                rollbacks = Kpi.Sorted(v.Current.Where(r => r.RolledBack)).Select(r => new { id = r.Id, name = r.Name, month = Kpi.Month(r.Planned) }),
                 quarters = v.Quarters.Select(q => new { label = q.Label, median = q.Median, count = q.Count }),
                 rows = Kpi.Sorted(v.Current).Select(r => new
                 {

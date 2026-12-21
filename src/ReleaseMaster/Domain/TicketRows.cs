@@ -20,6 +20,9 @@ public static class TicketRows
 
     public static IReadOnlyList<Row> Load(Db db, string table) => Get(db, table).Rows;
 
+    /// <summary>Verwirft den Zwischenspeicher dieser Datenbank, z. B. nach einer Änderung, die das Merkmal nicht erkennt.</summary>
+    public static void Forget(Db db) => Cache.Remove(db);
+
     /// <summary>Nach Nummer aufsteigend (numerisch, wo möglich).</summary>
     public static IReadOnlyList<Row> Sorted(Db db, string table) =>
         Derived(db, table, "sorted", rows => rows.OrderBy(c => long.TryParse(c.Number, out var n) ? n : 0).ToList());

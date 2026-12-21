@@ -5,8 +5,11 @@ namespace ReleaseMaster.Domain;
 
 /// <summary>Ein Release mit Go, so wie die Kennzahlen es brauchen. Go = erste versiegelte Fassung.</summary>
 public sealed record KpiRelease(long Id, string Name, string Customer, string Planned, DateOnly? Created, DateOnly Go,
-    int Moves, int MoveDays, int Exceptions, string Result, bool Archived)
+    int Moves, int MoveDays, int Exceptions, string Result, bool Archived, bool LiveRollback = false)
 {
+    /// <summary>Zurückgerollt: laut Nachbetrachtung oder weil beim Go-Live ein Rollback ausgelöst wurde.</summary>
+    public bool RolledBack => Result == Kpi.RolledBack || LiveRollback;
+
     /// <summary>Tage von «Release angelegt» bis zum Go; null, wenn die Anlage nicht im Audit-Trail steht.</summary>
     public int? LeadDays => Created is { } c ? Math.Max(0, Go.DayNumber - c.DayNumber) : null;
 }
@@ -60,7 +63,7 @@ public static class Kpi
     {
         var leads = list.Select(r => r.LeadDays).OfType<int>().ToList();
         return new(list.Count, list.Count(r => r.Result.Length > 0), list.Count(r => r.Result == Success), list.Count(r => r.Result == Problems),
-            list.Count(r => r.Result == RolledBack), list.Count(r => r.Moves == 0), Median(leads));
+            list.Count(r => r.RolledBack), list.Count(r => r.Moves == 0), Median(leads));
     }
 
     public static int? Median(List<int> values)
@@ -102,8 +105,9 @@ public static class Kpi
         var created = new Dictionary<long, DateTime>();
         var moves = new Dictionary<long, (int Count, int Days)>();
         var exceptions = new Dictionary<long, int>();
-        // Nur die drei Ereignisse, die zählen; die Namen sind feste Texte aus dem Code (keine Eingabe).
-        var audit = db.Query("SELECT ts, action, detail FROM audit WHERE action IN ('Release erstellt', 'Einführung verschoben', 'Vier-Augen-Ausnahme') ORDER BY id",
+        var rolledBack = new HashSet<long>();
+        // Nur die Ereignisse, die zählen; die Namen sind feste Texte aus dem Code (keine Eingabe).
+        var audit = db.Query("SELECT ts, action, detail FROM audit WHERE action IN ('Release erstellt', 'Release vom Rhythmus angelegt', 'Einführung verschoben', 'Vier-Augen-Ausnahme', 'Rollback ausgelöst') ORDER BY id",
             r => (r.GetString(0), r.GetString(1), r.GetString(2)));
         // Ausnahmen beim Freigeben eines Eintrags nennen den Eintrag («Eintrag #12: …»), die beim Go das Release.
         var entryRelease = new Dictionary<long, long>();
@@ -121,6 +125,7 @@ public static class Kpi
             switch (action)
             {
                 case "Release erstellt":
+                case "Release vom Rhythmus angelegt":
                     created.TryAdd(rid, at);
                     break;
                 case "Einführung verschoben" when at > goAt:
@@ -133,6 +138,9 @@ public static class Kpi
                 case "Vier-Augen-Ausnahme":
                     exceptions[rid] = exceptions.GetValueOrDefault(rid) + 1;
                     break;
+                case "Rollback ausgelöst":
+                    rolledBack.Add(rid);
+                    break;
             }
         }
 
@@ -143,7 +151,7 @@ public static class Kpi
             {
                 var mv = moves.GetValueOrDefault(r.Id);
                 return new KpiRelease(r.Id, r.Name, r.Customer, r.Planned, created.TryGetValue(r.Id, out var c) ? AppClock.DateOf(c) : null,
-                    AppClock.DateOf(go[r.Id]), mv.Count, mv.Days, exceptions.GetValueOrDefault(r.Id), r.Result, r.Archived);
+                    AppClock.DateOf(go[r.Id]), mv.Count, mv.Days, exceptions.GetValueOrDefault(r.Id), r.Result, r.Archived, rolledBack.Contains(r.Id));
             }).ToList();
     }
 
@@ -155,7 +163,8 @@ public static class Kpi
     public static string Moved(KpiRelease r) => r.Moves == 0 ? "nein"
         : $"{r.Moves}×" + (r.MoveDays != 0 ? $" ({(r.MoveDays > 0 ? "+" : "−")}{Math.Abs(r.MoveDays)} {(Math.Abs(r.MoveDays) == 1 ? "Tag" : "Tage")})" : "");
     public static string Lead(int? days) => days is { } d ? $"{d} {(d == 1 ? "Tag" : "Tage")}" : "–";
-    public static string ResultText(KpiRelease r) => r.Result.Length > 0 ? r.Result : "Nachbetrachtung offen";
+    public static string ResultText(KpiRelease r) => r.Result.Length > 0 ? r.Result
+        : r.LiveRollback ? "Zurückgerollt (Nachbetrachtung offen)" : "Nachbetrachtung offen";
 
     /// <summary>Tabelle der Releases, neueste Einführung zuerst.</summary>
     public static List<KpiRelease> Sorted(IEnumerable<KpiRelease> list) =>

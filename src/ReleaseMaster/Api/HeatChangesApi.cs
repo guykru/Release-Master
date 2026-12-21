@@ -219,12 +219,13 @@ public static class HeatChangesApi
 
         // Kurzname bestätigen oder ändern (leer: zurück zum Vorschlag der Regel). Einträge in offenen, nicht freigegebenen Releases,
         // die noch den alten Namen oder den Heat-Betreff tragen, bekommen den neuen Titel mit, wie beim Speichern im Formular.
-        app.MapPut($"/api/heat/{k.Path}/{{number}}/short", (string number, HeatShortIn input, ClaimsPrincipal u, Db db) =>
+        app.MapPut($"/api/heat/{k.Path}/{{number}}/short", (string number, HeatShortIn input, ClaimsPrincipal u, Db db, Notifier notifier, IConfiguration cfg, HttpContext ctx) =>
         {
             var title = System.Text.RegularExpressions.Regex.Replace(input.Title ?? "", @"\s+", " ").Trim();
             if (title.Length > HeatNames.MaxLength) return Http.Fail(400, $"Der Kurzname ist länger als {HeatNames.MaxLength} Zeichen.");
             var user = u.Login();
-            return db.Write(tx =>
+            var reopened = new List<long>();
+            var result = db.Write(tx =>
             {
                 var row = Rows(db, k).FirstOrDefault(x => x.Number == number);
                 if (row is null) return Http.Fail(404, $"{k.Label} {number} ist nicht gespeichert.");
@@ -244,10 +245,17 @@ public static class HeatChangesApi
                     if (tx.Scalar("SELECT status FROM releases WHERE id=$a", e.ReleaseId) as string == Statuses.Approved) { skipped++; continue; }
                     // Mit offenem Löschantrag bleibt das Release eingefroren (ArchiveGuard).
                     if ((tx.Scalar("SELECT delete_requested_by FROM releases WHERE id=$a", e.ReleaseId) as string ?? "").Length > 0) { skipped++; continue; }
-                    if (EntryApi.Retitle(tx, e, Cut(after, Limits.Title), user, $"Kurzname aus {k.Label} {number}")) updated++; else skipped++;
+                    if (EntryApi.Retitle(tx, e, Cut(after, Limits.Title), user, $"Kurzname aus {k.Label} {number}"))
+                    {
+                        updated++;
+                        if (e.Status == Statuses.Approved) reopened.Add(e.Id);
+                    }
+                    else skipped++;
                 }
                 return Results.Ok(new { subject = after, shortTitle = title, updated, skipped });
             });
+            EntryApi.ReviewAgain(notifier, db, cfg, ctx, u, reopened);
+            return result;
         }).RequireAuthorization(Roles.Author);
     }
 }

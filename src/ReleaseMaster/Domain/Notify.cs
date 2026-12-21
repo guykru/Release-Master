@@ -47,9 +47,9 @@ public static class Notify
             && !p.Login.Equals(by, StringComparison.OrdinalIgnoreCase) && !authors.Contains(p.Login)).ToList();
     }
 
-    public static (string Subject, string Body) ReviewText(string release, string title, string byDisplay, string link) =>
+    public static (string Subject, string Body) ReviewText(string release, string title, string byDisplay, string link, bool again = false) =>
         ($"Zur Prüfung: {title} ({release})",
-         $"Guten Tag\n\n{byDisplay} hat einen Eintrag zur Prüfung gegeben:\n\n  {title}\n  Release: {release}\n\nPrüfen und freigeben: {link}\n\n" +
+         $"Guten Tag\n\n{byDisplay} " + (again ? "hat einen freigegebenen Eintrag geändert. Die Freigabe ist aufgehoben, er wartet wieder auf Prüfung" : "hat einen Eintrag zur Prüfung gegeben") + $":\n\n  {title}\n  Release: {release}\n\nPrüfen und freigeben: {link}\n\n" +
          "Diese Nachricht kommt von Release Master. Abbestellen kann sie ein Administrator unter Einstellungen › Benachrichtigungen.");
 
     /// <summary>Text der Tageszusammenfassung, oder null, wenn nichts wartet.</summary>
@@ -113,7 +113,7 @@ public sealed class Notifier(Db realDb, IConfiguration cfg, IHttpClientFactory h
     public const string HttpName = "teams";
 
     /// <summary>Ein Eintrag wartet auf Prüfung. db ist die Datenbank der Anfrage (im Demo-Modus geht nichts hinaus).</summary>
-    public void ReviewWaiting(Db db, long entryId, string byLogin, string byDisplay, string baseUrl)
+    public void ReviewWaiting(Db db, long entryId, string byLogin, string byDisplay, string baseUrl, bool again = false)
     {
         if (db.IsDemo) return;
         var mail = Notify.On(db, cfg, Notify.ReviewMail);
@@ -131,7 +131,7 @@ public sealed class Notifier(Db realDb, IConfiguration cfg, IHttpClientFactory h
                 var mailer = new Mailer(db, cfg);
                 if (mailer.Configured)
                 {
-                    var (subject, body) = Notify.ReviewText(release, title, byDisplay, link);
+                    var (subject, body) = Notify.ReviewText(release, title, byDisplay, link, again);
                     foreach (var p in Notify.Reviewers(db, entryId, byLogin))
                     {
                         try { mailer.Send(p.Email, subject, body); }
@@ -140,7 +140,7 @@ public sealed class Notifier(Db realDb, IConfiguration cfg, IHttpClientFactory h
                 }
             }
             if (teams is not null)
-                await PostTeams(teams, Notify.TeamsCard($"Zur Prüfung: {title}", $"{byDisplay} hat im Release «{release}» einen Eintrag zur Prüfung gegeben.", link));
+                await PostTeams(teams, Notify.TeamsCard($"Zur Prüfung: {title}", again ? $"{byDisplay} hat im Release «{release}» einen freigegebenen Eintrag geändert. Die Freigabe ist aufgehoben." : $"{byDisplay} hat im Release «{release}» einen Eintrag zur Prüfung gegeben.", link));
         });
     }
 
@@ -149,10 +149,25 @@ public sealed class Notifier(Db realDb, IConfiguration cfg, IHttpClientFactory h
     {
         try
         {
+            if (await InternalTarget(url) is { } refused) return refused;
             using var r = await Client().PostAsJsonAsync(url, Notify.TeamsCard("Release Master", "Probe-Nachricht: Die Verbindung zu Teams funktioniert.", null));
-            return r.IsSuccessStatusCode ? null : $"Teams hat mit {(int)r.StatusCode} geantwortet.";
+            return r.IsSuccessStatusCode ? null : "Teams hat die Probe-Nachricht abgelehnt. Bitte die Adresse aus dem Workflow prüfen.";
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return "Teams ist nicht erreichbar: " + e.Message; }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+        {
+            // Die Einzelheiten nur ins Protokoll: Die Antwort soll nicht verraten, welche Rechner und Dienste es gibt.
+            log.LogWarning("Teams-Probe fehlgeschlagen: {Message}", e.Message);
+            return "Teams ist nicht erreichbar. Einzelheiten stehen im Protokoll des Servers.";
+        }
+    }
+
+    /// <summary>Teams-Workflows laufen im Internet. Eine Adresse im eigenen Netz wird nie angesprochen (sonst liesse sich
+    /// das interne Netz über die Probe-Nachricht abtasten).</summary>
+    public static async Task<string?> InternalTarget(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return "Die Teams-Adresse ist ungültig.";
+        var addresses = await NetGuard.Resolve(u.Host, CancellationToken.None);
+        return addresses.Any(NetGuard.IsInternal) ? "Die Teams-Adresse zeigt ins eigene Netz. Erlaubt sind nur Adressen von Workflows im Internet." : null;
     }
 
     private HttpClient Client() => http.CreateClient(HttpName);
@@ -161,6 +176,7 @@ public sealed class Notifier(Db realDb, IConfiguration cfg, IHttpClientFactory h
     {
         try
         {
+            if (await InternalTarget(url) is { } refused) { log.LogWarning("Teams-Nachricht nicht gesendet: {Reason}", refused); return; }
             using var r = await Client().PostAsJsonAsync(url, card);
             if (!r.IsSuccessStatusCode) log.LogWarning("Teams-Nachricht abgelehnt: {Status}", (int)r.StatusCode);
         }
@@ -178,8 +194,15 @@ public sealed class Notifier(Db realDb, IConfiguration cfg, IHttpClientFactory h
         var today = DateOnly.FromDateTime(localNow);
         var day = today.ToString("yyyy-MM-dd");
         if (AdminApi.Setting(db, cfg, Notify.DigestDay) == day) return 0;
-        // Zuerst festhalten: Fällt der Versand mittendrin aus, bekommt niemand die Zusammenfassung doppelt.
-        db.Write(tx => tx.SetSetting(Notify.DigestDay, day));
+        // Zuerst festhalten: Fällt der Versand mittendrin aus, bekommt niemand die Zusammenfassung doppelt. Prüfen und Setzen
+        // in einer Schreib-Transaktion: Laufen zwei Server auf derselben Datenbank, verschickt nur einer.
+        var mine = db.Write(tx =>
+        {
+            if (tx.Scalar("SELECT value FROM settings WHERE key=$a", Notify.DigestDay) as string == day) return false;
+            tx.SetSetting(Notify.DigestDay, day);
+            return true;
+        });
+        if (!mine) return 0;
         var baseUrl = AdminApi.Setting(db, cfg, "General:BaseUrl").TrimEnd('/');
         var mailer = new Mailer(db, cfg);
         var sent = 0;
