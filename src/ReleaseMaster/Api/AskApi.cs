@@ -69,14 +69,15 @@ public static class AskApi
         });
 
         // Übernimmt Texte aus dem Vorschlag, aber nur in Felder, die noch leer sind. Wie Speichern im Formular: neue Revision, Audit.
-        app.MapPost("/api/entries/{id:long}/texts", (long id, TextsIn input, ClaimsPrincipal u, Db db) =>
+        app.MapPost("/api/entries/{id:long}/texts", (long id, TextsIn input, ClaimsPrincipal u, Db db, Notifier notifier, IConfiguration cfg, HttpContext ctx) =>
         {
             var user = u.Login();
             var business = (input.Business ?? "").Trim();
             var mgmt = (input.Mgmt ?? "").Trim();
             if (business.Length > Limits.Text || mgmt.Length > Limits.Text) return Results.BadRequest($"Text ist länger als {Limits.Text} Zeichen");
             if (business.Length + mgmt.Length == 0) return Results.BadRequest("Kein Text");
-            return db.Write(tx =>
+            var reopened = false;
+            var result = db.Write(tx =>
             {
                 var e = tx.Read($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
                 if (e is null) return Results.NotFound();
@@ -93,8 +94,11 @@ public static class AskApi
                 tx.Audit(user, "Eintrag geändert", $"Eintrag #{id}, Revision {e.Rev + 1}, Text aus Vorschlag des Assistenten übernommen: "
                     + string.Join(", ", new[] { setB ? "Fachbereich" : null, setM ? "Management" : null }.OfType<string>())
                     + (e.Status == Statuses.Approved ? $", Freigabe aufgehoben: {Statuses.Approved} → {Statuses.Review}" : ""));
+                reopened = e.Status == Statuses.Approved;
                 return Results.Ok(new { rev = e.Rev + 1, filled = true });
             });
+            if (reopened) EntryApi.ReviewAgain(notifier, db, cfg, ctx, u, [id]);
+            return result;
         }).RequireAuthorization(Roles.Author);
 
         app.MapPost("/api/assist/ask", async (AskIn input, ClaimsPrincipal u, Db db, IConfiguration cfg, Assistant a, CancellationToken ct) =>

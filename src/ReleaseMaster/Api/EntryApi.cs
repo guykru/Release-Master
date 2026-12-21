@@ -4,7 +4,7 @@ using ReleaseMaster.Domain;
 
 namespace ReleaseMaster.Api;
 
-public sealed record MoveIn(string? Status, string? Reason = null);
+public sealed record MoveIn(string? Status, string? Reason = null, long? Rev = null);
 public sealed record ApproveIn(string? Reason);
 public sealed record CommentIn(string? Text);
 
@@ -104,6 +104,12 @@ public static class EntryApi
         return true;
     }
 
+    /// <summary>Eine Freigabe wurde durch eine Änderung aufgehoben: Prüfer erfahren es wie beim Verschieben auf «In Prüfung».</summary>
+    internal static void ReviewAgain(Notifier notifier, Db d, IConfiguration cfg, HttpContext ctx, ClaimsPrincipal u, IEnumerable<long> entryIds)
+    {
+        foreach (var id in entryIds) notifier.ReviewWaiting(d, id, u.Login(), u.Display(), DistributionApi.BaseUrl(d, cfg, ctx), again: true);
+    }
+
     public static void Map(WebApplication app)
     {
         app.MapGet("/api/releases/{id:long}/entries", (long id, Db d) =>
@@ -117,12 +123,13 @@ public static class EntryApi
         }).RequireAuthorization(Roles.Author);
 
         // Speichern nur auf dem Stand, den man gelesen hat (rev). Sonst 409 mit dem aktuellen Stand.
-        app.MapPut("/api/entries/{id:long}", (long id, EntryIn e, ClaimsPrincipal u, Db d) =>
+        app.MapPut("/api/entries/{id:long}", (long id, EntryIn e, ClaimsPrincipal u, Db d, Notifier notifier, IConfiguration cfg, HttpContext ctx) =>
         {
             if (Limits.Check(e) is { } error) return Results.BadRequest(error);
             if (e.Rev is null) return Results.BadRequest("Revision fehlt");
             var user = u.Login();
-            return d.Write(tx =>
+            var reopened = false;
+            var result = d.Write(tx =>
             {
                 var cur = Get(d, id);
                 if (cur is null) return Results.NotFound();
@@ -147,10 +154,13 @@ public static class EntryApi
                 Reopen(tx, cur.ReleaseId, user);
                 // Was geprüft wurde, ist nicht mehr das, was jetzt dasteht: der Eintrag geht zurück in die Prüfung.
                 var back = cur.Status == Statuses.Approved;
+                reopened = back;
                 tx.Audit(user, "Eintrag geändert", $"Eintrag #{id}, Revision {cur.Rev + 1}" + (back ? $", Freigabe aufgehoben: {Statuses.Approved} → {Statuses.Review}" : "")
                     + (confirms ? ", Vorschlag des Autopiloten damit bestätigt" : ""));
                 return Results.Ok(new { rev = cur.Rev + 1, status = back ? Statuses.Review : cur.Status });
             });
+            if (reopened) ReviewAgain(notifier, d, cfg, ctx, u, [id]);
+            return result;
         }).RequireAuthorization(Roles.Author);
 
         app.MapDelete("/api/entries/{id:long}", (long id, ClaimsPrincipal u, Db d) =>
@@ -183,6 +193,10 @@ public static class EntryApi
                 var cur = Get(d, id);
                 if (cur is null) return Results.NotFound();
                 if (cur.Status == target) return Results.Ok();
+                // Nur den Stand verschieben, den man gesehen hat. Sonst gäbe ein Prüfer eine Fassung frei, die er nie gelesen hat.
+                if (input.Rev is { } seen && seen != cur.Rev)
+                    return Results.Json(new { message = "Jemand hat den Eintrag inzwischen geändert. Bitte neu laden und nochmals prüfen.", current = Dto(cur) }, statusCode: 409);
+                if (target == Statuses.Approved && cur.LockedFor(user, AppClock.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");
                 var reviewer = u.IsInRole(Roles.Reviewer) || u.IsInRole(Roles.Approver);
                 if (target == Statuses.Approved)
                 {

@@ -174,7 +174,7 @@ async function appsPage(selId) {
   const all = await api('/api/apps');
   const customers = [...new Set(all.map(a => a.customer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
   const sel = selId ? all.find(a => a.id === selId) : null;
-  const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const soon = dayKeyIn(30);
   const active = all.filter(a => a.status === 'Aktiv');
   const body = h('tbody');
   const count = h('span', { class: 'muted' });
@@ -425,7 +425,7 @@ function matrixPanel(a, again) {
   const hold = async (c, on) => {
     let until = '', reason = '';
     if (on) {
-      until = await uiAsk('Applikation sperren', 'Gesperrt bis', { type: 'date', text: 'Zum Beispiel bis zum Ende eines Freeze.', value: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10), minDate: new Date().toISOString().slice(0, 10), ok: 'Weiter' }) || '';
+      until = await uiAsk('Applikation sperren', 'Gesperrt bis', { type: 'date', text: 'Zum Beispiel bis zum Ende eines Freeze.', value: dayKeyIn(30), minDate: todayKey(), ok: 'Weiter' }) || '';
       if (!until.trim()) return;
       reason = await uiAsk('Applikation sperren', 'Grund der Sperre', { placeholder: 'z. B. Jahresabschluss, eigene Abnahme', ok: 'Sperren' }) || '';
       if (!reason.trim()) return;

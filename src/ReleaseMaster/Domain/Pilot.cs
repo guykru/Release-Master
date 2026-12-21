@@ -481,12 +481,17 @@ public static class Hypercare
 
     /// <summary>Hypercare-Fenster: ab Ende des Go-Live (sonst Start, sonst Einführungstag), bis «Hypercare bis» oder 72 Stunden.
     /// Null vor dem Go-Live.</summary>
+    /// <summary>Beginn eines Kalendertags in der eingestellten Zeitzone der App.</summary>
+    public static DateTimeOffset DayStart(DateOnly d) => new(AppClock.ToUtc(d.ToDateTime(TimeOnly.MinValue)), TimeSpan.Zero);
+
     public static (DateTimeOffset From, DateTimeOffset Until)? Window(ReleaseRow r, LiveApi.State live)
     {
         var from = Autopilot.ParseTime(live.EndedAt) ?? Autopilot.ParseTime(live.StartedAt)
-            ?? (DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var d) ? new DateTimeOffset(d.ToDateTime(TimeOnly.MinValue)) : null);
+            ?? (DateOnly.TryParseExact(r.Planned, "yyyy-MM-dd", out var d) ? DayStart(d) : null);
         if (from is null || (r.Status != Statuses.Approved && live.Live.Length == 0)) return null;
-        var until = Autopilot.ParseTime(live.HypercareUntil) is { } u && u > from ? u : from.Value.AddHours(DefaultHours);
+        // «Hypercare bis 23.12.» meint den ganzen 23.12.: bei einem reinen Datum bis zum Ende dieses Tages.
+        var end = DateOnly.TryParseExact(live.HypercareUntil.Trim(), "yyyy-MM-dd", out var day) ? DayStart(day.AddDays(1)).AddTicks(-1) : Autopilot.ParseTime(live.HypercareUntil);
+        var until = end is { } u && u > from ? u : from.Value.AddHours(DefaultHours);
         return (from.Value, until);
     }
 

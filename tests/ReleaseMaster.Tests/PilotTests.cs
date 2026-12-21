@@ -318,7 +318,8 @@ public sealed class PilotTests : IDisposable
         await Flow.Entry(admin, rid, new { category = "Neu", title = "E-Banking 5.1", description = "Update", impact = "E-Banking Portal", reference = "CHG 3" });
         var ended = AppClock.UtcNow.AddHours(-3);
         _app.Sql($"UPDATE releases SET status='Freigegeben', live_state='Abgeschlossen', live_started_at='{ended.AddHours(-2):o}', live_ended_at='{ended:o}' WHERE id={rid}");
-        string At(DateTime t) => t.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
+        // Heat liefert Zeiten ohne Zone in der Ortszeit der App (nicht des Servers).
+        string At(DateTime t) => AppClock.ToLocal(t).ToString("dd.MM.yyyy HH:mm");
         HeatStore.SaveIncidents(Db, [
             new HeatChange("90001", "Active", "E-Banking Portal: Login langsam", new Dictionary<string, string> { ["Created On"] = At(ended.AddHours(1)), ["Company"] = "Musterbank AG" }),
             new HeatChange("90002", "Active", "Fehler im E-Banking Portal", new Dictionary<string, string> { ["Created On"] = At(ended.AddHours(2)), ["Company"] = "Musterbank AG" }),

@@ -159,7 +159,7 @@ public static class BackupApi
                 return Results.Ok(new
                 {
                     token, createdUtc = p.CreatedUtc, p.Machine, p.AppVersion, currentVersion = Backups.AppVersion,
-                    p.Releases, p.Users, p.AuditEntries, auditOk = true, currentReleases = current, ownServer = p.OwnServer, encrypted = p.Encrypted,
+                    p.Releases, p.Users, p.AuditEntries, auditOk = true, currentReleases = current, ownServer = p.OwnServer, encrypted = p.Encrypted, totpUsers = p.TotpUsers,
                 });
             }
             catch (BackupException e) { return Http.Fail(400, e.Message); }
@@ -176,6 +176,8 @@ public static class BackupApi
             try
             {
                 var safety = Backups.Restore(db, dataDir, pending.Preview, user);
+                // Die Zeitzone steht in der Datenbank: sofort die der Sicherung verwenden, nicht erst nach einem Neustart.
+                AppClock.Use(AdminApi.Setting(db, cfg, AppClock.SettingKey));
                 if (Users.Any(db)) Backups.TryDelete(Path.Combine(dataDir, "ersteinrichtung.txt"));
                 var newMode = AuthSetup.Mode(new ConfigurationBuilder().AddConfiguration(cfg).AddInMemoryCollection(CarriedAuthMode(pending.Preview.SettingsJson)).Build(), db);
                 return Results.Ok(new { safety = Path.GetFileName(safety), restartNeeded = !newMode.Equals(state.Mode, StringComparison.OrdinalIgnoreCase) });

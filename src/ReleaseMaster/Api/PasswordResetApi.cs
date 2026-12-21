@@ -150,6 +150,7 @@ public static class PasswordResetApi
                 // Ein beantragtes, noch nicht bestätigtes Passwort einer administrierenden Person würde das neue sonst später überschreiben.
                 tx.Exec("UPDATE users SET pending_change='', pending_change_by='', pending_hash='' WHERE id=$a AND pending_change=$b", user.Id, PendingChanges.Password);
                 Users.EndSessions(tx, user.Id);
+                Users.EndFeeds(tx, user.Id);
                 tx.Audit(user.Login, "Passwort vergessen: neues Passwort gesetzt",
                     (reset.Kind == KindMail ? "Über den Link per Mail" : $"Mit Einmal-Code von {reset.CodeBy}" + (reset.ConfirmedBy.Length > 0 ? $", bestätigt von {reset.ConfirmedBy}" : ""))
                     + ", alle Sitzungen beendet");

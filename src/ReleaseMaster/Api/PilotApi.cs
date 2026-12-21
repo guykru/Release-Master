@@ -112,12 +112,13 @@ public static class PilotApi
         }).RequireAuthorization(Roles.Author);
 
         // «Speziell testen» mit Hinweis setzen, z. B. wegen früherer Probleme mit derselben Applikation.
-        app.MapPost("/api/entries/{id:long}/special-test", (long id, SpecialTestIn input, ClaimsPrincipal u, Db db) =>
+        app.MapPost("/api/entries/{id:long}/special-test", (long id, SpecialTestIn input, ClaimsPrincipal u, Db db, Notifier notifier, IConfiguration cfg, HttpContext ctx) =>
         {
             var user = u.Login();
             var hint = (input.Hint ?? "").Trim();
             if (hint.Length > Limits.TestHint) return Results.BadRequest($"Testhinweis ist länger als {Limits.TestHint} Zeichen");
-            return db.Write(tx =>
+            var reopened = false;
+            var result = db.Write(tx =>
             {
                 var e = tx.Read($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
                 if (e is null) return Results.NotFound();
@@ -132,8 +133,11 @@ public static class PilotApi
                 EntryApi.Reopen(tx, e.ReleaseId, user);
                 tx.Audit(user, "Eintrag geändert", $"Eintrag #{id}, Revision {e.Rev + 1}, als «speziell testen» markiert" + (text.Length > 0 ? $", mit Testhinweis ({text.Length} Zeichen)" : "")
                     + (e.Status == Statuses.Approved ? $", Freigabe aufgehoben: {Statuses.Approved} → {Statuses.Review}" : ""));
+                reopened = e.Status == Statuses.Approved;
                 return Results.Ok(new { rev = e.Rev + 1 });
             });
+            if (reopened) EntryApi.ReviewAgain(notifier, db, cfg, ctx, u, [id]);
+            return result;
         }).RequireAuthorization(Roles.Author);
 
         app.MapPost("/api/releases/{id:long}/hypercare/dismiss", (long id, NumberIn input, ClaimsPrincipal u, Db db) =>

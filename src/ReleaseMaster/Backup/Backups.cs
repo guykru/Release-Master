@@ -9,7 +9,7 @@ namespace ReleaseMaster.Backup;
 
 /// <summary>Was eine geprüfte Sicherung enthält. <c>DbPath</c> ist die geprüfte, bei Bedarf angepasste Kopie.</summary>
 public sealed record BackupPreview(DateTime CreatedUtc, string Machine, string AppVersion, int Releases, int Users, int AuditEntries,
-    string DbPath, string SettingsJson, bool OwnServer = false, bool Encrypted = false);
+    string DbPath, string SettingsJson, bool OwnServer = false, bool Encrypted = false, int TotpUsers = 0);
 
 /// <summary>
 /// Sichern, prüfen und wiederherstellen. Eine Sicherung enthält einen Schnappschuss der Datenbank und aus config.json
@@ -59,6 +59,8 @@ public static partial class Backups
         {
             var dbFile = Path.Combine(tmp, DbEntry);
             db.SnapshotTo(dbFile);
+            // Wie das Geheimnis des Firmenkontos: Die Teams-Adresse (mit Signatur) reist nur in einer Sicherung mit Passwort mit.
+            if (string.IsNullOrEmpty(password)) StripSecrets(dbFile);
             var (releases, users, audit) = Counts(dbFile);
             var created = AppClock.UtcNow.ToString("o");
             var dbHash = Sha256(dbFile);
@@ -135,7 +137,8 @@ public static partial class Backups
             var own = mark.Length > 0 && CryptographicOperations.FixedTimeEquals(
                 System.Text.Encoding.ASCII.GetBytes(mark.ToUpperInvariant()),
                 System.Text.Encoding.ASCII.GetBytes(OriginMark(dataDir, (string?)manifest["dbSha256"] ?? "", (string?)manifest["createdUtc"] ?? "", settings)));
-            return new BackupPreview(created, (string?)manifest["machine"] ?? "", (string?)manifest["appVersion"] ?? "", releases, users, audit, dbFile, settings, own, encrypted);
+            return new BackupPreview(created, (string?)manifest["machine"] ?? "", (string?)manifest["appVersion"] ?? "", releases, users, audit, dbFile, settings, own, encrypted,
+                TotpUsers(dbFile));
         }
         catch (Exception e) when (e is not BackupException)
         {
@@ -309,6 +312,16 @@ public static partial class Backups
         return (Count("releases"), Count("users"), Count("audit"));
     }
 
+    /// <summary>Konten mit Zwei-Faktor-Anmeldung. Ihr Schlüssel ist mit dem Schlüssel dieses Servers verschlüsselt und reist
+    /// nicht mit: Auf einem anderen Server kommen sie danach nur noch mit Wiederherstellungscodes hinein.</summary>
+    private static int TotpUsers(string dbFile)
+    {
+        using var c = OpenPlain(dbFile);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM users WHERE totp_secret<>''";
+        return Convert.ToInt32(cmd.ExecuteScalar());
+    }
+
     private static (long Version, string Integrity) Inspect(string dbFile)
     {
         using var c = OpenPlain(dbFile);
@@ -318,6 +331,18 @@ public static partial class Backups
         using var i = c.CreateCommand();
         i.CommandText = "PRAGMA integrity_check";
         return (version, i.ExecuteScalar() as string ?? "");
+    }
+
+    /// <summary>Einstellungen, die wie ein Passwort wirken und darum nicht in eine Sicherung ohne Passwort gehören.</summary>
+    public static readonly string[] SecretSettings = [Domain.Notify.Teams];
+
+    private static void StripSecrets(string dbFile)
+    {
+        using var c = OpenPlain(dbFile);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "DELETE FROM settings WHERE key=$k";
+        var k = cmd.Parameters.Add("$k", SqliteType.Text);
+        foreach (var key in SecretSettings) { k.Value = key; cmd.ExecuteNonQuery(); }
     }
 
     private static SqliteConnection OpenPlain(string file)

@@ -193,7 +193,7 @@ async function entryPage(eid) {
     // Speichern, dann verschieben. Bei «Mit Begründung» fragt die App wie auf dem Board nach dem Grund.
     const advance = async (status) => {
       if (editable && !(await persist())) return;
-      const go = async (reason) => { await api('/api/entries/' + eid + '/move', 'POST', reason ? { status, reason } : { status });
+      const go = async (reason) => { await api('/api/entries/' + eid + '/move', 'POST', reason ? { status, reason, rev: e.rev } : { status, rev: e.rev });
         toast(status === 'In Prüfung' ? 'Zur Prüfung gegeben. Eine zweite Person prüft.' : 'Eintrag freigegeben.'); location.hash = '#/board/' + e.releaseId; };
       try { await go(); }
       catch (x) {
