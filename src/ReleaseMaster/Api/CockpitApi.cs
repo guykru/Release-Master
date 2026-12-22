@@ -16,7 +16,9 @@ public static class CockpitApi
         : db.Query("SELECT start_date, end_date, name FROM freeze_windows WHERE customer='' OR lower(customer)=lower($a) ORDER BY start_date",
             r => (r.GetString(0), r.GetString(1), r.GetString(2)), customer.Trim());
 
-    public static Gate[] GatesFor(Db db, ReleaseRow r, List<Entry> entries) => Gates.Evaluate(r, entries, Freezes(db, r.Customer), HeatState.Load(db));
+    /// <summary>Wer mehrere Releases nacheinander auswertet, lädt den Stand des Ticket-Systems einmal und gibt ihn mit.</summary>
+    public static Gate[] GatesFor(Db db, ReleaseRow r, List<Entry> entries, HeatState? heat = null) =>
+        Gates.Evaluate(r, entries, Freezes(db, r.Customer), heat ?? HeatState.Load(db));
 
     private sealed record Todo(string Who, string What, long? EntryId);
 

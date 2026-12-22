@@ -107,6 +107,7 @@ CREATE TABLE [users](
   [pending_roles] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_pending_roles] DEFAULT (N''),
   [pending_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_pending_by] DEFAULT (N''),
   [password_hash] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_password_hash] DEFAULT (N''),
+  [password_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_password_by] DEFAULT (N''),
   [active] BIGINT NOT NULL CONSTRAINT [df_users_active] DEFAULT (1),
   [last_seen] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_last_seen] DEFAULT (N''),
   [session_stamp] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_session_stamp] DEFAULT (N''),
@@ -538,6 +539,7 @@ CREATE TABLE [seals](
   CONSTRAINT [pk_seals] PRIMARY KEY ([id]),
   CONSTRAINT [fk_seals_release_id] FOREIGN KEY ([release_id]) REFERENCES [releases]([id])
 );
+CREATE INDEX [seals_release] ON [seals]([release_id]);
 GO
 
 CREATE TABLE [seal_logos](

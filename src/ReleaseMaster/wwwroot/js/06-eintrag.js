@@ -81,15 +81,16 @@ async function entryPage(eid) {
   };
   Object.values(inp).forEach(i => i.addEventListener('input', refresh));
   // Speicherstand für die Aktionsleiste. Entwürfe speichern sich nach kurzer Tipp-Pause selbst (gleiche Prüfung auf parallele Änderungen).
-  let savedAt = null, dirty = false, autoTimer = null, syncing = false;
+  let savedAt = null, dirty = false, autoTimer = null, syncing = false, edits = 0;
   const saveState = h('span', { class: 'savestate', role: 'status' });
   const drawSaveState = () => { saveState.textContent = dirty ? 'Noch nicht gespeichert' : savedAt ? 'Gespeichert um ' + savedAt.toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' }) : ''; };
   const markSaved = () => { savedAt = new Date(); dirty = false; drawSaveState(); };
   const autoSaves = () => editable && e.status === 'Entwurf' && !(e.origin && !e.confirmedAt);
-  const touched = () => { if (syncing) return; dirty = true; drawSaveState(); clearTimeout(autoTimer);
+  const touched = () => { if (syncing) return; dirty = true; edits++; drawSaveState(); clearTimeout(autoTimer);
     if (autoSaves()) { const here = location.hash; autoTimer = setTimeout(() => { if (location.hash === here && dirty) persist(true); }, 4000); } };
   const persist = async (quiet) => {
     clearTimeout(autoTimer);
+    const sentAt = edits;
     const body = Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, v.value])); body.rev = e.rev; if (e.origin && !e.confirmedAt) body.confirm = true;
     if (cabShown) {
       if (!simple() && cabOn.checked && !cabWhy.value.trim()) { if (quiet) return false; toast('Bitte begründen, warum der Eintrag ohne CAB-Freigabe ins Release darf.', 'bad'); cabWhy.focus(); return false; }
@@ -99,7 +100,8 @@ async function entryPage(eid) {
     try { const r = await api('/api/entries/' + eid, 'PUT', body); e.rev = r.rev;
       if (cabShown && (e.cabException || '') !== body.cabException) { e.cabException = body.cabException; e.cabExceptionBy = body.cabException ? me.login : ''; e.cabExceptionAt = new Date().toISOString(); }
       if (testShown) { e.specialTest = body.specialTest; e.testHint = body.testHint; }
-      const txt = savedText(e, r); if (quiet) markSaved(); else toast(txt); return true; }
+      // Wurde während des Speicherns weitergetippt, ist das Neueste noch nicht gespeichert: der nächste Lauf holt es nach.
+      const txt = savedText(e, r); if (edits !== sentAt) { if (quiet) touched(); } else if (quiet) markSaved(); if (!quiet) toast(txt); return true; }
     catch (x) {
       if (x.status === 409) { syncing = true; e = x.body.current; toast('Jemand hat den Eintrag inzwischen geändert. Sie sehen jetzt den aktuellen Stand, Ihre Änderung ist nicht gespeichert.', 'warn');
         for (const k of Object.keys(inp)) { inp[k].value = e[k] || ''; inp[k].dispatchEvent(new Event('input')); }
@@ -192,7 +194,9 @@ async function entryPage(eid) {
     };
     // Speichern, dann verschieben. Bei «Mit Begründung» fragt die App wie auf dem Board nach dem Grund.
     const advance = async (status) => {
-      if (editable && !(await persist())) return;
+      // Nur speichern, wenn etwas geändert wurde (oder ein Vorschlag des Autopiloten damit bestätigt wird): Speichern trägt
+      // die Person als Autorin ein, und wer mitgeschrieben hat, darf nicht selbst freigeben.
+      if (editable && (dirty || (e.origin && !e.confirmedAt)) && !(await persist())) return;
       const go = async (reason) => { await api('/api/entries/' + eid + '/move', 'POST', reason ? { status, reason, rev: e.rev } : { status, rev: e.rev });
         toast(status === 'In Prüfung' ? 'Zur Prüfung gegeben. Eine zweite Person prüft.' : 'Eintrag freigegeben.'); location.hash = '#/board/' + e.releaseId; };
       try { await go(); }

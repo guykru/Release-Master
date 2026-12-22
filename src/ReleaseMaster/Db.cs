@@ -146,6 +146,11 @@ public sealed class Db
             if (version < 19) MigrateV19(tx);
             tx.Exec($"PRAGMA user_version = {SchemaVersion}");
         }
+        // Fassungen je Release: Cockpit, «Mein Tag», Verteilen und Archiv fragen danach; jede Zeile trägt die ganze Fassung.
+        tx.Exec("CREATE INDEX IF NOT EXISTS seals_release ON seals(release_id)");
+        // Wer das Passwort gesetzt hat, wenn nicht die Person selbst (leer: selbst gewählt). Ausserhalb der Schemaversion.
+        if (Convert.ToInt64(tx.Scalar("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='password_by'")) == 0)
+            tx.Exec("ALTER TABLE users ADD COLUMN password_by TEXT NOT NULL DEFAULT ''");
         // Protokoll der Sicherungen: unabhängig von der Schemaversion, damit es nicht mit anderen Schemaänderungen kollidiert.
         tx.Exec("""
             CREATE TABLE IF NOT EXISTS backup_runs(
@@ -733,7 +738,11 @@ public sealed class Db
     /// </summary>
     public AuditCheck VerifyAudit()
     {
-        lock (_lock)
+        // Nur lesen: wie Query ohne die Schreibsperre. Sonst wartet während der ganzen Prüfung jede Änderung,
+        // und die Prüfung dauert mit jedem Audit-Eintrag länger. Die eine Abfrage sieht einen festen Stand
+        // (WAL bzw. Snapshot), eine halbe Kette gibt es nicht: Jeder Eintrag entsteht in einer Transaktion.
+        _whole.EnterReadLock();
+        try
         {
             using var c = Open();
             using var meta = Command(c, $"SELECT value FROM meta WHERE key='{LegacyAuditKey}'", []);
@@ -756,6 +765,7 @@ public sealed class Db
             }
             return new AuditCheck(true, count, null);
         }
+        finally { _whole.ExitReadLock(); }
     }
 
     /// <summary>Eine laufende Änderung. Wird nur von <see cref="Write{T}"/> erzeugt.</summary>

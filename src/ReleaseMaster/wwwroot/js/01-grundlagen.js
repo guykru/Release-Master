@@ -119,6 +119,6 @@ const link = (href, text, primary) => h('a', { class: 'btn' + (primary ? ' p' : 
 function note(msg, kind) { return h('div', { class: 'msg ' + (kind || 'warn'), role: 'status', text: msg }); }
 function fail(e) { if (e && e.stale) return; if (!e || e.status !== 401) toast((e && e.message) || String(e), 'bad'); }
 function toast(msg, kind) {
-  const m = note(msg, kind || 'ok'); m.classList.add('noprint');
+  const m = note(msg, kind || 'ok'); m.classList.add('noprint'); m.dataset.toast = '1';
   document.getElementById('main').prepend(m); setTimeout(() => m.remove(), 6000);
 }

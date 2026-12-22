@@ -45,10 +45,14 @@ const NOW = process.env.Screenshots__Now || '2026-12-10T07:00:00Z';
 
   // Weitere Benutzer. S. Brunner wird als zweite administrierende Person sofort wirksam (es gibt noch keine,
   // die bestätigen könnte); danach braucht jede neue Freigeber- oder Administratorrolle eine Bestätigung.
-  const ids = {};
+  const ids = {}, changed = new Set();
   const mk = async (login, display, roles) => { ids[login] = (await call(admin, 'POST', '/api/users', { login, display, roles, password: PW })).id; };
   const loginAs = async (login) => { const c = await ctx(); const p = await c.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await call(p, 'POST', '/api/auth/login', { login, password: PW }); return p; };
+    // Konten aus mk() tragen ein Startpasswort von admin: Bei der ersten Anmeldung wählt die Person ein eigenes (new).
+    const own = PW + '-eigen', first = login in ids && !changed.has(login);
+    await call(p, 'POST', '/api/auth/login', first ? { login, password: PW, new: own } : { login, password: changed.has(login) ? own : PW });
+    if (first) changed.add(login);
+    return p; };
   await mk('sbrunner', 'S. Brunner', ['Prüfer', 'Administrator']);
   const brunner = await loginAs('sbrunner');
   for (const [login, display, roles] of [['lfrei', 'L. Frei', ['Freigeber']], ['mkeller', 'M. Keller', ['Autor']], ['bank-it', 'IT-Betrieb Musterbank', ['Leser']], ['phuber', 'P. Huber', ['Autor', 'Freigeber']]])

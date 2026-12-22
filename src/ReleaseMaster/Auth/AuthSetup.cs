@@ -217,6 +217,12 @@ public sealed class LoginThrottle
     /// <summary>Fehlversuche je Absender, über alle Namen hinweg. Grosszügig, weil ein ganzes Büro dieselbe Adresse haben kann.</summary>
     public const int SenderLimit = 30;
 
+    /// <summary>
+    /// Schlüssel für die Bremse je Konto: der Name aus der Datenbank, wenn es das Konto gibt. Sonst die Eingabe in
+    /// einheitlicher Schreibweise (NFKC), damit auch unbekannte Namen nicht je Schreibweise einzeln zählen.
+    /// </summary>
+    public static string KeyFor(string? stored, string typed) => stored ?? typed.Normalize(System.Text.NormalizationForm.FormKC);
+
     public bool Blocked(string login, int limit = 5) => _fails.TryGetValue(login, out var f) && f.Count >= limit && f.Until > DateTime.UtcNow;
 
     public void Fail(string login)

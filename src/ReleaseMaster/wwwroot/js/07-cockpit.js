@@ -185,8 +185,7 @@ const OPEN_ICON = () => svg(['c:12,12,9', 'M12 7v6', 'M12 16.5v.01']);
 
 async function cockpitPage(rid) {
   if (simple()) return simpleRelease(rid);
-  const c = await api('/api/releases/' + rid + '/cockpit');
-  const detail = await api('/api/releases/' + rid);
+  const [c, detail] = await Promise.all([api('/api/releases/' + rid + '/cockpit'), api('/api/releases/' + rid)]);
   await ensureAssistant();
   const r = c.release;
   const isAuthor = detail.authors.some(a => a.toLowerCase() === me.login.toLowerCase());

@@ -33,7 +33,7 @@ public static partial class Verify
     }
 
     public static bool Mentions(string text, string name) =>
-        name.Length >= 3 && Regex.IsMatch(text, @"(?<![\p{L}\p{N}])" + Regex.Escape(name) + @"(?![\p{L}\p{N}])", RegexOptions.IgnoreCase);
+        name.Length >= 3 && WordMatch.Has(text, name);
 
     private static string Count(IEnumerable<string> values) => string.Join(", ", values.GroupBy(v => v.Length > 0 ? v : "ohne Version")
         .OrderByDescending(g => g.Count()).Select(g => $"{g.Key} auf {g.Count()}"));

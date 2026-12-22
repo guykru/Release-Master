@@ -40,6 +40,12 @@ internal static class SqlServerSchema
             if (version < Db.SchemaVersion)
                 Exec(c, t, "UPDATE meta SET value = N'" + Db.SchemaVersion + "' WHERE [key] = N'" + Db.SchemaVersionKey + "'");
             EnsureTicketTool(c, t);
+            // Wer das Passwort gesetzt hat (wie bei SQLite ausserhalb der Schemaversion).
+            if (Scalar(c, t, "SELECT COL_LENGTH(N'dbo.users', N'password_by')") is null or DBNull)
+                Exec(c, t, "ALTER TABLE [users] ADD [password_by] NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC NOT NULL CONSTRAINT [df_users_password_by] DEFAULT (N'')");
+            // Index der Fassungen je Release, wie bei SQLite ausserhalb der Schemaversion; bestehende Datenbanken bekommen ihn nach.
+            if (Scalar(c, t, "SELECT 1 FROM sys.indexes WHERE name = N'seals_release' AND object_id = OBJECT_ID(N'dbo.seals')") is null or DBNull)
+                Exec(c, t, "CREATE INDEX [seals_release] ON [seals]([release_id])");
         }
         t.Commit();
     }

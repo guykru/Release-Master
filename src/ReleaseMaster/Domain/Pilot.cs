@@ -666,6 +666,7 @@ public static class Briefing
         var releases = db.Query("SELECT id FROM releases WHERE archived_at='' AND planned<>'' AND planned>=$a AND planned<=$b ORDER BY planned, id",
             x => x.GetInt64(0), back, ahead).Select(id => ReleaseApi.Get(db, id)!).ToList();
         var incidents = Hypercare.Incidents(db);
+        HeatState? heat = null;
         string In(DateOnly d) => d == today ? "heute" : d == today.AddDays(1) ? "morgen" : d > today ? $"in {d.DayNumber - today.DayNumber} Tagen" : $"vor {today.DayNumber - d.DayNumber} Tagen";
 
         foreach (var r in releases)
@@ -675,7 +676,7 @@ public static class Briefing
             var entries = ReleaseApi.Entries(db, r.Id);
             if (day >= today && r.Status != Statuses.Approved)
             {
-                var gates = CockpitApi.GatesFor(db, r, entries);
+                var gates = CockpitApi.GatesFor(db, r, entries, heat ??= HeatState.Load(db));
                 var open = GoList.For(db, cfg, r, entries, gates, u, today).Where(i => i.Blocking).ToList();
                 if (open.Count > 0)
                     list.Add(new(day.DayNumber - today.DayNumber <= 3 ? "rot" : "orange", $"«{r.Name}» geht {In(day)} live, {open.Count} {(open.Count == 1 ? "Punkt fehlt" : "Punkte fehlen")}",

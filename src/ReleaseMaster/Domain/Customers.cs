@@ -93,7 +93,7 @@ public static class Customers
         var v = value.Trim();
         if (v.Length == 0) return false;
         return c.HeatAliases.Any(a => v.Equals(a, StringComparison.OrdinalIgnoreCase)
-            || (a.Length >= 4 && Regex.IsMatch(v, @"(?<![\p{L}\p{N}])" + Regex.Escape(a) + @"(?![\p{L}\p{N}])", RegexOptions.IgnoreCase)));
+            || (a.Length >= 4 && WordMatch.Has(v, a)));
     }
 
     /// <summary>Prüft ein Logo (data:-URL). Erlaubt sind JPEG und PNG ohne Transparenz, weil das PDF/A keine Transparenz kennt.

@@ -29,13 +29,14 @@ public static class PasswordResetApi
             var login = input.Login?.Trim() ?? "";
             if (login.Length is 0 or > Limits.Name) return Http.Fail(400, "Bitte den Benutzernamen angeben.");
             var sender = "forgot-ip:" + ctx.Connection.RemoteIpAddress;
-            var name = "forgot:" + login;
+            var user = Users.Find(db, login);
+            // Wie bei der Anmeldung: am Konto zählen, nicht an der Schreibweise der Eingabe.
+            var name = "forgot:" + LoginThrottle.KeyFor(user?.Login, login);
             // Jeder Antrag zählt, auch zu unbekannten Namen: So lässt sich weder der Audit-Trail fluten noch eine Person mit Mails eindecken.
             if (throttle.Blocked(sender, 10) || throttle.Blocked(name, 3)) return Http.Fail(429, "Zu viele Anträge. Bitte in 5 Minuten erneut versuchen.");
             throttle.Fail(sender);
             throttle.Fail(name);
 
-            var user = Users.Find(db, login);
             var eligible = user is { Active: true, PasswordHash.Length: > 0 };
             var email = eligible ? db.Query("SELECT email FROM users WHERE id=$a", r => r.GetString(0), user!.Id).FirstOrDefault() ?? "" : "";
             var baseUrl = AdminApi.Setting(db, cfg, "General:BaseUrl").TrimEnd('/');
@@ -146,7 +147,7 @@ public static class PasswordResetApi
                 }
                 if (tx.Exec("UPDATE password_resets SET state=$a, closed_at=$b, closed_by=$c WHERE id=$d AND state=$e", Done, Now(), user!.Login, reset!.Id, Active) != 1)
                     return false;
-                tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", hash, user.Id);
+                tx.Exec("UPDATE users SET password_hash=$a, password_by='' WHERE id=$b", hash, user.Id);
                 // Ein beantragtes, noch nicht bestätigtes Passwort einer administrierenden Person würde das neue sonst später überschreiben.
                 tx.Exec("UPDATE users SET pending_change='', pending_change_by='', pending_hash='' WHERE id=$a AND pending_change=$b", user.Id, PendingChanges.Password);
                 Users.EndSessions(tx, user.Id);

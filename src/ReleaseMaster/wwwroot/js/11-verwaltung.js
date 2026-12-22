@@ -277,6 +277,7 @@ function restoreCard(setupCode, onDone) {
         const r = await fetch('/api/backup/restore', { method: 'POST', headers: x, body: JSON.stringify({ token: preview.token, confirm: word.value.trim() }) });
         const data = await r.json().catch(() => null);
         if (!r.ok) throw new ApiError(r.status, typeof data === 'string' ? data : 'Fehler ' + r.status);
+        if (data && data.waiting) { waiting(); return; }
         card.replaceChildren(h('h2', { text: 'Wiederhergestellt' }),
           note('Der Stand vom ' + dt(preview.createdUtc) + ' ist aktiv. Sicherheitskopie des vorherigen Stands: ' + data.safety + '. Eintrag im Audit-Trail erstellt.'
             + (data.restartNeeded ? ' Die Anmeldeart hat sich geändert: Bitte den Dienst neu starten.' : ''), data.restartNeeded ? 'warn' : 'ok'),
@@ -286,7 +287,36 @@ function restoreCard(setupCode, onDone) {
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', text: 'Zurück', onclick: step2 }), go)));
     word.focus();
   };
-  step1();
+  // Mit zweiter administrierender Person: Der Antrag wartet, bis sie zustimmt. Beide sehen hier, was eingespielt würde.
+  const restored = (data, createdUtc) => card.replaceChildren(h('h2', { text: 'Wiederhergestellt' }),
+    note('Der Stand vom ' + dt(createdUtc) + ' ist aktiv. Sicherheitskopie des vorherigen Stands: ' + data.safety + '. Eintrag im Audit-Trail erstellt.'
+      + (data.restartNeeded ? ' Die Anmeldeart hat sich geändert: Bitte den Dienst neu starten.' : ''), data.restartNeeded ? 'warn' : 'ok'),
+    h('div', null, h('button', { type: 'button', class: 'btn p', text: 'Fertig', onclick: onDone })));
+  const waiting = async () => {
+    let q; try { q = await api('/api/backup/restore/request'); } catch (e) { q = null; }
+    if (!q || !q.waiting) { step1(); return; }
+    const facts = [['Beantragt von', q.by + ', ' + dt(q.at)], ['Sicherung erstellt', dt(q.createdUtc)], ['Von Server', q.machine], ['App-Version', q.appVersion + ' (jetzt ' + q.currentVersion + ')'],
+      ['Releases', q.releases + ' (jetzt ' + q.currentReleases + ')'], ['Benutzer', String(q.users)], ['Audit-Trail', q.auditEntries + ' Einträge'],
+      ['Herkunft', q.ownServer ? '✓ von diesem Server, unverändert' : q.encrypted ? 'Anderer Server, mit Passwort geschützt' : 'Nicht prüfbar']];
+    const err = h('div');
+    const drop = (text) => h('button', { type: 'button', class: 'btn', text, onclick: async () => { try { await api('/api/backup/restore/request', 'DELETE'); step1(); } catch (e) { err.replaceChildren(note(e.message, 'bad')); } } });
+    const word = h('input', { autocomplete: 'off', placeholder: 'WIEDERHERSTELLEN' });
+    const go = h('button', { class: 'btn danger', text: 'Wiederherstellen bestätigen', disabled: true });
+    word.addEventListener('input', () => { go.disabled = word.value.trim() !== 'WIEDERHERSTELLEN'; });
+    card.replaceChildren(h('h2', { text: 'Wiederherstellen wartet auf Bestätigung' }),
+      h('div', { class: 'tiles facts' }, ...facts.map(([k, v]) => h('div', { class: 'fact' }, h('div', { class: 'muted', text: k }), h('strong', { text: v })))),
+      q.ownServer || q.encrypted ? null : note('Diese Sicherung ist ohne Passwort und stammt nicht nachweisbar von diesem Server. Ob sie verändert wurde, lässt sich nicht feststellen.', 'warn'),
+      q.mine
+        ? h('div', { class: 'stack' }, note('Wiederherstellen ersetzt auch Benutzer, Rollen und den Audit-Trail. Deshalb bestätigt eine zweite administrierende Person, unter Einstellungen, Sicherung, Wiederherstellen. Der Antrag gilt bis ' + dt(q.until) + '. Im Notfall ohne zweite Person: «ReleaseMaster restore» am Server.', 'info'),
+            err, h('div', null, drop('Antrag zurückziehen')))
+        : h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); go.disabled = true;
+            try { restored(await api('/api/backup/restore/request/confirm', 'POST', { confirm: word.value.trim() }), q.createdUtc); }
+            catch (e) { err.replaceChildren(note(e.message, 'bad')); go.disabled = false; } } },
+            note('Der jetzige Stand (' + q.currentReleases + ' Releases) wird vollständig ersetzt, auch Benutzer, Rollen und der Audit-Trail. Vorher wird er als Sicherheitskopie im Datenverzeichnis gesichert. Bestätigen Sie nur, wenn Sie die Sicherung und den Grund kennen.', 'warn'),
+            field('Zur Bestätigung WIEDERHERSTELLEN eintippen', word), err, h('div', { class: 'row' }, drop('Ablehnen'), go)));
+  };
+  // Angemeldet (ohne Code der Ersteinrichtung): zuerst nachsehen, ob schon ein Antrag wartet.
+  if (setupCode === null && me) waiting(); else step1();
   return card;
 }
 

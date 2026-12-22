@@ -321,7 +321,7 @@ ohne root und ohne Update-Helfer. HTTPS übernimmt ein Reverse Proxy davor.
 Mit eigenen Benutzern (Vorgabe) führt die App beim ersten Aufruf durch die **Ersteinrichtung** und legt
 den ersten Administrator an. Am Einzelplatz geht das am selben Rechner direkt. Auf einem Server und von
 einem anderen Rechner aus braucht es den Code aus der Datei `ersteinrichtung.txt` im Datenverzeichnis.
-Danach unter Einstellungen weitere Benutzer anlegen.
+Danach unter Einstellungen weitere Benutzer anlegen. Das Startpasswort gilt nur für die erste Anmeldung: Dort wählt jede Person ein eigenes, ebenso nach einem Zurücksetzen durch Administratoren.
 
 Solange es nur einen Administrator gibt, gelten neue Rollen sofort. Sobald es einen zweiten gibt, wird
 eine neue Freigeber- oder Administratorrolle erst wirksam, wenn eine andere administrierende Person sie

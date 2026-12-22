@@ -184,7 +184,9 @@ function entryPanel(e, rid) {
         const full = await api('/api/entries/' + e.id);
         const bodyIn = Object.fromEntries(['category', 'title', 'description', 'textBusiness', 'textTech', 'textMgmt', 'impact', 'reference', 'owner', 'testEvidence', 'impactLevel', 'downtime', 'rollback'].map(k => [k, full[k] || '']));
         bodyIn[key] = value; bodyIn.rev = full.rev;
-        try { const r = await api('/api/entries/' + e.id, 'PUT', bodyIn); e[key] = value; toast(savedText(e, r)); } catch (x) { fail(x); }
+        try { const r = await api('/api/entries/' + e.id, 'PUT', bodyIn); const was = e.status; e[key] = value; e.rev = r.rev; toast(savedText(e, r));
+          // Der Server setzt einen freigegebenen Eintrag beim Speichern zurück auf «In Prüfung»: Board neu zeichnen.
+          if (e.status !== was) route(); } catch (x) { fail(x); }
       };
       const ask = async () => {
         sug.replaceChildren(note('Der Assistent formuliert …', 'ok'));

@@ -90,9 +90,19 @@ let page = null;
   page = await ctx2.newPage();
   page.on('pageerror', e => note('Skriptfehler: ' + e.message));
   await page.goto(BASE);
+  // Das Startpasswort hat ci gesetzt: Bei der ersten Anmeldung verlangt die App ein eigenes. Gab es den Prüfer schon
+  // (zweiter Lauf gegen denselben Server, 409), gilt bereits das eigene.
+  const OWN = PW + '-eigen';
   await page.getByLabel('Benutzername').fill('pruefer-ci');
-  await page.getByLabel('Passwort', { exact: true }).fill(PW);
+  await page.getByLabel('Passwort', { exact: true }).fill(created.ok() ? PW : OWN);
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
+  if (created.ok()) {
+    await page.getByLabel('Neues Passwort', { exact: true }).waitFor();
+    await axe('Anmeldung (eigenes Passwort)');
+    await page.getByLabel('Neues Passwort', { exact: true }).fill(OWN);
+    await page.getByLabel('Neues Passwort wiederholen').fill(OWN);
+    await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
+  }
   await page.getByRole('heading', { name: 'Releases', exact: true }).waitFor();
   await page.goto(`${BASE}/#/eintrag/${eid}`);
   const approve = page.getByRole('button', { name: 'Eintrag freigeben', exact: true });

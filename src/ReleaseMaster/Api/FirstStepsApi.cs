@@ -31,7 +31,7 @@ public static class FirstStepsApi
             new("apps", "Applikationsliste einlesen", "Excel oder Word mit den Applikationen je Kunde; daraus kennt das Release seine Systeme.",
                 N("SELECT COUNT(*) FROM applications") > 0, "#/applikationen/import", "", Roles.Author),
             new("tickets", "Ticket-System verbinden", "Direkt anbinden oder einen Export der Changes einlesen; dann prüft das Gate die CAB-Freigabe.",
-                HeatState.Load(db).Active, "#/einstellungen", "Ticket-System", Roles.Admin),
+                HeatState.IsActive(db), "#/einstellungen", "Ticket-System", Roles.Admin),
             new("mail", "E-Mail einrichten", "Für Vorankündigungen und die persönlichen Links an Empfänger. Ohne E-Mail zeigt die App die Links zum Kopieren.",
                 mail, "#/einstellungen", "E-Mail", Roles.Admin),
             new("release", "Erstes Release anlegen", "Auf «Mein Tag» unter Releases mit «Neues Release».", N("SELECT COUNT(*) FROM releases") > 0, "#/", "", Roles.Author),

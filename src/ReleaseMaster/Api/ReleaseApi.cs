@@ -89,7 +89,10 @@ public static class ReleaseApi
     {
         app.MapGet("/api/releases", (Db db) =>
         {
-            var entries = db.Query($"SELECT {Entry.Columns} FROM entries", Entry.Read).ToLookup(e => e.ReleaseId);
+            // Nur was die Liste braucht (Anzahl, Risiko, Lücken), nicht alle Texte aller Einträge aller Releases.
+            var entries = db.Query("SELECT release_id, impact_level, downtime, rollback, reference, test_evidence, owner FROM entries",
+                r => (ReleaseId: r.GetInt64(0), Risk: Risk.Level(r.GetString(1), r.GetString(2), r.GetString(3)),
+                    Gaps: new[] { r.GetString(4), r.GetString(5), r.GetString(6), r.GetString(3) }.Count(string.IsNullOrWhiteSpace))).ToLookup(e => e.ReleaseId);
             var archived = db.Query("SELECT id FROM releases WHERE archived_at<>''", r => r.GetInt64(0)).ToHashSet();
             // Wahrheit für «löschbar»: dieselbe Regel wie DELETE (keine versiegelte Fassung, nicht freigegeben).
             var sealedIds = db.Query("SELECT DISTINCT release_id FROM seals", r => r.GetInt64(0)).ToHashSet();
@@ -103,7 +106,7 @@ public static class ReleaseApi
                     deletable = r.Status != Statuses.Approved && !sealedIds.Contains(r.Id),
                     entries = entries[r.Id].Count(),
                     risk = Risk.Max(entries[r.Id].Select(e => e.Risk)),
-                    gaps = entries[r.Id].Sum(e => Completeness.Gaps(e).Length),
+                    gaps = entries[r.Id].Sum(e => e.Gaps),
                 });
         });
 

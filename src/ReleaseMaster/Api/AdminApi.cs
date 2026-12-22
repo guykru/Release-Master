@@ -402,7 +402,7 @@ public static class AdminApi
         {
             var u = User.Read(r);
             return new { u.Id, u.Login, u.Display, roles = Roles.Parse(u.Roles), pendingRoles = Roles.Parse(u.PendingRoles), u.PendingBy, u.Active,
-                hasPassword = u.PasswordHash.Length > 0, u.PendingChange, u.PendingChangeBy, email = r.GetString(13), totp = r.GetString(14).Length > 0 };
+                hasPassword = u.PasswordHash.Length > 0, u.PendingChange, u.PendingChangeBy, email = r.GetString(14), totp = r.GetString(15).Length > 0, mustChangePassword = u.MustChangePassword };
         })).RequireAuthorization(Roles.Admin);
 
         app.MapPost("/api/users", (UserIn input, ClaimsPrincipal me, Db db) =>
@@ -425,8 +425,10 @@ public static class AdminApi
             var pending = alone ? [] : wanted.Intersect(Roles.Privileged).ToArray();
             var id = db.Write(tx =>
             {
-                var id = tx.Insert("INSERT INTO users(login, display, roles, pending_roles, pending_by, password_hash, email) VALUES($a,$b,$c,$d,$e,$f,$g)",
-                    login, display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", pw.Length > 0 ? Passwords.Hash(pw) : "", email);
+                var id = tx.Insert("INSERT INTO users(login, display, roles, pending_roles, pending_by, password_hash, email, password_by) VALUES($a,$b,$c,$d,$e,$f,$g,$h)",
+                    login, display, Roles.Join(direct), Roles.Join(pending), pending.Length > 0 ? me.Login() : "", pw.Length > 0 ? Passwords.Hash(pw) : "", email,
+                    // Das Startpasswort kennt, wer das Konto anlegt: Die Person wählt bei der ersten Anmeldung ein eigenes.
+                    pw.Length > 0 ? me.Login() : "");
                 tx.Audit(me.Login(), "Benutzer angelegt", $"{login}, Rollen: {Roles.Join(direct)}" + (pending.Length > 0 ? $", wartet auf Bestätigung: {Roles.Join(pending)}" : "")
                     + (alone && wanted.Intersect(Roles.Privileged).Any() ? ", ohne zweite Bestätigung, da kein weiterer Administrator" : ""));
                 return id;
@@ -535,7 +537,7 @@ public static class AdminApi
                     else if (u.PendingChange == PendingChanges.RemoveAdmin)
                         tx.Exec("UPDATE users SET roles=$a WHERE id=$b", Roles.Join(roles.Where(r => r != Roles.Admin).DefaultIfEmpty(Roles.Reader)), id);
                     else if (u.PendingChange == PendingChanges.Password && u.PendingHash.Length > 0)
-                        tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", u.PendingHash, id);
+                        tx.Exec("UPDATE users SET password_hash=$a, password_by=$c WHERE id=$b", u.PendingHash, id, u.PendingChangeBy);
                     else if (u.PendingChange == PendingChanges.Totp) Totp.Clear(tx, id);
                     tx.Exec("UPDATE users SET pending_change='', pending_change_by='', pending_hash='' WHERE id=$a", id);
                     Users.EndSessions(tx, id);
@@ -589,7 +591,9 @@ public static class AdminApi
                 }
                 else
                 {
-                    tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), id);
+                    // Für jemand anderen gesetzt: Die Person wählt bei der nächsten Anmeldung ein eigenes Passwort.
+                    tx.Exec("UPDATE users SET password_hash=$a, password_by=$c WHERE id=$b", Passwords.Hash(input.New!), id,
+                        u.Login.Equals(me.Login(), StringComparison.OrdinalIgnoreCase) ? "" : me.Login());
                     Users.EndSessions(tx, id);
                     Users.EndFeeds(tx, id);
                     // Ein offener Antrag «Passwort vergessen» ist damit erledigt, ein schon erstellter Code gilt nicht mehr.

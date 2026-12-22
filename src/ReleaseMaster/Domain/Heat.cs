@@ -230,15 +230,29 @@ public sealed record HeatState(bool Active, IReadOnlyDictionary<string, string> 
 {
     public static readonly TimeSpan MaxAge = TimeSpan.FromHours(24);
 
+    private static Dictionary<string, string> Settings(Db db) =>
+        db.Query("SELECT key, value FROM settings WHERE key IN ('Heat:Url','Heat:ApiKey','Heat:ApprovedStatuses','Heat:ApiTool','Itsm:Tool')", r => (r.GetString(0), r.GetString(1)))
+            .ToDictionary(x => x.Item1, x => x.Item2);
+
+    // Die Anbindung zählt nur für das Tool, für das sie gespeichert wurde.
+    private static bool HasApi(Dictionary<string, string> settings, ItsmTool tool) =>
+        settings.GetValueOrDefault("Heat:Url", "").Length > 0 && settings.GetValueOrDefault("Heat:ApiKey", "").Length > 0
+            && (settings.GetValueOrDefault("Heat:ApiTool") ?? ItsmTools.Ivanti) == tool.Id && tool.Api.Length > 0;
+
+    /// <summary>Nur die Frage «Ticket-System verbunden?», ohne alle Changes zu laden.</summary>
+    public static bool IsActive(Db db)
+    {
+        var settings = Settings(db);
+        return HasApi(settings, ItsmTools.Get(settings.GetValueOrDefault(ItsmTools.KeyTool)))
+            || db.Query("SELECT COUNT(*) FROM heat_changes", r => r.GetInt64(0)).Single() > 0;
+    }
+
     public static HeatState Load(Db db)
     {
-        var settings = db.Query("SELECT key, value FROM settings WHERE key IN ('Heat:Url','Heat:ApiKey','Heat:ApprovedStatuses','Heat:ApiTool','Itsm:Tool')", r => (r.GetString(0), r.GetString(1)))
-            .ToDictionary(x => x.Item1, x => x.Item2);
+        var settings = Settings(db);
         var tool = ItsmTools.Get(settings.GetValueOrDefault(ItsmTools.KeyTool));
         var rows = db.Query("SELECT number, status, source, fetched_at FROM heat_changes", r => (r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)));
-        // Die Anbindung zählt nur für das Tool, für das sie gespeichert wurde.
-        var hasApi = settings.GetValueOrDefault("Heat:Url", "").Length > 0 && settings.GetValueOrDefault("Heat:ApiKey", "").Length > 0
-            && (settings.GetValueOrDefault("Heat:ApiTool") ?? ItsmTools.Ivanti) == tool.Id && tool.Api.Length > 0;
+        var hasApi = HasApi(settings, tool);
         var last = db.Query("SELECT ts, source FROM heat_runs WHERE ok=1 ORDER BY id DESC LIMIT 1", r => (r.GetString(0), r.GetString(1))).FirstOrDefault();
         DateTime? at = last.Item1 is { } ts && DateTime.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var d) ? d : null;
         return new HeatState(hasApi || rows.Count > 0, rows.ToDictionary(x => x.Item1, x => x.Item2),

@@ -1,12 +1,18 @@
 namespace ReleaseMaster.Auth;
 
 public sealed record User(long Id, string Login, string Display, string Roles, string PendingRoles, string PendingBy,
-    string PasswordHash, bool Active, string SessionStamp = "", string PendingChange = "", string PendingChangeBy = "", string PendingHash = "")
+    string PasswordHash, bool Active, string SessionStamp = "", string PendingChange = "", string PendingChangeBy = "", string PendingHash = "", string PasswordBy = "")
 {
-    public const string Columns = "id, login, display, roles, pending_roles, pending_by, password_hash, active, session_stamp, pending_change, pending_change_by, pending_hash";
+    public const string Columns = "id, login, display, roles, pending_roles, pending_by, password_hash, active, session_stamp, pending_change, pending_change_by, pending_hash, password_by";
+
+    /// <summary>
+    /// Das Passwort hat eine andere Person gesetzt (Startpasswort beim Anlegen, Zurücksetzen durch Administratoren): Sie
+    /// kennt es. Bei der nächsten Anmeldung muss die Person deshalb ein eigenes wählen, vorher gibt es keine Sitzung.
+    /// </summary>
+    public bool MustChangePassword => PasswordBy.Length > 0;
 
     public static User Read(System.Data.Common.DbDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetString(2),
-        r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetInt64(7) == 1, r.GetString(8), r.GetString(9), r.GetString(10), r.GetString(11));
+        r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetInt64(7) == 1, r.GetString(8), r.GetString(9), r.GetString(10), r.GetString(11), r.GetString(12));
 }
 
 /// <summary>Heikle Änderungen an einer administrierenden Person. Sie gelten erst, wenn eine zweite Person bestätigt.</summary>
