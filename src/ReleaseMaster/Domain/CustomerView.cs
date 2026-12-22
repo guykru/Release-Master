@@ -32,9 +32,10 @@ public static class CustomerView
         var who = HeatChangesApi.Pick(extra, PersonCols).Trim();
         if (who.Length > 0 && cards.FirstOrDefault(c => Customers.MatchesHeat(c, who)) is { } card) return card.Name;
         var hay = subject + " " + string.Join(" ", extra.Values);
-        var app = apps.Where(a => a.Customer.Length > 0 && a.Name.Length >= 4).OrderByDescending(a => a.Name.Length)
-            .FirstOrDefault(a => System.Text.RegularExpressions.Regex.IsMatch(hay,
-                @"(?<![\p{L}\p{N}])" + System.Text.RegularExpressions.Regex.Escape(a.Name) + @"(?![\p{L}\p{N}])", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+        // Längster Name zuerst, bei gleicher Länge in der Reihenfolge der Liste (stabil, wie OrderByDescending).
+        AppRecord? app = null;
+        foreach (var a in apps)
+            if (a.Customer.Length > 0 && a.Name.Length >= 4 && (app is null || a.Name.Length > app.Name.Length) && WordMatch.Has(hay, a.Name)) app = a;
         return app?.Customer ?? "";
     }
 

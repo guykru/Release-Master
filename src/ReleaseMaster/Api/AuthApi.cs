@@ -8,7 +8,7 @@ using ReleaseMaster.Auth;
 namespace ReleaseMaster.Api;
 
 /// <summary>Code: Einmal-Code aus der Authenticator-App oder ein Wiederherstellungscode, wenn die Zwei-Faktor-Anmeldung an ist.</summary>
-public sealed record LoginIn(string? Login, string? Password, string? Code = null);
+public sealed record LoginIn(string? Login, string? Password, string? Code = null, string? New = null);
 /// <summary>Ersteinrichtung. BaseUrl, Mode und die Angaben zum Firmenkonto nur aus dem geführten Assistenten (Servermodus).</summary>
 public sealed record SetupIn(string? Login, string? Display, string? Password, string? Code,
     string? BaseUrl = null, string? Mode = null, string? OidcAuthority = null, string? OidcClientId = null);
@@ -108,10 +108,12 @@ public static class AuthApi
             // Zusätzlich je Absender: Wer viele verschiedene Namen durchprobiert, füllt sonst unbegrenzt den Audit-Trail.
             var sender = "ip:" + ctx.Connection.RemoteIpAddress;
             // Eigener Schlüsselraum für Namen: Ein Anmeldename wie «setup:10.0.0.5» darf nie die Bremse eines Absenders treffen.
-            var name = "user:" + login;
+            // Gezählt wird am Konto, wie es in der Datenbank steht: SQL Server findet «ａdmin» (andere Breite, Akzente je nach
+            // Sortierung) als «admin». Mit der rohen Eingabe als Schlüssel bekäme jede Schreibweise eine eigene Bremse.
+            var user = Users.Find(db, login);
+            var name = "user:" + LoginThrottle.KeyFor(user?.Login, login);
             if (throttle.Blocked(name) || throttle.Blocked(sender, LoginThrottle.SenderLimit))
                 return Http.Fail(429, "Zu viele Fehlversuche. Bitte in 5 Minuten erneut versuchen.");
-            var user = Users.Find(db, login);
             var usable = user is { Active: true, PasswordHash.Length: > 0 };
             // Auch für unbekannte Namen rechnen, damit die Antwortzeit nicht verrät, welche Konten es gibt.
             var matches = Passwords.Verify(input.Password ?? "", usable ? user!.PasswordHash : Passwords.Dummy);
@@ -122,6 +124,19 @@ public static class AuthApi
                 db.Write(tx => { tx.Audit(login.Length > 0 ? login : "unbekannt", "Anmeldung fehlgeschlagen", ""); return 0; });
                 AlsoReal(login.Length > 0 ? login : "unbekannt", "Anmeldung fehlgeschlagen");
                 return Http.Fail(401, "Benutzername oder Passwort stimmt nicht.");
+            }
+            // Passwort von jemand anderem gesetzt (Startpasswort, Zurücksetzen): Eine Sitzung gibt es erst mit einem eigenen.
+            // Die Seite fragt danach und schickt die Anmeldung nochmals mit «new». Geprüft vor dem Zwei-Faktor-Code, weil
+            // ein Code nur einmal gilt. In der Demo nicht: Dort gälte das neue Passwort nur in der Demo (AccountsBlocked).
+            var newHash = "";
+            if (user.MustChangePassword && !db.IsDemo)
+            {
+                var chosen = input.New ?? "";
+                if (chosen.Length == 0) return Results.Ok(new { mustChange = true, minLength = Passwords.MinLength });
+                if (chosen.Length > 1000) return Http.Fail(400, "Das Passwort ist zu lang.");
+                if (chosen.Length < Passwords.MinLength) return Http.Fail(400, $"Das neue Passwort braucht mindestens {Passwords.MinLength} Zeichen.");
+                if (chosen == input.Password) return Http.Fail(400, "Bitte ein anderes Passwort wählen als das bisherige.");
+                newHash = Passwords.Hash(chosen);
             }
             // Zwei-Faktor: immer gegen die echte Datenbank, auch im Demo-Modus. Sonst liesse sich ein Code in der Demo
             // ein zweites Mal verwenden, und ein dort verbrauchter Wiederherstellungscode gälte im echten Betrieb weiter.
@@ -148,6 +163,16 @@ public static class AuthApi
             }
             throttle.Success(name);
             if (detail.Length > 0) throttle.CodeSuccess(name);
+            if (newHash.Length > 0)
+                db.Write(tx =>
+                {
+                    tx.Exec("UPDATE users SET password_hash=$a, password_by='' WHERE id=$b", newHash, user.Id);
+                    // Sitzungen und Kalender-Abo aus der Zeit mit dem fremd gesetzten Passwort gelten nicht mehr.
+                    Users.EndSessions(tx, user.Id);
+                    Users.EndFeeds(tx, user.Id);
+                    tx.Audit(user.Login, "Passwort geändert", $"Eigenes Passwort bei der Anmeldung gewählt (bisheriges gesetzt von {user.PasswordBy})");
+                    return 0;
+                });
             await SignIn(ctx, user.Login);
             db.Write(tx => { tx.Audit(user.Login, "Angemeldet", detail); return 0; });
             AlsoReal(user.Login, "Angemeldet");
@@ -203,7 +228,7 @@ public static class AuthApi
             throttle.Success(key);
             db.Write(tx =>
             {
-                tx.Exec("UPDATE users SET password_hash=$a WHERE id=$b", Passwords.Hash(input.New!), user.Id);
+                tx.Exec("UPDATE users SET password_hash=$a, password_by='' WHERE id=$b", Passwords.Hash(input.New!), user.Id);
                 Users.EndSessions(tx, user.Id);
                 Users.EndFeeds(tx, user.Id);
                 tx.Audit(user.Login, "Passwort geändert", "Alle anderen Sitzungen beendet");

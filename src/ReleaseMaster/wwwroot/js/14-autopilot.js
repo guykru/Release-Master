@@ -305,7 +305,7 @@ async function verifyPage(rid) {
     catch (e) { status.replaceChildren(note(f.name + ': ' + e.message, 'bad')); }
   });
   const sealed = d.seals.length > 0;
-  const seal = h('button', { type: 'button', class: 'btn p', text: 'Als Nachweis versiegeln', disabled: !sealed || !res.servers.length || !can('Autor'),
+  const seal = h('button', { type: 'button', class: 'btn p', text: 'Als Nachweis versiegeln', disabled: !sealed || !res.servers.length || !(can('Prüfer') || can('Freigeber')),
     title: !sealed ? 'Erst nach dem Go (versiegelte Fassung)' : !res.servers.length ? 'Zuerst Inventar nach dem Go-Live einlesen' : '',
     onclick: async () => { try { const s = await api('/api/releases/' + rid + '/verify/seal', 'POST'); toast('Soll/Ist versiegelt, Prüfwert ' + s.hash.slice(0, 12) + '…'); verifyPage(rid); } catch (e) { fail(e); } } });
   setPage(
@@ -477,7 +477,7 @@ function deleteCustomerDialog(id, s, c) {
     h('p', { text: 'Die Karte hat keine Releases, Applikationen, Prüfer-Links und kein Inventar. Gelöscht werden ' + s.contacts + ' Kontakte und ' + s.freezes + ' Freeze-Fenster dieses Kunden. Der Vorgang steht im Audit-Trail.' }),
     field('Zur Bestätigung den Namen eintippen', inp),
     h('div', { class: 'row' }, ok, h('button', { type: 'button', class: 'btn', text: 'Abbrechen', onclick: () => d.close() })));
-  ok.addEventListener('click', async () => { try { await api('/api/customers/' + id, 'DELETE'); d.close(); toast('«' + s.name + '» gelöscht.'); location.hash = '#/kunden'; } catch (e) { fail(e); } });
+  ok.addEventListener('click', async () => { try { await api('/api/customers/' + id, 'DELETE'); d.close(); toast('«' + s.name + '» gelöscht.'); if (location.hash === '#/kunden') route(); else location.hash = '#/kunden'; } catch (e) { fail(e); } });
   inp.focus();
 }
 

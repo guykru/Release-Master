@@ -6,7 +6,11 @@
 let me = null, authStatus = null, cleanup = [];
 const main = () => document.getElementById('main');
 
-function setPage(...nodes) { main().replaceChildren(...[areaTabs()].concat(nodes.flat()).filter(n => n !== null && n !== undefined && n !== false)); window.scrollTo(0, 0); }
+// Meldungen (toast), die noch stehen, bleiben über den Seitenaufbau hinweg: Viele Aktionen melden etwas und zeichnen die Seite gleich neu.
+function setPage(...nodes) {
+  const toasts = [...main().children].filter(n => n.dataset && n.dataset.toast);
+  main().replaceChildren(...toasts.concat([areaTabs()], nodes.flat()).filter(n => n !== null && n !== undefined && n !== false)); window.scrollTo(0, 0);
+}
 
 // Icons als Pfade (24er-Raster), gezeichnet mit svg().
 const ICONS = {

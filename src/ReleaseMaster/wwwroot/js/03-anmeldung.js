@@ -153,13 +153,21 @@ function loginPage(prefill, message) {
   const code = h('input', { autocomplete: 'one-time-code', spellcheck: 'false', maxlength: '20', placeholder: '123456' });
   const codeBox = h('div', { class: 'stack tight', hidden: true }, field('Code aus der Authenticator-App', code),
     h('p', { class: 'help mt0', text: 'Ohne Telefon: einen Ihrer Wiederherstellungscodes eingeben (Form XXXXX-XXXXX). Jeder gilt nur einmal.' }));
+  // Eigenes Passwort: erscheint, wenn das bisherige von jemand anderem gesetzt wurde (Startpasswort, Zurücksetzen).
+  const nw = h('input', { type: 'password', autocomplete: 'new-password' }), nw2 = h('input', { type: 'password', autocomplete: 'new-password' });
+  const newHelp = h('p', { class: 'help mt0' });
+  const newBox = h('div', { class: 'stack tight', hidden: true },
+    note('Ihr Passwort wurde von einer anderen Person gesetzt. Bitte wählen Sie jetzt ein eigenes, das nur Sie kennen.', 'info'),
+    field('Neues Passwort', nw), field('Neues Passwort wiederholen', nw2), newHelp);
   setPage(h('form', { class: 'card stack login', onsubmit: async ev => { ev.preventDefault();
     try {
-      const r = await api('/api/auth/login', 'POST', { login: login.value, password: pw.value, code: codeBox.hidden ? '' : code.value });
+      if (!newBox.hidden && nw.value !== nw2.value) { err.replaceChildren(note('Die beiden neuen Passwörter stimmen nicht überein.', 'bad')); nw2.focus(); return; }
+      const r = await api('/api/auth/login', 'POST', { login: login.value, password: pw.value, code: codeBox.hidden ? '' : code.value, new: newBox.hidden ? '' : nw.value });
+      if (r && r.mustChange) { newBox.hidden = false; nw.required = nw2.required = true; newHelp.textContent = 'Mindestens ' + r.minLength + ' Zeichen.'; err.replaceChildren(); nw.focus(); return; }
       if (r && r.needCode) { codeBox.hidden = false; err.replaceChildren(); code.focus(); return; }
       me = null; route();
     } catch (e) { err.replaceChildren(note(e.message, 'bad')); if (!codeBox.hidden) { code.value = ''; code.focus(); } } } },
-    h('h1', { text: 'Anmelden' }), field('Benutzername', login), field('Passwort', pw), codeBox, err, h('button', { class: 'btn p', text: 'Anmelden' }),
+    h('h1', { text: 'Anmelden' }), field('Benutzername', login), field('Passwort', pw), newBox, codeBox, err, h('button', { class: 'btn p', text: 'Anmelden' }),
     h('div', { class: 'row', style: 'justify-content:space-between;gap:12px;flex-wrap:wrap' },
       h('button', { type: 'button', class: 'linkbtn', text: 'Passwort vergessen?', onclick: () => forgotPage(login.value) }),
       h('button', { type: 'button', class: 'linkbtn', text: 'Ich habe einen Code', onclick: () => resetPage(login.value) }))));

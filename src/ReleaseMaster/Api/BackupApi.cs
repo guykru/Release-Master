@@ -26,6 +26,57 @@ public static class BackupApi
     /// <summary>Geprüfte, noch nicht eingespielte Sicherungen. Ein Token gilt 15 Minuten und nur einmal.</summary>
     private static readonly ConcurrentDictionary<string, (BackupPreview Preview, DateTime Until)> Pending = new();
 
+    /// <summary>
+    /// Wiederherstellen ersetzt alles, auch Benutzer, Rollen, Freigaben und den Audit-Trail. Gibt es eine zweite
+    /// administrierende Person, muss sie deshalb zustimmen (wie beim Löschen archivierter Releases): Sonst könnte eine
+    /// Person allein einen veränderten Stand einspielen. Der Antrag gilt <see cref="RequestHours"/> Stunden, lebt nur im
+    /// Speicher dieses Servers (ein Neustart verwirft ihn samt der geprüften Kopie) und es gibt höchstens einen.
+    /// Für den Notfall ohne zweite Person bleibt «ReleaseMaster restore» am Server selbst.
+    /// </summary>
+    private sealed record RestoreRequest(BackupPreview Preview, string By, DateTime At, DateTime Until);
+    public const int RequestHours = 12;
+    private static readonly object RequestLock = new();
+    // Je Datenverzeichnis, also je laufender Installation.
+    private static readonly Dictionary<string, RestoreRequest> Requests = new(StringComparer.OrdinalIgnoreCase);
+
+    private static RestoreRequest? CurrentRequest(string dataDir)
+    {
+        lock (RequestLock)
+        {
+            if (!Requests.TryGetValue(dataDir, out var r)) return null;
+            if (r.Until >= AppClock.UtcNow && File.Exists(r.Preview.DbPath)) return r;
+            Backups.TryDelete(r.Preview.DbPath);
+            Requests.Remove(dataDir);
+            return null;
+        }
+    }
+
+    private static RestoreRequest? TakeRequest(string dataDir, RestoreRequest? only = null)
+    {
+        lock (RequestLock)
+        {
+            var r = CurrentRequest(dataDir);
+            if (r is null || (only is not null && !ReferenceEquals(r, only))) return null;
+            Requests.Remove(dataDir);
+            return r;
+        }
+    }
+
+    private static IResult Done(Db db, IConfiguration cfg, AuthState state, string dataDir, BackupPreview preview, string user)
+    {
+        try
+        {
+            var safety = Backups.Restore(db, dataDir, preview, user);
+            // Die Zeitzone steht in der Datenbank: sofort die der Sicherung verwenden, nicht erst nach einem Neustart.
+            AppClock.Use(AdminApi.Setting(db, cfg, AppClock.SettingKey));
+            if (Users.Any(db)) Backups.TryDelete(Path.Combine(dataDir, "ersteinrichtung.txt"));
+            var newMode = AuthSetup.Mode(new ConfigurationBuilder().AddConfiguration(cfg).AddInMemoryCollection(CarriedAuthMode(preview.SettingsJson)).Build(), db);
+            return Results.Ok(new { safety = Path.GetFileName(safety), restartNeeded = !newMode.Equals(state.Mode, StringComparison.OrdinalIgnoreCase) });
+        }
+        catch (BackupException e) { return Http.Fail(400, e.Message); }
+        finally { Backups.TryDelete(preview.DbPath); }
+    }
+
     public static void Map(WebApplication app, string dataDir)
     {
         var state = app.Services.GetRequiredService<AuthState>();
@@ -173,18 +224,56 @@ public static class BackupApi
             if (input.Token is null || !Pending.TryRemove(input.Token, out var pending)) return Expired();
             if (pending.Until < AppClock.UtcNow) { Backups.TryDelete(pending.Preview.DbPath); return Expired(); }
             var user = ctx.User.Login() is { Length: > 0 } login ? login : "Ersteinrichtung";
-            try
+            // Angemeldet und nicht allein: Der Stand wird erst ersetzt, wenn eine zweite administrierende Person zustimmt.
+            if (ctx.User.IsInRole(Roles.Admin) && ctx.User.Login() is { Length: > 0 } me && AdminApi.OtherAdminExists(db, me))
             {
-                var safety = Backups.Restore(db, dataDir, pending.Preview, user);
-                // Die Zeitzone steht in der Datenbank: sofort die der Sicherung verwenden, nicht erst nach einem Neustart.
-                AppClock.Use(AdminApi.Setting(db, cfg, AppClock.SettingKey));
-                if (Users.Any(db)) Backups.TryDelete(Path.Combine(dataDir, "ersteinrichtung.txt"));
-                var newMode = AuthSetup.Mode(new ConfigurationBuilder().AddConfiguration(cfg).AddInMemoryCollection(CarriedAuthMode(pending.Preview.SettingsJson)).Build(), db);
-                return Results.Ok(new { safety = Path.GetFileName(safety), restartNeeded = !newMode.Equals(state.Mode, StringComparison.OrdinalIgnoreCase) });
+                var p = pending.Preview;
+                var request = new RestoreRequest(p, me, AppClock.UtcNow, AppClock.UtcNow.AddHours(RequestHours));
+                lock (RequestLock) { if (Requests.TryGetValue(dataDir, out var old)) Backups.TryDelete(old.Preview.DbPath); Requests[dataDir] = request; }
+                db.Write(tx =>
+                {
+                    tx.Audit(me, "Wiederherstellen beantragt", $"Sicherung vom {AppClock.ToLocal(p.CreatedUtc):dd.MM.yyyy HH:mm} von {p.Machine}, {p.Releases} Releases, {p.Users} Benutzer, "
+                        + $"Herkunft: {(p.OwnServer ? "dieser Server" : p.Encrypted ? "anderer Server, mit Passwort" : "nicht prüfbar")}; wartet auf eine zweite administrierende Person");
+                    return 0;
+                });
+                return Results.Ok(new { waiting = true, until = request.Until });
             }
-            catch (BackupException e) { return Http.Fail(400, e.Message); }
-            finally { Backups.TryDelete(pending.Preview.DbPath); }
+            return Done(db, cfg, state, dataDir, pending.Preview, user);
         }).AllowAnonymous();
+
+        // Der wartende Antrag, für beide Seiten: wer ihn gestellt hat und was die Sicherung enthält.
+        app.MapGet("/api/backup/restore/request", (ClaimsPrincipal u, Db db) =>
+        {
+            if (CurrentRequest(dataDir) is not { } r) return Results.Ok(new { waiting = false });
+            var p = r.Preview;
+            return Results.Ok(new
+            {
+                waiting = true, by = r.By, mine = r.By.Equals(u.Login(), StringComparison.OrdinalIgnoreCase), at = r.At, until = r.Until,
+                createdUtc = p.CreatedUtc, p.Machine, p.AppVersion, currentVersion = Backups.AppVersion, p.Releases, p.Users, p.AuditEntries,
+                ownServer = p.OwnServer, encrypted = p.Encrypted, totpUsers = p.TotpUsers,
+                currentReleases = db.Query("SELECT COUNT(*) FROM releases", x => x.GetInt32(0)).Single(),
+            });
+        }).RequireAuthorization(Roles.Admin);
+
+        app.MapPost("/api/backup/restore/request/confirm", (RestoreIn input, ClaimsPrincipal u, Db db, IConfiguration cfg) =>
+        {
+            if (input.Confirm != ConfirmWord) return Http.Fail(400, $"Zur Bestätigung bitte {ConfirmWord} eintippen.");
+            if (CurrentRequest(dataDir) is not { } seen) return Expired();
+            if (seen.By.Equals(u.Login(), StringComparison.OrdinalIgnoreCase)) return Http.Fail(403, "Bestätigen muss eine zweite administrierende Person.");
+            // Genau der angesehene Antrag: Wurde er inzwischen ersetzt, zuerst neu ansehen.
+            if (TakeRequest(dataDir, seen) is not { } r) return Expired();
+            return Done(db, cfg, state, dataDir, r.Preview, $"{u.Login()} (beantragt von {r.By})");
+        }).RequireAuthorization(Roles.Admin);
+
+        // Zurückziehen (wer beantragt hat) oder ablehnen (die zweite Person).
+        app.MapDelete("/api/backup/restore/request", (ClaimsPrincipal u, Db db) =>
+        {
+            if (TakeRequest(dataDir) is not { } r) return Results.Ok();
+            Backups.TryDelete(r.Preview.DbPath);
+            var mine = r.By.Equals(u.Login(), StringComparison.OrdinalIgnoreCase);
+            db.Write(tx => { tx.Audit(u.Login(), mine ? "Wiederherstellen zurückgezogen" : "Wiederherstellen abgelehnt", $"Antrag von {r.By}, Sicherung vom {AppClock.ToLocal(r.Preview.CreatedUtc):dd.MM.yyyy HH:mm}"); return 0; });
+            return Results.Ok();
+        }).RequireAuthorization(Roles.Admin);
     }
 
     private static IResult Expired() => Http.Fail(409, "Die geprüfte Sicherung ist abgelaufen. Bitte die Datei nochmals prüfen.");

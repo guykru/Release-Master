@@ -70,11 +70,25 @@ public static class HeatChangesApi
         return (keep, other, unknown);
     }
 
-    private static List<Row> Rows(Db db, Kind k) =>
-        db.Query(k == ChangeKind ? "SELECT number, status, subject, source, fetched_at, extra, short_title, short_by, short_at, tool FROM heat_changes"
-                : $"SELECT number, status, subject, 'Export', fetched_at, extra, short_title, short_by, short_at, tool FROM {HeatNames.Table(k.Path)}",
-            r => new Row(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), Parse(r.GetString(5)),
-                r.GetString(6), r.GetString(7), r.GetString(8), r.GetString(9)));
+    private static string RowSql(Kind k) =>
+        k == ChangeKind ? "SELECT number, status, subject, source, fetched_at, extra, short_title, short_by, short_at, tool FROM heat_changes"
+            : $"SELECT number, status, subject, 'Export', fetched_at, extra, short_title, short_by, short_at, tool FROM {HeatNames.Table(k.Path)}";
+
+    private static Row ReadRow(System.Data.Common.DbDataReader r) =>
+        new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), Parse(r.GetString(5)),
+            r.GetString(6), r.GetString(7), r.GetString(8), r.GetString(9));
+
+    private static List<Row> Rows(Db db, Kind k) => db.Query(RowSql(k), ReadRow);
+
+    /// <summary>Nur die genannten Tickets: wenige Zeilen über den Schlüssel statt der ganzen Tabelle samt Spalten des Exports.</summary>
+    private static List<Row> Rows(Db db, Kind k, IEnumerable<string> numbers)
+    {
+        var list = new List<Row>();
+        // Parameter heissen $a bis $z: in Paketen abfragen.
+        foreach (var part in numbers.Distinct().Chunk(20))
+            list.AddRange(db.Query($"{RowSql(k)} WHERE number IN ({string.Join(",", part.Select((_, i) => "$" + (char)('a' + i)))})", ReadRow, [.. part]));
+        return list;
+    }
 
     /// <summary>Welche Einträge welche Nummer im Feld «Heat-Ticket» nennen.</summary>
     private static ILookup<string, Use> Uses(Db db, Kind k) =>
@@ -110,7 +124,7 @@ public static class HeatChangesApi
         if (testHint?.Length > Limits.TestHint) return Failed(400, $"Testhinweis ist länger als {Limits.TestHint} Zeichen");
         if (cabException?.Length > Limits.CabReason) return Failed(400, $"Begründung für die Ausnahme ohne CAB ist länger als {Limits.CabReason} Zeichen");
         if (category is not null && !Limits.Categories.Contains(category)) return Failed(400, "Unbekannte Kategorie");
-        var rows = Rows(db, k).Where(c => numbers.Contains(c.Number)).ToDictionary(c => c.Number);
+        var rows = Rows(db, k, numbers).ToDictionary(c => c.Number);
         if (numbers.Length == 1 && rows.Count == 0) return Failed(404, $"{k.Label} {numbers[0]} ist nicht gespeichert. Zuerst den Export aus dem Ticket-System importieren.");
             var relRow = ReleaseApi.Get(db, rid);
             var relCard = relRow is null ? null : Customers.Find(db, relRow.Customer);
@@ -168,8 +182,10 @@ public static class HeatChangesApi
         {
             var state = HeatState.Load(db);
             var uses = Uses(db, k);
-            var rows = Rows(db, k);
-            var total = rows.Count;
+            // Fürs Cockpit (release=ID) nur die Tickets, die ein Eintrag dieses Releases nennt.
+            var narrow = release is { } one && forRelease is null;
+            var rows = narrow ? Rows(db, k, uses.Where(g => g.Any(x => x.ReleaseId == release)).Select(g => g.Key)) : Rows(db, k);
+            var total = narrow ? (int)db.Query($"SELECT COUNT(*) FROM {HeatNames.Table(k.Path)}", r => r.GetInt64(0)).Single() : rows.Count;
             // Mit forRelease=ID nur Tickets des Kunden dieses Releases; Tickets ohne erkennbaren Kunden nur mit unassigned=true.
             int hiddenOther = 0, hiddenUnknown = 0;
             if (forRelease is { } fr && ReleaseApi.Get(db, fr) is { } frel)
@@ -227,7 +243,7 @@ public static class HeatChangesApi
             var reopened = new List<long>();
             var result = db.Write(tx =>
             {
-                var row = Rows(db, k).FirstOrDefault(x => x.Number == number);
+                var row = Rows(db, k, [number]).FirstOrDefault();
                 if (row is null) return Http.Fail(404, $"{k.Label} {number} ist nicht gespeichert.");
                 var before = row.Display;
                 tx.Exec($"UPDATE {HeatNames.Table(k.Path)} SET short_title=$a, short_by=$b, short_at=$c WHERE number=$d",

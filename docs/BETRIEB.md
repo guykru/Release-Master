@@ -178,6 +178,9 @@ Unter Einstellungen (Administratoren). Jede Änderung steht im Audit-Trail.
       tritt im Netz als Computerkonto auf). Freigabe nur für diesen Zweck, nur lesbar für die Sicherungsstelle.
 - [ ] **Passwort der Sicherung** in den Tresor, getrennt von der Sicherung. Ohne Passwort ist sie unbrauchbar.
 - [ ] Sicherung zusätzlich in die Firmen-Datensicherung (Band/Cloud/Offsite, unveränderbar) aufnehmen.
+- [ ] **Wiederherstellen braucht zwei Personen:** Gibt es eine zweite administrierende Person, wartet das Wiederherstellen
+      in der Oberfläche auf ihre Bestätigung (Einstellungen, Datenbank und Sicherung, Wiederherstellen; der Antrag gilt 12 Stunden
+      und verfällt bei einem Neustart). Im Notfall ohne zweite Person: `ReleaseMaster restore` am Server selbst.
 - [ ] **Wiederherstellung üben:** auf einem Testserver die Datei einspielen (Vorschau prüfen, Audit-Trail wird nachgerechnet).
       Zeit messen und Ziele festhalten (RPO: höchstens ein Tag, RTO nach Ihrer Vorgabe). Mindestens einmal jährlich wiederholen.
 - [ ] **Nicht in der Sicherung:** HTTPS-Zertifikat, Servername, Port, Sitzungen, das Passwort der automatischen

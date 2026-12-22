@@ -17,6 +17,9 @@ public sealed class Mailer(Db db, IConfiguration cfg)
     public void Send(string to, string subject, string body)
     {
         if (db.IsDemo) throw new InvalidOperationException("Im Demo-Modus werden keine E-Mails verschickt.");
+        // Zeilenumbrüche und andere Steuerzeichen im Betreff (etwa aus einem Release-Namen, der über die Schnittstelle kam)
+        // lehnt MailMessage mit einem Fehler ab: Der ganze Versand bräche ab. Im Betreff werden sie zu Leerzeichen.
+        subject = string.Concat(subject.Select(ch => char.IsControl(ch) ? ' ' : ch)).Trim();
         using var msg = new MailMessage(S("Mail:From"), to, subject, body) { BodyEncoding = System.Text.Encoding.UTF8, SubjectEncoding = System.Text.Encoding.UTF8 };
         using var smtp = new SmtpClient();
         if (S("Mail:PickupDirectory") is { Length: > 0 } dir)

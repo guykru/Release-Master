@@ -544,7 +544,7 @@ async function usersSection() {
     h('form', { class: 'card stack', onsubmit: async ev => { ev.preventDefault();
       try { await api('/api/users', 'POST', { login: login.value, display: display.value, password: pw.value, roles: pickRoles(newRoles), email: email.value }); toast('Benutzer angelegt.'); settingsPage(); } catch (e) { fail(e); } } },
       h('h2', { text: 'Benutzer hinzufügen' }), h('div', { class: 'grid2' }, field('Benutzername', login), field('Name', display),
-        me.mode === 'Local' ? field('Startpasswort (mindestens 12 Zeichen)', pw) : null, field('Mailadresse (freiwillig)', email)), newRoles,
+        me.mode === 'Local' ? field('Startpasswort (mindestens 12 Zeichen; die Person wählt bei der ersten Anmeldung ein eigenes)', pw) : null, field('Mailadresse (freiwillig)', email)), newRoles,
       me.mode !== 'Local' ? h('p', { class: 'muted', text: 'Bei Windows- oder SSO-Anmeldung entspricht der Benutzername dem Konto. Wer sich zum ersten Mal anmeldet, wird automatisch als Leser angelegt.' }) : null,
       h('div', null, h('button', { class: 'btn p', text: 'Anlegen' }))),
     h('div', { class: 'card' }, h('h2', { text: 'Was jede Rolle darf' }), h('div', { class: 'scroll' }, h('table', null,

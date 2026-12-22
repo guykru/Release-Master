@@ -88,7 +88,7 @@ public static class Autopilot
                 ? (true, $"Kunde «{Cut(col, 60)}»") : (false, "");
         var hay = subject + " " + string.Join(" ", extra.Values);
         var app = appsOfCustomer.Where(a => a.Name.Length >= 4).OrderByDescending(a => a.Name.Length)
-            .FirstOrDefault(a => Regex.IsMatch(hay, @"(?<![\p{L}\p{N}])" + Regex.Escape(a.Name) + @"(?![\p{L}\p{N}])", RegexOptions.IgnoreCase));
+            .FirstOrDefault(a => WordMatch.Has(hay, a.Name));
         return app is null ? (false, "") : (true, $"Applikation {app.Name} des Kunden genannt");
     }
 

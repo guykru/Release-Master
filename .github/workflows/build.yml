@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# Neuer Stand im selben Pull Request: die Läufe des alten Stands abbrechen (sparen vor allem Windows- und Mac-Minuten).
+# Läufe auf main und für Tags bekommen je eine eigene Gruppe und laufen immer zu Ende.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest

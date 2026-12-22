@@ -91,6 +91,8 @@ function savedText(e, r) {
 
 // ---------- Verteilen ----------
 let previewAudience = 'fach';
+// Ergebnis von «Jetzt verteilen» / «Offene erinnern»: Die Seite wird danach neu gezeichnet und zeigt es dann einmal an.
+let distributeResult = null;
 async function distributePage(rid) {
   const [detail, list, cockpit] = await Promise.all([api('/api/releases/' + rid), api('/api/releases/' + rid + '/recipients'), api('/api/releases/' + rid + '/cockpit')]);
   const r = detail.release, sealed = r.status === 'Freigegeben';
@@ -103,8 +105,10 @@ async function distributePage(rid) {
           h('input', { value: l.url, readonly: true, class: 'grow mono', 'aria-label': 'Link für ' + l.name, onfocus: ev => ev.target.select() }),
           h('button', { type: 'button', class: 'btn s', text: 'Kopieren', onclick: () => navigator.clipboard && navigator.clipboard.writeText(l.url).then(() => toast('Kopiert.')) })))) : null);
   };
-  const send = async () => { try { const res = await api('/api/releases/' + rid + '/send', 'POST'); await distributePage(rid); showLinks(res, 'Verteilt'); } catch (e) { fail(e); } };
-  const remind = async () => { try { const res = await api('/api/releases/' + rid + '/remind', 'POST'); await distributePage(rid); showLinks(res, 'Erinnert'); } catch (e) { fail(e); } };
+  if (distributeResult && distributeResult.rid === rid) showLinks(distributeResult.res, distributeResult.what);
+  distributeResult = null;
+  const send = async () => { try { const res = await api('/api/releases/' + rid + '/send', 'POST'); distributeResult = { rid, res, what: 'Verteilt' }; await distributePage(rid); } catch (e) { fail(e); } };
+  const remind = async () => { try { const res = await api('/api/releases/' + rid + '/remind', 'POST'); distributeResult = { rid, res, what: 'Erinnert' }; await distributePage(rid); } catch (e) { fail(e); } };
   const A = { it: 'IT-Betrieb', fach: 'Fachbereich', mgmt: 'Management' };
   const name = h('input', { required: true, 'aria-label': 'Name' }), email = h('input', { type: 'email', required: true, 'aria-label': 'E-Mail' });
   const aud = h('select', { 'aria-label': 'Zielgruppe' }, ...Object.entries(A).map(([k, t]) => h('option', { value: k, text: t })));
@@ -134,7 +138,7 @@ async function distributePage(rid) {
       h('section', { class: 'card stack' }, h('h2', { text: 'Empfänger' }),
         h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, ...['Name', 'Zielgruppe', 'Verteilt', 'Geöffnet', 'Bestätigt', 'Frage', ''].map(t => h('th', { text: t })))),
           h('tbody', null, ...list.map(x => h('tr', null, h('td', null, h('strong', { text: x.name }), h('div', { class: 'muted', text: x.email })), h('td', { text: x.audienceLabel }),
-            h('td', { text: dt(x.sentAt) || '–' }), h('td', { text: dt(x.openedAt) || '–' }), h('td', null, x.ackAt ? pill(dt(x.ackAt), 'ok') : pill('offen')),
+            h('td', { text: dt(x.sentAt) || (x.earlier ? 'nur frühere Fassung' : '–') }), h('td', { text: dt(x.openedAt) || '–' }), h('td', null, x.ackAt ? pill(dt(x.ackAt), 'ok') : pill('offen')),
             h('td', { text: x.question || '–' }),
             h('td', null, can('Autor') ? h('button', { type: 'button', class: 'btn s', text: 'Entfernen', onclick: async () => { try { await api('/api/recipients/' + x.id, 'DELETE'); distributePage(rid); } catch (e) { fail(e); } } }) : null)))),
           ...(list.length ? [] : [h('tbody', null, h('tr', null, h('td', { colspan: '7', class: 'muted', text: 'Noch keine Empfänger.' })))]))),
@@ -205,7 +209,7 @@ async function goLivePage(rid) {
   const hyper = h('section', { class: 'card stack' }, h('h2', { text: 'Hypercare' }),
     h('p', { class: 'muted', text: 'Erhöhte Bereitschaft nach der Einführung. Empfänger sehen die Ansprechperson auf ihrer Seite.' }),
     field('Bis', until), field('Ansprechperson', contact),
-    can('Autor') ? h('div', null, h('button', { type: 'button', class: 'btn', text: 'Speichern', onclick: () => call('/api/releases/' + rid + '/live/hypercare', 'PUT', { until: until.value, contact: contact.value }, 'Gespeichert.') })) : null);
+    can('Autor') ? h('div', null, h('button', { type: 'button', class: 'btn', text: 'Speichern', onclick: async () => { try { await api('/api/releases/' + rid + '/live/hypercare', 'PUT', { until: until.value, contact: contact.value }); toast('Gespeichert.'); } catch (e) { fail(e); } } })) : null);
 
   const pub = { 'Läuft': ['Wartung läuft', 'Die Einführung läuft. Einzelne Systeme sind in dieser Zeit nicht verfügbar.'], 'Abgeschlossen': ['Einführung abgeschlossen', 'Alle Systeme sind wieder verfügbar.'],
     'Zurückgerollt': ['Einführung verschoben', 'Der bisherige Stand läuft wieder. Ein neuer Termin folgt.'] }[state];

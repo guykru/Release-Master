@@ -119,9 +119,24 @@ public static class DistributionApi
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/releases/{id:long}/recipients", (long id, Db db) => db.Query($"SELECT {Cols} FROM recipients WHERE release_id=$a ORDER BY audience, name", Read, id)
-            .Select(p => new { p.Id, p.Name, p.Email, p.Audience, audienceLabel = Audiences[p.Audience], p.SentAt, p.OpenedAt, p.AckAt, p.Question, p.QuestionAt }))
-            .RequireAuthorization(AuthSetup.WorkPolicy);
+        // Stand je Empfänger für die aktuelle Fassung. Wer nur eine frühere Fassung erhalten hat (Release wieder geöffnet
+        // und neu versiegelt), gilt wie beim Verteilen als offen: «earlier» sagt der Seite, dass schon einmal etwas ging.
+        app.MapGet("/api/releases/{id:long}/recipients", (long id, Db db) =>
+        {
+            var current = CurrentSeal(db, id);
+            return db.Query($"SELECT {Cols}, seal_id FROM recipients WHERE release_id=$a ORDER BY audience, name", r => (P: Read(r), Seal: r.GetInt64(10)), id)
+                .Select(x =>
+                {
+                    var p = x.P;
+                    var earlier = p.SentAt.Length > 0 && x.Seal != current;
+                    return new
+                    {
+                        p.Id, p.Name, p.Email, p.Audience, audienceLabel = Audiences[p.Audience],
+                        SentAt = earlier ? "" : p.SentAt, OpenedAt = earlier ? "" : p.OpenedAt, AckAt = earlier ? "" : p.AckAt,
+                        Question = earlier ? "" : p.Question, QuestionAt = earlier ? "" : p.QuestionAt, earlier,
+                    };
+                });
+        }).RequireAuthorization(AuthSetup.WorkPolicy);
 
         app.MapGet("/api/releases/{id:long}/preview", (long id, string? audience, Db db) =>
         {
