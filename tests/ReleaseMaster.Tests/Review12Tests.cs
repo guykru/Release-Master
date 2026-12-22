@@ -17,6 +17,9 @@ public sealed class Review12Tests : IDisposable
 
     private const string Start = "start-passwort-vom-admin", Own = "mein-eigenes-passwort-1";
 
+    // Ohne CAST(… AS TEXT): das kennt SQL Server für bigint nicht.
+    private long UserId(string login) => _app.OpenDb().Query($"SELECT id FROM users WHERE login='{login}'", r => r.GetInt64(0)).Single();
+
     private static Task<HttpResponseMessage> Login(HttpClient c, string login, string password, string? @new = null) =>
         c.PostAsJsonAsync("/api/auth/login", new { login, password, @new });
 
@@ -57,7 +60,7 @@ public sealed class Review12Tests : IDisposable
     {
         var admin = _app.Admin();
         _app.As("leserin", "Leser").Dispose();
-        var id = long.Parse(_app.Strings("SELECT CAST(id AS TEXT) FROM users WHERE login='leserin'").Single());
+        var id = UserId("leserin");
         (await admin.PostAsJsonAsync($"/api/users/{id}/password", new { @new = Start })).EnsureSuccessStatusCode();
 
         var c = _app.CreateClient();
@@ -68,7 +71,7 @@ public sealed class Review12Tests : IDisposable
         Assert.Equal("", await (await Login(_app.CreateClient(), "leserin", Own + "-2")).Content.ReadAsStringAsync());
 
         // Das eigene Passwort setzt ein Administrator ohne den Schritt.
-        var adminId = long.Parse(_app.Strings("SELECT CAST(id AS TEXT) FROM users WHERE login='admin'").Single());
+        var adminId = UserId("admin");
         (await admin.PostAsJsonAsync($"/api/users/{adminId}/password", new { @new = Own })).EnsureSuccessStatusCode();
         Assert.Equal("", _app.Strings("SELECT password_by FROM users WHERE login='admin'").Single());
     }
