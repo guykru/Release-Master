@@ -12,7 +12,7 @@
     <ApplicationIcon>../../installer/icons/ReleaseMaster.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Anthropic" Version="13.23.0" />
+    <PackageReference Include="Anthropic" Version="13.25.0" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
