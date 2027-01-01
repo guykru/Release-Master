@@ -32,17 +32,34 @@ public static class Customers
 
     public static Customer? Get(Db db, long id) => db.Query($"SELECT {Customer.Columns} FROM customers WHERE id=$a", Customer.Read, id).FirstOrDefault();
 
-    public static Customer? Find(Db db, string name) => name.Trim().Length == 0 ? null
-        : db.Query($"SELECT {Customer.Columns} FROM customers WHERE name=$a", Customer.Read, name.Trim()).FirstOrDefault();
+    public static Customer? Find(Db db, string name)
+    {
+        var n = name.Trim();
+        if (n.Length == 0) return null;
+        return db.Query($"SELECT {Customer.Columns} FROM customers WHERE name=$a", Customer.Read, n).FirstOrDefault()
+            ?? (OnlyAscii(n) ? null : db.Query($"SELECT {Customer.Columns} FROM customers", Customer.Read).FirstOrDefault(c => SameName(c.Name, n)));
+    }
 
-    public static Customer? Find(Db.Tx tx, string name) => name.Trim().Length == 0 ? null
-        : tx.Read($"SELECT {Customer.Columns} FROM customers WHERE name=$a", Customer.Read, name.Trim()).FirstOrDefault();
+    public static Customer? Find(Db.Tx tx, string name)
+    {
+        var n = name.Trim();
+        if (n.Length == 0) return null;
+        return tx.Read($"SELECT {Customer.Columns} FROM customers WHERE name=$a", Customer.Read, n).FirstOrDefault()
+            ?? (OnlyAscii(n) ? null : tx.Read($"SELECT {Customer.Columns} FROM customers", Customer.Read).FirstOrDefault(c => SameName(c.Name, n)));
+    }
+
+    // SQLite vergleicht ohne Gross/klein nur A bis Z; «Müller AG» und «MÜLLER AG» wären dort zwei Kunden, auf SQL Server einer.
+    // Darum Namen mit anderen Zeichen zusätzlich hier vergleichen.
+    private static bool OnlyAscii(string s) => s.All(char.IsAscii);
+
+    /// <summary>Derselbe Name ohne Rücksicht auf Gross/klein, auch bei Umlauten.</summary>
+    public static bool SameName(string a, string b) => a.Trim().Equals(b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Legt die Karteikarte an, wenn es sie noch nicht gibt.</summary>
     public static void Ensure(Db.Tx tx, string? name)
     {
         var n = name?.Trim() ?? "";
-        if (n.Length is > 0 and <= Limits.Name) tx.InsertIgnore("customers", ["name"], ["name"], n);
+        if (n.Length is > 0 and <= Limits.Name && Find(tx, n) is null) tx.InsertIgnore("customers", ["name"], ["name"], n);
     }
 
     /// <summary>Nimmt Kundennamen auf, die in Releases, Applikationen oder Prüfer-Links stehen, aber noch keine Karte haben (z. B. aus einer Sicherung).</summary>

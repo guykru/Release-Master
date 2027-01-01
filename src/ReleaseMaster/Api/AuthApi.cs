@@ -16,6 +16,18 @@ public sealed record PasswordIn(string? Current, string? New);
 
 public static class AuthApi
 {
+    /// <summary>
+    /// Name für den Audit-Trail bei einem Versuch ohne gültige Anmeldung. Bekannte Konten mit ihrem Namen; eine unbekannte
+    /// Eingabe nur, wenn sie in einer Tabellenkalkulation nicht als Formel gelesen würde (das Nachweis-Paket enthält den
+    /// Audit-Trail als CSV mit unveränderten Werten) und keine Steuerzeichen enthält.
+    /// </summary>
+    public static string AuditName(User? user, string typed)
+    {
+        if (user is not null) return user.Login;
+        var t = typed.Trim();
+        return t.Length == 0 || "=+-@".Contains(t[0]) || t.Any(char.IsControl) ? "unbekannt" : t;
+    }
+
     public static void Map(WebApplication app, string dataDir)
     {
         var state = app.Services.GetRequiredService<AuthState>();
@@ -112,17 +124,20 @@ public static class AuthApi
             // Sortierung) als «admin». Mit der rohen Eingabe als Schlüssel bekäme jede Schreibweise eine eigene Bremse.
             var user = Users.Find(db, login);
             var name = "user:" + LoginThrottle.KeyFor(user?.Login, login);
-            if (throttle.Blocked(name) || throttle.Blocked(sender, LoginThrottle.SenderLimit))
+            var pair = LoginThrottle.Pair(name, sender);
+            if (throttle.Blocked(pair) || throttle.Blocked(name, LoginThrottle.AccountLimit) || throttle.Blocked(sender, LoginThrottle.SenderLimit))
                 return Http.Fail(429, "Zu viele Fehlversuche. Bitte in 5 Minuten erneut versuchen.");
             var usable = user is { Active: true, PasswordHash.Length: > 0 };
             // Auch für unbekannte Namen rechnen, damit die Antwortzeit nicht verrät, welche Konten es gibt.
             var matches = Passwords.Verify(input.Password ?? "", usable ? user!.PasswordHash : Passwords.Dummy);
             if (user is null || !usable || !matches)
             {
+                throttle.Fail(pair);
                 throttle.Fail(name);
                 throttle.Fail(sender);
-                db.Write(tx => { tx.Audit(login.Length > 0 ? login : "unbekannt", "Anmeldung fehlgeschlagen", ""); return 0; });
-                AlsoReal(login.Length > 0 ? login : "unbekannt", "Anmeldung fehlgeschlagen");
+                var who = AuditName(user, login);
+                db.Write(tx => { tx.Audit(who, "Anmeldung fehlgeschlagen", ""); return 0; });
+                AlsoReal(who, "Anmeldung fehlgeschlagen");
                 return Http.Fail(401, "Benutzername oder Passwort stimmt nicht.");
             }
             // Passwort von jemand anderem gesetzt (Startpasswort, Zurücksetzen): Eine Sitzung gibt es erst mit einem eigenen.
@@ -151,6 +166,7 @@ public static class AuthApi
                 var (check, recovery, left) = code.Length > 100 ? (Totp.Check.Wrong, false, 0) : Totp.Verify(demo.Real, dp, user.Login, code);
                 if (check != Totp.Check.Ok)
                 {
+                    throttle.Fail(pair);
                     throttle.Fail(name);
                     throttle.Fail(sender);
                     var lockedUntil = throttle.CodeFail(name);
@@ -161,6 +177,7 @@ public static class AuthApi
                 }
                 detail = recovery ? $"Mit Wiederherstellungscode, noch {left} übrig" : "Mit Zwei-Faktor-Code";
             }
+            throttle.Success(pair);
             throttle.Success(name);
             if (detail.Length > 0) throttle.CodeSuccess(name);
             if (newHash.Length > 0)

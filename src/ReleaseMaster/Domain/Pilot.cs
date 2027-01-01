@@ -208,6 +208,18 @@ public static class PilotLearn
     public static void Never(Db.Tx tx, string customer, (string Id, string Label) subject, string user) =>
         PilotStore.Put(tx, Prefix(customer) + "n:" + subject.Id, new PilotRule(customer.Trim(), "never", subject.Id, subject.Label, "", user, AppClock.UtcNow.ToString("o")));
 
+    /// <summary>Kunde umbenannt: Die Regeln ziehen unter den neuen Namen um (gleiche Schreibweise ohne Gross/klein: nichts zu tun).</summary>
+    public static void Rename(Db.Tx tx, string from, string to)
+    {
+        string a = Prefix(from), b = Prefix(to);
+        if (a == b) return;
+        foreach (var (key, value) in PilotStore.Read(tx, a))
+        {
+            tx.Exec("DELETE FROM settings WHERE key=$a", key);
+            if (PilotStore.Parse<PilotRule>(value) is { } r) PilotStore.Put(tx, b + key[a.Length..], r with { C = to.Trim() });
+        }
+    }
+
     public static List<(string Key, PilotRule Rule)> Rules(Db db, string customer) => customer.Trim().Length == 0 ? [] : PilotStore.Read(db, Prefix(customer))
         .Select(x => (x.Key, Rule: PilotStore.Parse<PilotRule>(x.Value))).Where(x => x.Rule is not null).Select(x => (x.Key, x.Rule!)).OrderBy(x => x.Item2.At).ToList();
 

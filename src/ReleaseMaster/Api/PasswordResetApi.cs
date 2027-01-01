@@ -54,7 +54,7 @@ public static class PasswordResetApi
                 ExpireOld(tx);
                 if (!eligible)
                 {
-                    tx.Audit(login, "Passwort vergessen: Antrag ohne Folge", "Unbekannter, gesperrter oder nicht eigener Benutzer");
+                    tx.Audit(AuthApi.AuditName(user, login), "Passwort vergessen: Antrag ohne Folge", "Unbekannter, gesperrter oder nicht eigener Benutzer");
                     return "";
                 }
                 if (PendingFor(tx, user!.Id) is not null)
@@ -124,7 +124,7 @@ public static class PasswordResetApi
                             return 0;
                         }
                     }
-                    tx.Audit(login, "Passwort vergessen: falscher Code", "");
+                    tx.Audit(AuthApi.AuditName(user, login), "Passwort vergessen: falscher Code", "");
                     return 0;
                 });
                 return Http.Fail(400, WrongCode);

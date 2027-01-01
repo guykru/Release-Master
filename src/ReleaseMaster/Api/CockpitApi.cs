@@ -97,6 +97,9 @@ public static class CockpitApi
             if (r.Status != Statuses.Approved) return Http.Fail(409, "Archivieren geht erst nach dem Go.");
             if ((string)tx.Scalar("SELECT review_result FROM releases WHERE id=$a", id)! is { Length: 0 })
                 return Http.Fail(409, "Archivieren geht erst nach der Nachbetrachtung: drei kurze Fragen im Cockpit.");
+            // Ein laufender Go-Live muss zuerst enden: Im Archiv wären Schritte und Rollback gesperrt.
+            if ((string)tx.Scalar("SELECT live_state FROM releases WHERE id=$a", id)! == LiveApi.Running)
+                return Http.Fail(409, "Der Go-Live läuft noch. Archivieren geht, sobald er abgeschlossen oder zurückgerollt ist.");
             tx.Exec("UPDATE releases SET archived_at=$a WHERE id=$b", AppClock.UtcNow.ToString("o"), id);
             tx.Audit(u.Login(), "Release archiviert", $"Release #{id}");
             return Results.Ok();

@@ -159,6 +159,13 @@ public static class DataDir
                     s.SetOwner(admins);
                     d.SetAccessControl(s);
                 }
+                else if (entry is FileInfo copy && forService && SetupCopy(copy, dir))
+                {
+                    // Rückfallkopien des Setups: Eine, die nicht vom Setup stammt (vom Dienst hingelegt), verschwindet. Sonst
+                    // gälte sie nach der Übernahme des Besitzes als «vom Setup» und käme beim Zurückrollen als config.json zurück.
+                    if (!Setup.AppConfig.IsFromSetup(copy.FullName)) copy.Delete();
+                    else ProtectConfig(copy.FullName, admins, service);
+                }
                 else if (entry is FileInfo f)
                 {
                     var s = new FileSecurity();
@@ -173,6 +180,30 @@ public static class DataDir
             }
         }
         if (forService) ProtectConfig(Path.Combine(dir, Setup.AppConfig.FileName), admins, service);
+    }
+
+    /// <summary>Rückfallkopie oder Merker des Setups direkt im Datenverzeichnis (config.json.bak, config.json.new).</summary>
+    private static bool SetupCopy(FileInfo f, string dir) =>
+        string.Equals(f.DirectoryName?.TrimEnd(Path.DirectorySeparatorChar), Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
+        && (f.Name.Equals(Setup.AppConfig.FileName + ".bak", StringComparison.OrdinalIgnoreCase) || f.Name.Equals(Setup.AppConfig.FileName + ".new", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Schützt eine Datei des Setups wie config.json: Der Dienst darf sie lesen, aber nicht ändern. Für die Rückfallkopie
+    /// (config.json.bak), den Merker (config.json.new) und die zurückgeholte config.json. Nur unter Windows und nur, wenn
+    /// das System oder ein Administrator mit erhöhten Rechten läuft; sonst ändert sich nichts.
+    /// </summary>
+    public static void ProtectSetupFile(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        ProtectSetupFileWindows(path);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void ProtectSetupFileWindows(string path)
+    {
+        using var me = WindowsIdentity.GetCurrent();
+        if (!me.IsSystem && !new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator)) return;
+        ProtectConfig(path, new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), new SecurityIdentifier(Setup.ServiceAccount.Sid));
     }
 
     /// <summary>

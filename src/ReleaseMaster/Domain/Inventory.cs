@@ -16,6 +16,8 @@ public sealed record InvResult(List<InvRow> Rows, List<InvNoise> Noise, int Tota
 public static partial class InventoryReader
 {
     public const string AliasPrefix = "invalias:";
+    /// <summary>settings.key fasst auf SQL Server 400 Zeichen: Längere Zuordnungen werden nicht gemerkt (statt den ganzen Import zu kippen).</summary>
+    public const int MaxAliasKey = 400;
 
     /// <summary>Liest das erste JSON-Objekt der Datei. Text dahinter (z. B. eine eingefügte Frage) wird ignoriert.</summary>
     public static Inventory Parse(byte[] bytes)

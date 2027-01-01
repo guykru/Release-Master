@@ -198,8 +198,10 @@ public static class ConfigureCommand
         // Nur eine Sicherungskopie des Setups zurückholen. Eine vom Dienst untergeschobene Datei würde sonst zu config.json
         // und beim nächsten Setup als «vom Setup» gelten (Update-Schlüssel).
         if (File.Exists(path + ".bak") && !AppConfig.IsFromSetup(path + ".bak")) File.Delete(path + ".bak");
-        if (File.Exists(path + ".bak")) { File.Move(path + ".bak", path, overwrite: true); restored = true; }
-        else if (File.Exists(path + ".new")) { File.Delete(path); restored = true; }
+        if (File.Exists(path + ".bak")) { File.Move(path + ".bak", path, overwrite: true); DataDir.ProtectSetupFile(path); restored = true; }
+        // Auch der Merker «config.json gab es vorher nicht» zählt nur vom Setup: Sonst liesse der Dienst damit die
+        // Konfiguration löschen.
+        else if (File.Exists(path + ".new") && AppConfig.IsFromSetup(path + ".new")) { File.Delete(path); restored = true; }
         File.Delete(path + ".new");
         return restored;
     }
@@ -282,8 +284,9 @@ public static class ConfigureCommand
             https["CertificatePassword"] = password;
         }
 
-        if (exists) DataDir.WriteNew(path + ".bak", File.ReadAllBytes(path));
-        else DataDir.WriteNew(path + ".new", "");
+        // Der Dienst darf die Rückfallkopie lesen, aber nicht ändern: Beim Zurückrollen wird sie wieder zu config.json.
+        if (exists) { DataDir.WriteNew(path + ".bak", File.ReadAllBytes(path)); DataDir.ProtectSetupFile(path + ".bak"); }
+        else { DataDir.WriteNew(path + ".new", ""); DataDir.ProtectSetupFile(path + ".new"); }
         AppConfig.Write(path, root);
         if (File.Exists(overlay)) File.Move(overlay, overlay + ".bak", overwrite: true);
         return true;

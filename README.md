@@ -416,8 +416,8 @@ und Sperren beenden alle Sitzungen der Person sofort, auch auf anderen Geräten.
 | `Auth:Mode` | Weitere Schlüssel |
 |---|---|
 | `Local` (Vorgabe) | `Auth:InitialAdmin`: Benutzername des ersten Administrators (optional) |
-| `Windows` | `Auth:AdminGroup`: AD-Gruppe, deren Mitglieder Administrator sind. Alle anderen werden bei der ersten Anmeldung als Leser angelegt. |
-| `Oidc` | `Auth:Oidc:Authority`, `Auth:Oidc:ClientId`, `Auth:Oidc:ClientSecret`; Rückruf-Adresse `/signin-oidc`. `Auth:InitialAdmin` (Pflicht) wird Administrator, alle anderen Leser. |
+| `Windows` | `Auth:AdminGroup`: AD-Gruppe, deren Mitglieder Administrator sind. Alle anderen werden bei der ersten Anmeldung als Leser angelegt. Die Gruppe ist die Quelle der Administratorrolle: Wer sie verlässt, verliert die Rolle bei der nächsten Anfrage (ausser `Auth:InitialAdmin` und die letzte administrierende Person); jede Änderung steht im Audit-Trail. |
+| `Oidc` | `Auth:Oidc:Authority`, `Auth:Oidc:ClientId`, `Auth:Oidc:ClientSecret`; Rückruf-Adresse `/signin-oidc`. `Auth:InitialAdmin` (Pflicht) wird Administrator, alle anderen Leser. Bei der ersten Anmeldung merkt sich die App die feste Kennung (`sub`) des Firmenkontos; meldet sich später ein anderes Konto mit demselben Anmeldenamen an, wird es abgelehnt. Neu binden: Konto sperren und wieder aktivieren. |
 
 ## Betrieb
 

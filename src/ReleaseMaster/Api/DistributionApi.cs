@@ -217,7 +217,10 @@ public static class DistributionApi
                     tx.Audit("Empfänger " + p.Email, "Release-Info geöffnet", $"Release #{p.ReleaseId}");
                     return 0;
                 });
-            var view = AudienceView(db, p.ReleaseId, p.Audience);
+            // Der Link zeigt die Fassung, die verteilt wurde. Eine neuere sieht der Empfänger erst, wenn sie ihm geschickt wird:
+            // So gehört die Kenntnisnahme immer zu dem, was er gelesen hat.
+            var sent = db.Query("SELECT s.content FROM recipients r JOIN seals s ON s.id=r.seal_id AND s.release_id=r.release_id WHERE r.id=$a", x => x.GetString(0), p.Id).FirstOrDefault();
+            var view = sent is not null ? AudienceView(Seal.Parse(sent), p.Audience) : AudienceView(db, p.ReleaseId, p.Audience);
             if (view is null) return Results.NotFound();
             var (from, to, _) = GoLiveApi.Window(db, p.ReleaseId);
             var live = LiveApi.Public(LiveApi.StateOf(db, p.ReleaseId), from.Length > 0 && to.Length > 0 ? $"{from} bis {to}" : "");

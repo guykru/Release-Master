@@ -88,7 +88,11 @@ async function entryPage(eid) {
   const autoSaves = () => editable && e.status === 'Entwurf' && !(e.origin && !e.confirmedAt);
   const touched = () => { if (syncing) return; dirty = true; edits++; drawSaveState(); clearTimeout(autoTimer);
     if (autoSaves()) { const here = location.hash; autoTimer = setTimeout(() => { if (location.hash === here && dirty) persist(true); }, 4000); } };
-  const persist = async (quiet) => {
+  // Immer nur ein Speichern unterwegs: Sonst lehnt der Server das zweite mit dem alten Stand ab, und die Seite meldete
+  // fälschlich, jemand anderes habe geändert.
+  let saving = Promise.resolve();
+  const persist = (quiet) => { const run = saving.then(() => persistNow(quiet)); saving = run.catch(() => false); return run; };
+  const persistNow = async (quiet) => {
     clearTimeout(autoTimer);
     const sentAt = edits;
     const body = Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, v.value])); body.rev = e.rev; if (e.origin && !e.confirmedAt) body.confirm = true;
@@ -101,7 +105,7 @@ async function entryPage(eid) {
       if (cabShown && (e.cabException || '') !== body.cabException) { e.cabException = body.cabException; e.cabExceptionBy = body.cabException ? me.login : ''; e.cabExceptionAt = new Date().toISOString(); }
       if (testShown) { e.specialTest = body.specialTest; e.testHint = body.testHint; }
       // Wurde während des Speicherns weitergetippt, ist das Neueste noch nicht gespeichert: der nächste Lauf holt es nach.
-      const txt = savedText(e, r); if (edits !== sentAt) { if (quiet) touched(); } else if (quiet) markSaved(); if (!quiet) toast(txt); return true; }
+      const txt = savedText(e, r); if (edits !== sentAt) { if (quiet) touched(); } else markSaved(); if (!quiet) toast(txt); return true; }
     catch (x) {
       if (x.status === 409) { syncing = true; e = x.body.current; toast('Jemand hat den Eintrag inzwischen geändert. Sie sehen jetzt den aktuellen Stand, Ihre Änderung ist nicht gespeichert.', 'warn');
         for (const k of Object.keys(inp)) { inp[k].value = e[k] || ''; inp[k].dispatchEvent(new Event('input')); }
@@ -113,8 +117,20 @@ async function entryPage(eid) {
     }
   };
   const save = async (ev) => { ev.preventDefault(); if (await persist()) location.hash = '#/board/' + e.releaseId; };
+  if (editable) {
+    // Seite verlassen mit ungespeicherten Eingaben: Entwürfe speichern sich noch, sonst fragt die Seite nach.
+    leaveGuard = async () => {
+      clearTimeout(autoTimer);
+      if (!dirty) return true;
+      if (autoSaves() && await persist(true) && !dirty) return true;
+      return uiConfirm('Änderungen nicht gespeichert', 'Ihre Änderungen an diesem Eintrag sind noch nicht gespeichert. Die Seite trotzdem verlassen?', { ok: 'Verlassen', danger: true });
+    };
+    const unload = (ev) => { if (dirty) { ev.preventDefault(); ev.returnValue = ''; } };
+    window.addEventListener('beforeunload', unload);
+    cleanup.push(() => { clearTimeout(autoTimer); window.removeEventListener('beforeunload', unload); });
+  }
   const del = async () => { if (!await uiConfirm('Eintrag entfernen', 'Eintrag wirklich entfernen? Das steht danach im Audit-Trail.', { ok: 'Entfernen', danger: true })) return;
-    try { await api('/api/entries/' + eid, 'DELETE'); location.hash = '#/board/' + e.releaseId; } catch (x) { fail(x); } };
+    try { await api('/api/entries/' + eid, 'DELETE'); dirty = false; location.hash = '#/board/' + e.releaseId; } catch (x) { fail(x); } };
 
   const comments = h('div', { class: 'stack' });
   const loadComments = async () => { const list = await api('/api/entries/' + eid + '/comments');
@@ -198,7 +214,7 @@ async function entryPage(eid) {
       // die Person als Autorin ein, und wer mitgeschrieben hat, darf nicht selbst freigeben.
       if (editable && (dirty || (e.origin && !e.confirmedAt)) && !(await persist())) return;
       const go = async (reason) => { await api('/api/entries/' + eid + '/move', 'POST', reason ? { status, reason, rev: e.rev } : { status, rev: e.rev });
-        toast(status === 'In Prüfung' ? 'Zur Prüfung gegeben. Eine zweite Person prüft.' : 'Eintrag freigegeben.'); location.hash = '#/board/' + e.releaseId; };
+        toast(status === 'In Prüfung' ? 'Zur Prüfung gegeben. Eine zweite Person prüft.' : 'Eintrag freigegeben.'); dirty = false; location.hash = '#/board/' + e.releaseId; };
       try { await go(); }
       catch (x) {
         if (x.status === 403 && status === 'Freigegeben' && /Begründung/.test(x.message || '')) {

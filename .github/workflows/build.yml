@@ -206,7 +206,20 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
-          { echo "VERSION=$VERSION"; echo "IMAGE=$IMAGE"; echo "MINOR=${VERSION%.*}"; } >> "$GITHUB_ENV"
+          MINOR="${VERSION%.*}"
+          { echo "VERSION=$VERSION"; echo "IMAGE=$IMAGE"; echo "MINOR=$MINOR"; } >> "$GITHUB_ENV"
+          # «latest» und die Nebenversion zeigen nur auf dieses Image, wenn es die höchste Version ist. Ein zweiter Lauf
+          # für ein älteres Tag (Nachliefern, von Hand) stellt sie so nicht auf einen alten Stand zurück.
+          all=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*/v##' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true)
+          highest=$(sort -V <<< "$all" | tail -1)
+          highest_minor=$(grep -E "^${MINOR//./\\.}\.[0-9]+$" <<< "$all" | sort -V | tail -1 || true)
+          {
+            echo "TAGS<<EOF"
+            echo "$IMAGE:$VERSION"
+            if [ "$highest_minor" = "$VERSION" ]; then echo "$IMAGE:$MINOR"; fi
+            if [ "$highest" = "$VERSION" ]; then echo "$IMAGE:latest"; fi
+            echo "EOF"
+          } >> "$GITHUB_ENV"
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
@@ -238,7 +251,9 @@ jobs:
             echo "::warning::Abfrage von $IMAGE:$VERSION fehlgeschlagen (Versuch $i von 3): $out"
             sleep $((i * 15))
           done
-          echo "::warning::Registry antwortet nicht eindeutig; das Image gilt als noch nicht veröffentlicht."
+          # Nicht bauen: Ein Neubau ersetzte sonst ein vielleicht schon veröffentlichtes (und signiertes) Image.
+          echo "::error::Registry antwortet nicht eindeutig, ob $IMAGE:$VERSION schon veröffentlicht ist. Lauf später wiederholen."
+          exit 1
 
       - name: Image bauen und veröffentlichen
         id: push
@@ -251,10 +266,7 @@ jobs:
           build-args: |
             VERSION=${{ env.VERSION }}
             REVISION=${{ github.sha }}
-          tags: |
-            ${{ env.IMAGE }}:${{ env.VERSION }}
-            ${{ env.IMAGE }}:${{ env.MINOR }}
-            ${{ env.IMAGE }}:latest
+          tags: ${{ env.TAGS }}
           # Beschreibung auch auf dem Mehrarchitektur-Index (nur dort liest GHCR sie für die Paketseite).
           annotations: |
             index:org.opencontainers.image.title=Release Master
@@ -830,6 +842,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Signiert und veröffentlicht wird nur, was auf main liegt. Ein Tag v* auf einem anderen Commit (z. B. auf einem
+      # Arbeitszweig) ergäbe sonst ein signiertes Update, das Installationen von selbst einspielen.
+      - name: Tag liegt auf main?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq '.status')
+          case "$status" in
+            identical|behind) echo "Commit $GITHUB_SHA liegt auf main." ;;
+            *) echo "::error::Das Tag $GITHUB_REF_NAME zeigt auf einen Commit, der nicht auf main liegt ($status). Kein Release."; exit 1 ;;
+          esac
+
       - name: Update-Schlüssel prüfen
         # Passt das Secret zum öffentlichen Schlüssel im Programm? Sonst könnten installierte Versionen
         # die veröffentlichten Setups nicht prüfen. Gibt nichts vom Schlüssel aus.
@@ -1015,6 +1040,10 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Das Token bleibt nicht in der Arbeitskopie liegen: Die folgenden Schritte laden Pakete aus dem Netz
+          # (Playwright), die es sonst lesen könnten. Der letzte Schritt holt es sich selbst.
+          persist-credentials: false
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -1029,7 +1058,8 @@ jobs:
           export DataDir="$RUNNER_TEMP/data"
           # Version in der Seitenleiste: Haupt- und Nebenversion des letzten Tags (z. B. 0.2.0), damit die Bilder nicht
           # bei jedem Merge neu entstehen. Ohne Tag bleibt die Version aus dem Projekt.
-          last=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*/v##' | sort -V | tail -1)
+          # Ohne gespeichertes Token: nur in einem öffentlichen Repository lesbar, sonst bleibt die Version aus dem Projekt.
+          last=$(git ls-remote --tags --refs origin 'v*' 2>/dev/null | sed 's#.*/v##' | sort -V | tail -1 || true)
           ver=$(echo "$last" | awk -F. 'NF>=2 {print $1"."$2".0"}')
           nohup dotnet run --project src/ReleaseMaster -c Release ${ver:+-p:Version=$ver} > app.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:5080/api/health && break; sleep 2; done
@@ -1054,6 +1084,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           # Auf dem neuesten main aufsetzen: Inzwischen kann ein anderer Merge (auch ein Bilder-PR) dazugekommen sein.
           rm -rf "$RUNNER_TEMP/bilder" && cp -r docs/screenshots "$RUNNER_TEMP/bilder"
           git fetch --quiet origin main

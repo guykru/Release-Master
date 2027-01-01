@@ -54,7 +54,7 @@ async function board(rid, openId) {
       mainBtn, info ? h('span', { class: 'muted', text: info }) : null, h('span', { class: 'grow' }),
       moreMenu('Weitere Aktionen für «' + title + '»',
         can('Autor') ? h('a', { class: 'btn', href: '#/eintrag/' + e.id, text: 'Bearbeiten' }) : null,
-        i > 0 ? h('button', { type: 'button', class: 'btn', text: i === 2 ? 'Zurück in Prüfung' : 'Zurück in Entwurf', onclick: () => move(e, STATUSES[i - 1]) }) : null,
+        i > 0 && (can('Autor') || reviewer) ? h('button', { type: 'button', class: 'btn', text: i === 2 ? 'Zurück in Prüfung' : 'Zurück in Entwurf', onclick: () => move(e, STATUSES[i - 1]) }) : null,
         can('Autor') ? h('button', { type: 'button', class: 'btn danger', text: 'Entfernen …', onclick: () => remove(e) }) : null));
   };
   // Entfernen direkt auf der Karte: gleiche Rechte, Rückfrage und Audit wie auf der Eintragsseite.

@@ -14,7 +14,7 @@ namespace ReleaseMaster.Api;
 public sealed record BackupDownloadIn(string? Password);
 public sealed record BackupSettingsIn(bool? Enabled, string? Folder, string? Time, int? Keep, bool? Encrypt, string? Password);
 public sealed record FolderIn(string? Folder);
-public sealed record RestoreIn(string? Token, string? Confirm);
+public sealed record RestoreIn(string? Token, string? Confirm, string? Request = null);
 
 /// <summary>Sichern und Wiederherstellen. Nur Administratoren, bei der Ersteinrichtung auch wie /api/setup.</summary>
 public static class BackupApi
@@ -33,7 +33,11 @@ public static class BackupApi
     /// Speicher dieses Servers (ein Neustart verwirft ihn samt der geprüften Kopie) und es gibt höchstens einen.
     /// Für den Notfall ohne zweite Person bleibt «ReleaseMaster restore» am Server selbst.
     /// </summary>
-    private sealed record RestoreRequest(BackupPreview Preview, string By, DateTime At, DateTime Until);
+    private sealed record RestoreRequest(BackupPreview Preview, string By, DateTime At, DateTime Until)
+    {
+        /// <summary>Kennung dieses einen Antrags: Die zweite Person bestätigt genau den, den sie angesehen hat.</summary>
+        public string Id { get; } = Guid.NewGuid().ToString("N");
+    }
     public const int RequestHours = 12;
     private static readonly object RequestLock = new();
     // Je Datenverzeichnis, also je laufender Installation.
@@ -248,7 +252,7 @@ public static class BackupApi
             var p = r.Preview;
             return Results.Ok(new
             {
-                waiting = true, by = r.By, mine = r.By.Equals(u.Login(), StringComparison.OrdinalIgnoreCase), at = r.At, until = r.Until,
+                waiting = true, request = r.Id, by = r.By, mine = r.By.Equals(u.Login(), StringComparison.OrdinalIgnoreCase), at = r.At, until = r.Until,
                 createdUtc = p.CreatedUtc, p.Machine, p.AppVersion, currentVersion = Backups.AppVersion, p.Releases, p.Users, p.AuditEntries,
                 ownServer = p.OwnServer, encrypted = p.Encrypted, totpUsers = p.TotpUsers,
                 currentReleases = db.Query("SELECT COUNT(*) FROM releases", x => x.GetInt32(0)).Single(),
@@ -260,7 +264,8 @@ public static class BackupApi
             if (input.Confirm != ConfirmWord) return Http.Fail(400, $"Zur Bestätigung bitte {ConfirmWord} eintippen.");
             if (CurrentRequest(dataDir) is not { } seen) return Expired();
             if (seen.By.Equals(u.Login(), StringComparison.OrdinalIgnoreCase)) return Http.Fail(403, "Bestätigen muss eine zweite administrierende Person.");
-            // Genau der angesehene Antrag: Wurde er inzwischen ersetzt, zuerst neu ansehen.
+            // Genau der angesehene Antrag: Wurde er inzwischen ersetzt (andere Sicherung), zuerst neu ansehen.
+            if (input.Request != seen.Id) return Http.Fail(409, "Der Antrag wurde inzwischen geändert. Bitte die Angaben zur Sicherung neu ansehen und dann bestätigen.");
             if (TakeRequest(dataDir, seen) is not { } r) return Expired();
             return Done(db, cfg, state, dataDir, r.Preview, $"{u.Login()} (beantragt von {r.By})");
         }).RequireAuthorization(Roles.Admin);

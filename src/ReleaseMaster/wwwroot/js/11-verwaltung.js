@@ -2,6 +2,9 @@
 // Teil von index.html; alle Dateien teilen sich den globalen Bereich und laden in der Reihenfolge der Nummern.
 'use strict';
 
+// Zähler der Warteschleife nach einem Update (siehe waitForRestart).
+let updateWatch = 0;
+
 // ---------- Archiv ----------
 async function archivePage() {
   const list = await api('/api/archive');
@@ -310,8 +313,8 @@ function restoreCard(setupCode, onDone) {
         ? h('div', { class: 'stack' }, note('Wiederherstellen ersetzt auch Benutzer, Rollen und den Audit-Trail. Deshalb bestätigt eine zweite administrierende Person, unter Einstellungen, Sicherung, Wiederherstellen. Der Antrag gilt bis ' + dt(q.until) + '. Im Notfall ohne zweite Person: «ReleaseMaster restore» am Server.', 'info'),
             err, h('div', null, drop('Antrag zurückziehen')))
         : h('form', { class: 'stack', onsubmit: async ev => { ev.preventDefault(); go.disabled = true;
-            try { restored(await api('/api/backup/restore/request/confirm', 'POST', { confirm: word.value.trim() }), q.createdUtc); }
-            catch (e) { err.replaceChildren(note(e.message, 'bad')); go.disabled = false; } } },
+            try { restored(await api('/api/backup/restore/request/confirm', 'POST', { confirm: word.value.trim(), request: q.request }), q.createdUtc); }
+            catch (e) { if (e.status === 409) { waiting(); toast(e.message, 'warn'); return; } err.replaceChildren(note(e.message, 'bad')); go.disabled = false; } } },
             note('Der jetzige Stand (' + q.currentReleases + ' Releases) wird vollständig ersetzt, auch Benutzer, Rollen und der Audit-Trail. Vorher wird er als Sicherheitskopie im Datenverzeichnis gesichert. Bestätigen Sie nur, wenn Sie die Sicherung und den Grund kennen.', 'warn'),
             field('Zur Bestätigung WIEDERHERSTELLEN eintippen', word), err, h('div', { class: 'row' }, drop('Ablehnen'), go)));
   };
@@ -379,10 +382,12 @@ async function updateSection() {
   const runSteps = (n, done) => h('ol', { class: 'stepper vertical' }, ...UPDATE_STEPS.map(([t, d], i) =>
     h('li', { class: i < n ? 'done' : i === n ? 'on' : '' }, h('strong', { text: (i < n ? '✓ ' : '') + t }), h('span', { class: 'muted', text: i < n && done[i] ? ' ' + done[i] : ' ' + d }))));
 
-  const waitForRestart = async (target) => {
+  // Nur eine Warteschleife, und nur solange diese Seite offen ist: Wer weitergeht, wird nicht mitten in einer Eingabe neu geladen.
+  const waitForRestart = async (target, watch) => {
     const until = Date.now() + 15 * 60 * 1000;
     while (Date.now() < until) {
       await new Promise(r => setTimeout(r, 3000));
+      if (watch !== updateWatch) return null;
       try {
         const r = await fetch('/api/health', { cache: 'no-store' });
         if (r.ok && shortVersion((await r.json()).version) === shortVersion(target)) return true;
@@ -395,12 +400,15 @@ async function updateSection() {
     const done = ['erledigt', 'erledigt', 'Signatur und SHA-256 stimmen'];
     progress.replaceChildren(h('div', { class: 'card stack' }, h('h2', { text: 'Update auf ' + pending.to }), runSteps(3, done),
       note('Release Master ist rund eine Minute nicht erreichbar. Diese Seite wartet und lädt danach neu.', 'warn')));
-    const ok = await waitForRestart(pending.to);
+    const watch = ++updateWatch;
+    cleanup.push(() => { if (watch === updateWatch) updateWatch++; });
+    const ok = await waitForRestart(pending.to, watch);
+    if (ok === null) return;
     progress.replaceChildren(h('div', { class: 'card stack' }, h('h2', { text: 'Update auf ' + pending.to }),
       ok ? runSteps(5, [...done, 'Dienst neu gestartet', 'Version ' + pending.to + ' läuft']) : runSteps(3, done),
       ok ? note('Fertig. Version ' + pending.to + ' läuft. Die Seite wird neu geladen.', 'ok')
         : note('Die neue Version meldet sich nicht. Schlägt die Installation fehl, bleibt die bisherige Version installiert. Protokoll: ' + pending.log, 'bad')));
-    if (ok) setTimeout(() => location.reload(), 2500);
+    if (ok) setTimeout(() => { if (watch === updateWatch) location.reload(); }, 2500);
   };
 
   const install = async (btn) => {

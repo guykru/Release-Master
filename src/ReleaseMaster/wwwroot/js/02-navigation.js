@@ -4,6 +4,8 @@
 
 // ---------- Zustand und Navigation ----------
 let me = null, authStatus = null, cleanup = [];
+// Seiten mit ungespeicherten Eingaben setzen hier eine Rückfrage: false hält die Person auf der Seite.
+let leaveGuard = null;
 const main = () => document.getElementById('main');
 
 // Meldungen (toast), die noch stehen, bleiben über den Seitenaufbau hinweg: Viele Aktionen melden etwas und zeichnen die Seite gleich neu.
@@ -131,6 +133,7 @@ const logoImg = () => { const i = h('img', { src: 'logo-negativ.svg', alt: '', w
 async function route() {
   const seq = ++navSeq;
   cleanup.forEach(f => { try { f(); } catch { /* egal */ } }); cleanup = [];
+  leaveGuard = null;
   closePalette();
   if (!me) {
     try { me = await api('/api/auth/me'); } catch { me = null; }
@@ -160,7 +163,19 @@ async function route() {
   }
   renderTop(); setPage(note('Diese Seite gibt es nicht.'));
 }
-window.addEventListener('hashchange', route);
+// Vor dem Wechsel fragt die Seite nach (z. B. ungespeicherter Eintrag). Bei «bleiben» geht die Adresse zurück.
+let shownHash = location.hash, revertingHash = false;
+window.addEventListener('hashchange', async () => {
+  if (revertingHash) { revertingHash = false; return; }
+  const guard = leaveGuard;
+  if (guard && location.hash !== shownHash) {
+    let leave = true;
+    try { leave = await guard(); } catch { leave = true; }
+    if (!leave) { revertingHash = true; location.hash = shownHash; return; }
+  }
+  shownHash = location.hash;
+  route();
+});
 // Ein Klick, dessen Fehler niemand abfängt, soll nicht wirkungslos bleiben.
 window.addEventListener('unhandledrejection', ev => { if (ev.reason && ev.reason.stale) { ev.preventDefault(); return; } reportError(ev.reason, 'unhandledrejection'); fail(ev.reason || new Error('Unbekannter Fehler')); });
 // Skriptfehler zusätzlich ans Serverprotokoll melden (nicht Antworten des Servers: die stehen dort schon). Je Seitenaufruf
