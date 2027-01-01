@@ -67,7 +67,13 @@ public sealed class NotifyTests(AppFactory app) : IClassFixture<AppFactory>
             string[] files = [];
             for (var i = 0; i < 50 && files.Length == 0; i++) { await Task.Delay(100); files = Directory.GetFiles(dir, "*.eml"); }
             var mail = Assert.Single(files);
-            var raw = File.ReadAllText(mail);
+            // Die Datei entsteht, bevor ihr Inhalt geschrieben ist: warten, bis die Mail ganz da ist.
+            var raw = "";
+            for (var i = 0; i < 50 && raw.Length == 0; i++)
+            {
+                try { raw = File.ReadAllText(mail); } catch (IOException) { }
+                if (raw.Length == 0) await Task.Delay(100);
+            }
             var eml = raw + PasswordResetTests.Decode(raw);
             Assert.Contains("pruefer@bank.example", eml);
             Assert.Contains($"/#/eintrag/{eid}", eml);
