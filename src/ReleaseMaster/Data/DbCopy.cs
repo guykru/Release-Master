@@ -45,6 +45,17 @@ public static class DbCopy
                 insert.ExecuteNonQuery();
             }
         }
+        // Zähler der IDs mitnehmen: Die Kennung eines gelöschten Release oder Eintrags wird so nie neu vergeben
+        // (Audit-Trail und Kennzahlen nennen Datensätze über ihre ID).
+        foreach (var (table, _) in tables)
+        {
+            using var q = src.CreateCommand();
+            q.Transaction = st;
+            q.CommandText = $"SELECT CASE WHEN OBJECTPROPERTY(OBJECT_ID(N'[{table}]'), 'TableHasIdentity')=1 THEN (SELECT CAST(last_value AS BIGINT) FROM sys.identity_columns WHERE object_id=OBJECT_ID(N'[{table}]')) END";
+            if (q.ExecuteScalar() is not long last || last <= 0) continue;
+            Exec(dst, dt, $"UPDATE sqlite_sequence SET seq={last} WHERE name='{table}' AND seq<{last}");
+            Exec(dst, dt, $"INSERT INTO sqlite_sequence(name, seq) SELECT '{table}', {last} WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='{table}')");
+        }
         // Die Schemaversion bei SQLite steht in user_version (von Init gesetzt), nicht in meta.
         Exec(dst, dt, $"DELETE FROM meta WHERE key='{Db.SchemaVersionKey}'");
         dt.Commit();
@@ -59,6 +70,7 @@ public static class DbCopy
     {
         using var src = OpenSqlite(source, readOnly: true);
         var tables = Tables(src);
+        if (CaseClash(src) is { } clash) throw new Backup.BackupException(clash);
         using var c = (SqlConnection)target.OpenConnection();
         using var t = c.BeginTransaction();
         target.TakeWriteLock(c, t);
@@ -81,6 +93,19 @@ public static class DbCopy
             foreach (var col in columns) bulk.ColumnMappings.Add(col, col);
             bulk.WriteToServer(r);
         }
+        // Zähler der IDs wie in der Datei: SQL Server zählte sonst ab der höchsten noch vorhandenen ID weiter und vergäbe
+        // die Kennung eines gelöschten Release neu. Dessen Audit-Einträge hingen dann am falschen Release.
+        foreach (var (table, seq) in Sequences(src))
+        {
+            if (tables.All(x => x.Table != table)) continue;
+            using var q = c.CreateCommand();
+            q.Transaction = t;
+            q.CommandText = $"SELECT CASE WHEN OBJECTPROPERTY(OBJECT_ID(N'[{table}]'), 'TableHasIdentity')=1 THEN 1 ELSE 0 END, (SELECT CAST(last_value AS BIGINT) FROM sys.identity_columns WHERE object_id=OBJECT_ID(N'[{table}]'))";
+            bool identity, used;
+            using (var r = q.ExecuteReader()) { r.Read(); identity = r.GetInt32(0) == 1; used = !r.IsDBNull(1); }
+            // Eine nie benutzte Tabelle vergibt genau den gesetzten Wert, eine benutzte den nächsten.
+            if (identity) Exec(c, t, $"DBCC CHECKIDENT (N'[{table}]', RESEED, {(used ? seq : seq + 1)}) WITH NO_INFOMSGS");
+        }
         var version = Scalar(src, "PRAGMA user_version");
         Exec(c, t, $"DELETE FROM meta WHERE [key]=N'{Db.SchemaVersionKey}'");
         Exec(c, t, $"INSERT INTO meta([key], value) VALUES(N'{Db.SchemaVersionKey}', N'{Convert.ToInt64(version)}')");
@@ -91,6 +116,41 @@ public static class DbCopy
             if (Guarded.Contains(table)) Exec(c, t, $"ENABLE TRIGGER ALL ON [{table}]");
         }
         t.Commit();
+    }
+
+    /// <summary>Stand der ID-Zähler in der SQLite-Datei (nur Tabellen mit AUTOINCREMENT, die schon einmal eine Zeile hatten).</summary>
+    private static List<(string Table, long Seq)> Sequences(SqliteConnection c)
+    {
+        var list = new List<(string, long)>();
+        if (Convert.ToInt64(Scalar(c, "SELECT COUNT(*) FROM sqlite_master WHERE name='sqlite_sequence'")) == 0) return list;
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT name, seq FROM sqlite_sequence WHERE seq>0";
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) list.Add((r.GetString(0), r.GetInt64(1)));
+        return list;
+    }
+
+    /// <summary>
+    /// SQLite unterscheidet «Müller AG» und «MÜLLER AG» (Gross/klein kennt es nur für A bis Z), SQL Server nicht.
+    /// Solche Paare liessen den Umzug mit einer rohen Datenbankmeldung scheitern: vorher prüfen und klar sagen, was zu tun ist.
+    /// </summary>
+    public static string? CaseClash(SqliteConnection c)
+    {
+        foreach (var (table, column, what) in new[] { ("customers", "name", "Kunden"), ("users", "login", "Benutzer"), ("lists", "name", "Listen") })
+        {
+            var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = $"SELECT [{column}] FROM [{table}]";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var v = r.GetString(0);
+                if (seen.TryGetValue(v.Trim(), out var other))
+                    return $"{what} «{other}» und «{v}» unterscheiden sich nur in Gross- und Kleinschreibung. SQL Server behandelt sie als denselben Namen. Bitte zuerst einen davon umbenennen oder löschen.";
+                seen[v.Trim()] = v;
+            }
+        }
+        return null;
     }
 
     /// <summary>Alle Tabellen der SQLite-Datei mit ihren Spalten.</summary>

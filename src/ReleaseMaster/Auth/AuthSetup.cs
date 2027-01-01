@@ -168,20 +168,82 @@ public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : ICl
         var user = Users.Find(db, login) ?? AutoCreate(p, login);
         var id = new ClaimsIdentity(Mine);
         id.AddClaim(new Claim("rm_checked", "1"));
+        if (user is { Active: true } && state.Mode == AuthModes.Oidc && !SubjectFits(user, p)) user = null;
         if (user is { Active: true })
         {
             id.AddClaim(new Claim(AuthSetup.ActiveClaim, "1"));
             id.AddClaim(new Claim(AuthSetup.DisplayClaim, user.Display));
             var roles = Roles.Parse(user.Roles).ToList();
             // Bei Windows-Anmeldung bleibt die AD-Gruppe die Quelle für die Administratorrolle.
-            if (state.Mode == AuthModes.Windows && cfg["Auth:AdminGroup"] is { Length: > 0 } g && p.IsInRole(g) && !roles.Contains(Roles.Admin))
-                roles.Add(Roles.Admin);
+            // Nur unter Windows abgleichen: Im Container liest die App keine AD-Gruppen, dort gälte sonst niemand als Mitglied.
+            if (state.Mode == AuthModes.Windows && cfg["Auth:AdminGroup"] is { Length: > 0 } g)
+            {
+                if (OperatingSystem.IsWindows()) roles = SyncAdminGroup(user, roles, p.IsInRole(g), g);
+                else if (p.IsInRole(g) && !roles.Contains(Roles.Admin)) roles.Add(Roles.Admin);
+            }
             foreach (var r in roles) id.AddClaim(new Claim(ClaimTypes.Role, r));
             Presence.Touch(login, user.Display);
         }
         var result = new ClaimsPrincipal(p.Identities.Select(Clean));
         result.AddIdentity(id);
         return Task.FromResult(result);
+    }
+
+    /// <summary>
+    /// Gleicht die Administratorrolle mit der AD-Gruppe ab und hält das Ergebnis in der Datenbank fest. So zählen
+    /// Gruppenmitglieder beim Vier-Augen-Prinzip als zweite Person, und wer die Gruppe verlässt, verliert die Rolle.
+    /// Nicht entzogen wird sie der im Setup festgelegten Person (Auth:InitialAdmin) und der letzten aktiven
+    /// administrierenden Person: Ein Tippfehler im Gruppennamen soll niemanden aussperren.
+    /// </summary>
+    public List<string> SyncAdminGroup(User user, List<string> roles, bool member, string group)
+    {
+        var has = roles.Contains(Roles.Admin);
+        if (member == has) return roles;
+        if (!member && (user.Login.Equals(cfg["Auth:InitialAdmin"], StringComparison.OrdinalIgnoreCase) || !Api.AdminApi.OtherAdminExists(db, user.Login))) return roles;
+        var next = member ? roles.Append(Roles.Admin).ToList() : roles.Where(r => r != Roles.Admin).ToList();
+        if (next.Count == 0) next.Add(Roles.Reader);
+        var joined = Roles.Join(next);
+        db.Write(tx =>
+        {
+            // Nur wenn die Rollen noch so sind wie gelesen: Zwei gleichzeitige Anfragen schreiben nicht doppelt.
+            if (tx.Exec("UPDATE users SET roles=$a WHERE id=$b AND roles=$c", joined, user.Id, user.Roles) > 0)
+                tx.Audit("System", member ? "Administratorrolle aus AD-Gruppe" : "Administratorrolle entzogen (AD-Gruppe)",
+                    $"{user.Login}: {(member ? "ist Mitglied von" : "ist nicht mehr Mitglied von")} {group}, Rollen: {joined}");
+            return 0;
+        });
+        return next;
+    }
+
+    /// <summary>Schlüssel in meta: feste Kennung (sub) des Firmenkontos, das zu diesem Benutzer gehört.</summary>
+    public static string SubjectKey(long userId) => "oidc_sub:" + userId;
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Reported = new();
+
+    /// <summary>
+    /// Firmenkonto (OIDC): Der Anmeldename (preferred_username) lässt sich beim Anbieter oft ändern oder neu vergeben.
+    /// Darum merkt sich die erste Anmeldung die feste Kennung «sub»; später muss sie stimmen. Passt sie nicht, gilt die
+    /// Person als nicht angemeldet. Neu binden: Konto sperren und wieder aktivieren.
+    /// </summary>
+    private bool SubjectFits(User user, ClaimsPrincipal p)
+    {
+        var sub = p.FindFirst("sub")?.Value ?? "";
+        if (sub.Length == 0 || sub.Length > 400) return true;
+        var key = SubjectKey(user.Id);
+        var bound = db.Query("SELECT value FROM meta WHERE key=$a", r => r.GetString(0), key).FirstOrDefault();
+        if (bound == sub) return true;
+        if (string.IsNullOrEmpty(bound))
+        {
+            db.Write(tx => { tx.InsertIgnore("meta", ["key"], ["key", "value"], key, sub); return 0; });
+            return db.Query("SELECT value FROM meta WHERE key=$a", r => r.GetString(0), key).FirstOrDefault() == sub;
+        }
+        if (Reported.Count < 1000 && Reported.TryAdd(user.Id + "|" + sub, 0))
+            db.Write(tx =>
+            {
+                tx.Audit("System", "Anmeldung abgelehnt", $"{user.Login}: Das Firmenkonto hat eine andere feste Kennung als bei der ersten Anmeldung. "
+                    + "Ist es wirklich dieselbe Person, das Konto sperren und wieder aktivieren.");
+                return 0;
+            });
+        return false;
     }
 
     /// <summary>Wer sich per Windows oder OIDC zum ersten Mal anmeldet, wird als Leser angelegt.</summary>
@@ -216,6 +278,13 @@ public sealed class LoginThrottle
 
     /// <summary>Fehlversuche je Absender, über alle Namen hinweg. Grosszügig, weil ein ganzes Büro dieselbe Adresse haben kann.</summary>
     public const int SenderLimit = 30;
+
+    /// <summary>Fehlversuche je Konto über alle Absender hinweg. Die enge Grenze (5) gilt je Konto und Absender: So sperrt
+    /// jemand von aussen mit fünf falschen Passwörtern nicht die Person aus, die ihr richtiges kennt.</summary>
+    public const int AccountLimit = 25;
+
+    /// <summary>Schlüssel für Konto und Absender zusammen.</summary>
+    public static string Pair(string name, string sender) => "pair:" + sender + "|" + name;
 
     /// <summary>
     /// Schlüssel für die Bremse je Konto: der Name aus der Datenbank, wenn es das Konto gibt. Sonst die Eingabe in

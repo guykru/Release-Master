@@ -17,13 +17,14 @@ function timeTravel(h, load, dt) {
         h('span', { class: 'muted', text: ' · zuletzt geändert ' + dt(e.changedAt) + ' von ' + e.changedBy })))));
     return d;
   };
-  slider.addEventListener('input', () => show(marks[+slider.value]));
+  const failed = (e) => out.replaceChildren(h('div', { class: 'msg bad', role: 'alert', text: 'Der Stand liess sich nicht laden: ' + ((e && e.message) || 'keine Verbindung') + '.' }));
+  slider.addEventListener('input', () => show(marks[+slider.value]).catch(failed));
   box.append(h('h2', null, 'Zeitreise: Stand am ', label), slider, out);
   (async () => {
     const now = await show(new Date().toISOString());
     marks = now.marks.length ? now.marks : [now.ts];
     slider.max = String(marks.length - 1); slider.value = String(marks.length - 1);
     if (!now.marks.length) slider.disabled = true;
-  })();
+  })().catch(failed);
   return box;
 }

@@ -134,6 +134,8 @@ public static class Kpi
                         && DateOnly.TryParseExact(mv.Groups[2].Value, "yyyy-MM-dd", out var b)) days = b.DayNumber - a.DayNumber;
                     var cur = moves.GetValueOrDefault(rid);
                     moves[rid] = (cur.Count + 1, cur.Days + days);
+                    // Neuer Termin = neuer Anlauf: Ein Rollback davor zählt nicht mehr für diese Einführung.
+                    rolledBack.Remove(rid);
                     break;
                 case "Vier-Augen-Ausnahme":
                     exceptions[rid] = exceptions.GetValueOrDefault(rid) + 1;

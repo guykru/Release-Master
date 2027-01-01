@@ -61,7 +61,7 @@ public static class Notify
         foreach (var group in tasks.GroupBy(t => t.Release))
         {
             b.Append($"{group.Key}\n");
-            foreach (var t in group) b.Append($"  - {t.Title}: {t.What}\n    {baseUrl}/{t.Href}\n");
+            foreach (var t in group) b.Append($"  - {t.Title}: {t.What}\n").Append(baseUrl.Length > 0 ? $"    {baseUrl}/{t.Href}\n" : "");
             b.Append('\n');
         }
         b.Append("Diese Zusammenfassung kommt von Release Master, montags bis freitags. Abbestellen kann sie ein Administrator unter Einstellungen › Benachrichtigungen.");

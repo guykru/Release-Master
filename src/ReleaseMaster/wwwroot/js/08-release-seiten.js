@@ -331,7 +331,7 @@ async function openPalette() {
     ['Seite', 'Anleitung', '#/hilfe']].concat(canAudit() ? [['Seite', 'Audit-Trail', '#/audit']] : []).concat([['Seite', 'Einstellungen', '#/einstellungen']]);
   if (currentRelease && simple()) base.unshift(['Aktion', 'Release öffnen', '#/release/' + currentRelease]);
   else if (currentRelease) base.unshift(['Aktion', 'Cockpit öffnen', '#/release/' + currentRelease], ['Aktion', 'Board öffnen', '#/board/' + currentRelease],
-    ['Aktion', 'Verteilen und Kenntnisnahme', '#/verteilen/' + currentRelease], ['Aktion', 'Prüfer-Modus und Nachweis-Paket', '#/pruefer/' + currentRelease],
+    ...(canWork() ? [['Aktion', 'Verteilen und Kenntnisnahme', '#/verteilen/' + currentRelease]] : []), ['Aktion', 'Prüfer-Modus und Nachweis-Paket', '#/pruefer/' + currentRelease],
     ['Aktion', 'Änderungen seit der letzten Freigabe', '#/diff/' + currentRelease]);
   paletteItems = base.map(([k, t, href]) => ({ kind: k, text: t, href }));
   const draw = () => {

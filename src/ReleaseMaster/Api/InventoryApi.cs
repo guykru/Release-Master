@@ -93,7 +93,8 @@ public static class InventoryApi
                     changed.Add($"{rec.Name}: {(rec.F["version"].Length > 0 ? rec.F["version"] : "leer")} → {v}");
                     // Neuere Version als bei allen anderen Kunden: wird Zielversion, die übrigen Kunden bekommen sie als Vorschlag.
                     if (customer.Length > 0) Rollouts.NoteVersion(tx, rec.Name, v, $"Inventar {Truncate(input.Computer)}, Kunde {customer}", user);
-                    if (!string.IsNullOrWhiteSpace(up.Found) && up.Found.Length <= 300 && !up.Found.Equals(rec.Name, StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrWhiteSpace(up.Found) && up.Found.Length <= 300 && !up.Found.Equals(rec.Name, StringComparison.OrdinalIgnoreCase)
+                        && InventoryReader.AliasKey(customer, up.Found).Length <= InventoryReader.MaxAliasKey)
                         tx.SetSetting(InventoryReader.AliasKey(customer, up.Found), rec.Id.ToString());
                 }
                 var added = new List<string>();

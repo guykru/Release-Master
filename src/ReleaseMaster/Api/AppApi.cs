@@ -273,7 +273,7 @@ public static class AppApi
             foreach (var a in add) tx.Exec("INSERT INTO release_apps(release_id, app_id, new_version) VALUES($a,$b,$c)", id, a, versions.GetValueOrDefault(a, ""));
             foreach (var a in remove) tx.Exec("DELETE FROM release_apps WHERE release_id=$a AND app_id=$b", id, a);
             // Die Applikationen gehören zur freigegebenen Fassung: wie bei einem Eintrag braucht die Änderung ein neues Go.
-            if (add.Count + remove.Count > 0) EntryApi.Reopen(tx, id, u.Login());
+            if (add.Count + remove.Count > 0) { EntryApi.Reopen(tx, id, u.Login()); EntryApi.ReleaseAuthor(tx, id, u.Login()); }
             if (add.Count + remove.Count > 0)
                 tx.Audit(u.Login(), "Applikationen verknüpft", $"Release #{id} {release}: " + string.Join("; ",
                     add.Select(a => "+ " + all[a].Name + (versions.TryGetValue(a, out var nv) ? $" (neu {nv})" : "")).Concat(remove.Select(a => "− " + (all.TryGetValue(a, out var x) ? x.Name : "#" + a)))));
@@ -311,6 +311,7 @@ public static class AppApi
             if (added.Count > 0)
             {
                 EntryApi.Reopen(tx, id, u.Login());
+                EntryApi.ReleaseAuthor(tx, id, u.Login());
                 tx.Audit(u.Login(), "Applikationen verknüpft", $"Release #{id} {rel.Name}: " + string.Join("; ", added.Select(n => "+ " + n)));
             }
             return Results.Ok(new { added = added.Count, skipped });
@@ -328,6 +329,7 @@ public static class AppApi
             if (old.Trim() == v) return Results.Ok();
             tx.Exec("UPDATE release_apps SET new_version=$a WHERE release_id=$b AND app_id=$c", v, id, appId);
             EntryApi.Reopen(tx, id, u.Login());
+            EntryApi.ReleaseAuthor(tx, id, u.Login());
             // Schon übernommen: die korrigierte Version muss nach dem neuen Go wieder übernommen werden können.
             tx.Exec("UPDATE releases SET versions_at='', versions_by='' WHERE id=$a AND versions_at<>''", id);
             var name = tx.Scalar("SELECT name FROM applications WHERE id=$a", appId) as string ?? "#" + appId;

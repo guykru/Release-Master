@@ -478,7 +478,7 @@ public static class AdminApi
             {
                 tx.Exec("UPDATE users SET display=$a, roles=$b, pending_roles=$c, pending_by=$d, active=$e WHERE id=$f",
                     display, Roles.Join(direct), Roles.Join(pending), pendingBy, active ? 1 : 0, id);
-                if (!active) Users.EndSessions(tx, id);
+                if (!active) { Users.EndSessions(tx, id); tx.Exec("DELETE FROM meta WHERE key=$a", RoleLoader.SubjectKey(id)); }
                 if (email != oldEmail)
                 {
                     tx.Exec("UPDATE users SET email=$a WHERE id=$b", email, id);
@@ -532,7 +532,7 @@ public static class AdminApi
                 }
                 if (changeOk)
                 {
-                    if (u.PendingChange == PendingChanges.Deactivate) tx.Exec("UPDATE users SET active=0 WHERE id=$a", id);
+                    if (u.PendingChange == PendingChanges.Deactivate) { tx.Exec("UPDATE users SET active=0 WHERE id=$a", id); tx.Exec("DELETE FROM meta WHERE key=$a", RoleLoader.SubjectKey(id)); }
                     else if (u.PendingChange == PendingChanges.Reactivate) tx.Exec("UPDATE users SET active=1 WHERE id=$a", id);
                     else if (u.PendingChange == PendingChanges.RemoveAdmin)
                         tx.Exec("UPDATE users SET roles=$a WHERE id=$b", Roles.Join(roles.Where(r => r != Roles.Admin).DefaultIfEmpty(Roles.Reader)), id);

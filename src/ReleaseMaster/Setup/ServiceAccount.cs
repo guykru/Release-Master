@@ -216,6 +216,12 @@ public static class ServiceAccount
             System.Environment.GetFolderPath(System.Environment.SpecialFolder.ProgramFilesX86),
             System.Environment.GetFolderPath(System.Environment.SpecialFolder.Windows),
             UpdateHelperPaths.DefaultRoot,
+            // Der Ordner steht in der Datenbank, die der Dienst schreibt: auch keine Profile (Autostart einer Person) und
+            // nichts von Windows unter ProgramData (Schlüssel, Startmenü aller Benutzer).
+            UsersRoot(),
+            Sub(System.Environment.SpecialFolder.CommonApplicationData, "Microsoft"),
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.CommonStartMenu),
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.CommonStartup),
         ];
         foreach (var f in forbidden)
         {
@@ -229,6 +235,13 @@ public static class ServiceAccount
             if (d.Exists && d.Attributes.HasFlag(FileAttributes.ReparsePoint)) return "der Pfad führt über einen Verweis";
         return null;
     }
+
+    private static string? Sub(System.Environment.SpecialFolder folder, string name) =>
+        System.Environment.GetFolderPath(folder) is { Length: > 0 } f ? Path.Combine(f, name) : null;
+
+    /// <summary>Ordner der Benutzerprofile (C:\Users), nur unter Windows.</summary>
+    private static string? UsersRoot() => OperatingSystem.IsWindows()
+        && Path.GetPathRoot(System.Environment.GetFolderPath(System.Environment.SpecialFolder.Windows)) is { Length: > 0 } drive ? Path.Combine(drive, "Users") : null;
 
     /// <summary>Datei des privaten Schlüssels: CNG unter Crypto\Keys, ältere (CAPI) unter Crypto\RSA\MachineKeys.</summary>
     [SupportedOSPlatform("windows")]

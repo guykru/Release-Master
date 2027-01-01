@@ -170,8 +170,11 @@ public static class CustomerApi
                 foreach (var (k, v) in aliases)
                 {
                     tx.Exec("DELETE FROM settings WHERE key=$a", k);
-                    tx.SetSetting(InventoryReader.AliasPrefix + name.ToLowerInvariant() + "|" + k[prefix.Length..], v);
+                    var moved = InventoryReader.AliasPrefix + name.ToLowerInvariant() + "|" + k[prefix.Length..];
+                    if (moved.Length <= InventoryReader.MaxAliasKey) tx.SetSetting(moved, v);
                 }
+                // Was der Autopilot für den Kunden gelernt hat, hängt am Prüfwert des Namens: mit umziehen.
+                PilotLearn.Rename(tx, c.Name, name);
                 tx.Exec("UPDATE customers SET name=$a, updated_at=$b, updated_by=$c WHERE id=$d", name, AppClock.UtcNow.ToString("o"), u.Login(), id);
                 tx.Audit(u.Login(), "Kunde umbenannt", $"#{id} «{c.Name}» → «{name}», {n} Datensätze angepasst. Versiegelte Fassungen behalten den alten Namen.");
                 return Results.Ok();

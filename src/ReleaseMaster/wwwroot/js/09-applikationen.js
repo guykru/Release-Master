@@ -29,12 +29,19 @@ async function importPage() {
           : [h('button', { type: 'button', class: 'btn p s', text: 'Übernehmen', onclick: () => { i.state = 'ok'; draw(); } }),
              h('button', { type: 'button', class: 'btn s', text: 'Verwerfen', onclick: () => { i.state = 'no'; draw(); } })]))));
   };
+  let committing = false;
   const commit = async () => {
+    if (committing) return;
+    committing = true;
     const rid = relSel.value, take = importState.items.filter(i => i.state === 'ok');
     try {
-      for (const i of take) await api('/api/releases/' + rid + '/entries', 'POST', { category: i.category, title: i.title, description: i.description, reference: i.reference });
+      for (const i of take) {
+        await api('/api/releases/' + rid + '/entries', 'POST', { category: i.category, title: i.title, description: i.description, reference: i.reference });
+        // Angelegt: aus der Liste nehmen. Scheitert ein späterer, legt ein zweiter Versuch die früheren nicht doppelt an.
+        importState.items.splice(importState.items.indexOf(i), 1);
+      }
       importState = null; location.hash = '#/board/' + rid;
-    } catch (e) { fail(e); }
+    } catch (e) { committing = false; fail(e); if (!e.stale && importState) draw(); }
   };
   file.addEventListener('change', async () => {
     const items = [];

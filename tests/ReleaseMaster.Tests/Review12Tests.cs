@@ -116,7 +116,7 @@ public sealed class Review12Tests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, (await zweite.PostAsJsonAsync("/api/backup/restore/request/confirm", new { confirm = "ja" })).StatusCode);
         Assert.Equal(2, (await Names(admin)).Length);
 
-        (await zweite.PostAsJsonAsync("/api/backup/restore/request/confirm", new { confirm = "WIEDERHERSTELLEN" })).EnsureSuccessStatusCode();
+        (await zweite.PostAsJsonAsync("/api/backup/restore/request/confirm", new { confirm = "WIEDERHERSTELLEN", request = seen.GetProperty("request").GetString() })).EnsureSuccessStatusCode();
         Assert.Equal(["Gesichert"], await Names(admin));
         Assert.Contains(_app.Strings("SELECT user FROM audit WHERE action LIKE 'Sicherung wiederhergestellt%' OR detail LIKE '%beantragt von admin%'"), u => u.Contains("zweite"));
         Assert.False((await admin.GetFromJsonAsync<JsonElement>("/api/backup/restore/request")).GetProperty("waiting").GetBoolean());

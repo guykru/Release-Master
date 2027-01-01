@@ -36,6 +36,10 @@ public static class EntryApi
 
     internal static Entry? Get(Db db, long id) => db.Query($"SELECT {Entry.Columns} FROM entries WHERE id=$a", Entry.Read, id).FirstOrDefault();
 
+    /// <summary>Änderung am Release selbst (Applikationen, Zielversion, Termin): Auch sie gehört zur versiegelten Fassung,
+    /// wer sie macht, hat mitgeschrieben (Eintrag 0) und fällt unter die Regel «Wer mitgeschrieben hat, gibt nicht frei».</summary>
+    internal static void ReleaseAuthor(Db.Tx tx, long releaseId, string user) => Author(tx, releaseId, 0, user);
+
     private static void Author(Db.Tx tx, long releaseId, long entryId, string user) =>
         tx.InsertIgnore("authors", ["release_id", "entry_id", "user"], ["release_id", "entry_id", "user"], releaseId, entryId, user);
 
