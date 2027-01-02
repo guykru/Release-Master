@@ -61,7 +61,7 @@ public static class Prefill
         if (Has(v, "keine", "kein", "none", "no", "nein") || Regex.IsMatch(v, @"^0+\s*(min|minuten|minutes|h|std)?\.?$", RegexOptions.IgnoreCase)) return Risk.Downtimes[0];
         if (Regex.Match(v, @"(\d+)\s*(h|std|stunde|hour)", RegexOptions.IgnoreCase) is { Success: true }) return Risk.Downtimes[2];
         if (Regex.Match(v, @"(\d+)\s*(m|min)", RegexOptions.IgnoreCase) is { Success: true } m)
-            return int.Parse(m.Groups[1].Value) < 30 ? Risk.Downtimes[1] : Risk.Downtimes[2];
+            return int.TryParse(m.Groups[1].Value, out var minutes) && minutes < 30 ? Risk.Downtimes[1] : Risk.Downtimes[2];
         return null;
     }
 

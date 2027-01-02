@@ -43,7 +43,9 @@ public static class AdminCommand
             tx.Audit(AuditUser, "Demo-Modus beendet", $"Durch den Notfallzugang. Ausgeführt am Server von {Environment.UserName}");
             return true;
         });
-        var cfg = new ConfigurationBuilder();
+        // Wie der Dienst selbst: auch Umgebungsvariablen zählen (im Container steht die Anmeldeart in Auth__Mode). Sonst
+        // bekäme ein Firmenkonto ein Passwort, mit dem sich niemand anmelden kann.
+        var cfg = new ConfigurationBuilder().AddEnvironmentVariables();
         AppConfig.AddTo(cfg, AppConfig.PathIn(dataDir));
         var local = AuthSetup.Mode(cfg.Build(), db) == AuthModes.Local;
         var password = local ? Convert.ToBase64String(RandomNumberGenerator.GetBytes(15)) : "";

@@ -21,6 +21,13 @@ public static class Flow
         return await c.PostAsJsonAsync("/api/settings/author-rule/confirm", new { value = r.GetProperty("pending").GetString() });
     }
 
+    /// <summary>Gibt einen Eintrag frei, mit der Revision, die gerade gilt (wie die Oberfläche).</summary>
+    public static async Task<HttpResponseMessage> Approve(this HttpClient c, long eid, string? reason = null)
+    {
+        var rev = (await c.GetFromJsonAsync<JsonElement>($"/api/entries/{eid}")).GetProperty("rev").GetInt64();
+        return await c.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben", reason, rev });
+    }
+
     public static async Task<long> Id(HttpResponseMessage r)
     {
         if (!r.IsSuccessStatusCode) throw new Exception($"{(int)r.StatusCode}: {await r.Content.ReadAsStringAsync()}");
@@ -50,7 +57,7 @@ public static class Flow
         var eid = await Entry(admin, rid);
         (await admin.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" })).EnsureSuccessStatusCode();
         var approver = app.As("freigeber", "Prüfer", "Freigeber");
-        (await approver.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).EnsureSuccessStatusCode();
+        (await approver.Approve(eid)).EnsureSuccessStatusCode();
         return (rid, approver);
     }
 

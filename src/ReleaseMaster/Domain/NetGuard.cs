@@ -20,6 +20,14 @@ public static class NetGuard
         return a.AddressFamily == AddressFamily.InterNetwork && (b[0] == 0 || (b[0] == 169 && b[1] == 254));
     }
 
+    /// <summary>Automatisch vergebene Adresse: 169.254.x oder fe80::.</summary>
+    public static bool IsLinkLocal(IPAddress address)
+    {
+        var a = Plain(address);
+        var b = a.GetAddressBytes();
+        return a.IsIPv6LinkLocal || (a.AddressFamily == AddressFamily.InterNetwork && b[0] == 169 && b[1] == 254);
+    }
+
     /// <summary>Adresse im eigenen Netz: dieser Rechner, 10.x, 172.16–31.x, 192.168.x, 100.64–127.x, fc00::/7.</summary>
     public static bool IsInternal(IPAddress address)
     {
@@ -56,6 +64,8 @@ public static class NetGuard
         if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return "Die Adresse des lokalen Servers ist ungültig.";
         var addresses = await Resolve(u.Host, ct);
         if (addresses.Length == 0) return $"Der Name {u.Host} lässt sich von diesem Server aus nicht auflösen.";
+        // Automatisch vergebene Adressen (169.254.x, fe80::) sind nie ein Modell-Server; dort liegen Metadaten-Dienste der Cloud.
+        if (addresses.Any(IsLinkLocal)) return $"{u.Host} ist eine automatisch vergebene Adresse (169.254.x oder fe80::). Bitte den Namen oder die feste Adresse des Modell-Servers eingeben.";
         return addresses.All(IsInternal) ? null
             : $"Der Anbieter «Lokal» ist für Server im eigenen Netz. {u.Host} liegt im Internet. Für Anbieter im Internet bitte Claude, Azure OpenAI oder OpenAI wählen.";
     }

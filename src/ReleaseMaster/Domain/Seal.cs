@@ -109,6 +109,12 @@ public static class ReleaseDiff
         if (a.TextTech != b.TextTech) f.Add("Technik");
         if ((a.TextMgmt ?? "") != (b.TextMgmt ?? "")) f.Add("Management-Text");
         if (a.Impact != b.Impact) f.Add("Betroffene Systeme");
+        if (a.Owner != b.Owner) f.Add("Verantwortlich");
+        if (a.TestEvidence != b.TestEvidence) f.Add("Testnachweis");
+        if (a.Rollback != b.Rollback) f.Add("Rollback");
+        if (a.ImpactLevel != b.ImpactLevel) f.Add("Auswirkung");
+        if (a.Downtime != b.Downtime) f.Add("Unterbrechung");
+        if ((a.Original ?? "") != (b.Original ?? "")) f.Add("Originaltitel");
         if (a.Risk != b.Risk) f.Add($"Risiko {a.Risk} → {b.Risk}");
         if ((a.CabException ?? "") != (b.CabException ?? "")) f.Add(b.CabException is null ? "Ausnahme ohne CAB aufgehoben" : "Ausnahme ohne CAB");
         if (a.SpecialTest != b.SpecialTest) f.Add(b.SpecialTest is null ? "Nicht mehr speziell zu testen" : "Speziell zu testen");

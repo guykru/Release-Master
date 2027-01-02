@@ -154,7 +154,8 @@ public static class DbCheck
             return ("Anmeldung", "Kerberos fehlt: SPN MSSQLSvc/<sqlhost>:<port> für das Dienstkonto des SQL Servers eintragen (setspn -S).");
         if (e.Number == 18456)
             return ("Anmeldung", s.Auth == "Sql"
-                ? "Benutzer oder Passwort falsch, oder SQL Server erlaubt keine SQL-Logins (Server-Eigenschaften › Sicherheit › gemischter Modus)."
+                ? "Benutzer oder Passwort falsch, oder SQL Server erlaubt keine SQL-Logins (Server-Eigenschaften › Sicherheit › gemischter Modus). "
+                    + "Im Setup eingegeben: Ein Passwort mit Anführungszeichen (\") oder mit \\ am Ende kann das Setup nicht übergeben; dann ein Passwort ohne diese Zeichen setzen."
                 : "Für das Konto des Dienstes gibt es kein Login. Beim DBA: CREATE LOGIN [DOMÄNE\\SERVER$] FROM WINDOWS (bzw. das gMSA).");
         if (e.Number == 4060)
             return ("Datenbank", $"Die Datenbank {s.Database} gibt es nicht, oder das Login hat keinen Benutzer darin. Beim DBA: CREATE DATABASE und CREATE USER … FOR LOGIN ….");

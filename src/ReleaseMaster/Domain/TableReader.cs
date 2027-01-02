@@ -212,7 +212,10 @@ public static class TableReader
         return result;
     }
 
-    private static string Text(XElement p) => string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Trim();
+    /// <summary>Text eines Absatzes oder einer Zelle. Ein weicher Zeilenumbruch bleibt ein Umbruch, ein Tabulator wird ein
+    /// Leerzeichen: Sonst klebten «SAP ERP» und «Produktion» aus zwei Zeilen zu «SAP ERPProduktion» zusammen.</summary>
+    internal static string Text(XElement p) => string.Concat(p.Descendants().Select(x =>
+        x.Name == W + "t" ? x.Value : x.Name == W + "br" || x.Name == W + "cr" ? "\n" : x.Name == W + "tab" ? " " : "")).Trim();
 
     // ---------- CSV ----------
     private static List<SourceTable> Csv(Stream content)
@@ -327,12 +330,23 @@ public static class TableReader
         if (c.Element(S + "f")?.Value is { Length: > 0 } formula && (v.Length == 0 || v == "0") && FormulaText(formula) is { } shown)
             return shown;
         if (type == "s" && int.TryParse(v, out var si)) return si >= 0 && si < shared.Count ? shared[si] : "";
+        // Fehlerwert einer Formel (#N/A, #REF!): kein Inhalt.
+        if (type == "e") return "";
         if (type is null or "n" && styles.IsDate((string?)c.Attribute("s"))
             && double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var serial)
-            && serial is >= 0 and < 2958466)
+            && serial is >= 0 and < 2957000)
         {
-            var d = DateTime.FromOADate(serial);
+            // Ältere Mac-Dateien zählen ab 1904: vier Jahre und ein Tag später.
+            var d = DateTime.FromOADate(serial + (styles.Date1904 ? 1462 : 0));
             return serial < 1 ? d.ToString("HH:mm") : d.TimeOfDay == TimeSpan.Zero ? d.ToString("dd.MM.yyyy") : d.ToString("dd.MM.yyyy HH:mm");
+        }
+        // Excel speichert 2.3 als 2.2999999999999998 und 0.012 als 1.2E-2: so zeigen, wie Excel es zeigt.
+        // Ganze Zahlen bleiben, wie sie sind (lange Nummern verlören sonst Stellen).
+        if (type is null or "n" && v.IndexOfAny(['.', 'E', 'e']) >= 0
+            && double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number) && double.IsFinite(number))
+        {
+            var plain = number.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            return plain.Contains('E') && Math.Abs(number) is > 1e-20 and < 1e20 ? ((decimal)number).ToString(System.Globalization.CultureInfo.InvariantCulture) : plain;
         }
         return v;
     }
@@ -344,9 +358,14 @@ public sealed class XlsxStyles
     private static readonly XNamespace S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private readonly List<bool> _date = [];
 
+    /// <summary>Die Mappe zählt Datumswerte ab 1904 (ältere Mac-Dateien).</summary>
+    public bool Date1904 { get; private set; }
+
     public static XlsxStyles Load(ZipArchive zip)
     {
         var result = new XlsxStyles();
+        if (zip.GetEntry("xl/workbook.xml") is { } book
+            && (string?)OfficeXml.Load(book).Descendants(S + "workbookPr").FirstOrDefault()?.Attribute("date1904") is "1" or "true") result.Date1904 = true;
         if (zip.GetEntry("xl/styles.xml") is not { } entry) return result;
         var doc = OfficeXml.Load(entry);
         var custom = new Dictionary<int, string>();
@@ -366,6 +385,8 @@ public sealed class XlsxStyles
     /// <summary>Eigenes Format wie «TT.MM.JJJJ»: Datumszeichen ausserhalb von Text in Anführungszeichen und eckigen Klammern.</summary>
     public static bool LooksLikeDate(string code)
     {
+        // Dauer wie [h]:mm (26:30 Stunden) ist kein Datum.
+        if (System.Text.RegularExpressions.Regex.IsMatch(code, @"\[(h+|m+|s+)\]", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return false;
         var plain = System.Text.RegularExpressions.Regex.Replace(code, @"""[^""]*""|\[[^\]]*\]|\\.", "");
         return !plain.Contains("General", StringComparison.OrdinalIgnoreCase) && plain.IndexOfAny(['d', 'D', 'm', 'M', 'y', 'Y', 'h', 'H', 's', 'S']) >= 0;
     }

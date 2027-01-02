@@ -30,7 +30,7 @@ public sealed class AuthorRuleTests(AppFactory app) : IClassFixture<AppFactory>
         var rid = await Id(await chef.PostAsJsonAsync("/api/releases", new { name, planned = "2026-12-19" }));
         var eid = await Id(await chef.PostAsJsonAsync($"/api/releases/{rid}/entries", Complete(name)));
         await chef.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" });
-        Assert.Equal(HttpStatusCode.OK, (await pruefer.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await pruefer.Approve(eid)).StatusCode);
         return rid;
     }
 
@@ -75,8 +75,8 @@ public sealed class AuthorRuleTests(AppFactory app) : IClassFixture<AppFactory>
         var rid2 = await Id(await ap.PostAsJsonAsync("/api/releases", new { name = "Board" }));
         var eid = await Id(await ap.PostAsJsonAsync($"/api/releases/{rid2}/entries", Complete("Board")));
         await ap.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" });
-        Assert.Equal(HttpStatusCode.Forbidden, (await ap.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await ap.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben", reason = "Notfall-Patch, Prüfer krank" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await ap.Approve(eid)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await ap.Approve(eid, "Notfall-Patch, Prüfer krank")).StatusCode);
 
         // Aus: ohne Begründung erlaubt, im Siegel trotzdem vermerkt.
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/settings/author-rule", new { value = "Aus" })).StatusCode);

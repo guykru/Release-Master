@@ -201,8 +201,8 @@ public sealed class FeatureTests(AppFactory app) : IClassFixture<AppFactory>
 
         Assert.Equal(HttpStatusCode.OK, (await autor.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" })).StatusCode);
         // Autor darf nicht freigeben; unvollständig geht auch für den Prüfer nicht.
-        Assert.Equal(HttpStatusCode.Forbidden, (await autor.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await pruefer.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await autor.Approve(eid)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await pruefer.Approve(eid)).StatusCode);
 
         var entry = await autor.GetFromJsonAsync<JsonElement>($"/api/entries/{eid}");
         Assert.Equal(4, entry.GetProperty("gaps").GetArrayLength());
@@ -212,7 +212,7 @@ public sealed class FeatureTests(AppFactory app) : IClassFixture<AppFactory>
         Assert.Equal(0, entry.GetProperty("gaps").GetArrayLength());
         Assert.Equal("Mittel", entry.GetProperty("risk").GetString());
 
-        Assert.Equal(HttpStatusCode.OK, (await pruefer.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await pruefer.Approve(eid)).StatusCode);
         // Ein Prüfer ist kein Freigeber.
         Assert.Equal(HttpStatusCode.Forbidden, (await pruefer.PostAsync($"/api/releases/{rid}/approve", null)).StatusCode);
         var ok = await freigeber.PostAsync($"/api/releases/{rid}/approve", null);
@@ -248,7 +248,7 @@ public sealed class FeatureTests(AppFactory app) : IClassFixture<AppFactory>
         var rid = await Id(await chef.PostAsJsonAsync("/api/releases", new { name = "Selbst" }));
         var eid = await Id(await chef.PostAsJsonAsync($"/api/releases/{rid}/entries", Complete()));
         await chef.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" });
-        Assert.Equal(HttpStatusCode.OK, (await pruefer.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await pruefer.Approve(eid)).StatusCode);
         var r = await chef.PostAsync($"/api/releases/{rid}/approve", null);
         Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode);
     }
@@ -261,7 +261,7 @@ public sealed class FeatureTests(AppFactory app) : IClassFixture<AppFactory>
         var rid = await Id(await autor.PostAsJsonAsync("/api/releases", new { name = "Siegel", planned = "2026-12-19" }));
         var eid = await Id(await autor.PostAsJsonAsync($"/api/releases/{rid}/entries", Complete()));
         await autor.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" });
-        await pruefer.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" });
+        await pruefer.Approve(eid);
         var sid = await Id(await pruefer.PostAsync($"/api/releases/{rid}/approve", null));
 
         Assert.ThrowsAny<Exception>(() => app.Sql($"UPDATE seals SET content='x' WHERE id={sid}"));

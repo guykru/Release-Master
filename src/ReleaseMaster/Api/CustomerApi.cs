@@ -24,13 +24,13 @@ public static class CustomerApi
         {
             c.Id, c.Name, c.ShortName, c.HasLogo, rhythm = Customers.RhythmText(c), hasRhythm = c.HasRhythm,
             next = next?.ToString("yyyy-MM-dd") ?? "", createOn = next?.AddDays(-c.RhythmLead).ToString("yyyy-MM-dd") ?? "",
-            releases = N("SELECT COUNT(*) FROM releases WHERE customer=$a COLLATE NOCASE"),
-            open = N("SELECT COUNT(*) FROM releases WHERE customer=$a COLLATE NOCASE AND archived_at=''"),
+            releases = N("SELECT COUNT(*) FROM releases WHERE lower(customer)=lower($a)"),
+            open = N("SELECT COUNT(*) FROM releases WHERE lower(customer)=lower($a) AND archived_at=''"),
             apps = N("SELECT COUNT(*) FROM applications WHERE customer=$a AND status<>'Ausser Betrieb'"),
             recurring = N("SELECT COUNT(*) FROM applications WHERE customer=$a AND recurring=1 AND status<>'Ausser Betrieb'"),
             contacts = db.Query("SELECT COUNT(*) FROM customer_contacts WHERE customer_id=$a", r => r.GetInt64(0), c.Id).First(),
-            freezes = N("SELECT COUNT(*) FROM freeze_windows WHERE customer=$a COLLATE NOCASE"),
-            links = db.Query("SELECT COUNT(*) FROM auditor_links WHERE customer=$a COLLATE NOCASE AND revoked_at='' AND expires>$b", r => r.GetInt64(0), c.Name, AppClock.UtcNow.ToString("o")).First(),
+            freezes = N("SELECT COUNT(*) FROM freeze_windows WHERE lower(customer)=lower($a)"),
+            links = db.Query("SELECT COUNT(*) FROM auditor_links WHERE lower(customer)=lower($a) AND revoked_at='' AND expires>$b", r => r.GetInt64(0), c.Name, AppClock.UtcNow.ToString("o")).First(),
             snapshots = N("SELECT COUNT(*) FROM inventory_snapshots WHERE customer=$a"),
         };
     }
@@ -48,8 +48,8 @@ public static class CustomerApi
 
     private static CustomerUsage Usage(Func<string, long> N)
     {
-        return new(N("SELECT COUNT(*) FROM releases WHERE trim(customer)=$a COLLATE NOCASE"), N("SELECT COUNT(*) FROM applications WHERE trim(customer)=$a COLLATE NOCASE"),
-            N("SELECT COUNT(*) FROM auditor_links WHERE trim(customer)=$a COLLATE NOCASE"), N("SELECT COUNT(*) FROM inventory_snapshots WHERE trim(customer)=$a COLLATE NOCASE"));
+        return new(N("SELECT COUNT(*) FROM releases WHERE lower(trim(customer))=lower($a)"), N("SELECT COUNT(*) FROM applications WHERE lower(trim(customer))=lower($a)"),
+            N("SELECT COUNT(*) FROM auditor_links WHERE lower(trim(customer))=lower($a)"), N("SELECT COUNT(*) FROM inventory_snapshots WHERE lower(trim(customer))=lower($a)"));
     }
 
     public static void Map(WebApplication app)
@@ -80,13 +80,13 @@ public static class CustomerApi
                 contacts = !work ? [] : db.Query("SELECT id, name, email, audience, role FROM customer_contacts WHERE customer_id=$a ORDER BY audience, name",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), email = r.GetString(2), audience = r.GetString(3), r = r.GetString(4) }, id)
                     .Select(x => new { x.id, x.name, x.email, x.audience, audienceLabel = DistributionApi.Audiences.GetValueOrDefault(x.audience, x.audience), role = x.r }),
-                freezes = db.Query("SELECT id, name, start_date, end_date, customer FROM freeze_windows WHERE customer='' OR customer=$a COLLATE NOCASE ORDER BY start_date",
+                freezes = db.Query("SELECT id, name, start_date, end_date, customer FROM freeze_windows WHERE customer='' OR lower(customer)=lower($a) ORDER BY start_date",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), start = r.GetString(2), end = r.GetString(3), own = r.GetString(4).Length > 0 }, c.Name),
                 apps = db.Query("SELECT id, name, version, recurring, status FROM applications WHERE customer=$a ORDER BY recurring DESC, name",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), version = r.GetString(2), recurring = r.GetInt64(3) != 0, status = r.GetString(4) }, c.Name),
-                links = !admin ? [] : db.Query("SELECT id, name, expires, revoked_at FROM auditor_links WHERE customer=$a COLLATE NOCASE ORDER BY id DESC",
+                links = !admin ? [] : db.Query("SELECT id, name, expires, revoked_at FROM auditor_links WHERE lower(customer)=lower($a) ORDER BY id DESC",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), expires = r.GetString(2), active = r.GetString(3).Length == 0 && string.CompareOrdinal(r.GetString(2), now) > 0 }, c.Name),
-                releases = db.Query("SELECT id, name, planned, status, archived_at FROM releases WHERE customer=$a COLLATE NOCASE ORDER BY planned DESC, id DESC LIMIT 8",
+                releases = db.Query("SELECT id, name, planned, status, archived_at FROM releases WHERE lower(customer)=lower($a) ORDER BY planned DESC, id DESC LIMIT 8",
                     r => new { id = r.GetInt64(0), name = r.GetString(1), planned = r.GetString(2), status = r.GetString(3), archived = r.GetString(4).Length > 0 }, c.Name),
                 snapshots = db.Query("SELECT id, computer, taken_at, read_at, file FROM inventory_snapshots WHERE customer=$a ORDER BY read_at DESC, id DESC LIMIT 10",
                     r => new { id = r.GetInt64(0), computer = r.GetString(1), takenAt = r.GetString(2), readAt = r.GetString(3), file = r.GetString(4) }, c.Name),
@@ -150,19 +150,19 @@ public static class CustomerApi
                 if (c is null) return Results.NotFound();
                 if (c.Name == name) return Results.Ok();
                 if (Customers.Find(tx, name) is { } other && other.Id != id) return Http.Fail(409, $"Den Kunden «{other.Name}» gibt es schon.");
-                var clash = tx.Read("SELECT a.name FROM applications a WHERE a.customer=$a COLLATE NOCASE AND EXISTS (SELECT 1 FROM applications b WHERE b.customer=$b COLLATE NOCASE AND b.name=a.name)",
+                var clash = tx.Read("SELECT a.name FROM applications a WHERE lower(a.customer)=lower($a) AND EXISTS (SELECT 1 FROM applications b WHERE lower(b.customer)=lower($b) AND b.name=a.name)",
                     r => r.GetString(0), c.Name, name);
                 if (clash.Count > 0 && !c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) return Http.Fail(409, $"Applikation «{clash[0]}» gibt es bei beiden Namen. Zuerst bereinigen.");
                 // Verschiedene Schreibweisen (z. B. «Acme» und «ACME») waren für Prüfer-Links bisher getrennte Kunden.
                 // Umbenennen würde sie zusammenlegen und damit den Zugriff der Links erweitern: erst bewusst bereinigen.
                 var spellings = tx.Read("""
-                    SELECT DISTINCT trim(customer) FROM releases WHERE trim(customer)=$a COLLATE NOCASE
-                    UNION SELECT DISTINCT trim(customer) FROM auditor_links WHERE trim(customer)=$a COLLATE NOCASE
+                    SELECT DISTINCT trim(customer) FROM releases WHERE lower(trim(customer))=lower($a)
+                    UNION SELECT DISTINCT trim(customer) FROM auditor_links WHERE lower(trim(customer))=lower($a)
                     """, r => r.GetString(0), c.Name).Distinct(StringComparer.Ordinal).ToList();
                 if (spellings.Count > 1) return Http.Fail(409, "Der Kunde steht in mehreren Schreibweisen in Releases oder Prüfer-Links (" + string.Join(", ", spellings.Select(x => $"«{x}»")) + "). Bitte zuerst vereinheitlichen.");
                 var n = 0;
                 foreach (var t in new[] { "releases", "applications", "auditor_links", "freeze_windows", "inventory_snapshots" })
-                    n += tx.Exec($"UPDATE {t} SET customer=$a WHERE trim(customer)=$b COLLATE NOCASE", name, c.Name);
+                    n += tx.Exec($"UPDATE {t} SET customer=$a WHERE lower(trim(customer))=lower($b)", name, c.Name);
                 // Gemerkte Zuordnungen aus dem Inventar hängen am Kundennamen.
                 var prefix = InventoryReader.AliasPrefix + c.Name.Trim().ToLowerInvariant() + "|";
                 var aliases = tx.Read("SELECT key, value FROM settings WHERE lower(key) LIKE lower($a) ESCAPE '!'", r => (r.GetString(0), r.GetString(1)), Data.SqlDialect.LikeLiteral(prefix) + "%")
@@ -187,8 +187,8 @@ public static class CustomerApi
             if (c is null) return Results.NotFound();
             var u1 = Usage(tx, c.Name);
             if (u1.Total > 0) return Http.Fail(409, "Der Kunde hat noch " + u1.Text + " und bleibt in der Kartei.");
-            var freezes = tx.Read("SELECT name || ' ' || start_date || '–' || end_date FROM freeze_windows WHERE trim(customer)=$a COLLATE NOCASE", r => r.GetString(0), c.Name);
-            tx.Exec("DELETE FROM freeze_windows WHERE trim(customer)=$a COLLATE NOCASE", c.Name);
+            var freezes = tx.Read("SELECT name || ' ' || start_date || '–' || end_date FROM freeze_windows WHERE lower(trim(customer))=lower($a)", r => r.GetString(0), c.Name);
+            tx.Exec("DELETE FROM freeze_windows WHERE lower(trim(customer))=lower($a)", c.Name);
             tx.Exec("DELETE FROM customers WHERE id=$a", id);
             tx.Audit(u.Login(), "Kunde gelöscht", $"#{id} {c.Name}" + (freezes.Count > 0 ? "; mit Freeze-Fenstern: " + string.Join("; ", freezes) : ""));
             return Results.Ok();

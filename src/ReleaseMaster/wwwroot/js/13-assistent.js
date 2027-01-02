@@ -103,8 +103,8 @@ async function runTip(t) {
     try {
       await api(t.fix.do.url, t.fix.do.method, t.fix.do.body);
       await loadTips(true);
-      doneToast(t.fix.done, t.fix.undo ? async () => { await api(t.fix.undo.url, t.fix.undo.method, t.fix.undo.body); await loadTips(true); route(); } : null);
-      route();
+      doneToast(t.fix.done, t.fix.undo ? async () => { await api(t.fix.undo.url, t.fix.undo.method, t.fix.undo.body); await loadTips(true); reroute(); } : null);
+      reroute();
     } catch (e) { fail(e); }
     return;
   }
@@ -245,8 +245,8 @@ async function heatAssistDialog(rid) {
             const res = await api('/api/heat/changes/entries', 'POST', { releaseId: rid, numbers });
             d.close(); await loadTips(true);
             doneToast(res.created.length + (res.created.length === 1 ? ' Eintrag' : ' Einträge') + ' als Entwurf angelegt.',
-              res.created.length ? async () => { for (const id of res.created) await api('/api/entries/' + id, 'DELETE'); await loadTips(true); route(); } : null);
-            route();
+              res.created.length ? async () => { for (const id of res.created) await api('/api/entries/' + id, 'DELETE'); await loadTips(true); reroute(); } : null);
+            reroute();
           } catch (e) { fail(e); } } })));
     } catch (e) { out.replaceChildren(note(e.message, 'bad')); }
     btn.disabled = false;

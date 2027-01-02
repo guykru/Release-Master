@@ -164,7 +164,7 @@ public sealed class EvidenceFileTests(AppFactory app) : IClassFixture<AppFactory
         var eid = await Flow.Entry(admin, rid);
         (await admin.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" })).EnsureSuccessStatusCode();
         var approver = app.As("freigeber-nachweis", "Prüfer", "Freigeber");
-        (await approver.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).EnsureSuccessStatusCode();
+        (await approver.Approve(eid)).EnsureSuccessStatusCode();
 
         var r = await (await Upload(admin, eid, "nachtrag.pdf", Pdf)).Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("In Prüfung", r.GetProperty("status").GetString());
@@ -189,7 +189,7 @@ public sealed class EvidenceFileTests(AppFactory app) : IClassFixture<AppFactory
         var fid = app.ScalarLong($"SELECT id FROM entry_files WHERE entry_id={aeid}");
         (await admin.PostAsJsonAsync($"/api/entries/{aeid}/move", new { status = "In Prüfung" })).EnsureSuccessStatusCode();
         var approver = app.As("freigeber-archiv", "Prüfer", "Freigeber");
-        (await approver.PostAsJsonAsync($"/api/entries/{aeid}/move", new { status = "Freigegeben" })).EnsureSuccessStatusCode();
+        (await approver.Approve(aeid)).EnsureSuccessStatusCode();
         (await approver.PostAsync($"/api/releases/{arid}/approve", null)).EnsureSuccessStatusCode();
         (await approver.PutAsJsonAsync($"/api/releases/{arid}/review", new { result = "Erfolgreich" })).EnsureSuccessStatusCode();
         (await approver.PostAsync($"/api/releases/{arid}/archive", null)).EnsureSuccessStatusCode();

@@ -72,7 +72,7 @@ public static partial class Importer
         var doc = OfficeXml.Load(part);
         var paragraphs = doc.Descendants(W + "p").Select(p => (
             Level: HeadingLevel(p.Element(W + "pPr")?.Element(W + "pStyle")?.Attribute(W + "val")?.Value),
-            Text: string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Trim()))
+            Text: TableReader.Text(p)))
             .Where(p => p.Text.Length > 0).ToList();
 
         var result = new List<ImportCandidate>();

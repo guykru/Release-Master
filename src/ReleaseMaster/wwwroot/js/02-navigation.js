@@ -99,6 +99,8 @@ function renderTop(active) {
       sub ? h('span', { class: 'nvt' }, h('span', { text: a.label }), h('span', { class: 'k', text: sub })) : h('span', { text: a.label }));
   };
   const logout = async () => {
+    // Zuerst fragen: Nach dem Abmelden liesse sich ein ungespeicherter Eintrag nicht mehr retten.
+    if (!await mayLeave()) return;
     const r = await api('/api/auth/logout', 'POST'); me = null;
     // Firmenkonto: auch beim Anbieter abmelden (er leitet danach zur App zurück).
     if (r && r.logoutUrl && /^https:\/\//.test(r.logoutUrl)) { location.href = r.logoutUrl; return; }
@@ -164,14 +166,28 @@ async function route() {
   renderTop(); setPage(note('Diese Seite gibt es nicht.'));
 }
 // Vor dem Wechsel fragt die Seite nach (z. B. ungespeicherter Eintrag). Bei «bleiben» geht die Adresse zurück.
-let shownHash = location.hash, revertingHash = false;
+let shownHash = location.hash, revertingHash = false, askingLeave = false;
+// Adresse ohne Seitenwechsel setzen. Nur wenn sie sich wirklich ändert: Sonst käme kein Ereignis, und der nächste echte
+// Wechsel würde verschluckt.
+const setHashQuietly = (hash) => { if (location.hash !== hash) { revertingHash = true; location.hash = hash; } };
+// Darf die Seite verlassen werden? Fragt die Seite (z. B. ungespeicherter Eintrag), wenn sie das wünscht.
+async function mayLeave() {
+  const guard = leaveGuard;
+  if (!guard) return true;
+  if (askingLeave) return false;
+  askingLeave = true;
+  try { return await guard(); } catch { return true; } finally { askingLeave = false; }
+}
+// Dieselbe Seite neu aufbauen (nach einer Ein-Klick-Aktion von Assistent oder Autopilot), aber nicht über ungespeicherte Eingaben hinweg.
+async function reroute() { if (await mayLeave()) route(); }
 window.addEventListener('hashchange', async () => {
   if (revertingHash) { revertingHash = false; return; }
-  const guard = leaveGuard;
-  if (guard && location.hash !== shownHash) {
-    let leave = true;
-    try { leave = await guard(); } catch { leave = true; }
-    if (!leave) { revertingHash = true; location.hash = shownHash; return; }
+  // Während die Rückfrage offen ist (z. B. Browser-Zurück): Die Seite bleibt stehen, bis sie beantwortet ist.
+  if (askingLeave) { setHashQuietly(shownHash); return; }
+  if (leaveGuard && location.hash !== shownHash) {
+    const target = location.hash;
+    if (!await mayLeave()) { setHashQuietly(shownHash); return; }
+    setHashQuietly(target);
   }
   shownHash = location.hash;
   route();

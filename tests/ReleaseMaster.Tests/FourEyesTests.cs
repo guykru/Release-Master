@@ -114,7 +114,7 @@ public sealed class FourEyesTests(AppFactory app) : IClassFixture<AppFactory>
         var rid = await Flow.Release(admin, "Nachträglich geändert");
         var eid = await Flow.Entry(admin, rid);
         (await admin.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" })).EnsureSuccessStatusCode();
-        (await app.As("i-pruefer", "Prüfer").PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).EnsureSuccessStatusCode();
+        (await app.As("i-pruefer", "Prüfer").Approve(eid)).EnsureSuccessStatusCode();
         var e = await admin.GetFromJsonAsync<JsonElement>($"/api/entries/{eid}");
         var r = await admin.PutAsJsonAsync($"/api/entries/{eid}", new { category = "Sicherheit", title = "Etwas ganz anderes", rev = e.GetProperty("rev").GetInt64() });
         Assert.Equal("In Prüfung", (await r.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString());

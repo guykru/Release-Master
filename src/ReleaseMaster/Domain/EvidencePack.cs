@@ -18,8 +18,6 @@ public static class EvidencePack
     public static bool MentionsRelease(string detail, long releaseId) =>
         System.Text.RegularExpressions.Regex.IsMatch(detail, $@"Release #{releaseId}(?!\d)");
 
-    private static string CsvRaw(IEnumerable<string[]> rows) => Csv(rows, defuse: false);
-
     /// <summary>Werte, die Excel als Formel lesen würde (= + - @ Tab CR), bekommen ein Hochkomma vorne.</summary>
     private static string Defuse(string v) => v.Length > 0 && "=+-@\t\r".Contains(v[0]) ? "'" + v : v;
 
@@ -59,7 +57,7 @@ public static class EvidencePack
             ("release-notes-it.html", Encoding.UTF8.GetBytes(Html(s, "it", seal.Hash))),
             ("release-notes-fach.html", Encoding.UTF8.GetBytes(Html(s, "fach", seal.Hash))),
             ("release-notes-management.html", Encoding.UTF8.GetBytes(Html(s, "mgmt", seal.Hash))),
-            ("audit-trail.csv", Encoding.UTF8.GetBytes(CsvRaw(new[] { new[] { "id", "zeit", "benutzer", "ereignis", "detail", "vorheriger_pruefwert", "pruefwert" } }.Concat(
+            ("audit-trail.csv", Encoding.UTF8.GetBytes(Csv(new[] { new[] { "id", "zeit", "benutzer", "ereignis", "detail", "vorheriger_pruefwert", "pruefwert" } }.Concat(
                 db.Query("SELECT id, ts, user, action, detail, COALESCE(LAG(hash) OVER (ORDER BY id), ''), hash FROM audit ORDER BY id",
                     r => new[] { r.GetInt64(0).ToString(CultureInfo.InvariantCulture), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6) })
                 .Where(row => !scoped || MentionsRelease(row[4], releaseId)))))),
@@ -81,9 +79,9 @@ public static class EvidencePack
                     ? "- audit-trail.csv: nur die Einträge zu diesem Release (Zugang für externe Prüfer). Jede Zeile lässt sich mit ihrem vorherigen Prüfwert einzeln nachrechnen; die ganze Kette prüft «Siegel und Kette prüfen».\r\n"
                     : "- audit-trail.csv: ganzer Audit-Trail.\r\n") +
                 "  Jeder Prüfwert ist SHA-256 über Länge:Wert von vorherigem Prüfwert, Zeit, Benutzer, Ereignis und Detail.\r\n" +
-                "  Die Werte stehen unverändert darin, damit sie nachrechenbar bleiben. In Excel nur als Text importieren.\r\n" +
+                "  Zum Nachrechnen das Hochkomma vor = + - @ weglassen (siehe unten); es gehört nicht zum Wert.\r\n" +
                 "- freigaben.csv: versiegelte Fassungen. Prüfwert = SHA-256(vorheriger Prüfwert + Zeilenumbruch + Inhalt von release.json).\r\n" +
-                "- Übrige CSV-Dateien: Werte, die mit = + - @ beginnen, tragen ein Hochkomma vorne (Schutz vor Formeln in Excel).\r\n" +
+                "- Alle CSV-Dateien: Werte, die mit = + - @ beginnen, tragen ein Hochkomma vorne (Schutz vor Formeln in Excel).\r\n" +
                 "- kenntnisnahmen.csv: Empfänger und ihre Bestätigungen.\r\n- verlauf.csv: " + (scoped ? "jede Änderung an Einträgen dieses Release bis zur versiegelten Fassung" : "jede Änderung an Einträgen dieses Release") + ".\r\n\r\n" +
                 "Prüfen: sha256sum -c SHA256SUMS.txt (Linux, macOS) oder Get-FileHash in PowerShell.\r\n")),
         };

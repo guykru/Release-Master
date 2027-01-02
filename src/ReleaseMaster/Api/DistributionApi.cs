@@ -11,6 +11,22 @@ public sealed record QuestionIn(string? Text);
 /// <summary>Verteilen an Empfänger je Zielgruppe und deren Kenntnisnahme über einen persönlichen Link.</summary>
 public static class DistributionApi
 {
+    /// <summary>Verteilen und Erinnern laufen je Release nacheinander: Zwei gleichzeitige Klicks schickten sonst jedem
+    /// Empfänger zwei Links, von denen nur der zweite gilt.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, object> Sending = new();
+
+    /// <summary>Fragen je Empfänger und Stunde: Jede schreibt eine Zeile in den unveränderlichen Audit-Trail.</summary>
+    private const int QuestionsPerHour = 5;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Start, int Count)> Asked = new();
+
+    private static bool MayAsk(string key)
+    {
+        var now = AppClock.UtcNow;
+        if (Asked.Count > 5000) foreach (var old in Asked.Where(x => x.Value.Start < now.AddHours(-1)).Select(x => x.Key).ToList()) Asked.TryRemove(old, out _);
+        var next = Asked.AddOrUpdate(key, _ => (now, 1), (_, v) => v.Start < now.AddHours(-1) ? (now, 1) : (v.Start, v.Count + 1));
+        return next.Count <= QuestionsPerHour;
+    }
+
     public static readonly Dictionary<string, string> Audiences = new() { ["it"] = "IT-Betrieb", ["fach"] = "Fachbereich", ["mgmt"] = "Management" };
 
     /// <summary>Adresse der App für Links in E-Mails: Einstellung General:BaseUrl, sonst die Adresse dieser Anfrage.</summary>
@@ -179,14 +195,17 @@ public static class DistributionApi
             if (r.Status != Statuses.Approved) return Http.Fail(409, "Verteilen geht erst nach dem Go, wenn die Fassung versiegelt ist.");
             if (Workflow.OnlySimplySealed(db, id)) return Http.Fail(409, Workflow.NeedsApproval);
             // Offen ist, wer noch nichts oder nur eine frühere Fassung erhalten hat.
-            var open = db.Query($"SELECT {Cols} FROM recipients WHERE release_id=$a AND (sent_at='' OR seal_id<>$b)", Read, id, CurrentSeal(db, id));
-            var mailed = 0;
-            try
+            lock (Sending.GetOrAdd(id, _ => new object()))
             {
-                var links = Issue(db, cfg, ctx, mailer, id, u.Login(), open, "Verteilt", ref mailed);
-                return Results.Ok(new { sent = open.Count, mailed, links });
+                var open = db.Query($"SELECT {Cols} FROM recipients WHERE release_id=$a AND (sent_at='' OR seal_id<>$b)", Read, id, CurrentSeal(db, id));
+                var mailed = 0;
+                try
+                {
+                    var links = Issue(db, cfg, ctx, mailer, id, u.Login(), open, "Verteilt", ref mailed);
+                    return Results.Ok(new { sent = open.Count, mailed, links });
+                }
+                catch (MailFailed e) { return MailError(e); }
             }
-            catch (MailFailed e) { return MailError(e); }
         }).RequireAuthorization(Roles.Author);
 
         app.MapPost("/api/releases/{id:long}/remind", (long id, ClaimsPrincipal u, Db db, IConfiguration cfg, HttpContext ctx, Mailer mailer) =>
@@ -194,14 +213,20 @@ public static class DistributionApi
             var r = ReleaseApi.Get(db, id);
             if (r is null) return Results.NotFound();
             if (r.Status != Statuses.Approved) return Http.Fail(409, "Erinnern geht nur bei einer gültigen, versiegelten Fassung.");
-            var open = db.Query($"SELECT {Cols} FROM recipients WHERE release_id=$a AND sent_at<>'' AND ack_at='' AND seal_id=$b", Read, id, CurrentSeal(db, id));
-            var mailed = 0;
-            try
+            lock (Sending.GetOrAdd(id, _ => new object()))
             {
-                var links = Issue(db, cfg, ctx, mailer, id, u.Login(), open, "Erinnert", ref mailed);
-                return Results.Ok(new { sent = open.Count, mailed, links });
+                // Wer in der letzten Minute einen Link bekam, wird nicht nochmals erinnert (Doppelklick, zwei Personen zugleich):
+                // Der neue Link machte den eben verschickten ungültig.
+                var open = db.Query($"SELECT {Cols} FROM recipients WHERE release_id=$a AND sent_at<>'' AND ack_at='' AND seal_id=$b AND token_at<$c", Read,
+                    id, CurrentSeal(db, id), AppClock.UtcNow.AddMinutes(-1).ToString("o"));
+                var mailed = 0;
+                try
+                {
+                    var links = Issue(db, cfg, ctx, mailer, id, u.Login(), open, "Erinnert", ref mailed);
+                    return Results.Ok(new { sent = open.Count, mailed, links });
+                }
+                catch (MailFailed e) { return MailError(e); }
             }
-            catch (MailFailed e) { return MailError(e); }
         }).RequireAuthorization(Roles.Author);
 
         // Öffentliche Seite für Empfänger: nur mit gültigem persönlichem Link.
@@ -253,6 +278,9 @@ public static class DistributionApi
             if (p is null) return Results.Unauthorized();
             var text = q.Text?.Trim() ?? "";
             if (text.Length == 0 || text.Length > Limits.Text) return Results.BadRequest("Frage fehlt oder ist zu lang");
+            // Dieselbe Frage nochmals: nichts zu tun, keine weitere Audit-Zeile.
+            if (db.Query("SELECT question FROM recipients WHERE id=$a", r => r.GetString(0), p.Id).FirstOrDefault() == text) return Results.Ok();
+            if (!MayAsk(db.GetHashCode() + ":" + p.Id)) return Http.Fail(429, "Zu viele Fragen in kurzer Zeit. Bitte später nochmals versuchen oder direkt antworten.");
             db.Write(tx =>
             {
                 tx.Exec("UPDATE recipients SET question=$a, question_at=$b WHERE id=$c", text, AppClock.UtcNow.ToString("o"), p.Id);

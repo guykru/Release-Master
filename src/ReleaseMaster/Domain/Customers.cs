@@ -153,7 +153,7 @@ public static class Customers
     /// <summary>Hält das aktuelle Logo des Kunden zur versiegelten Fassung fest.</summary>
     public static void KeepLogo(Db.Tx tx, long sealId, string customer)
     {
-        var s = tx.Read("SELECT logo FROM customers WHERE name=$a", r => r.GetString(0), customer.Trim()).FirstOrDefault();
+        var s = tx.Read("SELECT logo FROM customers WHERE lower(name)=lower($a)", r => r.GetString(0), customer.Trim()).FirstOrDefault();
         if (!string.IsNullOrEmpty(s)) tx.InsertIgnore("seal_logos", ["seal_id"], ["seal_id", "logo"], sealId, s);
     }
 
@@ -166,7 +166,7 @@ public static class Customers
 
     public static byte[]? Logo(Db db, string customer)
     {
-        var s = db.Query("SELECT logo FROM customers WHERE name=$a", r => r.GetString(0), customer.Trim()).FirstOrDefault();
+        var s = db.Query("SELECT logo FROM customers WHERE lower(name)=lower($a)", r => r.GetString(0), customer.Trim()).FirstOrDefault();
         return string.IsNullOrEmpty(s) ? null : ParseLogo(s).Bytes;
     }
 }

@@ -13,7 +13,7 @@ async function runFix(fix) {
     for (const c of fix.calls || []) await api(c.url, c.method, c.body === null ? undefined : c.body);
     toast(fix.done || 'Erledigt.', 'ok');
   } catch (e) { fail(e); }
-  route();
+  reroute();
 }
 function fixBtn(fix, primary) {
   if (!fix) return null;

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using PdfSharp.Drawing;
 using PdfSharp.Fonts;
 using PdfSharp.Pdf;
@@ -92,6 +93,7 @@ public static class PdfArchive
     public static byte[] Render(SealedRelease r, string hash, string? audience = null, bool draft = false, byte[]? logo = null, bool demo = false)
     {
         var aud = NormAudience(audience);
+        r = Printable(r);
         var (_, pages) = Build(r, hash, aud, draft, 0, logo, demo);
         return Build(r, hash, aud, draft, pages, logo, demo).Bytes;
     }
@@ -252,7 +254,7 @@ public static class PdfArchive
             var boxLines = lines.Sum(l => Wrap(g, l, body, Width - 26).Count);
             var boxH = 24 + boxLines * body.Size * 1.4 + 8;
             if (y + Math.Min(boxH, 200) > Bottom) NewPage();
-            var top = y;
+            var top = y; var boxPage = pageNo;
             Artifact(() =>
             {
                 g.DrawRectangle(new XSolidBrush(AmberBg), Margin, top, Width, Math.Min(boxH, Bottom - top));
@@ -263,7 +265,8 @@ public static class PdfArchive
             Text("Was Sie tun müssen", bold, Ink, Margin + 14, Width - 26, 3);
             Close();
             foreach (var l in lines) { Open(PdfBlockLevelElementTag.Paragraph); Text(l, body, Ink, Margin + 14, Width - 26); Close(); }
-            y = Math.Max(y, top + boxH) + 14;
+            // Lief der Kasten über die Seite, gilt die Stelle nach dem Text (nicht die Höhe des Kastens ab der ersten Seite).
+            y = (pageNo == boxPage ? Math.Max(y, top + boxH) : y) + 14;
         }
 
         if (r.Simple) Block(PdfBlockLevelElementTag.Paragraph, "Im einfachen Modus ohne Prüfung veröffentlicht.", small, Grey, 4);
@@ -374,7 +377,7 @@ public static class PdfArchive
                 var boxLines = lines.Sum(l => Wrap(g, l, body, Width - 26).Count);
                 var boxH = 24 + boxLines * body.Size * 1.4 + 6;
                 if (y + Math.Min(boxH, 200) > Bottom) NewPage();
-                var top = y;
+                var top = y; var boxPage = pageNo;
                 Artifact(() =>
                 {
                     g.DrawRectangle(new XSolidBrush(AmberBg), Margin, top, Width, Math.Min(boxH, Bottom - top));
@@ -385,7 +388,7 @@ public static class PdfArchive
                 Text("Speziell zu testen", bold, Ink, Margin + 14, Width - 26, 3);
                 Close();
                 foreach (var l in lines) { Open(PdfBlockLevelElementTag.Paragraph); Text(l, body, Ink, Margin + 14, Width - 26); Close(); }
-                y = Math.Max(y, top + boxH) + 6;
+                y = (pageNo == boxPage ? Math.Max(y, top + boxH) : y) + 6;
             }
             if (apps.Length > 0 && aud != "mgmt")
             {
@@ -447,12 +450,14 @@ public static class PdfArchive
                 Open(PdfBlockLevelElementTag.Paragraph);
                 Text(TextFor(e, aud), body, Slate, x, w, 2);
                 if (aud == "voll" && e.TextBusiness.Length > 0) Text("Fachtext: " + e.TextBusiness, body, Slate, x, w, 2);
+                // Die vollständige Fassung zeigt alles Versiegelte, auch was nur das Management zu lesen bekam.
+                if (aud == "voll" && !string.IsNullOrWhiteSpace(e.TextMgmt)) Text("Management: " + e.TextMgmt, body, Slate, x, w, 2);
                 if (aud is "voll" or "it" && e.TextTech.Length > 0) Text("Technik: " + e.TextTech, body, Slate, x, w, 2);
                 Close();
                 var detail = aud switch
                 {
                     "voll" when r.Simple => e.Reference.Length > 0 ? "Ticket: " + e.Reference : "",
-                    "voll" => $"Ticket: {Or(e.Reference)} · Risiko: {e.Risk} · Verantwortlich: {Or(e.Owner)} · Betroffen: {Or(e.Impact)} · Test: {Or(e.TestEvidence)} · Rollback: {Or(e.Rollback)}"
+                    "voll" => $"Ticket: {Or(e.Reference)} · Risiko: {e.Risk} · Verantwortlich: {Or(e.Owner)} · Betroffen: {Or(e.Impact)} · Auswirkung: {Or(e.ImpactLevel)} · Ausfall: {Or(e.Downtime)} · Test: {Or(e.TestEvidence)} · Rollback: {Or(e.Rollback)}"
                         + (e.CabException is { Length: > 0 } cab ? $" · Ohne CAB-Freigabe: {cab}" : ""),
                     "it" => $"Ticket: {Or(e.Reference)} · Risiko: {e.Risk} · Betroffen: {Or(e.Impact)} · Ausfall: {Or(e.Downtime)} · Rollback: {Or(e.Rollback)}",
                     "mgmt" => $"Risiko: {e.Risk}",
@@ -560,6 +565,91 @@ public static class PdfArchive
         }
         return result;
     }
+
+    private static readonly Lazy<bool[]> Glyphs = new(() =>
+    {
+        using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("ReleaseMaster.Fonts.DejaVuSans.ttf")!;
+        using var ms = new MemoryStream();
+        s.CopyTo(ms);
+        return FontCoverage(ms.ToArray());
+    });
+
+    /// <summary>Welche Zeichen (U+0000 bis U+FFFF) die Schrift kennt, gelesen aus ihrer Zeichentabelle (cmap, Format 4).</summary>
+    internal static bool[] FontCoverage(byte[] ttf)
+    {
+        int U16(int o) => (ttf[o] << 8) | ttf[o + 1];
+        int U32(int o) => (U16(o) << 16) | U16(o + 2);
+        var covered = new bool[65536];
+        var cmap = -1;
+        for (int i = 0, n = U16(4); i < n; i++)
+            if (ttf[12 + i * 16] == 'c' && ttf[13 + i * 16] == 'm' && ttf[14 + i * 16] == 'a' && ttf[15 + i * 16] == 'p') cmap = U32(12 + i * 16 + 8);
+        if (cmap < 0) { Array.Fill(covered, true); return covered; }
+        var sub = -1;
+        for (int i = 0, n = U16(cmap + 2); i < n; i++)
+        {
+            var rec = cmap + 4 + i * 8; var at = cmap + U32(rec + 4);
+            if (U16(at) == 4 && (sub < 0 || (U16(rec) == 3 && U16(rec + 2) == 1))) sub = at;
+        }
+        if (sub < 0) { Array.Fill(covered, true); return covered; }
+        var segs = U16(sub + 6) / 2;
+        int ends = sub + 14, starts = ends + segs * 2 + 2, deltas = starts + segs * 2, ranges = deltas + segs * 2;
+        for (var i = 0; i < segs; i++)
+        {
+            int end = U16(ends + i * 2), start = U16(starts + i * 2), delta = U16(deltas + i * 2), range = U16(ranges + i * 2);
+            for (var c = start; c <= end && c < 0xFFFF; c++)
+            {
+                int glyph;
+                if (range == 0) glyph = (c + delta) & 0xFFFF;
+                else
+                {
+                    var o = ranges + i * 2 + range + (c - start) * 2;
+                    glyph = o + 1 < ttf.Length ? U16(o) : 0;
+                    if (glyph != 0) glyph = (glyph + delta) & 0xFFFF;
+                }
+                if (glyph != 0) covered[c] = true;
+            }
+        }
+        return covered;
+    }
+
+    /// <summary>
+    /// Zeichen, die die mitgelieferte Schrift nicht kennt (Emoji, asiatische Schrift), erschienen im PDF als leeres Kästchen
+    /// und fehlten im auslesbaren Text. Ein «?» zeigt stattdessen, dass dort etwas stand. Unsichtbare Verbinder fallen weg.
+    /// </summary>
+    public static string Printable(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return text ?? "";
+        var known = Glyphs.Value;
+        StringBuilder? sb = null;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            var pair = char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]);
+            var drop = c is '\u200B' or '\u200C' or '\u200D' or '\u2060' or (>= '\uFE00' and <= '\uFE0F');
+            var ok = !drop && !char.IsSurrogate(c) && (c < ' ' || known[c]);
+            if (ok) { sb?.Append(c); continue; }
+            sb ??= new StringBuilder(text, 0, i, text.Length);
+            if (!drop && (sb.Length == 0 || sb[^1] != '?')) sb.Append('?');
+            if (pair) i++;
+        }
+        return sb?.ToString() ?? text;
+    }
+
+    private static SealedRelease Printable(SealedRelease r) => r with
+    {
+        Name = Printable(r.Name), Customer = Printable(r.Customer), Version = Printable(r.Version), ApprovedBy = Printable(r.ApprovedBy),
+        Authors = r.Authors.Select(a => Printable(a)).ToArray(), AuthorException = r.AuthorException is null ? null : Printable(r.AuthorException),
+        Entries = r.Entries.Select(e => e with
+        {
+            Reference = Printable(e.Reference), Category = Printable(e.Category), Title = Printable(e.Title), Description = Printable(e.Description),
+            TextBusiness = Printable(e.TextBusiness), TextTech = Printable(e.TextTech), Impact = Printable(e.Impact), Owner = Printable(e.Owner),
+            TestEvidence = Printable(e.TestEvidence), Rollback = Printable(e.Rollback), ImpactLevel = Printable(e.ImpactLevel), Downtime = Printable(e.Downtime),
+            TextMgmt = e.TextMgmt is null ? null : Printable(e.TextMgmt), CabException = e.CabException is null ? null : Printable(e.CabException),
+            SpecialTest = e.SpecialTest is null ? null : Printable(e.SpecialTest), Original = e.Original is null ? null : Printable(e.Original),
+        }).ToArray(),
+        Apps = r.Apps?.Select(a => a with { Name = Printable(a.Name), Version = Printable(a.Version), Owner = Printable(a.Owner),
+            NewVersion = a.NewVersion is null ? null : Printable(a.NewVersion) }).ToArray(),
+    };
 
     internal static void EnsureFonts()
     {

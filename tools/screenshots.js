@@ -66,7 +66,7 @@ const NOW = process.env.Screenshots__Now || '2026-12-10T07:00:00Z';
   // Releases und Einträge.
   const rel = async (name, customer, planned) => (await call(admin, 'POST', '/api/releases', { name, customer, planned })).id;
   const add = async (who, rid, e) => (await call(who, 'POST', `/api/releases/${rid}/entries`, e)).id;
-  const move = (who, id, status) => call(who, 'POST', `/api/entries/${id}/move`, { status });
+  const move = async (who, id, status) => call(who, 'POST', `/api/entries/${id}/move`, { status, rev: (await call(who, 'GET', `/api/entries/${id}`)).rev });
   const full = { owner: 'S. Brunner', testEvidence: 'Testprotokoll Integration 05.12.2026', rollback: 'Getestet' };
 
   const old = await rel('Kernbankenplattform 2026.11', 'Musterbank AG', '2026-11-14');
