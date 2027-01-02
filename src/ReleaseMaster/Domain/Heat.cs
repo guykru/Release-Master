@@ -297,7 +297,15 @@ public static class HeatStore
                 var old = tx.Scalar("SELECT status FROM heat_changes WHERE number=$a", c.Number) as string;
                 // Was der Abgleich direkt aus Heat gelesen hat, überschreibt eine hochgeladene Datei nicht:
                 // über das Gate entscheidet dann weiter Heat selbst. Nur die Spalten der Datei kommen dazu.
-                if (source == "Export" && old is not null && tx.Scalar("SELECT source FROM heat_changes WHERE number=$a", c.Number) as string == "Heat")
+                // Das gilt nur, solange der Abgleich den Change auch wirklich nachführt: Ist sein Stand veraltet (Anbindung
+                // entfernt, Schlüssel abgelaufen) oder stammt er aus einem anderen Ticket-System, zählt wieder die Datei.
+                var api = old is null ? default : tx.Read("SELECT source, fetched_at, tool FROM heat_changes WHERE number=$a",
+                    r => (Source: r.GetString(0), At: r.GetString(1), Tool: r.GetString(2)), c.Number).FirstOrDefault();
+                var apiCurrent = api.Source == "Heat"
+                    && DateTime.TryParse(api.At, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var at)
+                    && AppClock.UtcNow - at.ToUniversalTime() <= HeatState.MaxAge
+                    && (tool.Length == 0 || api.Tool.Length == 0 || api.Tool == tool);
+                if (source == "Export" && apiCurrent)
                 {
                     if (c.Extra is not null) tx.Exec("UPDATE heat_changes SET extra=$a WHERE number=$b", JsonSerializer.Serialize(c.Extra), c.Number);
                     if (tool.Length > 0) tx.Exec("UPDATE heat_changes SET tool=$a WHERE number=$b AND tool=''", tool, c.Number);
@@ -309,7 +317,7 @@ public static class HeatStore
                     ? "INSERT INTO heat_changes(number, status, subject, source, fetched_at, extra, tool) VALUES($a,$b,$c,$d,$e,CASE WHEN $f='' THEN '{}' ELSE $f END,$g)"
                     : """
                       UPDATE heat_changes SET status=$b, subject=$c, fetched_at=$e,
-                        source=CASE WHEN source='Heat' AND $d='Export' THEN 'Heat' ELSE $d END,
+                        source=$d,
                         extra=CASE WHEN $f='' THEN extra ELSE $f END,
                         tool=CASE WHEN $g='' THEN tool ELSE $g END
                       WHERE number=$a

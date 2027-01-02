@@ -69,10 +69,12 @@ public static class VersionTakeover
     {
         var rel = tx.Read("SELECT release_id FROM app_rollouts WHERE app_id=$a AND version=$b AND state=$c",
             r => r.GetInt64(0), appId, version.Trim(), Rollouts.Planned).FirstOrDefault();
-        if (rel == 0 || tx.Scalar("SELECT archived_at FROM releases WHERE id=$a", rel) is not "") return;
+        // Archivierte Releases und solche mit offenem Löschantrag bleiben, wie sie sind (wie Rollouts.NextRelease).
+        if (rel == 0 || tx.Scalar("SELECT 1 FROM releases WHERE id=$a AND archived_at='' AND delete_requested_by=''", rel) is null) return;
         if (tx.Scalar("SELECT new_version FROM release_apps WHERE release_id=$a AND app_id=$b", rel, appId) is not string nv || !Rollouts.Same(nv, version)) return;
         tx.Exec("UPDATE release_apps SET new_version='' WHERE release_id=$a AND app_id=$b", rel, appId);
         EntryApi.Reopen(tx, rel, user);
+        EntryApi.ReleaseAuthor(tx, rel, user);
     }
 
     /// <summary>

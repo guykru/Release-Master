@@ -138,9 +138,13 @@ public static class AuthSetup
     public static string EnsureSetupCode(string dataDir)
     {
         var file = Path.Combine(dataDir, "ersteinrichtung.txt");
-        if (File.Exists(file)) return File.ReadAllText(file).Trim();
+        // Eine leere oder abgeschnittene Datei (voller Datenträger, Absturz beim Schreiben) ergäbe einen leeren Code,
+        // der zu jeder Eingabe ohne Hex-Ziffern passt. Dann gilt ein neuer Code.
+        if (File.Exists(file) && File.ReadAllText(file).Trim() is { Length: >= 12 } known && known.All(char.IsAsciiHexDigit)) return known.ToUpperInvariant();
         var code = Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
-        File.WriteAllText(file, code);
+        var tmp = file + ".neu";
+        File.WriteAllText(tmp, code);
+        File.Move(tmp, file, overwrite: true);
         return code;
     }
 }
@@ -148,7 +152,7 @@ public static class AuthSetup
 public sealed record AuthState(string Mode);
 
 /// <summary>Lädt bei jeder Anfrage die Rollen aus der Datenbank, damit Änderungen sofort gelten.</summary>
-public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : IClaimsTransformation
+public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state, DemoMode? demo = null) : IClaimsTransformation
 {
     private const string Mine = "rm";
 
@@ -178,7 +182,7 @@ public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : ICl
             // Nur unter Windows abgleichen: Im Container liest die App keine AD-Gruppen, dort gälte sonst niemand als Mitglied.
             if (state.Mode == AuthModes.Windows && cfg["Auth:AdminGroup"] is { Length: > 0 } g)
             {
-                if (OperatingSystem.IsWindows()) roles = SyncAdminGroup(user, roles, p.IsInRole(g), g);
+                if (OperatingSystem.IsWindows()) roles = SyncAdminGroup(user, roles, p.IsInRole(g), g, GroupKnown(g));
                 else if (p.IsInRole(g) && !roles.Contains(Roles.Admin)) roles.Add(Roles.Admin);
             }
             foreach (var r in roles) id.AddClaim(new Claim(ClaimTypes.Role, r));
@@ -195,10 +199,13 @@ public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : ICl
     /// Nicht entzogen wird sie der im Setup festgelegten Person (Auth:InitialAdmin) und der letzten aktiven
     /// administrierenden Person: Ein Tippfehler im Gruppennamen soll niemanden aussperren.
     /// </summary>
-    public List<string> SyncAdminGroup(User user, List<string> roles, bool member, string group)
+    /// <param name="groupKnown">Die Gruppe lässt sich im Verzeichnis auflösen. Wenn nicht (Tippfehler, umbenannt, Verzeichnis
+    /// gerade nicht erreichbar), wird niemandem die Rolle entzogen: Sonst bliebe nach und nach nur eine Person übrig.</param>
+    public List<string> SyncAdminGroup(User user, List<string> roles, bool member, string group, bool groupKnown = true)
     {
         var has = roles.Contains(Roles.Admin);
         if (member == has) return roles;
+        if (!member && !groupKnown) return roles;
         if (!member && (user.Login.Equals(cfg["Auth:InitialAdmin"], StringComparison.OrdinalIgnoreCase) || !Api.AdminApi.OtherAdminExists(db, user.Login))) return roles;
         var next = member ? roles.Append(Roles.Admin).ToList() : roles.Where(r => r != Roles.Admin).ToList();
         if (next.Count == 0) next.Add(Roles.Reader);
@@ -215,6 +222,22 @@ public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : ICl
     }
 
     /// <summary>Schlüssel in meta: feste Kennung (sub) des Firmenkontos, das zu diesem Benutzer gehört.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (bool Known, DateTime At)> Groups = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gibt es die Gruppe im Verzeichnis? Das Ergebnis gilt fünf Minuten. Eine unbekannte Gruppe wird einmal gemeldet.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static bool GroupKnown(string group)
+    {
+        if (Groups.TryGetValue(group, out var c) && c.At > DateTime.UtcNow.AddMinutes(-5)) return c.Known;
+        bool known;
+        try { new System.Security.Principal.NTAccount(group).Translate(typeof(System.Security.Principal.SecurityIdentifier)); known = true; }
+        catch (Exception e) when (e is System.Security.Principal.IdentityNotMappedException or SystemException) { known = false; }
+        if (!known && !(Groups.TryGetValue(group, out var before) && !before.Known))
+            Console.Error.WriteLine($"Warnung: Die Gruppe «{group}» (Auth:AdminGroup) lässt sich nicht auflösen. Die Administratorrolle wird niemandem entzogen, bis die Gruppe wieder gefunden wird.");
+        Groups[group] = (known, DateTime.UtcNow);
+        return known;
+    }
+
     public static string SubjectKey(long userId) => "oidc_sub:" + userId;
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Reported = new();
@@ -227,17 +250,22 @@ public sealed class RoleLoader(Db db, IConfiguration cfg, AuthState state) : ICl
     private bool SubjectFits(User user, ClaimsPrincipal p)
     {
         var sub = p.FindFirst("sub")?.Value ?? "";
-        if (sub.Length == 0 || sub.Length > 400) return true;
+        // Die Bindung liegt in der echten Datenbank: Die Demo kopiert die Konten, aber nicht ihre Kennungen. Nur ein Konto,
+        // das es allein in der Demo gibt (dort zum ersten Mal angemeldet), wird in der Demo gebunden.
+        var store = db;
+        if (demo is { Active: true } && !ReferenceEquals(demo.Real, store) && Users.Find(demo.Real, user.Login) is { } real) { store = demo.Real; user = real; }
         var key = SubjectKey(user.Id);
-        var bound = db.Query("SELECT value FROM meta WHERE key=$a", r => r.GetString(0), key).FirstOrDefault();
+        var bound = store.Query("SELECT value FROM meta WHERE key=$a", r => r.GetString(0), key).FirstOrDefault();
+        // Ohne (oder mit überlanger) Kennung lässt sich nichts binden. Ist schon eine gebunden, gilt der Name allein nicht mehr.
+        if (sub.Length == 0 || sub.Length > 400) return string.IsNullOrEmpty(bound);
         if (bound == sub) return true;
         if (string.IsNullOrEmpty(bound))
         {
-            db.Write(tx => { tx.InsertIgnore("meta", ["key"], ["key", "value"], key, sub); return 0; });
-            return db.Query("SELECT value FROM meta WHERE key=$a", r => r.GetString(0), key).FirstOrDefault() == sub;
+            store.Write(tx => { tx.InsertIgnore("meta", ["key"], ["key", "value"], key, sub); return 0; });
+            return store.Query("SELECT value FROM meta WHERE key=$a", r => r.GetString(0), key).FirstOrDefault() == sub;
         }
         if (Reported.Count < 1000 && Reported.TryAdd(user.Id + "|" + sub, 0))
-            db.Write(tx =>
+            store.Write(tx =>
             {
                 tx.Audit("System", "Anmeldung abgelehnt", $"{user.Login}: Das Firmenkonto hat eine andere feste Kennung als bei der ersten Anmeldung. "
                     + "Ist es wirklich dieselbe Person, das Konto sperren und wieder aktivieren.");

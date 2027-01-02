@@ -124,7 +124,7 @@ public sealed class Review11Tests : IDisposable
         var rid = await Flow.Release(admin, "Wieder prüfen");
         var eid = await Flow.Entry(admin, rid);
         (await admin.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" })).EnsureSuccessStatusCode();
-        (await pruefer.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).EnsureSuccessStatusCode();
+        (await pruefer.Approve(eid)).EnsureSuccessStatusCode();
         for (var i = 0; i < 50 && Directory.GetFiles(dir, "*.eml").Length == 0; i++) await Task.Delay(100);
         foreach (var f in Directory.GetFiles(dir, "*.eml")) File.Delete(f);
 

@@ -92,8 +92,21 @@ public static class CustomerImport
 
     public static CustomerImportPreview Commit(Db db, CustomerImportRequest r, string user) => db.Write(tx => Run(tx, r, user));
 
+    /// <summary>Fehlende Teile der Anfrage (null aus dem Browser) gelten als leer.</summary>
+    private static CustomerImportRequest Clean(CustomerImportRequest r) => r with
+    {
+        File = r.File ?? "",
+        Tables = (r.Tables ?? []).Where(t => t is not null).Select(t => t with
+        {
+            Name = t.Name ?? "", Header = (t.Header ?? []).Select(x => x ?? "").ToArray(), Lines = t.Lines ?? [],
+            Rows = (t.Rows ?? []).Select(x => (x ?? []).Select(v => v ?? "").ToArray()).ToList(),
+            Mapping = (t.Mapping ?? []).Select(x => x ?? "").ToArray(),
+        }).ToList(),
+    };
+
     private static CustomerImportPreview Run(Db.Tx tx, CustomerImportRequest r, string? user)
     {
+        r = Clean(r);
         var apply = user is not null;
         var defaultAudience = r.DefaultAudience is { } da && DistributionApi.Audiences.ContainsKey(da) ? da : "it";
         var custs = tx.Read("SELECT id, name, short_name, heat_names, notes FROM customers",

@@ -89,7 +89,10 @@
     <CustomAction Id="RollbackConfigure" FileRef="ServiceExe" Execute="rollback" Impersonate="no" Return="ignore" ExeCommand="configure --rollback" />
 
     <!-- Schreibt config.json und die Firewallregel, bevor der Dienst startet. Fehler brechen die Installation ab; Grund in C:\ProgramData\ReleaseMaster\setup.log. -->
-    <CustomAction Id="RunConfigure" FileRef="ServiceExe" Execute="deferred" Impersonate="no" Return="check" 
+    <!-- HideTarget: Die Befehlszeile enthält das Passwort des SQL-Logins. Ohne diese Angabe stünde sie trotz Hidden an der
+         Eigenschaft im ausführlichen Installationsprotokoll (msiexec /l*v). -->
+    <CustomAction Id="RunConfigure" FileRef="ServiceExe" Execute="deferred" Impersonate="no" Return="check" HideTarget="yes"
+
                   ExeCommand="configure --mode &quot;[MODE]&quot; --port &quot;[PORT]&quot; --host &quot;[HOSTNAME]&quot; --cert-thumbprint &quot;[CERT_THUMBPRINT]&quot; --auth &quot;[AUTH]&quot; --admin-group &quot;[ADMIN_GROUP]&quot; --initial-admin &quot;[INITIAL_ADMIN]&quot; --db &quot;[DB]&quot; --db-server &quot;[DB_SERVER]&quot; --db-name &quot;[DB_NAME]&quot; --db-auth &quot;[DB_AUTH]&quot; --db-user &quot;[DB_USER]&quot; --db-password &quot;[DB_PASSWORD]&quot; --db-encrypt &quot;[DB_ENCRYPT]&quot; --db-trust-cert &quot;[DB_TRUST_CERT]&quot; --service-account &quot;[SERVICE_ACCOUNT]&quot;" />
 
     <CustomAction Id="GrantServiceAccount" FileRef="ServiceExe" Execute="deferred" Impersonate="no" Return="check" ExeCommand="dienstkonto" />

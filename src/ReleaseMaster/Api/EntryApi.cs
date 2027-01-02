@@ -198,6 +198,8 @@ public static class EntryApi
                 if (cur is null) return Results.NotFound();
                 if (cur.Status == target) return Results.Ok();
                 // Nur den Stand verschieben, den man gesehen hat. Sonst gäbe ein Prüfer eine Fassung frei, die er nie gelesen hat.
+                // Freigeben verlangt die gelesene Revision, auch von Skripten und fremden Clients.
+                if (target == Statuses.Approved && input.Rev is null) return Results.BadRequest("Zum Freigeben gehört die Revision (rev), die geprüft wurde.");
                 if (input.Rev is { } seen && seen != cur.Rev)
                     return Results.Json(new { message = "Jemand hat den Eintrag inzwischen geändert. Bitte neu laden und nochmals prüfen.", current = Dto(cur) }, statusCode: 409);
                 if (target == Statuses.Approved && cur.LockedFor(user, AppClock.UtcNow)) return Http.Fail(423, $"{cur.LockedBy} bearbeitet diesen Eintrag gerade.");

@@ -259,7 +259,7 @@ public sealed class AutopilotTests : IDisposable
         // Unbestätigte Vorschläge lassen sich nicht freigeben (sonst wäre die Vier-Augen-Regel umgangen).
         (await admin.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" })).EnsureSuccessStatusCode();
         var pruefer = _app.As("pruefer", "Prüfer");
-        Assert.Equal(HttpStatusCode.Conflict, (await pruefer.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await pruefer.Approve(eid)).StatusCode);
         e = await admin.GetFromJsonAsync<JsonElement>($"/api/entries/{eid}");
         (await admin.PutAsJsonAsync($"/api/entries/{eid}", body with { rev = e.GetProperty("rev").GetInt64(), confirm = true })).EnsureSuccessStatusCode();
         stack = await admin.GetFromJsonAsync<JsonElement>($"/api/releases/{rid}/confirm");
@@ -349,7 +349,7 @@ public sealed class AutopilotTests : IDisposable
         Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync($"/api/releases/{rid}/verify/seal", null)).StatusCode); // noch nicht versiegelt
         (await admin.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" })).EnsureSuccessStatusCode();
         var approver = _app.As("freigeber", "Prüfer", "Freigeber");
-        (await approver.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).EnsureSuccessStatusCode();
+        (await approver.Approve(eid)).EnsureSuccessStatusCode();
         (await approver.PostAsync($"/api/releases/{rid}/approve", null)).EnsureSuccessStatusCode();
 
         var files = new[]

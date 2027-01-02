@@ -103,6 +103,13 @@ public sealed class Db
     {
         DbConnection c = Kind == DbKind.SqlServer ? new SqlConnection(_cs) : new SqliteConnection(_cs);
         c.Open();
+        // SQLite kennt Gross/klein von Haus aus nur für A bis Z: «Müller AG» und «MÜLLER AG» wären verschiedene Kunden,
+        // auf SQL Server derselbe. Mit eigenen Funktionen vergleicht lower(x)=lower(y) in beiden Datenbanken gleich.
+        if (c is SqliteConnection lite)
+        {
+            lite.CreateFunction("lower", (string? s) => s?.ToLowerInvariant(), isDeterministic: true);
+            lite.CreateFunction("upper", (string? s) => s?.ToUpperInvariant(), isDeterministic: true);
+        }
         return c;
     }
 

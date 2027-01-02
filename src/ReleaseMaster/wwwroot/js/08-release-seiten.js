@@ -28,7 +28,7 @@ async function calendarPage(year, month) {
     if (!date.value || !relSel.value) { checks.replaceChildren(h('p', { class: 'muted', text: 'Release und Datum wählen.' })); return; }
     const list = await api('/api/releases/' + relSel.value + '/conflicts?date=' + date.value);
     checks.replaceChildren(...list.map(x => h('div', { class: 'row chk ' + (x.ok ? 'ok' : 'open') }, h('span', { class: 'gi' }, x.ok ? OK_ICON() : OPEN_ICON()), h('span', { text: x.text }))),
-      (rels.find(x => String(x.id) === relSel.value) || {}).status === 'Freigegeben' ? note('Dieses Release hat schon ein Go. Ein neues Datum öffnet es wieder; danach braucht es ein neues Go und eine neue Verteilung.', 'warn') : null,
+      (rels.find(x => String(x.id) === relSel.value) || {}).status === 'Freigegeben' ? note('Dieses Release hat schon ein Go. Ein neues Datum öffnet es wieder; danach braucht es ein neues Go und eine neue Verteilung. Eine schon beantwortete Nachbetrachtung wird zurückgesetzt; ihr Text bleibt im Audit-Trail.', 'warn') : null,
       can('Autor') ? h('div', null, h('button', { type: 'button', class: 'btn p s', text: 'Einführung auf ' + dateCh(date.value) + ' setzen', onclick: async () => {
         try { await api('/api/releases/' + relSel.value + '/planned', 'PUT', { planned: date.value }); toast('Einführung verschoben.'); calendarPage(+date.value.slice(0, 4), +date.value.slice(5, 7)); } catch (e) { fail(e); } } })) : null);
   };
@@ -108,7 +108,7 @@ async function distributePage(rid) {
   if (distributeResult && distributeResult.rid === rid) showLinks(distributeResult.res, distributeResult.what);
   distributeResult = null;
   const send = async () => { try { const res = await api('/api/releases/' + rid + '/send', 'POST'); distributeResult = { rid, res, what: 'Verteilt' }; await distributePage(rid); } catch (e) { fail(e); } };
-  const remind = async () => { try { const res = await api('/api/releases/' + rid + '/remind', 'POST'); distributeResult = { rid, res, what: 'Erinnert' }; await distributePage(rid); } catch (e) { fail(e); } };
+  const remind = async () => { try { const res = await api('/api/releases/' + rid + '/remind', 'POST'); if (!res.sent) { toast('Niemand erinnert: Alle offenen Empfänger haben eben erst einen Link bekommen.', 'warn'); return; } distributeResult = { rid, res, what: 'Erinnert' }; await distributePage(rid); } catch (e) { fail(e); } };
   const A = { it: 'IT-Betrieb', fach: 'Fachbereich', mgmt: 'Management' };
   const name = h('input', { required: true, 'aria-label': 'Name' }), email = h('input', { type: 'email', required: true, 'aria-label': 'E-Mail' });
   const aud = h('select', { 'aria-label': 'Zielgruppe' }, ...Object.entries(A).map(([k, t]) => h('option', { value: k, text: t })));

@@ -128,7 +128,7 @@ public sealed class KpiTests : IDisposable
         var eid = await Flow.Entry(admin, rid);
         (await admin.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" })).EnsureSuccessStatusCode();
         var approver = _app.As("freigeber", "Prüfer", "Freigeber");
-        (await approver.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).EnsureSuccessStatusCode();
+        (await approver.Approve(eid)).EnsureSuccessStatusCode();
         (await approver.PostAsync($"/api/releases/{rid}/approve", null)).EnsureSuccessStatusCode();
         var k = await approver.GetFromJsonAsync<JsonElement>("/api/kpi");
         Assert.Equal(100, k.GetProperty("now").GetProperty("punctualPct").GetInt32());

@@ -127,6 +127,11 @@ public sealed class DistributionTests(AppFactory app) : IClassFixture<AppFactory
     {
         var (rid, links) = await Sent("Erinnern");
         var old = TokenFrom(links["IT Person"]);
+        // Gleich nach dem Verteilen erinnert die App niemanden (Doppelklick): Der neue Link machte den eben verschickten ungültig.
+        var early = await (await app.Admin().PostAsync($"/api/releases/{rid}/remind", null)).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(0, early.GetProperty("links").GetArrayLength());
+        Assert.Equal(HttpStatusCode.OK, (await Public(app, old).GetAsync("/api/public/recipient")).StatusCode);
+        app.OpenDb().Write(tx => { tx.Exec("UPDATE recipients SET token_at=$a WHERE release_id=$b", ReleaseMaster.AppClock.UtcNow.AddMinutes(-5).ToString("o"), rid); return 0; });
         var r = await app.Admin().PostAsync($"/api/releases/{rid}/remind", null);
         var body = await r.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(3, body.GetProperty("links").GetArrayLength());

@@ -18,7 +18,7 @@ async function entryPage(eid) {
     const t = setInterval(lock, 60000);
     cleanup.push(() => { clearInterval(t); fetch('/api/entries/' + eid + '/unlock', { method: 'POST', keepalive: true }); });
   }
-  const owners = editable ? await api('/api/releases/' + e.releaseId + '/owner-suggestions').catch(() => []) : [];
+  const owners = editable ? await api('/api/releases/' + e.releaseId + '/owner-suggestions').catch(x => { if (x && x.stale) throw x; return []; }) : [];
   const ownerList = h('datalist', { id: 'ownerlist' }, ...owners.map(o => h('option', { value: o.name, label: o.detail })));
   const inp = {
     category: select(CATS, e.category), title: h('input', { value: e.title }), description: h('textarea', { rows: '3', value: e.description }),

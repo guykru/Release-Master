@@ -64,8 +64,14 @@ public static class LiveApi
             tx.Exec("UPDATE golive_steps SET done_at='', done_by='' WHERE release_id=$a", id);
         // Die Nachbetrachtung gehört zum alten Termin: Für den neuen wird sie neu beantwortet (sonst gälte das Release
         // sofort als nachbetrachtet, liesse sich archivieren und zählte weiter als zurückgerollt).
-        if (tx.Exec("UPDATE releases SET review_result='', review_issues='', review_lesson='', review_by='', review_at='' WHERE id=$a AND review_result<>'' AND live_state<>$b", id, Running) > 0)
-            tx.Audit("System", "Nachbetrachtung zurückgesetzt", $"Release #{id}: neuer Termin, die Nachbetrachtung wird nach der Einführung neu beantwortet");
+        // Ihr Text bleibt im Audit-Trail: Probleme und Lehre des ersten Anlaufs gehen sonst verloren.
+        var old = tx.Read("SELECT review_result, review_issues, review_lesson, review_by, review_at FROM releases WHERE id=$a AND review_result<>'' AND live_state<>$b",
+            r => (Result: r.GetString(0), Issues: r.GetString(1), Lesson: r.GetString(2), By: r.GetString(3), At: r.GetString(4)), id, Running).FirstOrDefault();
+        if (old.Result is null) return;
+        tx.Exec("UPDATE releases SET review_result='', review_issues='', review_lesson='', review_by='', review_at='' WHERE id=$a", id);
+        tx.Audit("System", "Nachbetrachtung zurückgesetzt", $"Release #{id}: neuer Termin, die Nachbetrachtung wird nach der Einführung neu beantwortet. "
+            + $"Bisher ({old.By}, {old.At}): {old.Result}"
+            + (old.Issues.Length > 0 ? $" · Probleme: {old.Issues}" : "") + (old.Lesson.Length > 0 ? $" · Lehre: {old.Lesson}" : ""));
     }
 
     private static void Insert(Db.Tx tx, long id, IEnumerable<(string Time, string Title, string Who, bool Ponr)> steps)

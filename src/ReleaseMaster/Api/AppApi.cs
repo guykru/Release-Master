@@ -154,6 +154,11 @@ public static class AppApi
                 if (Apps.ExtraJson(old.Extra) != Apps.ExtraJson(extra)) changed.Add("Weitere Angaben");
                 if (changed.Count == 0) return Results.Ok();
                 Apps.Update(tx, id, f, extra, old.Origin.StartsWith("Von Hand", StringComparison.Ordinal) ? old.Origin : old.Origin + $" · bearbeitet am {AppClock.Now:dd.MM.yyyy}", u.Login(), Apps.FromHand);
+                // Name, Version und Verantwortliche stehen in der nächsten versiegelten Fassung: Wer sie ändert, hat an den
+                // offenen Releases mit dieser Applikation mitgeschrieben.
+                foreach (var rel in tx.Read("SELECT r.id FROM release_apps ra JOIN releases r ON r.id=ra.release_id WHERE ra.app_id=$a AND r.status<>$b AND r.archived_at=''",
+                    r => r.GetInt64(0), id, Statuses.Approved))
+                    EntryApi.ReleaseAuthor(tx, rel, u.Login());
                 tx.Audit(u.Login(), "Applikation geändert", $"#{id} {f["name"]}: {string.Join("; ", changed)}");
                 return Results.Ok();
             });
@@ -352,7 +357,9 @@ public static class AppApi
 
     internal static ImportRequest Clean(ImportRequest r) => r with
     {
-        File = Cut(Path.GetFileName(r.File ?? "")), Table = Cut(r.Table ?? ""), Header = r.Header ?? [], Rows = r.Rows ?? [], Lines = r.Lines ?? [],
-        Mapping = r.Mapping ?? [], DefaultCustomer = r.DefaultCustomer ?? "", FileHash = Limits.Sha256(r.FileHash),
+        File = Cut(Path.GetFileName(r.File ?? "")), Table = Cut(r.Table ?? ""), Header = (r.Header ?? []).Select(x => x ?? "").ToArray(),
+        // Leere Zeilen und Zellen aus dem Browser (null) gelten als leer, statt die Anfrage mit einem Fehler 500 abzubrechen.
+        Rows = (r.Rows ?? []).Select(x => (x ?? []).Select(v => v ?? "").ToArray()).ToList(), Lines = r.Lines ?? [],
+        Mapping = (r.Mapping ?? []).Select(x => x ?? "").ToArray(), DefaultCustomer = r.DefaultCustomer ?? "", FileHash = Limits.Sha256(r.FileHash),
     };
 }

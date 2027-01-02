@@ -122,7 +122,7 @@ public sealed class AuditorTests(AppFactory app) : IClassFixture<AppFactory>
         var eid = await Flow.Entry(admin, other);
         (await admin.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "In Prüfung" })).EnsureSuccessStatusCode();
         var approver = app.As("freigeber", "Prüfer", "Freigeber");
-        (await approver.PostAsJsonAsync($"/api/entries/{eid}/move", new { status = "Freigegeben" })).EnsureSuccessStatusCode();
+        (await approver.Approve(eid)).EnsureSuccessStatusCode();
         (await approver.PostAsync($"/api/releases/{other}/approve", null)).EnsureSuccessStatusCode();
 
         var c = Auditor((await NewLink("Revision Musterbank")).Token);

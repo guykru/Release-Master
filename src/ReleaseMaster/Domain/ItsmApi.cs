@@ -211,12 +211,25 @@ public sealed class JiraClient(HttpClient http)
     public async Task<List<HeatChange>> Fetch(HeatSettings s, string secret, IReadOnlyCollection<string> numbers, CancellationToken ct)
     {
         var all = new List<HeatChange>();
+        bool asked = false, answered = false;
         foreach (var chunk in numbers.Where(n => n.Length is > 0 and <= 20 && n.All(char.IsAsciiDigit)).Chunk(20))
         {
+            asked = true;
             var (ok, list) = await Search(s, secret, chunk, ct);
-            if (ok) { all.AddRange(list); continue; }
+            if (ok) { answered = true; all.AddRange(list); continue; }
             foreach (var one in chunk)
-                if (await Search(s, secret, [one], ct) is (true, var single)) all.AddRange(single);
+                if (await Search(s, secret, [one], ct) is (true, var single)) { answered = true; all.AddRange(single); }
+        }
+        // Lehnt Jira jede Abfrage ab, liegt es kaum an den Schlüsseln: Ist das Projekt selbst unbekannt oder für das
+        // Lese-Konto unsichtbar, gälte der Abgleich sonst als gelungen («0 gelesen»), und das Gate merkte es erst nach einem Tag.
+        if (asked && !answered)
+        {
+            HttpResponseMessage probe;
+            try { probe = await http.SendAsync(Get(s, secret, "project = " + Quote(s.Project), 1), ct); }
+            catch (Exception x) when (ItsmHttp.IsNetError(x)) { throw new HeatException("Jira ist nicht erreichbar: " + x.Message); }
+            using (probe)
+                if (probe.StatusCode == HttpStatusCode.BadRequest)
+                    throw new HeatException($"Jira lehnt Abfragen für das Projekt «{s.Project}» ab (400). Gibt es das Projekt noch, und darf das Lese-Konto es sehen?");
         }
         return all;
     }

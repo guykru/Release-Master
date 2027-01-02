@@ -136,18 +136,35 @@ public static class DbCopy
     /// </summary>
     public static string? CaseClash(SqliteConnection c)
     {
-        foreach (var (table, column, what) in new[] { ("customers", "name", "Kunden"), ("users", "login", "Benutzer"), ("lists", "name", "Listen") })
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var names = c.CreateCommand())
         {
+            names.CommandText = "SELECT name FROM sqlite_master WHERE type='table'";
+            using var t = names.ExecuteReader();
+            while (t.Read()) existing.Add(t.GetString(0));
+        }
+        // Jede Zeile: eine Eindeutigkeit mit Text auf SQL Server (siehe SqlServerSchema.sql).
+        foreach (var (table, columns, what) in new[]
+        {
+            ("customers", new[] { "name" }, "Kunden"), ("users", new[] { "login" }, "Benutzer"), ("lists", new[] { "name" }, "Listen"),
+            ("applications", new[] { "name", "customer" }, "Applikationen"), ("app_targets", new[] { "name" }, "Zielversionen für"),
+            ("settings", new[] { "key" }, "Einstellungen"),
+        })
+        {
+            if (!existing.Contains(table)) continue;
             var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             using var cmd = c.CreateCommand();
-            cmd.CommandText = $"SELECT [{column}] FROM [{table}]";
+            cmd.CommandText = $"SELECT {string.Join(", ", columns.Select(x => $"[{x}]"))} FROM [{table}]";
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
-                var v = r.GetString(0);
-                if (seen.TryGetValue(v.Trim(), out var other))
-                    return $"{what} «{other}» und «{v}» unterscheiden sich nur in Gross- und Kleinschreibung. SQL Server behandelt sie als denselben Namen. Bitte zuerst einen davon umbenennen oder löschen.";
-                seen[v.Trim()] = v;
+                var parts = Enumerable.Range(0, columns.Length).Select(i => r.GetString(i)).ToArray();
+                // SQL Server vergleicht ohne Leerzeichen am Ende.
+                var key = string.Join("\u0001", parts.Select(x => x.TrimEnd(' ')));
+                var shown = string.Join(" / ", parts.Where(x => x.Length > 0));
+                if (seen.TryGetValue(key, out var other))
+                    return $"{what} «{other}» und «{shown}» unterscheiden sich nur in Gross- und Kleinschreibung. SQL Server behandelt sie als denselben Namen. Bitte zuerst einen davon umbenennen oder löschen.";
+                seen[key] = shown;
             }
         }
         return null;
